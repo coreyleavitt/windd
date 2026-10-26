@@ -1,13 +1,12 @@
 ## The only module that prints: argv in, messages out, an exit code back to
 ## the entry point. The operand grammar itself is operands.nim's.
 
-import std/options
-import engine, endpoint, memendpoint, operands, plan, probe, spelling, trace, version,
-       win32device, win32file
+import std/[monotimes, options]
+import engine, endpoint, memendpoint, operands, output, plan, probe, spelling, summary,
+       trace, version, win32device, win32file
 
 proc fail(msg: string): int =
-  stderr.writeLine "windd: " & msg
-  stderr.flushFile
+  say(sErr, "windd: " & msg)
   result = 1
 
 proc runCli*(args: seq[string]): int =
@@ -17,16 +16,15 @@ proc runCli*(args: seq[string]): int =
     # One write, so the message and the synopsis reach a pipe together.
     var text = if e.msg.len > 0: "windd: " & e.msg & "\n" else: ""
     if e.showUsage: text.add usageSynopsis & "\n"
-    stderr.write text
-    stderr.flushFile
+    emit(sErr, text)
     return 1
   let a = parsed.get
   case a.action
   of aVersion:
-    stdout.writeLine "windd " & winddVersion
+    say(sOut, "windd " & winddVersion)
     return 0
   of aHelp:
-    stdout.writeLine usageSynopsis
+    say(sOut, usageSynopsis)
     return 0
   of aCopy: discard
   let pol = policy(a)
@@ -48,7 +46,7 @@ proc runCli*(args: seq[string]): int =
   # Classify what each path opens as, before anything is opened for I/O.
   let sp = probe(ss.get.path, rSrc)
   if sp.isErr:
-    stderr.writeLine "windd: " & $sp.error
+    say(sErr, "windd: " & $sp.error)
     return 2
   trace(probeLine(rSrc, sp.get))
   case sp.get.kind
@@ -64,7 +62,7 @@ proc runCli*(args: seq[string]): int =
 
   let dp = probe(ds.get.path, rDst)
   if dp.isErr:
-    stderr.writeLine "windd: " & $dp.error
+    say(sErr, "windd: " & $dp.error)
     return 2
   trace(probeLine(rDst, dp.get))
   case dp.get.kind
@@ -87,7 +85,7 @@ proc runCli*(args: seq[string]): int =
       of hkPath: dkUnknown
     let d = openDevice(ss.get.path, a.src, hint, sp.get.deviceType)
     if d.isErr:
-      stderr.writeLine "windd: " & $d.error
+      say(sErr, "windd: " & $d.error)
       return 2
     src = d.get
     srcOpen = openLine(rSrc, a.src, kindName(d.get.kind), d.get.geo.unit,
@@ -95,7 +93,7 @@ proc runCli*(args: seq[string]): int =
   else:
     let f = openFile(ss.get.path, a.src, rSrc)
     if f.isErr:
-      stderr.writeLine "windd: " & $f.error
+      say(sErr, "windd: " & $f.error)
       return 2
     src = f.get
     srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
@@ -112,7 +110,7 @@ proc runCli*(args: seq[string]): int =
     if f.isErr:
       if f.error.msg == targetChangedMsg:
         return fail(targetChangedMsg & ": " & a.dst)
-      stderr.writeLine "windd: " & $f.error
+      say(sErr, "windd: " & $f.error)
       return 2
     dst = f.get
     dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.geo.maxTransfer,
@@ -126,15 +124,19 @@ proc runCli*(args: seq[string]): int =
   trace(dstOpen)
   trace(xferLine(p.get.transfer))
 
+  let started = getMonoTime()
   let outcome = copy(p.get, src, dst, nil)
+  var code = 0
   if outcome.error.isSome:
-    stderr.writeLine "windd: " & $outcome.error.get
-    return 3
-  if pol.flush:
+    say(sErr, "windd: " & $outcome.error.get)
+    code = 3
+  elif pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF.
     trace(flushLine(rDst))
     let fl = dst.flush()
     if fl.isErr:
-      stderr.writeLine "windd: " & $fl.error
-      return 3
-  0
+      say(sErr, "windd: " & $fl.error)
+      code = 3
+  # GNU prints the statistics after a mid-copy error too, after the message.
+  emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))
+  code

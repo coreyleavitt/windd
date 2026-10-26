@@ -96,6 +96,14 @@ proc virtualFree*(address: pointer; size: csize_t; freeType: DWORD): int32
 
 proc getLastError*(): DWORD {.importc: "GetLastError", stdcall.}
 
+proc getStdHandle*(which: DWORD): Handle {.importc: "GetStdHandle", stdcall.}
+
+proc getConsoleMode*(h: Handle; mode: ptr DWORD): int32
+  {.importc: "GetConsoleMode", stdcall.}
+
+proc writeConsoleW*(h: Handle; buf: pointer; chars: DWORD; written: ptr DWORD;
+                    reserved: pointer): int32 {.importc: "WriteConsoleW", stdcall.}
+
 proc createFileW*(name: pointer; access, share: DWORD; security: pointer;
                   disposition, flags: DWORD; templateFile: Handle): Handle
   {.importc: "CreateFileW", stdcall.}

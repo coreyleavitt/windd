@@ -3,7 +3,7 @@
 # Requires elevation. Asserts that a fixed VHD can be attached read-only, that
 # a console exists for ctrl events (s18), and that a non-elevated token can be
 # produced and actually runs a process non-elevated (s15, s17). Prints and
-# records:  CI-PROBE token=linked|safer console=<how> vhd=ok
+# records:  CI-PROBE token=linked|safer|localuser console=<how> vhd=ok
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -37,7 +37,11 @@ $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 
-function Fail([string] $msg) { [Console]::Error.WriteLine("ci_probe: $msg"); exit 1 }
+function Fail([string] $msg) {
+  [Console]::Error.WriteLine("ci_probe: $msg")
+  try { Remove-DemotionUser } catch { }   # exit skips the caller's finally
+  exit 1
+}
 
 # 1. A fixed VHD attaches read-only and reports a disk number.
 $vhd = Join-Path ([IO.Path]::GetTempPath()) ("windd-ci-probe-" + [guid]::NewGuid().ToString('N') + '.vhd')
@@ -67,6 +71,8 @@ try {
   $r = Invoke-Demoted -FilePath 'whoami.exe' -ArgumentList '/groups'
 } catch {
   Fail "no usable de-elevation token (s15 and s17 depend on one): $($_.Exception.Message)"
+} finally {
+  Remove-DemotionUser
 }
 if ($r.ExitCode -ne 0) { Fail "whoami under the demoted token exited $($r.ExitCode): $($r.StdErr)" }
 if ($r.StdOut -match 'S-1-16-12288') {

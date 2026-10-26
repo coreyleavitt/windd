@@ -39,7 +39,7 @@ try {
       $sector = New-Object byte[] 512
       $got = $fs.Read($sector, 0, 512)
       Check 'raw: first sector read length' $got 512
-      Check 'raw: first sector equals payload' ([Linq.Enumerable]::SequenceEqual($sector, [byte[]]$payload[0..511])) True
+      Check 'raw: first sector equals payload' (Test-BytesEqual $sector 0 $payload 0 512) True
     } finally { $fs.Dispose() }
   } finally { Dismount-TestVhd -Path $raw }
 
@@ -54,7 +54,7 @@ try {
     Check 'fmt: volume path exists' ([bool]$m.Volume.Path) True
     Check 'fmt: volume path is accessible' ([IO.Directory]::Exists($m.Volume.Path)) True
     $back = [IO.File]::ReadAllBytes($m.Volume.Path + $fmt.KnownFile)
-    Check 'fmt: known file reads back' ([Linq.Enumerable]::SequenceEqual($back, [byte[]]$fmt.KnownBytes)) True
+    Check 'fmt: known file reads back' ($back.Length -eq $fmt.KnownBytes.Length -and (Test-BytesEqual $back 0 ([byte[]]$fmt.KnownBytes) 0 $back.Length)) True
     Write-Host "fmt: volume $($m.Volume.Path) letter $($m.Volume.DriveLetter)"
   } finally { Dismount-TestVhd -Path $fmtPath }
 } catch {

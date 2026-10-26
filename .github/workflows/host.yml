@@ -8,6 +8,7 @@ on:
 jobs:
   host:
     runs-on: windows-2025
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -27,9 +28,20 @@ jobs:
           $scripts = Get-ChildItem tests/host -Filter *.ps1 |
             Where-Object { $_.Name -notlike 'New-*' } | Sort-Object Name
           foreach ($s in $scripts) {
-            & pwsh -NoProfile -File $s.FullName
-            $code = $LASTEXITCODE
             $name = $s.BaseName
+            # Per-script 10 minute limit; -NoNewWindow keeps the child's
+            # output streaming into this log.
+            $p = Start-Process -FilePath (Get-Command pwsh).Source -NoNewWindow -PassThru `
+              -ArgumentList @('-NoProfile', '-File', $s.FullName)
+            $null = $p.Handle   # cache the handle so ExitCode is readable after exit
+            if (-not $p.WaitForExit(600000)) {
+              & taskkill.exe /T /F /PID $p.Id | Out-Host
+              $p.WaitForExit(30000) | Out-Null
+              Write-Host "HOST-GATE ${name}: FAIL (timeout)"
+              $failed += $name
+              continue
+            }
+            $code = $p.ExitCode
             if ($code -eq 0) {
               Write-Host "HOST-GATE ${name}: PASS"
             } else {

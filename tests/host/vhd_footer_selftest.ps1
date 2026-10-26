@@ -37,8 +37,8 @@ try {
 
     $all = [IO.File]::ReadAllBytes($vhd)
     Check "$label file length" $all.Length ($size + 512)
-    Check "$label payload intact" ([Linq.Enumerable]::SequenceEqual([byte[]]$all[0..($size - 1)], $payload)) True
-    $f = [byte[]]$all[$size..($size + 511)]
+    Check "$label payload intact" (Test-BytesEqual $all 0 $payload 0 $size) True
+    $f = Get-ByteRange $all $size 512
 
     Check "$label cookie" ([Text.Encoding]::ASCII.GetString($f, 0, 8)) 'conectix'
     Check "$label features" (BE $f 8 4) 2
@@ -64,7 +64,7 @@ try {
     # Two builds must get distinct unique ids.
     $vhd2 = Join-Path $tmp "$label-b.vhd"
     New-FixedVhd -Path $vhd2 -Payload $payload | Out-Null
-    $f2 = [IO.File]::ReadAllBytes($vhd2)[$size..($size + 511)]
+    $f2 = Get-ByteRange ([IO.File]::ReadAllBytes($vhd2)) $size 512
     Check "$label unique ids differ" (-join $f[68..83] -ne -join $f2[68..83]) True
     Remove-Item $vhd, $vhd2
   }

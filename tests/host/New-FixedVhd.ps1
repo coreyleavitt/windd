@@ -23,6 +23,29 @@ function Resolve-FullPath([string] $p) {
   $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p)
 }
 
+# Payload-sized arrays must never be sliced with $a[x..y]: PowerShell
+# materialises the whole index range (133 million elements for 127 MiB).
+#   Test-BytesEqual a aOff b bOff len   span comparison, no copy
+#   Get-ByteRange a off len             Array.Copy into a sized buffer
+if (-not ('WinddBytes' -as [type])) {
+  Add-Type -Language CSharp -TypeDefinition @'
+using System;
+public static class WinddBytes {
+  public static bool Equal(byte[] a, int ao, byte[] b, int bo, int len) {
+    return new ReadOnlySpan<byte>(a, ao, len).SequenceEqual(new ReadOnlySpan<byte>(b, bo, len));
+  }
+}
+'@
+}
+function Test-BytesEqual([byte[]] $A, [int] $AOffset, [byte[]] $B, [int] $BOffset, [int] $Length) {
+  [WinddBytes]::Equal($A, $AOffset, $B, $BOffset, $Length)
+}
+function Get-ByteRange([byte[]] $Bytes, [int] $Offset, [int] $Length) {
+  $r = New-Object byte[] $Length
+  [Array]::Copy($Bytes, $Offset, $r, 0, $Length)
+  , $r
+}
+
 # CHS per the "Virtual Hard Disk Image Format Specification" v1.0, appendix
 # "CHS Calculation". All divisions are integer divisions.
 function Get-VhdChs {

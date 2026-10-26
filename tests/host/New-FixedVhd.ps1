@@ -9,7 +9,9 @@
 #   Get-VhdChs -SizeBytes n                     spec CHS algorithm
 #   New-VhdFooter -SizeBytes n [-UniqueId b[16]] [-Timestamp u32]
 #   New-FixedVhd -Path p -Payload b[] | -PayloadFile f | -ZeroBytes n
-#   New-FormattedVhd -Path p -SizeBytes n       NTFS volume; needs elevation
+#   New-FormattedVhd -Path p -SizeBytes n [-FileSystem NTFS|FAT32|exFAT]
+#                                               formatted volume (NTFS by default); needs elevation
+#                                               (FAT32 needs a volume of at least ~33 MiB)
 #   Mount-TestVhd -Path p [-ReadWrite] [-WaitForVolume]
 #       returns [pscustomobject]@{ Number; Volume } where Volume is
 #       @{ Path; DriveLetter } or $null
@@ -234,7 +236,8 @@ function New-FormattedVhd {
   [CmdletBinding()]
   param(
     [Parameter(Mandatory)][string] $Path,
-    [Parameter(Mandatory)][uint64] $SizeBytes
+    [Parameter(Mandatory)][uint64] $SizeBytes,
+    [ValidateSet('NTFS', 'FAT32', 'exFAT')][string] $FileSystem = 'NTFS'
   )
   New-FixedVhd -Path $Path -ZeroBytes $SizeBytes | Out-Null
   $known = New-Object byte[] 65536
@@ -248,7 +251,7 @@ function New-FormattedVhd {
     if ($disk.IsReadOnly) { Set-Disk -Number $n -IsReadOnly $false }
     Initialize-Disk -Number $n -PartitionStyle MBR
     $part = New-Partition -DiskNumber $n -UseMaximumSize -AssignDriveLetter
-    Format-Volume -Partition $part -FileSystem NTFS -NewFileSystemLabel 'WINDDFIX' -Confirm:$false -Force | Out-Null
+    Format-Volume -Partition $part -FileSystem $FileSystem -NewFileSystemLabel 'WINDDFIX' -Confirm:$false -Force | Out-Null
     $part = Get-Partition -DiskNumber $n -PartitionNumber $part.PartitionNumber
     if (-not $part.DriveLetter) { throw 'formatted partition has no drive letter' }
     [IO.File]::WriteAllBytes("$($part.DriveLetter):\known.bin", $known)

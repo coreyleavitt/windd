@@ -52,6 +52,11 @@ proc field(line, key: string): string =
 proc linesOf(r: Run; prefix: string): seq[string] =
   r.trace.filterIt(it.startsWith(prefix))
 
+proc idOf(r: Run; role: string): string =
+  ## The `id=` key of the role's open line; "" when there is no such line.
+  let l = r.linesOf("open role=" & role)
+  if l.len == 1: field(l[0], "id") else: ""
+
 proc modeOf(r: Run; role: string): int =
   let l = r.linesOf("open role=" & role)
   doAssert l.len == 1, "no " & role & " open line"
@@ -518,6 +523,9 @@ suite "same file":
     let r = run(@["if=" & sp, "of=" & hp])
     check r.code == 1
     check sameFileMsg in r.output
+    # NTFS answers FileIdInfo on both sides, and a refused copy still traces.
+    check r.idOf("src") == "fileid"
+    check r.idOf("dst") == "fileid"
     check readFile(sp) == pattern(8 * K)
     check readFile(hp) == pattern(8 * K)
     removeFile(hp)
@@ -534,6 +542,8 @@ suite "same file":
       let r = run(@["if=" & sp, "of=" & target])
       check r.code == 1
       check sameFileMsg in r.output
+      check r.idOf("src") == "fileid"
+      check r.idOf("dst") == "fileid"
       check readFile(sp) == pattern(8 * K)
     let rel = run(@["if=" & sp, "of=.\\" & name.toLowerAscii], dir = dir)
     check rel.code == 1
@@ -576,6 +586,8 @@ suite "same file":
     writeFile(op, pattern(5000, 2))
     let r1 = run(@["if=" & op, "of=" & fp & ":s"])
     check r1.code == 0
+    check r1.idOf("src") == "fileid"
+    check r1.idOf("dst") == "fileid"
     check readFile(fp & ":s") == pattern(5000, 2)
     check readFile(fp) == pattern(8 * K, 1)
     # And back: the stream as the source, the default stream as the target.

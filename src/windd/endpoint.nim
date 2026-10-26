@@ -11,6 +11,11 @@ type
 
   Cap* = enum cRead, cWrite, cResize
 
+  IdSource* = enum
+    idNone    ## no identity could be established
+    idFileId  ## FileIdInfo: volume serial and 128-bit id
+    idIndex   ## GetFileInformationByHandle: FAT, exFAT and the like
+
   FileIdentity* = object
     ## Which data an endpoint is, independent of how it was spelled: the
     ## volume serial and 128-bit file id, plus the stream, so `f` and `f:s`
@@ -18,6 +23,7 @@ type
     volume*: uint64
     fileId*: array[16, uint8]
     stream*: string          # lowercase; empty for the default data stream
+    source*: IdSource
 
   Geometry* = object
     length*: Option[int64]   # none for nul

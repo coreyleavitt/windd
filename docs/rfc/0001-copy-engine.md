@@ -601,13 +601,18 @@ progress redraws cannot interleave with it. Tests parse it, so its keys are
 a contract:
 
 ```
-open role=src endpoint=<spelling> kind=file|disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0
+open role=src endpoint=<spelling> kind=file|disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid
 xfer size=1048576
 flush role=dst
 ```
 
 `mode` is the raw `FileModeInformation` value; tests decode the flags
-themselves, so a hard-coded string cannot satisfy them.
+themselves, so a hard-coded string cannot satisfy them. `id` is where the
+endpoint's identity came from: `fileid` (`FileIdInfo`), `index`
+(`GetFileInformationByHandle`, on FAT and exFAT), or `none` (a device or nul,
+or a file whose identity could not be established, which is refused with exit
+1 because the same-file check could not run). The `open` lines are written
+before the plan runs, so a copy refused for any identity reason still has them.
 
 ## Testing
 

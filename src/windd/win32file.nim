@@ -17,7 +17,7 @@ type
     attrs*: uint32       # FileBasicInfo.FileAttributes
 
 proc openFile*(path, spelling: string; role: Role;
-               probedId = none(FileIdInfo);
+               probedId = none(ObjectId);
                disposition = tdAlways; writeThrough = false): Result[Win32File, WinddError] =
   ## `path` is the spelling layer's output. A target is opened with `disposition`
   ## (OPEN_ALWAYS by default) and never truncated, with write-through when
@@ -56,8 +56,8 @@ proc openFile*(path, spelling: string; role: Role;
     var changed = now.get.kind != okFile
     if not changed and probedId.isSome:
       let id = now.get.id
-      changed = id.isNone or id.get.volumeSerialNumber != probedId.get.volumeSerialNumber or
-                id.get.fileId != probedId.get.fileId
+      changed = id.isNone or id.get.info.volumeSerialNumber != probedId.get.info.volumeSerialNumber or
+                id.get.info.fileId != probedId.get.info.fileId
     if changed:
       return err(WinddError(op: opOpen, role: role, msg: targetChangedMsg))
 
@@ -88,8 +88,9 @@ proc openFile*(path, spelling: string; role: Role;
                    maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit)
   let id = fileId(h)
   if id.isSome:
-    f.geo.identity = some(FileIdentity(volume: id.get.volumeSerialNumber,
-                                       fileId: id.get.fileId, stream: streamName(h)))
+    f.geo.identity = some(FileIdentity(volume: id.get.info.volumeSerialNumber,
+                                       fileId: id.get.info.fileId,
+                                       stream: streamName(h), source: id.get.source))
   f.caps = if role == rSrc: {cRead} else: {cRead, cWrite, cResize}
   f.mode = mode
   f.attrs = basic.fileAttributes

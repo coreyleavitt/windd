@@ -4,7 +4,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import errors, wide, win32
+import endpoint, errors, wide, win32
 
 type
   ObjectKind* = enum
@@ -13,10 +13,14 @@ type
     okNull, okPipe, okCharDevice
     okAbsent          ## OPEN_EXISTING failed with file or path not found
 
+  ObjectId* = object
+    info*: FileIdInfo
+    source*: IdSource
+
   Probed* = object
     kind*: ObjectKind
     deviceType*: uint32          ## FileFsDeviceInformation; 0 for okAbsent
-    id*: Option[FileIdInfo]      ## okFile only, where the filesystem has one
+    id*: Option[ObjectId]        ## okFile only; none when neither query answers
 
 const
   devNull = 0x15'u32
@@ -34,11 +38,20 @@ proc ntError(path: string; what: string; status: int32): WinddError =
              msg: path & ": " & what & " failed (NTSTATUS 0x" &
                   toHex(uint32(status)) & ")")
 
-proc fileId*(h: Handle): Option[FileIdInfo] =
+proc fileId*(h: Handle): Option[ObjectId] =
+  ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle (FAT
+  ## and exFAT have no FileIdInfo), zero-extended into the 128-bit id.
   var info: FileIdInfo
-  if getFileInformationByHandleEx(h, FileIdInfoClass, addr info, DWORD(sizeof info)) == 0:
-    return none(FileIdInfo)
-  some(info)
+  if getFileInformationByHandleEx(h, FileIdInfoClass, addr info, DWORD(sizeof info)) != 0:
+    return some(ObjectId(info: info, source: idFileId))
+  var bh: ByHandleFileInformation
+  if getFileInformationByHandle(h, addr bh) == 0:
+    return none(ObjectId)
+  info.volumeSerialNumber = uint64(bh.volumeSerialNumber)
+  for i in 0 ..< 4:
+    info.fileId[i] = uint8(bh.fileIndexLow shr (8 * i))
+    info.fileId[4 + i] = uint8(bh.fileIndexHigh shr (8 * i))
+  some(ObjectId(info: info, source: idIndex))
 
 proc streamName*(h: Handle): string =
   ## The alternate data stream a handle was opened on, lowercase; empty for

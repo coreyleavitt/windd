@@ -1,8 +1,8 @@
 ## WINDD_TRACE: one key=value line per event, appended to the named file.
 ## The keys and their order are a contract that tests parse (RFC-0001 Trace).
 
-import std/[os, strutils]
-import errors, probe
+import std/[options, os, strutils]
+import endpoint, errors, probe
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
@@ -22,11 +22,18 @@ proc probeLine*(role: Role; p: Probed): string =
     toHex(BiggestInt(p.deviceType), 2)
 
 proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
-                  mode, attrs: uint32): string =
+                  mode, attrs: uint32;
+                  identity = none(FileIdentity)): string =
   ## `buffered` is the constant 0 until a buffered fallback exists (s19).
+  ## `id` names where the identity came from: fileid, index or none.
+  let idSource = if identity.isNone: "none"
+                 else: (case identity.get.source
+                        of idFileId: "fileid"
+                        of idIndex: "index"
+                        of idNone: "none")
   "open role=" & roleName(role) & " endpoint=" & endpoint &
     " kind=" & kind & " unit=" & $unit & " maxxfer=" & $maxXfer & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
-    " buffered=0"
+    " buffered=0 id=" & idSource
 
 proc xferLine*(size: int): string = "xfer size=" & $size
 

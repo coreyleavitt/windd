@@ -97,7 +97,7 @@ proc runCli*(args: seq[string]): int =
       return 2
     src = f.get
     srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
-                       f.get.mode, f.get.attrs)
+                       f.get.mode, f.get.attrs, f.get.geo.identity)
   var dst: Endpoint
   var dstOpen: string
   if dp.get.kind == okNull:
@@ -114,14 +114,26 @@ proc runCli*(args: seq[string]): int =
       return 2
     dst = f.get
     dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.geo.maxTransfer,
-                       f.get.mode, f.get.attrs)
+                       f.get.mode, f.get.attrs, f.get.geo.identity)
+
+  # Traced before any refusal below, so a refused copy still shows where each
+  # side's identity came from.
+  trace(srcOpen)
+  trace(dstOpen)
+
+  # A file whose identity cannot be established cannot be checked against the
+  # other side, and an unverifiable same-file check must not silently pass.
+  if sp.get.kind != okStorageDevice and src.geo.identity.isNone:
+    return fail("the source's identity could not be established, so the " &
+                "same-file check cannot run: " & a.src)
+  if dp.get.kind != okNull and dst.geo.identity.isNone:
+    return fail("the target's identity could not be established, so the " &
+                "same-file check cannot run: " & a.dst)
 
   let p = plan(reqResult.get, src.geo, dst.geo)
   if p.isErr:
     return fail(p.error.msg)
 
-  trace(srcOpen)
-  trace(dstOpen)
   trace(xferLine(p.get.transfer))
 
   let started = getMonoTime()

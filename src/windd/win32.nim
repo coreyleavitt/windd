@@ -43,8 +43,19 @@ type
     volumeSerialNumber*: uint64
     fileId*: array[16, uint8]
 
+  FileTime* = object
+    low*, high*: uint32
+
+  ByHandleFileInformation* = object   # BY_HANDLE_FILE_INFORMATION
+    fileAttributes*: uint32
+    creationTime*, lastAccessTime*, lastWriteTime*: FileTime
+    volumeSerialNumber*: uint32
+    fileSizeHigh*, fileSizeLow*: uint32
+    numberOfLinks*: uint32
+    fileIndexHigh*, fileIndexLow*: uint32
+
 const
-  FILE_FLAG_BACKUP_SEMANTICS* = 0x02000000'u32
+  FILE_FLAG_BACKUP_SEMANTICS* =0x02000000'u32
   ERROR_FILE_NOT_FOUND* = 2'u32
   ERROR_ACCESS_DENIED* = 5'u32
   ERROR_PATH_NOT_FOUND* = 3'u32
@@ -131,6 +142,9 @@ proc getFileSizeEx*(h: Handle; size: ptr int64): int32
 proc getFileInformationByHandleEx*(h: Handle; cls: int32; info: pointer;
                                    size: DWORD): int32
   {.importc: "GetFileInformationByHandleEx", stdcall.}
+
+proc getFileInformationByHandle*(h: Handle; info: ptr ByHandleFileInformation): int32
+  {.importc: "GetFileInformationByHandle", stdcall.}
 
 proc setFileInformationByHandle*(h: Handle; cls: int32; info: pointer;
                                  size: DWORD): int32

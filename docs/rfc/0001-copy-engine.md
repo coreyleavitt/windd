@@ -76,7 +76,7 @@ body  = "Completes the load-bearing property. Win32Device endpoint: FILE_SHARE_R
 [[slice]]
 id    = "s9"
 title = "CI host leg: windows-2025 workflow builds windd.exe in the container and runs every tests/host script elevated; environment probe"
-state = "pending"
+state = "done"
 gate  = "tests/host/ci_probe.ps1"
 body  = "Delivers decision d2. .github/workflows/host.yml on runs-on: windows-2025 (pinned; the image is servercore ltsc2025 and runners support process isolation only): build job via dev.ps1, then tests/host/*.ps1. ci_probe.ps1 runs locally too and asserts: Mount-DiskImage attaches a fixed VHD, a console exists for ctrl events, and which de-elevation token is available (UAC linked token, else SAFER basic user); it records the result in its output."
 

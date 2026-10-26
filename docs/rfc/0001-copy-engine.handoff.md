@@ -59,7 +59,7 @@
 - [x] s6 endpoint classification (zero-access device probe)
 - [x] s7 host VHD fixture builder (FIXTURE-SELFTEST: PASS on windows-2025, run 40405453355 at 6bccb92)
 - [ ] s8 device reads E2E (property complete)
-- [ ] s9 CI host leg: windows-2025 workflow + ci_probe.ps1
+- [x] s9 CI host leg: windows-2025 workflow + ci_probe.ps1 (CI-PROBE token=localuser, run 40409501000 at e7cce51)
 - [x] s10 operand grammar (pure)
 - [x] s11 summary
 - [x] s12 operands E2E

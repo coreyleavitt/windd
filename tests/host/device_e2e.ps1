@@ -67,8 +67,10 @@ function Get-Field([string] $line, [string] $key) {
   $null
 }
 
+# The leading comma keeps a one-line result an array: without it the
+# pipeline unrolls it to a bare string, and [0] then indexes a character.
 function Get-TraceLine($run, [string] $prefix) {
-  @($run.Trace | Where-Object { $_.StartsWith($prefix) })
+  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
 }
 
 # True when the src open line has the wanted kind, mode bit 0x8

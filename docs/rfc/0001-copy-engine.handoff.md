@@ -19,6 +19,31 @@
   `\\.\C:` opens and answers GET_LENGTH_INFO but ReadFile fails with 50. No
   container-side device-read check is possible; s8 on the host is the gate.
 
+## Stage 3 working notes (2026-10-26)
+- Slices go to Sonnet agents, briefed from the control loop with design
+  decisions settled. Briefs live in the session scratchpad; the facts that
+  matter are recorded here and in the commits.
+- Elevation: this host shell is not elevated, and Windows sudo is disabled.
+  Host gates (s7, s8, s9, s15, s17) are proven on the GitHub `windows-2025`
+  workflow (host.yml, s9). Corey runs `tests/host/*.ps1` once locally,
+  elevated, for the definition of done (a task owed by Corey, at the end).
+- Endpoint classification follows `docs/research/0001-endpoint-classification.md`.
+  Observed in the container: `\\.\C:`, the Volume{GUID} path and a symlink
+  to `\\.\C:` all report DeviceType 7, and the step-2 queries fail with
+  0xC0000010.
+- Corrections made during implementation:
+  - s4: the Transfer gains `dstSkip`.
+  - s5: notrunc with nothing confirmed leaves the target untouched; an
+    explicit count is clamped to the source's end (GNU); the planner keeps
+    srcLen within src.maxTransfer.
+  - s3/s4: Win32File maxTransfer is capped at the largest unit multiple
+    that fits in a DWORD.
+- quipu `observe` has only a pytest adapter, so its "gate unobserved"
+  warnings on Nim and PowerShell gates are expected.
+- Agent traps: unittest `check` inside a helper proc does not fail the
+  test; bash heredocs and sed mangle backslashes (use Write/Edit); use
+  `gh api` for GitHub queries.
+
 ## Series
 - 0001 copy engine (ready); 0002 device writes, 0003 throughput, 0004
   integrity, 0005 rescue, 0006 streams/images (all seed). Each goes through

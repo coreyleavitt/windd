@@ -57,7 +57,7 @@ id    = "s6"
 title = "Endpoint classification: spellings, zero-access probe of the opened object's device type, refusals for device targets, streams, pipes and character devices"
 state = "done"
 gate  = "tests/e2e/t_endpoints.nim"
-body  = "Replaces s3's spelling guard. Every target is first opened with zero access and classified by NtQueryVolumeInformationFile(FileFsDeviceInformation); a file additionally requires GetFinalPathNameByHandleW to succeed. A device target is refused (exit 1) before any handle with write access exists, whatever the spelling: \\\\.\\GLOBALROOT\\Device\\Harddisk0\\DR0, \\\\.\\Harddisk0Partition1 and a symlink to \\??\\PhysicalDrive0 are vectors. nul is recognised from GetFullPathNameW's \\\\.\\nul, so NUL, nul.txt and C:\\nul match. vol:C, vol:C: and vol:{GUID} parse. Runs in the container; no device is opened for write."
+body  = "Replaces s3's spelling guard. Every target is first opened with zero access and classified by NtQueryVolumeInformationFile(FileFsDeviceInformation); a file additionally requires GetFinalPathNameByHandleW to succeed. A device target is refused (exit 1) before any handle with write access exists, whatever the spelling: \\\\.\\GLOBALROOT\\Device\\Harddisk0\\DR0, \\\\.\\Harddisk0Partition1 and a symlink to \\??\\PhysicalDrive0 are vectors. nul is recognised from GetFullPathNameW's \\\\.\\nul, so NUL and C:\\nul match (Windows 11 no longer maps nul.txt to the device). vol:C, vol:C: and vol:{GUID} parse. Runs in the container; no device is opened for write."
 
 [[slice]]
 id    = "s7"

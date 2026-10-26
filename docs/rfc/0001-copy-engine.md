@@ -648,7 +648,8 @@ mutation checks each turn a gate red:
 | remove the tail merge | s4, s5 (notrunc onto a longer target) |
 | remove the zeroing of the pad | s4 (the memory sink sees whole sectors; a file's EOF hides the pad) |
 | remove the source head skip | s4, s5 (`skip=17`) |
-| remove the final-length rule | s5, s16 (target longer than the confirmed prefix) |
+| remove the final-length rule | s5 (the aligned tail window's pad past the payload) |
+| replace the final length with `dstOff + bytesOut` under notrunc | s16 (notrunc lock vector: the longer target keeps its length) |
 | remove the zero-access device probe | s6 (`GLOBALROOT` and symlink spellings) |
 | remove the `maxTransfer` cap | s2, s8 (trace size) |
 | remove the extended-DASD FSCTL | s8 (last sectors of `vol:X`) |

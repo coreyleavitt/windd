@@ -27,7 +27,7 @@
 ## Open forks (awaiting Corey)
 - none. `device-e2e-home` decided C (decision d2): host scripts run locally
   elevated and on GitHub windows-latest. Needs a GitHub remote + workflow
-  before host gates count; ask Corey before creating the remote (at s6).
+  before host gates count. Remote exists: github.com/coreyleavitt/windd (private, Apache-2.0); the workflow lands with s6.
 
 ## Key decisions
 - Build base `ghcr.io/coreyleavitt/nim:2.2.10-windows` (Corey). Docker

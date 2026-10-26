@@ -120,7 +120,7 @@ state    = "settled"
 date     = 2026-10-26
 owner    = "corey"
 resolves = ["device-e2e-home"]
-reason   = "Corey picked option C. Consequence: windd needs a GitHub remote and a windows-latest workflow running tests/host/*.ps1 before the host gates (s6, s7, s8, s11) count as green; creating the remote is an outward step taken with Corey's go-ahead when s6 starts."
+reason   = "Corey picked option C. Consequence: windd needs a GitHub remote and a windows-latest workflow running tests/host/*.ps1 before the host gates (s6, s7, s8, s11) count as green; remote created 2026-10-26 (github.com/coreyleavitt/windd, private, Apache-2.0)."
 
 [[item]]
 id       = "device-e2e-home"

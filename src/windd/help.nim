@@ -1,0 +1,91 @@
+## The --help text (RFC-0001 "Operand grammar"). Pure. The accepted operands
+## live in one table that renders the help, and carry a runnable example so a
+## gate can prove that what the help lists is what the parser accepts.
+
+import std/strutils
+import operands
+
+type Doc* = tuple[name, example, text: string]
+  ## `name` as printed; `example` is one operand that must parse (empty for
+  ## `if=` and `of=`, which every copy carries); `text` is the explanation.
+
+const
+  acceptedOperands*: array[29, Doc] = [
+    ("if=SOURCE", "", "source: a file, or an endpoint spelling (below)"),
+    ("of=TARGET", "", "target: a file, or nul"),
+    ("bs=N", "bs=512", "block size for input and output (default 512)"),
+    ("ibs=N", "ibs=512", "input block size (bs= overrides)"),
+    ("obs=N", "obs=512", "output block size (bs= overrides)"),
+    ("count=N", "count=1", "copy N input blocks"),
+    ("skip=N", "skip=0", "skip N input blocks"),
+    ("seek=N", "seek=0", "seek N output blocks into the target"),
+    ("iflag=skip_bytes", "iflag=skip_bytes", "skip= counts bytes"),
+    ("iflag=count_bytes", "iflag=count_bytes", "count= counts bytes"),
+    ("iflag=direct", "iflag=direct", "accepted, no effect (I/O is always unbuffered)"),
+    ("iflag=fullblock", "iflag=fullblock", "accepted, no effect (reads are always full)"),
+    ("iflag=nocache", "iflag=nocache", "accepted, no effect"),
+    ("oflag=seek_bytes", "oflag=seek_bytes", "seek= counts bytes"),
+    ("oflag=sync", "oflag=sync", "open the target write-through"),
+    ("oflag=dsync", "oflag=dsync", "open the target write-through"),
+    ("oflag=direct", "oflag=direct", "accepted, no effect"),
+    ("oflag=nocache", "oflag=nocache", "accepted, no effect"),
+    ("conv=notrunc", "conv=notrunc", "do not shorten the target"),
+    ("conv=excl", "conv=excl", "fail if the target exists"),
+    ("conv=nocreat", "conv=nocreat", "fail if the target does not exist"),
+    ("conv=fsync", "conv=fsync", "flush the target once, at the end"),
+    ("conv=fdatasync", "conv=fdatasync", "same as fsync"),
+    ("status=progress", "status=progress", "show progress on stderr"),
+    ("status=noxfer", "status=noxfer", "omit the final transfer line"),
+    ("status=none", "status=none", "print nothing but errors"),
+    ("--transfer-size=N", "--transfer-size=65536", "I/O transfer size in bytes (a multiple of the sector size)"),
+    ("--help", "--help", "show this text"),
+    ("--version", "--version", "show the version")]
+
+proc render(d: Doc): string =
+  "  " & alignLeft(d.name, 20) & " " & d.text & "\n"
+
+proc buildHelp(): string =
+  result = usageSynopsis & "\n\nOperands:\n"
+  for d in acceptedOperands: result.add render(d)
+  result.add """
+
+Sizes (N): plain bytes, or with the GNU suffixes c (1) w (2) b (512),
+  K or KiB (1024), kB (1000), M MiB, MB, G GiB, GB, T and so on, and products
+  such as 2x512. A skip, seek or count that carries a B suffix counts bytes.
+
+Endpoints:
+  PATH                a file; `nul` is the null device
+  disk:N              \\.\PhysicalDriveN, a source only
+  vol:X, vol:X:       \\.\X:, a source only
+  vol:{GUID}          \\?\Volume{GUID}, a source only
+  \\.\PhysicalDriveN, \\.\X:, \\?\Volume{GUID}   also accepted as sources
+  A bare `X:` is refused (a drive-relative path); use vol:X.
+  `-` (standard streams) is not supported yet (planned: RFC-0006).
+
+Not supported (refused with exit 1): conv=noerror, conv=sync (planned:
+  RFC-0005); conv=sparse (RFC-0006); conv=ascii, ebcdic, ibm, block, unblock,
+  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or
+  volume is planned for RFC-0002.
+
+The target is truncated to seek*obs unless conv=notrunc. A source and target
+that are the same file are refused unless conv=notrunc, and then only when
+the ranges overlap with the target ahead of the source. A file and one of its
+alternate data streams (f and f:s) are different files.
+
+Exit codes:
+  0  success
+  1  usage error or refusal; nothing was opened for write
+  2  open, permission, sharing, excl or nocreat failure
+  3  I/O failure mid-copy; the target is exactly the confirmed prefix
+  4  interrupted; the target is exactly the confirmed prefix
+
+Environment:
+  WINDD_TRACE=FILE    append one key=value line per event to FILE
+
+Notes:
+  Imaging a mounted volume gives a crash-consistent-at-best snapshot.
+  Ctrl+C and Ctrl+Break stop the copy cleanly (exit 4). A process with no
+  console (a scheduled task, a service) receives no such events.
+"""
+
+const helpText* = buildHelp()

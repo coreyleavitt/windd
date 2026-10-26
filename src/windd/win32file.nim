@@ -37,8 +37,15 @@ proc openFile*(path, spelling: string; role: Role;
                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING or
                       (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32), nil)
   if h == invalidHandleValue:
-    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
-  let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role)
+    let code = getLastError()
+    if role == rDst and code == ERROR_ACCESS_DENIED:
+      # Say what is wrong rather than "access denied", which suggests elevation.
+      let attrs = getFileAttributesW(addr w[0])
+      if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
+        return err(WinddError(op: opOpen, role: role, code: code,
+                              msg: spelling & ": the file is read-only"))
+    return err(win32Error(opOpen, role, 0, code, spelling))
+  let f =Win32File(fh: OsHandle(h: h), spelling: spelling, role: role)
 
   if role == rDst:
     let now = reclassify(h, spelling)
@@ -79,6 +86,10 @@ proc openFile*(path, spelling: string; role: Role;
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   f.geo = Geometry(length: some(size), unit: unit,
                    maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit)
+  let id = fileId(h)
+  if id.isSome:
+    f.geo.identity = some(FileIdentity(volume: id.get.volumeSerialNumber,
+                                       fileId: id.get.fileId, stream: streamName(h)))
   f.caps = if role == rSrc: {cRead} else: {cRead, cWrite, cResize}
   f.mode = mode
   f.attrs = basic.fileAttributes

@@ -11,10 +11,19 @@ type
 
   Cap* = enum cRead, cWrite, cResize
 
+  FileIdentity* = object
+    ## Which data an endpoint is, independent of how it was spelled: the
+    ## volume serial and 128-bit file id, plus the stream, so `f` and `f:s`
+    ## differ although they share a file id.
+    volume*: uint64
+    fileId*: array[16, uint8]
+    stream*: string          # lowercase; empty for the default data stream
+
   Geometry* = object
     length*: Option[int64]   # none for nul
     unit*: int               # power of two
     maxTransfer*: int        # int.high when unbounded
+    identity*: Option[FileIdentity]  # none for a device, nul, or a filesystem without ids
 
   IoKind* = enum ioRead, ioWrite
 

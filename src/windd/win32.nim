@@ -46,6 +46,7 @@ type
 const
   FILE_FLAG_BACKUP_SEMANTICS* = 0x02000000'u32
   ERROR_FILE_NOT_FOUND* = 2'u32
+  ERROR_ACCESS_DENIED* = 5'u32
   ERROR_PATH_NOT_FOUND* = 3'u32
   STATUS_BUFFER_OVERFLOW* = cast[int32](0x80000005'u32)
 
@@ -177,6 +178,19 @@ type
   StoragePropertyQuery* = object      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte
     propertyId*, queryType*: uint32
     additional*: array[4, uint8]
+
+const FILE_ATTRIBUTE_READONLY* = 0x1'u32
+
+proc getFileAttributesW*(name: pointer): DWORD
+  {.importc: "GetFileAttributesW", stdcall.}
+
+proc getCommandLineW*(): ptr UncheckedArray[uint16]
+  {.importc: "GetCommandLineW", stdcall.}
+
+proc commandLineToArgvW*(cmd: pointer; argc: ptr int32): ptr UncheckedArray[ptr UncheckedArray[uint16]]
+  {.importc: "CommandLineToArgvW", stdcall, dynlib: "shell32".}
+
+proc localFree*(p: pointer): pointer {.importc: "LocalFree", stdcall.}
 
 proc flushFileBuffers*(h: Handle): int32
   {.importc: "FlushFileBuffers", stdcall.}

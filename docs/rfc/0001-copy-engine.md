@@ -97,7 +97,7 @@ body  = "Record math lives in the pure summary renderer, not the plan. Vectors: 
 [[slice]]
 id    = "s12"
 title = "Operands end to end: every accepted operand through windd.exe, refusals, open dispositions, same-file and overlap, argv by CommandLineToArgvW, --help"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_operands.nim"
 body  = "Every accepted operand in the grammar table has a vector; every refused one asserts exit 1 and a message naming the owning RFC. conv=excl/nocreat give exit 2 from the open. conv=fsync/fdatasync and oflag=sync/dsync are asserted through the trace (flush line; FILE_WRITE_THROUGH in the mode DWORD). Same-file: hardlink, alternate spelling, 8.3 name refused; f and f:stream allowed. Overlap with dstOff > srcOff refused under notrunc. argv: a Unicode path, and of=\"D:\\dir\\\" matching CommandLineToArgvW's rule. Directory and read-only targets get their own messages."
 

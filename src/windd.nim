@@ -1,7 +1,6 @@
 ## windd: a native Windows dd.
 
-import std/os
-import windd/cli
+import windd/[cli, wide]
 
 when isMainModule:
-  quit runCli(commandLineParams())
+  quit runCli(commandLineArgs())

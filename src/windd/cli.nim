@@ -2,7 +2,7 @@
 ## the entry point. The operand grammar itself is operands.nim's.
 
 import std/[monotimes, options]
-import engine, endpoint, memendpoint, operands, output, plan, probe, spelling, summary,
+import engine, endpoint, help, memendpoint, operands, output, plan, probe, spelling, summary,
        trace, version, win32device, win32file
 
 proc fail(msg: string): int =
@@ -24,7 +24,7 @@ proc runCli*(args: seq[string]): int =
     say(sOut, "windd " & winddVersion)
     return 0
   of aHelp:
-    say(sOut, usageSynopsis)
+    emit(sOut, helpText)
     return 0
   of aCopy: discard
   let pol = policy(a)

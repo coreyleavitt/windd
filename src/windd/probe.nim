@@ -40,6 +40,24 @@ proc fileId*(h: Handle): Option[FileIdInfo] =
     return none(FileIdInfo)
   some(info)
 
+proc streamName*(h: Handle): string =
+  ## The alternate data stream a handle was opened on, lowercase; empty for
+  ## the default stream. FileNameInformation spells it `\dir\f:s:$DATA`, and
+  ## no filesystem path component can contain a colon.
+  var iosb: IoStatusBlock
+  var buf: array[2052, byte]
+  if not ntOk(ntQueryInformationFile(h, addr iosb, addr buf[0], uint32(buf.len),
+                                     FileNameInformationClass)):
+    return ""
+  let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
+  if chars <= 0: return ""
+  let name = fromWide(cast[ptr UncheckedArray[uint16]](addr buf[4]).toOpenArray(0, chars - 1))
+  let colon = name.find(':')
+  if colon < 0: return ""
+  result = name[colon + 1 .. ^1]
+  if result.endsWith(":$DATA"): result.setLen(result.len - 6)
+  result = result.toLowerAscii
+
 proc filesystemObject(h: Handle; useFsAttr: bool): Option[bool] =
   ## Step 2: some(isDirectory) when the handle names a filesystem object, none
   ## for a raw disk, volume or partition (no file name; these queries fail).

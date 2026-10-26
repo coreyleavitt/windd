@@ -59,6 +59,17 @@ proc plan*(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal] =
   else:
     return err(Refusal(msg: "the source has no length, so a count is required"))
 
+  # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
+  # spelling, decides; a side without identity is never the same file.
+  if src.identity.isSome and dst.identity.isSome and src.identity.get == dst.identity.get:
+    if not r.notrunc:
+      return err(Refusal(msg: "source and target are the same file " &
+                              "(copying a file onto itself needs conv=notrunc)"))
+    if r.dstOff > r.srcOff and r.dstOff < r.srcOff + len:
+      return err(Refusal(msg: "source and target are the same file and their ranges " &
+                              "overlap with the target ahead of the source: a forward " &
+                              "copy would overwrite bytes it has not read yet"))
+
   ok(CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
               oldLen: dst.length.get(0), unit: unit, transfer: transfer,
               notrunc: r.notrunc,

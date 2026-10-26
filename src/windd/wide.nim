@@ -17,6 +17,21 @@ proc fromWide*(w: openArray[uint16]): string =
     discard wideCharToMultiByte(CP_UTF8, 0, unsafeAddr w[0], int32(w.len),
                                 addr result[0], n, nil, nil)
 
+proc wideLen(p: ptr UncheckedArray[uint16]): int =
+  while p[result] != 0: inc result
+
+proc commandLineArgs*(): seq[string] =
+  ## The arguments after the program name, split by CommandLineToArgvW from
+  ## the process's UTF-16 command line, so Unicode is exact and quoting
+  ## follows the Windows backslash-quote rule.
+  var argc: int32
+  let argv = commandLineToArgvW(getCommandLineW(), addr argc)
+  if argv == nil: return
+  for i in 1 ..< int(argc):
+    let p = argv[i]
+    result.add fromWide(p.toOpenArray(0, wideLen(p) - 1))
+  discard localFree(argv)
+
 proc fullPath*(path: string): tuple[ok: bool, path: string, code: DWORD] =
   ## GetFullPathNameW: a pure string function, no handle is opened.
   let w = toWide(path)

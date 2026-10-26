@@ -62,7 +62,7 @@
 - [ ] s9 CI host leg: windows-2025 workflow + ci_probe.ps1
 - [x] s10 operand grammar (pure)
 - [x] s11 summary
-- [ ] s12 operands E2E
+- [x] s12 operands E2E
 - [ ] s13 progress
 - [ ] s14 inventory model + render (pure)
 - [ ] s15 windd list (host, de-elevated token)

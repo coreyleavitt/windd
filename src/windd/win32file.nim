@@ -115,8 +115,11 @@ proc openFile*(path: string; role: Role): Result[Win32File, WinddError] =
                           msg: path & ": NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
 
-  f.geo = Geometry(length: some(size), unit: int(storage.logicalBytesPerSector),
-                   maxTransfer: int.high)
+  let unit = int(storage.logicalBytesPerSector)
+  # ReadFile and WriteFile take the length as a DWORD, so one call can move
+  # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
+  f.geo = Geometry(length: some(size), unit: unit,
+                   maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit)
   f.caps = if role == rSrc: {cRead} else: {cRead, cWrite, cResize}
   f.mode = mode
   f.attrs = basic.fileAttributes

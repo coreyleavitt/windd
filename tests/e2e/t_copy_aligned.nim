@@ -201,14 +201,31 @@ suite "windd open and plan failures":
     check r.code == 2
     check not fileExists(dst)
 
-  test "a source that is not a unit multiple exits 1 and leaves the target alone":
+  test "a source that is not a unit multiple copies byte-exact (edges arrive with s4)":
     let src = scratch("src.bin")
     let dst = scratch("dst.bin")
-    let old = pattern(256 * K, seed = 7)
-    writeFile(src, pattern(64 * K + 100))
-    writeFile(dst, old)
+    let data = pattern(64 * K + 100)
+    writeFile(src, data)
+    writeFile(dst, pattern(256 * K, seed = 7))
     let r = copyFiles(src, dst)
-    check r.code == 1
-    check readFile(dst) == old
+    check r.code == 0
+    check readFile(dst) == data
+    removeFile(src)
+    removeFile(dst)
+
+suite "windd transfer size against the DWORD length":
+  test "--transfer-size=8G on a small file clamps below 4 GiB and copies correctly":
+    let src = scratch("src.bin")
+    let dst = scratch("dst.bin")
+    let data = pattern(3 * 64 * K)
+    writeFile(src, data)
+    let r = copyFiles(src, dst, ["--transfer-size=8G"])
+    check r.code == 0
+    check readFile(dst) == data
+    let xfers = r.linesOf("xfer")
+    check xfers.len == 1
+    let size = parseBiggestInt(field(xfers[0], "size"))
+    check size > 0
+    check size <= 0xFFFFFFFF'i64
     removeFile(src)
     removeFile(dst)

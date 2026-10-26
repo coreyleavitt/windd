@@ -41,7 +41,7 @@ body  = "Produces the load-bearing property for file sources. Modules: AlignedBu
 [[slice]]
 id    = "s4"
 title = "Pure edges: target-aligned windows, source skip, head/tail merge counts, zero pad, final EOF on every exit path"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_plan_edges.nim"
 body  = "Over MemSource/MemSink (which see whole sectors), units 512 and 4096 and the mixed 512/4096 pair: misaligned srcOff only, dstOff only, both with different shifts, len < unit across a sector boundary, head and tail in one sector, target shorter than dstOff, notrunc onto a longer target with an unaligned end, failure and stop after k transfers (EOF finalised to the confirmed prefix). This is the gate that sees the zero pad."
 
@@ -308,6 +308,7 @@ type
     srcOff: int64                  # aligned source window
     srcLen: int                    # len, or len + unit when shifts differ
     srcSkip: int                   # payload starts at buf[srcSkip]
+    dstSkip: int                   # payload starts at window byte dstSkip (first window only)
     headMerge, tailMerge: int      # bytes kept from the target's existing sectors
     payload: int                   # bytes copied; the rest of the window is zero
   CopyPlan = object

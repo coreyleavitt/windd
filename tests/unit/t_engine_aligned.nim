@@ -109,14 +109,6 @@ suite "plan":
     for t in transfers(r.get): inc n
     check n == 0
 
-  test "unaligned srcOff, dstOff or count is refused, naming s4":
-    let s = geo(4096, some(1'i64 shl 20))
-    for req in [PlanRequest(srcOff: 512), PlanRequest(dstOff: 512),
-                PlanRequest(count: some(100'i64))]:
-      let r = plan(req, s, geo(4096))
-      check r.isErr
-      check "s4" in r.error.msg
-
   test "transfers ascend by whole units; the last may be shorter":
     let r = plan(PlanRequest(srcOff: 4096, dstOff: 8192, transferSize: 8192),
                  geo(4096, some(24576'i64)), geo(4096))

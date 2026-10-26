@@ -91,7 +91,7 @@ proc runCli*(args: seq[string]): int =
     trace(openLine(f.role, f.spelling, f.geo.unit, f.mode, f.attrs))
   trace(xferLine(p.get.transfer))
 
-  let outcome = copy(p.get, src.get, dst.get)
+  let outcome = copy(p.get, src.get, dst.get, nil)
   if outcome.error.isSome:
     stderr.writeLine "windd: " & $outcome.error.get
     return 3

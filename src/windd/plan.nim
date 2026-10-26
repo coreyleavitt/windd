@@ -11,20 +11,33 @@ type
     srcOff*, dstOff*: int64
     count*: Option[int64]     # bytes; none = to the source's end
     transferSize*: int        # requested; 0 means the default (1 MiB)
+    notrunc*: bool            # conv=notrunc: never shorten the target
 
   Refusal* = object
     msg*: string
 
   Transfer* = object
-    srcOff*, dstOff*: int64
-    len*: int
+    ## One target-aligned window and everything needed to execute it.
+    dstOff*: int64            # window start in the target, a multiple of unit
+    len*: int                 # window length, a multiple of unit
+    srcOff*: int64            # aligned source window start
+    srcLen*: int              # source window length, <= len + unit
+    srcSkip*: int             # payload starts at source window byte srcSkip
+    dstSkip*: int             # payload starts at window byte dstSkip
+    headMerge*, tailMerge*: int  # bytes kept from the target's existing sectors
+    payload*: int             # bytes copied; the rest of the window is zero
 
   CopyPlan* = object
     srcOff*, dstOff*, len*: int64
+    oldLen*: int64            # the target's length at plan time
     unit*: int                # max(src.unit, dst.unit)
     transfer*: int            # multiple of unit, <= both maxTransfers
+    notrunc*: bool
+    truncateTo*: Option[int64]  # applied before the first write
 
 proc roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
+proc floorTo(n: int64; unit: int): int64 = n - n mod unit
+proc ceilTo(n: int64; unit: int): int64 = floorTo(n + unit - 1, unit)
 
 proc plan*(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal] =
   let unit = max(src.unit, dst.unit)
@@ -42,15 +55,43 @@ proc plan*(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal] =
   else:
     return err(Refusal(msg: "the source has no length, so a count is required"))
 
-  if r.srcOff mod unit != 0 or r.dstOff mod unit != 0 or len mod unit != 0:
-    return err(Refusal(msg: "unaligned offsets and counts are not supported yet " &
-                            "(arrive with RFC-0001 s4)"))
-  ok(CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len, unit: unit,
-              transfer: transfer))
+  ok(CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
+              oldLen: dst.length.get(0), unit: unit, transfer: transfer,
+              notrunc: r.notrunc,
+              truncateTo: if r.notrunc: none(int64) else: some(r.dstOff)))
+
+proc finalEof*(p: CopyPlan; confirmed: int64): int64 =
+  ## The target's length once `confirmed` payload bytes are on disk.
+  if p.notrunc: max(p.oldLen, p.dstOff + confirmed) else: p.dstOff + confirmed
+
+proc windowBytes*(p: CopyPlan): int =
+  ## The largest window the plan will issue: what the engine must allocate.
+  if p.len <= 0: return 0
+  let span = ceilTo(p.dstOff + p.len, p.unit) - floorTo(p.dstOff, p.unit)
+  int(min(int64(p.transfer), span))
 
 iterator transfers*(p: CopyPlan): Transfer =
-  var done = 0'i64
-  while done < p.len:
-    let n = int(min(int64(p.transfer), p.len - done))
-    yield Transfer(srcOff: p.srcOff + done, dstOff: p.dstOff + done, len: n)
-    done += n
+  if p.len > 0:
+    let endAt = p.dstOff + p.len
+    let a = floorTo(p.dstOff, p.unit)
+    let b = ceilTo(endAt, p.unit)
+    var wd = a
+    while wd < b:
+      let wl = int(min(int64(p.transfer), b - wd))
+      let pd = max(wd, p.dstOff)
+      let pe = min(wd + wl, endAt)
+      let payload = int(pe - pd)
+      let dstSkip = int(pd - wd)
+      let s = p.srcOff + (pd - p.dstOff)
+      let so = floorTo(s, p.unit)
+      let srcSkip = int(s - so)
+      let head = int(clamp(min(p.oldLen, p.dstOff) - wd, 0'i64, int64(dstSkip)))
+      let tail =
+        if p.notrunc and wd + wl > endAt:
+          int(clamp(p.oldLen - pe, 0'i64, wd + wl - pe))
+        else: 0
+      yield Transfer(dstOff: wd, len: wl, srcOff: so,
+                     srcLen: roundUp(srcSkip + payload, p.unit), srcSkip: srcSkip,
+                     dstSkip: dstSkip, headMerge: head, tailMerge: tail,
+                     payload: payload)
+      wd += wl

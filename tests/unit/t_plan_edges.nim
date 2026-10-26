@@ -1,0 +1,354 @@
+## s4 gate: unaligned edges in the pure planner and engine, over memory
+## endpoints that see whole sectors. The oracle is a plain byte-array model.
+
+import std/[atomics, options, unittest]
+import vendor/results
+import windd/[endpoint, errors, memendpoint, plan, engine]
+
+proc pattern(n: int; seed = 0): seq[byte] =
+  ## Non-repeating bytes, never zero, so zeros in a result are always padding.
+  result = newSeq[byte](n)
+  for i in 0 ..< n:
+    result[i] = byte(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) mod 255 + 1)
+
+proc oracle(old, src: seq[byte]; s, d, l: int; notrunc: bool): seq[byte] =
+  ## The target GNU dd leaves: bytes below d kept (zero-extended up to d),
+  ## the payload spliced in, and the length cut to d + l unless notrunc.
+  result = old
+  if result.len < d: result.setLen(d)
+  if not notrunc: result.setLen(d)
+  if result.len < d + l: result.setLen(d + l)
+  for i in 0 ..< l: result[d + i] = src[s + i]
+
+const combos = [(512, 512), (4096, 4096), (512, 4096), (4096, 512)]
+
+type Run = object
+  outcome: Outcome
+  src, dst: MemEndpoint
+  p: CopyPlan
+
+proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
+             notrunc = false; stop: ptr Atomic[bool] = nil;
+             srcFail = none(int64); dstFail = none(int64); cap = int.high;
+             stopAfter = 0): Run =
+  let src = newMemEndpoint(srcData, su, cap, rSrc)
+  let dst = newMemEndpoint(old, du, cap, rDst)
+  src.failAt = srcFail
+  dst.failAt = dstFail
+  let req = PlanRequest(srcOff: int64(s), dstOff: int64(d), count: some(int64(l)),
+                        transferSize: t, notrunc: notrunc)
+  let p = plan(req, src.geo, dst.geo).get
+  if stopAfter > 0:
+    dst.onWrite = proc (e: MemEndpoint; writes: int) =
+      if writes == stopAfter: stop[].store(true)
+  Run(outcome: copy(p, src, dst, stop), src: src, dst: dst, p: p)
+
+proc caseOk(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
+            notrunc = false): bool =
+  ## A bool, not `check`: unittest's check only counts inside a test body.
+  let r = runCase(su, du, srcData, old, s, d, l, t, notrunc)
+  let want = oracle(old, srcData, s, d, l, notrunc)
+  result = r.outcome.error.isNone and r.dst.contents == want and
+           r.outcome.bytesIn == l and r.outcome.bytesOut == l
+  if not result:
+    echo "    case failed: units ", su, "/", du, " s=", s, " d=", d, " l=", l,
+         " notrunc=", notrunc, " got len ", r.dst.contents.len, " want len ", want.len
+
+suite "unaligned source":
+  test "srcOff misaligned by 17 bytes, dstOff aligned":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(20 * u)
+      for nt in [false, true]:
+        check caseOk(su, du, src, @[], 17, 0, 5 * u, 2 * u, nt)
+        check caseOk(su, du, src, pattern(9 * u, 3), 17, u, 5 * u, 2 * u, nt)
+
+suite "unaligned target":
+  test "dstOff misaligned, srcOff aligned":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(20 * u)
+      let old = pattern(9 * u, 5)
+      for nt in [false, true]:
+        check caseOk(su, du, src, old, 0, 2 * u + 17, 5 * u, 2 * u, nt)
+        check caseOk(su, du, src, @[], 0, 17, 3 * u, 2 * u, nt)
+
+  test "both misaligned, with different shifts, across several windows":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(30 * u)
+      let old = pattern(14 * u + 99, 7)
+      for nt in [false, true]:
+        check caseOk(su, du, src, old, 3 * u + 100, u + 17, 9 * u + 33, 2 * u, nt)
+        check caseOk(su, du, src, old, 5, 3 * u - 1, 6 * u + 1, 2 * u, nt)
+        check caseOk(su, du, src, old, u - 1, 1, 4 * u, 2 * u, nt)
+
+  test "len below one unit, crossing a sector boundary":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(8 * u)
+      let old = pattern(4 * u, 9)
+      for nt in [false, true]:
+        check caseOk(su, du, src, old, 5, u - 10, 20, 2 * u, nt)
+        check caseOk(su, du, src, old, u - 3, 2 * u - 1, 2, 2 * u, nt)
+
+  test "head and tail inside one sector":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(8 * u)
+      let old = pattern(4 * u, 11)
+      for nt in [false, true]:
+        check caseOk(su, du, src, old, 0, 100, 50, 2 * u, nt)
+        check caseOk(su, du, src, old, 7, u + 100, 50, 2 * u, nt)
+
+  test "a target shorter than dstOff: the gap reads back as zeros":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(8 * u)
+      for nt in [false, true]:
+        check caseOk(su, du, src, pattern(300, 2), 3, 2 * u + 17, 100, 2 * u, nt)
+        check caseOk(su, du, src, pattern(u + 5, 2), 3, 4 * u, 3 * u, 2 * u, nt)
+        check caseOk(su, du, src, pattern(100, 2), 0, 3 * u + 9, u, 2 * u, nt)
+
+  test "truncate onto a longer target keeps the bytes below dstOff and ends at dstOff + len":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(8 * u)
+      let old = pattern(12 * u + 77, 13)
+      let r = runCase(su, du, src, old, 17, 2 * u + 123, 3 * u + 1, 2 * u)
+      check r.outcome.error.isNone
+      check r.dst.contents.len == 2 * u + 123 + 3 * u + 1
+      check r.dst.contents[0 ..< 2 * u + 123] == old[0 ..< 2 * u + 123]
+      check r.dst.contents[2 * u + 123 .. ^1] == src[17 ..< 17 + 3 * u + 1]
+
+suite "the zero pad":
+  test "the last window has zeros after the payload, whatever the buffer held":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(40 * u)          # source bytes continue past the payload
+      for (s, d) in [(0, 0), (100, 17), (0, 17), (100, 0)]:
+        let l = 2 * u + 10
+        let r = runCase(su, du, src, pattern(10 * u, 4), s, d, l, 2 * u)
+        check r.outcome.error.isNone
+        check r.dst.writeLog.len >= 2
+        let last = r.dst.writeLog[^1]
+        check last.data.len mod u == 0
+        let payloadEnd = d + l - int(last.off)
+        check payloadEnd < last.data.len     # there is a pad to look at
+        for i in payloadEnd ..< last.data.len:
+          check last.data[i] == 0
+
+proc all(p: CopyPlan): seq[Transfer] =
+  for t in transfers(p): result.add t
+
+proc prefix(ts: seq[Transfer]; k: int): int =
+  for i in 0 ..< k: result += ts[i].payload
+
+suite "notrunc and truncate":
+  test "notrunc onto a longer target with an unaligned end keeps the old length exactly":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(20 * u)
+      let old = pattern(10 * u + 123, 21)
+      let r = runCase(su, du, src, old, 9, u + 5, 3 * u + 7, 2 * u, notrunc = true)
+      check r.outcome.error.isNone
+      let got = r.dst.contents
+      check got.len == old.len
+      check got[0 ..< u + 5] == old[0 ..< u + 5]
+      check got[u + 5 ..< 4 * u + 12] == src[9 ..< 9 + 3 * u + 7]
+      check got[4 * u + 12 .. ^1] == old[4 * u + 12 .. ^1]
+
+  test "notrunc past the old end grows the target to dstOff + len":
+    for (su, du) in combos:
+      let u = max(su, du)
+      check caseOk(su, du, pattern(8 * u), pattern(2 * u + 9, 3), 3, 2 * u + 4, 3 * u + 1,
+                2 * u, notrunc = true)
+
+  test "len 0 in truncate mode truncates to dstOff and writes nothing":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let old = pattern(6 * u + 3, 8)
+      let r = runCase(su, du, pattern(4 * u), old, 0, u + 17, 0, 2 * u)
+      check r.outcome.error.isNone
+      check r.dst.writeLog.len == 0
+      check r.dst.contents == old[0 ..< u + 17]
+      let g = runCase(su, du, pattern(4 * u), pattern(100, 8), 0, 3 * u + 9, 0, 2 * u)
+      check g.dst.writeLog.len == 0
+      check g.dst.contents == oracle(pattern(100, 8), @[], 0, 3 * u + 9, 0, false)
+
+suite "plan fields":
+  test "windows, skips and merge counts for a known case":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
+    let req = PlanRequest(srcOff: 17, dstOff: 700, count: some(1000'i64),
+                          transferSize: 1024, notrunc: true)
+    let ts = all(plan(req, src.geo, dst.geo).get)
+    check ts.len == 2
+    check (ts[0].dstOff, ts[0].len, ts[0].srcOff, ts[0].srcLen, ts[0].srcSkip) ==
+          (512'i64, 1024, 0'i64, 1024, 17)
+    check (ts[0].dstSkip, ts[0].headMerge, ts[0].tailMerge, ts[0].payload) ==
+          (188, 188, 0, 836)
+    check (ts[1].dstOff, ts[1].len, ts[1].srcOff, ts[1].srcLen, ts[1].srcSkip) ==
+          (1536'i64, 512, 512'i64, 512, 341)
+    check (ts[1].dstSkip, ts[1].headMerge, ts[1].tailMerge, ts[1].payload) ==
+          (0, 0, 348, 164)
+
+  test "truncate mode plans no tail merge and truncateTo = dstOff":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
+    let p = plan(PlanRequest(srcOff: 17, dstOff: 700, count: some(1000'i64),
+                             transferSize: 1024), src.geo, dst.geo).get
+    check p.truncateTo == some(700'i64)
+    check p.oldLen == 4096
+    for t in transfers(p): check t.tailMerge == 0
+    let n = plan(PlanRequest(dstOff: 700, notrunc: true, count: some(1'i64)),
+                 src.geo, dst.geo).get
+    check n.truncateTo.isNone
+
+  test "finalEof: dstOff + confirmed when truncating, at least oldLen under notrunc":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
+    let t = plan(PlanRequest(dstOff: 700, count: some(1000'i64)), src.geo, dst.geo).get
+    check finalEof(t, 0) == 700
+    check finalEof(t, 1000) == 1700
+    let n = plan(PlanRequest(dstOff: 700, count: some(1000'i64), notrunc: true),
+                 src.geo, dst.geo).get
+    check finalEof(n, 0) == 4096
+    check finalEof(n, 1000) == 4096
+    check finalEof(n, 3500) == 4200
+
+  test "the largest window is clamped to the span of a small copy":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(@[], 512, role = rDst)
+    let p = plan(PlanRequest(dstOff: 100, count: some(3000'i64),
+                             transferSize: 8 shl 30), src.geo, dst.geo).get
+    check p.transfer == 8 shl 30
+    check windowBytes(p) == 3584
+    check windowBytes(plan(PlanRequest(count: some(0'i64)), src.geo, dst.geo).get) == 0
+
+suite "failure and stop":
+  test "a source failure after k transfers: offset, confirmed prefix and EOF":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(30 * u)
+      let old = pattern(14 * u + 99, 7)
+      let (s, d, l) = (17, u + 5, 9 * u + 33)
+      for nt in [false, true]:
+        let probe = runCase(su, du, src, old, s, d, l, 2 * u, nt)
+        let ts = all(probe.p)
+        check ts.len >= 4
+        let bad = ts[2]
+        let r = runCase(su, du, src, old, s, d, l, 2 * u, nt,
+                        srcFail = some(bad.srcOff + bad.srcLen - 1))
+        let done = prefix(ts, 2)
+        check r.outcome.error.isSome
+        let e = r.outcome.error.get
+        check (e.op, e.role, e.offset, e.code) == (opRead, rSrc, bad.srcOff, 33'u32)
+        check r.outcome.bytesOut == done
+        check r.outcome.bytesIn == done
+        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check r.dst.contents == oracle(old, src, s, d, done, nt)
+
+  test "a target failure after k transfers is not confirmed":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(30 * u)
+      let old = pattern(14 * u + 99, 7)
+      let (s, d, l) = (17, u + 5, 9 * u + 33)
+      for nt in [false, true]:
+        let probe = runCase(su, du, src, old, s, d, l, 2 * u, nt)
+        let ts = all(probe.p)
+        let bad = ts[2]
+        let r = runCase(su, du, src, old, s, d, l, 2 * u, nt,
+                        dstFail = some(bad.dstOff + 5))
+        let done = prefix(ts, 2)
+        check r.outcome.error.isSome
+        let e = r.outcome.error.get
+        check (e.op, e.role, e.offset, e.code) == (opWrite, rDst, bad.dstOff, 33'u32)
+        check r.outcome.bytesOut == done
+        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check r.dst.contents == oracle(old, src, s, d, done, nt)
+
+  test "stop after k transfers: stopped, exactly the confirmed prefix, nothing later starts":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(30 * u)
+      let old = pattern(14 * u + 99, 7)
+      let (s, d, l) = (17, u + 5, 9 * u + 33)
+      for nt in [false, true]:
+        let ts = all(runCase(su, du, src, old, s, d, l, 2 * u, nt).p)
+        var flag: Atomic[bool]
+        flag.store(false)
+        let r = runCase(su, du, src, old, s, d, l, 2 * u, nt, stop = addr flag,
+                        stopAfter = 2)
+        let done = prefix(ts, 2)
+        check r.outcome.stopped
+        check r.outcome.error.isNone
+        check r.dst.writeLog.len == 2
+        check r.outcome.bytesOut == done
+        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check r.dst.contents == oracle(old, src, s, d, done, nt)
+
+  test "a stop flag already set starts nothing but still finalises the length":
+    var flag: Atomic[bool]
+    flag.store(true)
+    let old = pattern(6 * 512, 3)
+    let r = runCase(512, 512, pattern(8192), old, 0, 1000, 2048, 1024, stop = addr flag)
+    check r.outcome.stopped
+    check r.dst.writeLog.len == 0
+    check r.dst.contents == old[0 ..< 1000]
+
+suite "short reads at the edges":
+  test "a source shorter than planned at an unaligned tail is the source-shorter error":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(5 * u + 50)
+      let (s, d, l) = (17, 3, 5 * u + 200)
+      let probe = runCase(su, du, pattern(20 * u), @[], s, d, l, 2 * u)
+      let ts = all(probe.p)
+      var k = 0
+      while int(ts[k].srcOff) + ts[k].srcSkip + ts[k].payload <= src.len: inc k
+      let r = runCase(su, du, src, @[], s, d, l, 2 * u)
+      check r.outcome.error.isSome
+      let e = r.outcome.error.get
+      check (e.op, e.role, e.code, e.msg) == (opRead, rSrc, 0'u32, sourceShorterMsg)
+      check e.offset == ts[k].srcOff
+      check r.outcome.bytesOut == prefix(ts, k)
+
+  test "a target that shrank under a head merge is an error naming the target":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
+      let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
+      let p = plan(PlanRequest(dstOff: int64(2 * u + 5), count: some(100'i64),
+                               notrunc: true), src.geo, dst.geo).get
+      check dst.setEof(int64(u + 3)).isOk
+      let o = copy(p, src, dst, nil)
+      check o.error.isSome
+      let e = o.error.get
+      check (e.op, e.role, e.offset) == (opRead, rDst, int64(2 * u))
+      check e.msg == "target shorter than planned (changed during the copy?)"
+      check o.bytesOut == 0
+
+  test "a target that shrank under a tail merge is an error naming the target":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
+      let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
+      let p = plan(PlanRequest(dstOff: 5, count: some(100'i64), notrunc: true),
+                   src.geo, dst.geo).get
+      check dst.setEof(50).isOk
+      let o = copy(p, src, dst, nil)
+      check o.error.isSome
+      check (o.error.get.op, o.error.get.role) == (opRead, rDst)
+      check o.error.get.msg == "target shorter than planned (changed during the copy?)"
+
+suite "maxTransfer with a shifted source":
+  test "the staging read is split to fit the endpoint cap":
+    let cap = 64 * 1024 + 100
+    let src = pattern(400 * 1024)
+    let old = pattern(100 * 1024, 5)
+    for (su, du) in combos:
+      let r = runCase(su, du, src, old, 17, 33, 300 * 1024 + 7, 1 shl 20, cap = cap)
+      check r.outcome.error.isNone
+      check r.dst.contents == oracle(old, src, 17, 33, 300 * 1024 + 7, false)

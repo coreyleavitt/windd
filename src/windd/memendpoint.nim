@@ -7,12 +7,20 @@ type
   MemIo = ref object of Io
     res: Result[int, WinddError]
 
+  WriteRecord* = tuple[off: int64, data: seq[byte]]
+
   MemEndpoint* = ref object of Endpoint
     data: seq[byte]
+    # Test seams: behaviour of a test endpoint, never of a real one.
+    failAt*: Option[int64]            # any I/O touching this offset fails with code 33
+    writeLog*: seq[WriteRecord]       # every write, whole windows included
+    onWrite*: proc (e: MemEndpoint; writes: int) {.closure.}  # after each completed write
 
   NullEndpoint* = ref object of Endpoint
 
-const errInvalidParameter = 87'u32
+const
+  errInvalidParameter = 87'u32
+  errLockViolation = 33'u32
 
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
                      role: Role): MemEndpoint =
@@ -57,6 +65,10 @@ method start*(e: MemEndpoint; io: Io) =
   m.res = checkRules(e, io)
   if m.res.isErr:
     return
+  if e.failAt.isSome and e.failAt.get >= io.off and e.failAt.get < io.off + io.len:
+    m.res = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
+                           code: errLockViolation, msg: "lock violation"))
+    return
   let size = int64(e.data.len)
   case io.kind
   of ioRead:
@@ -70,6 +82,10 @@ method start*(e: MemEndpoint; io: Io) =
       e.data.setLen(int(endAt))
     if io.len > 0:
       copyMem(addr e.data[int(io.off)], io.buf, io.len)
+    m.res = IoResult.ok(io.len)
+    e.writeLog.add (off: io.off, data: @(toOpenArray(io.buf, 0, io.len - 1)))
+    if e.onWrite != nil:
+      e.onWrite(e, e.writeLog.len)
 
 method finish*(e: MemEndpoint; io: Io): Result[int, WinddError] =
   MemIo(io).res

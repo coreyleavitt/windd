@@ -42,7 +42,23 @@
   warnings on Nim and PowerShell gates are expected.
 - Agent traps: unittest `check` inside a helper proc does not fail the
   test; bash heredocs and sed mangle backslashes (use Write/Edit); use
-  `gh api` for GitHub queries.
+  `gh api` for GitHub queries. PowerShell: a function returning a
+  one-element array unrolls to a scalar (return `, @(...)`), and `[a..b]`
+  slicing of payload-sized arrays hangs (use the byte helpers in
+  New-FixedVhd.ps1). Nim `Stream.readAll` on a chatty child stderr pipe can
+  hang in the container (t_status.nim drains with `readStr`).
+- CI (host.yml): the runner admin has no split token and UAC is off, so
+  de-elevation falls through to a temporary standard local user
+  (`token=localuser`, CreateProcessWithLogonW). Each host script has a
+  10-minute timeout, the job 45 minutes.
+- Additions beyond the slice rows: the trace `open` line carries
+  `maxxfer=` (s8) and `id=fileid|index|none` (s12 follow-up, FAT/exFAT
+  identity fallback, `tests/host/samefile_fat.ps1`); `open` lines are
+  written before planning so refusals keep them.
+- Known GNU differences kept on purpose (s10, s11, s13 commits list them):
+  progress redraws only on a console, at most one line per interval, and
+  no extra progress line after conv=fsync.
+- s11: the summary on exit 3 is asserted by s16's lock vector.
 
 ## Series
 - 0001 copy engine (ready); 0002 device writes, 0003 throughput, 0004
@@ -58,7 +74,7 @@
 - [x] s5 edges E2E
 - [x] s6 endpoint classification (zero-access device probe)
 - [x] s7 host VHD fixture builder (FIXTURE-SELFTEST: PASS on windows-2025, run 40405453355 at 6bccb92)
-- [ ] s8 device reads E2E (property complete)
+- [x] s8 device reads E2E (property complete; DEVICE-E2E: PASS, run 40411281356 at e60d37e)
 - [x] s9 CI host leg: windows-2025 workflow + ci_probe.ps1 (CI-PROBE token=localuser, run 40409501000 at e7cce51)
 - [x] s10 operand grammar (pure)
 - [x] s11 summary

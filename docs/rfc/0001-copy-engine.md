@@ -69,7 +69,7 @@ body  = "tests/host/New-FixedVhd.ps1. Footer per the VHD spec (cookie conectix, 
 [[slice]]
 id    = "s8"
 title = "Device reads end to end: disk:N, \\\\.\\PhysicalDriveN, vol:X, \\\\.\\X: imaged byte-exact against the fixture oracles, unbuffered by kernel readback"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_e2e.ps1"
 body  = "Completes the load-bearing property. Win32Device endpoint: FILE_SHARE_READ|FILE_SHARE_WRITE; length from IOCTL_DISK_GET_LENGTH_INFO; unit from StorageAccessAlignmentProperty, falling back to IOCTL_DISK_GET_DRIVE_GEOMETRY_EX BytesPerSector when the bridge does not support it; transfer cap min(MaximumTransferLength, MaximumPhysicalPages * page size), 0 and 0xFFFFFFFF meaning unbounded; volume handles issue FSCTL_ALLOW_EXTENDED_DASD_IO. Vectors: whole disk, whole volume, skip/count ranges including skip=17 bytes, --transfer-size=16M (trace shows the clamped size), disk to nul. Short read that is not exactly the remainder is an I/O error."
 

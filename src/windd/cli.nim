@@ -6,7 +6,7 @@
 ## conv=notrunc, with a fixed bs of 512. s10 replaces the parse.
 
 import std/[options, strutils]
-import engine, endpoint, memendpoint, plan, probe, spelling, trace, win32file
+import engine, endpoint, memendpoint, plan, probe, spelling, trace, win32device, win32file
 
 const
   usage = "usage: windd if=<file> of=<file> [skip=N] [seek=N] [count=N] " &
@@ -112,6 +112,11 @@ proc runCli*(args: seq[string]): int =
   let ds = classify(a.dst)
   if ds.isErr: return fail(ds.error.msg)
   if ds.get.hint != hkPath:
+    # disk:N and vol:X are devices by their spelling. Still probe the object,
+    # with zero access, so the trace records what the target really is; a
+    # failed probe changes nothing, the refusal stands.
+    let early = probe(ds.get.path, rDst)
+    if early.isOk: trace(probeLine(rDst, early.get))
     return fail("device targets are not supported (planned: RFC-0002, safe device writes): " &
                 a.dst)
 
@@ -123,8 +128,7 @@ proc runCli*(args: seq[string]): int =
   trace(probeLine(rSrc, sp.get))
   case sp.get.kind
   of okFile, okAbsent: discard    # an absent source fails to open, exit 2
-  of okStorageDevice:
-    return fail("device sources are not yet enabled: " & a.src)
+  of okStorageDevice: discard     # opened below as a read-only device
   of okNull:
     return fail("nul is not a source: " & a.src)
   of okDirectory:
@@ -149,16 +153,34 @@ proc runCli*(args: seq[string]): int =
   of okDirectory:
     return fail("target is a directory: " & a.dst)
 
-  let src = openFile(ss.get.path, a.src, rSrc)
-  if src.isErr:
-    stderr.writeLine "windd: " & $src.error
-    return 2
+  var src: Endpoint
+  var srcOpen: string
+  if sp.get.kind == okStorageDevice:
+    let hint = case ss.get.hint
+      of hkDisk: dkDisk
+      of hkVolume: dkVolume
+      of hkPath: dkUnknown
+    let d = openDevice(ss.get.path, a.src, hint, sp.get.deviceType)
+    if d.isErr:
+      stderr.writeLine "windd: " & $d.error
+      return 2
+    src = d.get
+    srcOpen = openLine(rSrc, a.src, kindName(d.get.kind), d.get.geo.unit,
+                       d.get.geo.maxTransfer, d.get.mode, d.get.attrs)
+  else:
+    let f = openFile(ss.get.path, a.src, rSrc)
+    if f.isErr:
+      stderr.writeLine "windd: " & $f.error
+      return 2
+    src = f.get
+    srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
+                       f.get.mode, f.get.attrs)
   var dst: Endpoint
   var dstOpen: string
   if dp.get.kind == okNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
-    dst = newNullEndpoint(max(src.get.geo.unit, 512))
-    dstOpen = openLine(rDst, a.dst, "null", dst.geo.unit, 0, 0)
+    dst = newNullEndpoint(max(src.geo.unit, 512))
+    dstOpen = openLine(rDst, a.dst, "null", dst.geo.unit, dst.geo.maxTransfer, 0, 0)
   else:
     let f = openFile(ds.get.path, a.dst, rDst, dp.get.id)
     if f.isErr:
@@ -167,7 +189,8 @@ proc runCli*(args: seq[string]): int =
       stderr.writeLine "windd: " & $f.error
       return 2
     dst = f.get
-    dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.mode, f.get.attrs)
+    dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.geo.maxTransfer,
+                       f.get.mode, f.get.attrs)
 
   let req = PlanRequest(
     srcOff: a.skip * (if a.skipBytes: 1'i64 else: block512),
@@ -175,15 +198,15 @@ proc runCli*(args: seq[string]): int =
     count: if a.count.isSome: some(a.count.get * (if a.countBytes: 1'i64 else: block512))
            else: none(int64),
     notrunc: a.notrunc, transferSize: a.transferSize)
-  let p = plan(req, src.get.geo, dst.geo)
+  let p = plan(req, src.geo, dst.geo)
   if p.isErr:
     return fail(p.error.msg)
 
-  trace(openLine(rSrc, a.src, "file", src.get.geo.unit, src.get.mode, src.get.attrs))
+  trace(srcOpen)
   trace(dstOpen)
   trace(xferLine(p.get.transfer))
 
-  let outcome = copy(p.get, src.get, dst, nil)
+  let outcome = copy(p.get, src, dst, nil)
   if outcome.error.isSome:
     stderr.writeLine "windd: " & $outcome.error.get
     return 3

@@ -144,3 +144,26 @@ proc ntQueryVolumeInformationFile*(h: Handle; iosb: ptr IoStatusBlock; info: poi
 proc ntQueryInformationFile*(h: Handle; iosb: ptr IoStatusBlock; info: pointer;
                              length: uint32; cls: int32): int32
   {.importc: "NtQueryInformationFile", stdcall, dynlib: "ntdll".}
+
+proc deviceIoControl*(h: Handle; code: DWORD; inBuf: pointer; inSize: DWORD;
+                      outBuf: pointer; outSize: DWORD; returned: ptr DWORD;
+                      ov: ptr Overlapped): int32
+  {.importc: "DeviceIoControl", stdcall.}
+
+proc getSystemInfo*(info: pointer) {.importc: "GetSystemInfo", stdcall.}
+
+const
+  IOCTL_DISK_GET_DRIVE_GEOMETRY_EX* = 0x000700A0'u32
+  IOCTL_DISK_GET_PARTITION_INFO_EX* = 0x00070048'u32
+  IOCTL_DISK_GET_LENGTH_INFO* = 0x0007405C'u32
+  IOCTL_STORAGE_QUERY_PROPERTY* = 0x002D1400'u32
+  FSCTL_ALLOW_EXTENDED_DASD_IO* = 0x00090083'u32
+
+  StorageAdapterProperty* = 1'u32
+  StorageAccessAlignmentProperty* = 6'u32
+  PropertyStandardQuery* = 0'u32
+
+type
+  StoragePropertyQuery* = object      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte
+    propertyId*, queryType*: uint32
+    additional*: array[4, uint8]

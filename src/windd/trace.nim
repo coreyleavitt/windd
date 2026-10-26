@@ -21,10 +21,11 @@ proc probeLine*(role: Role; p: Probed): string =
   "probe role=" & roleName(role) & " kind=" & kind & " devtype=0x" &
     toHex(BiggestInt(p.deviceType), 2)
 
-proc openLine*(role: Role; endpoint, kind: string; unit: int; mode, attrs: uint32): string =
+proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
+                  mode, attrs: uint32): string =
   ## `buffered` is the constant 0 until a buffered fallback exists (s19).
   "open role=" & roleName(role) & " endpoint=" & endpoint &
-    " kind=" & kind & " unit=" & $unit & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
+    " kind=" & kind & " unit=" & $unit & " maxxfer=" & $maxXfer & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
     " buffered=0"
 
 proc xferLine*(size: int): string = "xfer size=" & $size

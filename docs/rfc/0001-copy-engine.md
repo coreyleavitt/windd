@@ -601,7 +601,7 @@ progress redraws cannot interleave with it. Tests parse it, so its keys are
 a contract:
 
 ```
-open role=src endpoint=<spelling> kind=file unit=512 mode=0x00000028 attrs=0x00000020 buffered=0
+open role=src endpoint=<spelling> kind=file|disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0
 xfer size=1048576
 flush role=dst
 ```

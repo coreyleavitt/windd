@@ -152,14 +152,14 @@ suite "device targets are refused by the probe":
     check refused
     removeFile(src)
 
-  test "disk:0 and vol:C are refused at the spelling layer, before any probe":
+  test "disk:0 and vol:C are refused by their spelling and never opened":
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
     for target in ["disk:0", "vol:C", "vol:C:", "vol:{01234567-89ab-cdef-0123-456789abcdef}"]:
       let r = run(@["if=" & src, "of=" & target])
       check r.code == 1
       check "RFC-0002" in r.output
-      check r.trace.len == 0
+      check r.linesOf("open").len == 0
     removeFile(src)
 
 suite "other refusals":
@@ -223,13 +223,23 @@ suite "other refusals":
     check r.code == 1
     check r.probeKind("src") == "null"
 
-  test "device sources are not yet enabled (s8)":
+  test "device sources open as volumes; a container's C: then fails its first read":
+    ## \\.\C: opens and answers its length here, but ReadFile fails with 50.
+    ## That is an I/O failure mid-copy (exit 3), not a refusal.
     for source in ["vol:C", "\\\\.\\C:"]:
       let r = run(@["if=" & source, "of=" & scratch("d.bin")])
-      check r.code == 1
-      check "device sources are not yet enabled" in r.output
+      echo source, " -> code ", r.code, ": ", r.output.strip, " | ", r.trace
+      check r.code == 3
+      check "reading source at offset 0" in r.output
+      check "(error 50)" in r.output
       check r.probeKind("src") == "device"
-      check r.linesOf("open").len == 0
+      let o = r.linesOf("open role=src")
+      check o.len == 1
+      if o.len == 1:
+        check field(o[0], "kind") == "volume"
+        check (parseHexInt(field(o[0], "mode")) and 0x8) == 0x8
+        check parseInt(field(o[0], "maxxfer")) > 0
+        check field(o[0], "buffered") == "0"
 
 suite "nul target":
   test "of=nul, NUL and C:\\nul copy and exit 0, with kind=null":

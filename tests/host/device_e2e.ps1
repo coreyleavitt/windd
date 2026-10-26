@@ -1,0 +1,214 @@
+# device_e2e.ps1 - s8 gate: windd.exe reads physical disks and volumes
+# byte-exact against independent oracles, unbuffered by kernel readback
+# (RFC-0001 s8). Requires elevation and bin\windd.exe (dev.ps1 build).
+#
+# Fixtures are fixed-format VHDs attached read-only, so no vector can modify
+# anything even if a target refusal were broken. Every fixture is detached in
+# `finally`. One line per vector; ends with DEVICE-E2E: PASS.
+#
+# Mutation note (host only): removing FSCTL_ALLOW_EXTENDED_DASD_IO from
+# win32device.nim is caught by the vectors "vol:X last 64 KiB" and
+# "\\.\X: last 64 KiB" (and the whole-volume vectors): the file system ends
+# one sector before the partition does, so without the FSCTL the trailing
+# sectors are unreadable and the copy fails or stops short.
+$ErrorActionPreference = 'Stop'
+
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  [Console]::Error.WriteLine('device_e2e: this script must run from an elevated shell')
+  exit 1
+}
+. "$PSScriptRoot\New-FixedVhd.ps1"
+
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$exe = Join-Path $repo 'bin\windd.exe'
+if (-not (Test-Path $exe)) {
+  [Console]::Error.WriteLine("device_e2e: $exe not found; build it with dev.ps1 build")
+  exit 1
+}
+$results = Join-Path $repo 'testresults'
+[IO.Directory]::CreateDirectory($results) | Out-Null
+
+$failures = 0
+function Vector([string] $name, [bool] $ok, [string] $detail = '') {
+  if ($ok) { Write-Host "ok   $name" }
+  else {
+    Write-Host "FAIL $name $detail"
+    $script:failures++
+  }
+}
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-device-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($tmp) | Out-Null
+$seq = 0
+
+# Runs windd with WINDD_TRACE set; keeps the trace for the CI artifact.
+function Invoke-Windd([string] $label, [string[]] $WinddArgs) {
+  $script:seq++
+  $trace = Join-Path $tmp ("trace{0}.txt" -f $script:seq)
+  $env:WINDD_TRACE = $trace
+  try {
+    $out = & $exe @WinddArgs 2>&1 | Out-String
+    $code = $LASTEXITCODE
+  } finally { Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue }
+  $lines = @()
+  if (Test-Path $trace) {
+    $lines = @(Get-Content -LiteralPath $trace | Where-Object { $_ })
+    $safe = ($label -replace '[^A-Za-z0-9._-]', '_')
+    Copy-Item -LiteralPath $trace -Destination (Join-Path $results ("device_e2e_{0:D2}_{1}.trace" -f $script:seq, $safe)) -Force
+  }
+  [pscustomobject]@{ Code = $code; Output = $out; Trace = $lines }
+}
+
+function Get-Field([string] $line, [string] $key) {
+  foreach ($part in $line -split '\s+') {
+    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
+  }
+  $null
+}
+
+function Get-TraceLine($run, [string] $prefix) {
+  @($run.Trace | Where-Object { $_.StartsWith($prefix) })
+}
+
+# True when the src open line has the wanted kind, mode bit 0x8
+# (FILE_NO_INTERMEDIATE_BUFFERING, read back from the kernel) and buffered=0.
+function Test-SrcOpen($run, [string] $kind) {
+  $o = Get-TraceLine $run 'open role=src '
+  if ($o.Count -ne 1) { return $false }
+  $mode = [Convert]::ToUInt32((Get-Field $o[0] 'mode'), 16)
+  (Get-Field $o[0] 'kind') -eq $kind -and ($mode -band 8) -eq 8 -and (Get-Field $o[0] 'buffered') -eq '0'
+}
+
+function Get-Hash([byte[]] $b) {
+  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
+}
+
+function Get-Slice([byte[]] $b, [long] $off, [long] $len) {
+  $s = New-Object byte[] $len
+  [Array]::Copy($b, $off, $s, 0, $len)
+  , $s
+}
+
+# Runs windd, then compares the output file with the wanted bytes.
+function Test-Image([string] $name, [string[]] $WinddArgs, [byte[]] $want, [string] $kind) {
+  $out = Join-Path $tmp ("out{0}.bin" -f ($script:seq + 1))
+  $r = Invoke-Windd $name (@($WinddArgs) + @("of=$out"))
+  $got = if (Test-Path $out) { [IO.File]::ReadAllBytes($out) } else { [byte[]]@() }
+  $same = $got.Length -eq $want.Length -and (Get-Hash $got) -eq (Get-Hash $want)
+  $open = Test-SrcOpen $r $kind
+  Vector $name ($r.Code -eq 0 -and $same -and $open) `
+    "code=$($r.Code) bytes=$($got.Length)/$($want.Length) equal=$same srcOpenOk=$open output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+  $r
+}
+
+# A refusal: exit 1, the zero-access probe saw a device, nothing opened it as
+# a target.
+function Test-Refused([string] $name, [string] $target, [string] $srcFile) {
+  $r = Invoke-Windd $name @("if=$srcFile", "of=$target")
+  $probe = Get-TraceLine $r 'probe role=dst '
+  $kindOk = $probe.Count -eq 1 -and (Get-Field $probe[0] 'kind') -eq 'device'
+  $noOpen = (Get-TraceLine $r 'open role=dst').Count -eq 0
+  Vector $name ($r.Code -eq 1 -and $kindOk -and $noOpen) `
+    "code=$($r.Code) probeDevice=$kindOk noDstOpen=$noOpen output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+}
+
+Add-Type -Namespace WinddTest -Name Dos -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, uint max);
+'@
+
+$rawVhd = Join-Path $tmp 'raw.vhd'
+$fmtVhd = Join-Path $tmp 'fmt.vhd'
+try {
+  # ---------------- raw fixture ----------------
+  $payload = New-Object byte[] (5MB)
+  [Random]::new(8080).NextBytes($payload)
+  if ($payload[510] -eq 0x55 -and $payload[511] -eq 0xAA) { $payload[511] = 0 }
+  New-FixedVhd -Path $rawVhd -Payload $payload | Out-Null
+  $m = Mount-TestVhd -Path $rawVhd
+  $n = $m.Number
+  Write-Host "raw fixture: PhysicalDrive$n, $($payload.Length) bytes"
+
+  $r = Test-Image "disk:$n whole payload" @("if=disk:$n") $payload 'disk'
+  $maxxfer = [int64](Get-Field (Get-TraceLine $r 'open role=src ')[0] 'maxxfer')
+  $unit = [int64](Get-Field (Get-TraceLine $r 'open role=src ')[0] 'unit')
+  Write-Host "raw fixture: unit=$unit maxxfer=$maxxfer"
+  Vector 'disk unit is 512' ($unit -eq 512) "unit=$unit"
+
+  Test-Image "\\.\PhysicalDrive$n whole payload" @("if=\\.\PhysicalDrive$n") $payload 'disk' | Out-Null
+
+  Test-Image 'disk skip=3 count=5' @("if=disk:$n", 'skip=3', 'count=5') (Get-Slice $payload 1536 2560) 'disk' | Out-Null
+
+  Test-Image 'disk skip=17 count=100000 iflag=skip_bytes,count_bytes' `
+    @("if=disk:$n", 'skip=17', 'count=100000', 'iflag=skip_bytes,count_bytes') (Get-Slice $payload 17 100000) 'disk' | Out-Null
+
+  # --transfer-size=16M: the clamped size, from the same trace.
+  $r = Test-Image 'disk --transfer-size=16M' @("if=disk:$n", '--transfer-size=16M') $payload 'disk'
+  $x = Get-TraceLine $r 'xfer '
+  $want = [Math]::Min(16MB, $maxxfer)
+  $want = $want - ($want % $unit)
+  $got = if ($x.Count -eq 1) { [int64](Get-Field $x[0] 'size') } else { -1 }
+  Vector 'transfer-size=16M clamps to min(16M, maxxfer) rounded to the unit' ($got -eq $want) "xfer=$got want=$want maxxfer=$maxxfer"
+
+  $r = Invoke-Windd 'disk to nul' @("if=disk:$n", 'of=nul')
+  Vector 'of=nul from disk exits 0' ($r.Code -eq 0 -and (Test-SrcOpen $r 'disk')) "code=$($r.Code) $($r.Output.Trim())"
+
+  # ---------------- formatted fixture ----------------
+  $fmt = New-FormattedVhd -Path $fmtVhd -SizeBytes 64MB
+  $oracle = Read-VhdSlice -Path $fmtVhd -Offset $fmt.PartitionOffset -Length $fmt.PartitionSize
+  $mf = Mount-TestVhd -Path $fmtVhd -WaitForVolume
+  $letter = $mf.Volume.DriveLetter
+  if ($letter) {
+    $volSpell = "vol:" + $letter.TrimEnd(':')
+    $dotSpell = "\\.\" + $letter
+    Write-Host "formatted fixture: volume addressed via drive letter $letter"
+  } else {
+    $guid = $mf.Volume.Path.TrimEnd('\')
+    $volSpell = "vol:" + $guid.Substring('\\?\Volume'.Length)
+    $dotSpell = $guid
+    Write-Host "formatted fixture: no drive letter; volume addressed via GUID $guid"
+  }
+  Write-Host "formatted fixture: partition offset $($fmt.PartitionOffset) size $($fmt.PartitionSize)"
+
+  $r = Test-Image "$volSpell whole volume" @("if=$volSpell") $oracle 'volume'
+  $r = Test-Image "$dotSpell whole volume" @("if=$dotSpell") $oracle 'volume'
+
+  # The extended-DASD check: the file system ends before the partition does.
+  # Without FSCTL_ALLOW_EXTENDED_DASD_IO these trailing sectors cannot be read.
+  $tailOff = $oracle.Length - 64KB
+  $tail = Get-Slice $oracle $tailOff 64KB
+  Test-Image "vol:X last 64 KiB" @("if=$volSpell", "skip=$tailOff", 'iflag=skip_bytes') $tail 'volume' | Out-Null
+  Test-Image "\\.\X: last 64 KiB" @("if=$dotSpell", "skip=$tailOff", 'iflag=skip_bytes') $tail 'volume' | Out-Null
+
+  # ---------------- target refusals on real disks ----------------
+  $srcFile = Join-Path $tmp 'small.bin'
+  [IO.File]::WriteAllBytes($srcFile, (Get-Slice $payload 0 65536))
+  $sb = New-Object Text.StringBuilder 1024
+  $dos = if ([WinddTest.Dos]::QueryDosDevice("PhysicalDrive$n", $sb, 1024) -gt 0) { $sb.ToString() }
+         else { "\Device\Harddisk$n\DR$n" }
+  Write-Host "PhysicalDrive$n is $dos"
+
+  Test-Refused "of=\\.\PhysicalDrive$n is refused" "\\.\PhysicalDrive$n" $srcFile
+  Test-Refused "of=\\.\GLOBALROOT$dos is refused" "\\.\GLOBALROOT$dos" $srcFile
+  Test-Refused "of=disk:$n is refused" "disk:$n" $srcFile
+  Test-Refused "of=$volSpell is refused" $volSpell $srcFile
+  Test-Refused "of=$dotSpell is refused" $dotSpell $srcFile
+
+  # Still readable and unchanged afterwards.
+  Test-Image "disk:$n unchanged after the refusals" @("if=disk:$n") $payload 'disk' | Out-Null
+  Test-Image "$volSpell unchanged after the refusals" @("if=$volSpell") $oracle 'volume' | Out-Null
+} catch {
+  Write-Host "FAIL exception: $($_.Exception.Message)"
+  Write-Host $_.ScriptStackTrace
+  $failures++
+} finally {
+  foreach ($v in @($rawVhd, $fmtVhd)) {
+    try { Dismount-TestVhd -Path $v } catch { Write-Host "warning: could not detach ${v}: $($_.Exception.Message)" }
+  }
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
+if ($failures -gt 0) { Write-Host "DEVICE-E2E: FAIL ($failures)"; exit 1 }
+Write-Host 'DEVICE-E2E: PASS'

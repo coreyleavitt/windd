@@ -1,0 +1,168 @@
+## The Win32 device endpoint: a physical disk, volume or CD-ROM read as a
+## source. Unbuffered, sector-aligned, positional I/O on a handle opened
+## FILE_SHARE_READ | FILE_SHARE_WRITE (RFC-0001 Endpoints, Devices).
+##
+## Length, sector size and the per-call transfer cap are all asked of the
+## device. A device is never opened for write here (RFC-0002).
+
+import std/[options, strutils]
+import endpoint, wide, win32, win32io
+
+type
+  DeviceKind* = enum
+    dkUnknown    ## decide from the handle
+    dkDisk, dkVolume, dkCdrom
+
+  Win32Device* = ref object of Endpoint
+    fh: OsHandle
+    spelling*: string
+    kind*: DeviceKind    ## dkDisk, dkVolume or dkCdrom once opened
+    mode*: uint32        ## raw FileModeInformation, read back from the kernel
+    attrs*: uint32       ## 0 where the device does not answer FileBasicInfo
+
+const
+  dwordBound = 0xFFFFFFFF'u32
+
+proc kindName*(k: DeviceKind): string =
+  case k
+  of dkDisk: "disk"
+  of dkVolume: "volume"
+  of dkCdrom: "cdrom"
+  of dkUnknown: "device"
+
+proc isCdromType*(deviceType: uint32): bool =
+  ## FILE_DEVICE_CD_ROM, FILE_DEVICE_CD_ROM_FILE_SYSTEM, FILE_DEVICE_DVD.
+  deviceType in [0x02'u32, 0x03, 0x33]
+
+proc deviceMaxTransfer*(mtl, mpp: uint32; pageSize, unit: int): int =
+  ## The largest single ReadFile for a device: the adapter's
+  ## min(MaximumTransferLength, MaximumPhysicalPages * page size), where 0 and
+  ## 0xFFFFFFFF mean unbounded on either term, then the DWORD bound every
+  ## ReadFile has, rounded down to a multiple of the unit.
+  var cap = int64(dwordBound)
+  if mtl != 0 and mtl != dwordBound:
+    cap = min(cap, int64(mtl))
+  if mpp != 0 and mpp != dwordBound:
+    cap = min(cap, int64(mpp) * int64(pageSize))
+  int(cap div int64(unit) * int64(unit))
+
+proc pageSize(): int =
+  var info: array[64, byte]
+  getSystemInfo(addr info[0])
+  int(cast[ptr uint32](addr info[4])[])
+
+proc u32At(b: openArray[byte]; off: int): uint32 =
+  uint32(b[off]) or (uint32(b[off + 1]) shl 8) or (uint32(b[off + 2]) shl 16) or
+    (uint32(b[off + 3]) shl 24)
+
+proc i64At(b: openArray[byte]; off: int): int64 =
+  int64(uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32))
+
+proc ioctl(h: Handle; code: uint32; inBuf: pointer; inSize: int;
+           outBuf: pointer; outSize: int): bool =
+  var returned: DWORD
+  deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
+                  addr returned, nil) != 0
+
+proc queryProperty(h: Handle; propertyId: uint32; buf: var array[64, byte]): bool =
+  var q = StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery)
+  ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr buf[0], buf.len)
+
+proc isUnit(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
+
+proc sectorSize(h: Handle): Option[int] =
+  ## StorageAccessAlignmentProperty's BytesPerLogicalSector; where the device
+  ## (a USB bridge, or possibly a volume handle) does not answer, the drive
+  ## geometry's BytesPerSector; last, the file system's logical sector size.
+  var buf: array[64, byte]
+  if queryProperty(h, StorageAccessAlignmentProperty, buf):
+    let n = u32At(buf, 16)           # BytesPerLogicalSector
+    if isUnit(n): return some(int(n))
+  var geo: array[256, byte]
+  if ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len):
+    let n = u32At(geo, 20)           # DISK_GEOMETRY.BytesPerSector
+    if isUnit(n): return some(int(n))
+  var storage: FileStorageInfo
+  if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
+                                  DWORD(sizeof storage)) != 0 and
+     isUnit(storage.logicalBytesPerSector):
+    return some(int(storage.logicalBytesPerSector))
+  none(int)
+
+proc isWholeDisk(h: Handle; length: int64): bool =
+  ## A whole disk's partition-zero info starts at offset 0 and spans the disk.
+  var p: array[256, byte]
+  if not ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len):
+    return false
+  i64At(p, 8) == 0 and i64At(p, 16) == length
+
+proc openDevice*(path, spelling: string; hint = dkUnknown;
+                 deviceType = 0'u32): Result[Win32Device, WinddError] =
+  ## `path` is the spelling layer's output. `hint` is what the spelling said
+  ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
+  ## told apart by its handle.
+  let w = toWide(path)
+  let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                      nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING, nil)
+  if h == invalidHandleValue:
+    return err(win32Error(opOpen, rSrc, 0, getLastError(), spelling))
+  let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
+
+  var length: int64
+  if not ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length):
+    return err(win32Error(opOpen, rSrc, 0, getLastError(),
+                          spelling & ": reading the device length"))
+
+  d.kind =
+    if hint != dkUnknown: hint
+    elif isCdromType(deviceType): dkCdrom
+    elif isWholeDisk(h, length): dkDisk
+    else: dkVolume
+
+  if d.kind == dkVolume:
+    # Without this, reads stop at the file system's idea of the volume's end
+    # and the trailing sectors are unreadable. Refusal is harmless: the
+    # length above already covers the partition.
+    discard ioctl(h, FSCTL_ALLOW_EXTENDED_DASD_IO, nil, 0, nil, 0)
+
+  let unitOpt = sectorSize(h)
+  if unitOpt.isNone:
+    return err(WinddError(op: opOpen, role: rSrc,
+                          msg: spelling & ": cannot determine the sector size"))
+  let unit = unitOpt.get
+
+  # The adapter's limits; where it does not answer, only the DWORD bound.
+  var adapter: array[64, byte]
+  let maxXfer =
+    if queryProperty(h, StorageAdapterProperty, adapter):
+      deviceMaxTransfer(u32At(adapter, 8), u32At(adapter, 12), pageSize(), unit)
+    else:
+      deviceMaxTransfer(0, 0, pageSize(), unit)
+
+  var iosb: IoStatusBlock
+  var mode: uint32
+  let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
+                                      FileModeInformationClass)
+  if status < 0:
+    return err(WinddError(op: opOpen, role: rSrc, code: uint32(status),
+                          msg: spelling & ": NtQueryInformationFile failed (NTSTATUS 0x" &
+                               toHex(uint32(status)) & ")"))
+  var basic: FileBasicInfo
+  if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
+                                  DWORD(sizeof basic)) != 0:
+    d.attrs = basic.fileAttributes
+
+  d.geo = Geometry(length: some(length), unit: unit, maxTransfer: maxXfer)
+  d.caps = {cRead}
+  d.mode = mode
+  ok(d)
+
+method newIo*(e: Win32Device; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Io =
+  newWin32Io(kind, off, len, buf)
+
+method start*(e: Win32Device; io: Io) =
+  startWin32Io(e.fh.h, io)
+
+method finish*(e: Win32Device; io: Io): Result[int, WinddError] =
+  finishWin32Io(e.fh.h, e.role, io)

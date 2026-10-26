@@ -158,7 +158,7 @@ suite "windd interim argv and interlock":
       let r = run(@["if=" & src, "of=" & target])
       check r.code == 1
       check "RFC-0002" in r.output
-      check r.trace.len == 0
+      check r.trace.filterIt(it.startsWith("open")).len == 0
     removeFile(src)
 
   test "a bare drive letter exits 1 and suggests vol:X (s6: was RFC-0002)":

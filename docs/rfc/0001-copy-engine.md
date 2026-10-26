@@ -90,7 +90,7 @@ body  = "Replaces the interim argv parse of s3 and s5 in place. --version stays 
 [[slice]]
 id    = "s11"
 title = "Summary: GNU three-line summary with records from ibs/obs, rendered pure, written as UTF-16 to a console and UTF-8 when redirected"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_summary.nim"
 body  = "Record math lives in the pure summary renderer, not the plan. Vectors: 3*bs+17 bytes, ibs=512 obs=4096 (in and out record counts differ), status=noxfer, status=none (empty stderr). WriteConsoleW when GetConsoleMode succeeds on stderr."
 

@@ -1,17 +1,23 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3 tdd (not started)   •   **Round:** architect rounds 1 and 2 done; state `ready`
+- **Stage:** 3 tdd (in progress)   •   **Round:** architect rounds 1 and 2 done; state `ready`
 - **Resume:** `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented`
 
-## Before s0: environment probe (record results here)
-- Docker Desktop switched to Windows containers; `docker info` OSType windows.
-  As of round 2 the Windows engine pipe was absent on this machine.
-- Pull `ghcr.io/coreyleavitt/nim:2.2.10-windows`; hello `nim c` in it.
-- `fsutil fsinfo sectorinfo` and a NO_BUFFERING open + aligned write on the
-  scratch disk and on `C:\app`. If the scratch disk refuses, escalate.
-- Read-only `CreateFileW` on `\\.\PhysicalDrive0` and `\\.\C:` in the
-  container, with `IOCTL_DISK_GET_LENGTH_INFO` (would allow an extra
-  container-side device-read check; s8 on the host stays the gate).
+## Environment probe (ran 2026-10-26, before s0)
+- Windows engine: Docker Desktop 29.2.1 exposes it at
+  `npipe:////./pipe/docker_engine_windows` (the `desktop-windows` context's
+  `dockerDesktopWindowsEngine` pipe does not exist here). `docker info`
+  OSType windows, default isolation hyperv, host build 26200. dev.ps1 must
+  pick the endpoint by probing OSType, not by context name.
+- Image present and current; `nim c` of a probe in the container: OK
+  (Nim 2.2.10, ~20 s cold including container start).
+- NO_BUFFERING, aligned 4096 write OK and unaligned 100-byte write refused
+  with 87 on all three: container TEMP
+  (`C:\Users\ContainerAdministrator\AppData\Local\Temp`), `C:\`, and the
+  `C:\app` bind mount. Scratch disk is usable for s3.
+- Devices in the container: `\\.\PhysicalDrive0` absent (error 2);
+  `\\.\C:` opens and answers GET_LENGTH_INFO but ReadFile fails with 50. No
+  container-side device-read check is possible; s8 on the host is the gate.
 
 ## Series
 - 0001 copy engine (ready); 0002 device writes, 0003 throughput, 0004
@@ -19,7 +25,7 @@
   the full flow on its own once 0001 lands.
 
 ## Slices (0001, after round 2: 20)
-- [ ] s0 toolchain skeleton, --version constant
+- [x] s0 toolchain skeleton, --version constant
 - [ ] s1 exe resources (rc, manifest, VERSIONINFO, static CRT check)
 - [ ] s2 pure aligned engine over Mem/Null endpoints
 - [ ] s3 walking skeleton E2E, kernel-readback unbuffered proof (property: files)

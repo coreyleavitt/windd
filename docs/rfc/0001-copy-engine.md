@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0001"
 title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device reads"
-state      = "ready"
+state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
@@ -13,7 +13,7 @@ value      = "high"
 [[slice]]
 id    = "s0"
 title = "Toolchain skeleton: Dockerfile, dev.ps1, windd --version (a constant) through the real exe"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_version.nim"
 body  = "Preceded by the environment probe recorded in the handoff (not a slice): Docker Desktop in Windows-containers mode, `docker info` OSType windows, image pulled, a hello `nim c` in the container; `fsutil fsinfo sectorinfo` plus a NO_BUFFERING open and aligned write on the scratch disk and on C:\\app; a read-only CreateFileW on \\\\.\\PhysicalDrive0 and \\\\.\\C: inside the container with IOCTL_DISK_GET_LENGTH_INFO. If the scratch disk refuses NO_BUFFERING, stop and escalate: s3 cannot pass in the container. Slice: Dockerfile FROM ghcr.io/coreyleavitt/nim:2.2.10-windows; dev.ps1 fails fast unless docker reports a windows OSType, passes -m 8g, mounts the repo at C:\\app and a named nimcache volume; `build` writes windd.exe into the mount; `test <path>` builds the exe, then compiles and runs the test with WINDD_EXE set and TEMP on the container's scratch disk (never C:\\app). `nim c -r`, never `nimble test`. nim.cfg: --mm:orc, --path:src."
 

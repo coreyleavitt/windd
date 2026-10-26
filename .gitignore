@@ -5,3 +5,4 @@ nimcache/
 *.vhd
 *.vhdx
 testresults/
+bin/

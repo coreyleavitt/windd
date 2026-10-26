@@ -35,16 +35,16 @@
 - [ ] s7 host VHD fixture builder
 - [ ] s8 device reads E2E (property complete)
 - [ ] s9 CI host leg: windows-2025 workflow + ci_probe.ps1
-- [x] s10 operand grammar (pure)
-- [x] s11 summary
-- [x] s12 operands E2E
-- [x] s13 progress
-- [x] s14 inventory model + render (pure)
-- [x] s15 windd list (host, de-elevated token)
-- [x] s16 errors, exit 2/3
-- [x] s17 elevation hint (host, self-demoting)
-- [x] s18 interrupt (exit 4)
-- [x] s19 no-buffering-refused fallback
+- [ ] s10 operand grammar (pure)
+- [ ] s11 summary
+- [ ] s12 operands E2E
+- [ ] s13 progress
+- [ ] s14 inventory model + render (pure)
+- [ ] s15 windd list (host, de-elevated token)
+- [ ] s16 errors, exit 2/3
+- [ ] s17 elevation hint (host, self-demoting)
+- [ ] s18 interrupt (exit 4)
+- [ ] s19 no-buffering-refused fallback
 
 ## Open forks (awaiting Corey)
 - none.

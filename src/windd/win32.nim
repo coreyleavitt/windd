@@ -30,7 +30,32 @@ type
   FileEndOfFileInfo* = object
     endOfFile*: int64
 
+  FileFsDeviceInfo* = object
+    deviceType*, characteristics*: uint32
+
+  FileStandardInfo* = object          # FILE_STANDARD_INFORMATION
+    allocationSize*, endOfFile*: int64
+    numberOfLinks*: uint32
+    deletePending*, directory*: uint8
+    pad: uint16
+
+  FileIdInfo* = object                # FILE_ID_INFO
+    volumeSerialNumber*: uint64
+    fileId*: array[16, uint8]
+
 const
+  FILE_FLAG_BACKUP_SEMANTICS* = 0x02000000'u32
+  ERROR_FILE_NOT_FOUND* = 2'u32
+  ERROR_PATH_NOT_FOUND* = 3'u32
+  STATUS_BUFFER_OVERFLOW* = cast[int32](0x80000005'u32)
+
+  # FS_INFORMATION_CLASS and FILE_INFORMATION_CLASS values for the Nt calls
+  FileFsDeviceInformationClass* = 4'i32
+  FileFsAttributeInformationClass* = 5'i32
+  FileStandardInformationClass* = 5'i32
+  FileNameInformationClass* = 9'i32
+  FileIdInfoClass* = 18'i32
+
   MEM_COMMIT* = 0x1000'u32
   MEM_RESERVE* = 0x2000'u32
   MEM_RELEASE* = 0x8000'u32
@@ -111,6 +136,10 @@ proc multiByteToWideChar*(codePage, flags: DWORD; s: cstring; n: int32;
 proc wideCharToMultiByte*(codePage, flags: DWORD; wide: pointer; n: int32;
                           s: pointer; sLen: int32; defChar, usedDef: pointer): int32
   {.importc: "WideCharToMultiByte", stdcall.}
+
+proc ntQueryVolumeInformationFile*(h: Handle; iosb: ptr IoStatusBlock; info: pointer;
+                                   length: uint32; cls: int32): int32
+  {.importc: "NtQueryVolumeInformationFile", stdcall, dynlib: "ntdll".}
 
 proc ntQueryInformationFile*(h: Handle; iosb: ptr IoStatusBlock; info: pointer;
                              length: uint32; cls: int32): int32

@@ -55,7 +55,7 @@ body  = "Interim argv adds seek=, skip=, count= with iflag=skip_bytes,count_byte
 [[slice]]
 id    = "s6"
 title = "Endpoint classification: spellings, zero-access probe of the opened object's device type, refusals for device targets, streams, pipes and character devices"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_endpoints.nim"
 body  = "Replaces s3's spelling guard. Every target is first opened with zero access and classified by NtQueryVolumeInformationFile(FileFsDeviceInformation); a file additionally requires GetFinalPathNameByHandleW to succeed. A device target is refused (exit 1) before any handle with write access exists, whatever the spelling: \\\\.\\GLOBALROOT\\Device\\Harddisk0\\DR0, \\\\.\\Harddisk0Partition1 and a symlink to \\??\\PhysicalDrive0 are vectors. nul is recognised from GetFullPathNameW's \\\\.\\nul, so NUL, nul.txt and C:\\nul match. vol:C, vol:C: and vol:{GUID} parse. Runs in the container; no device is opened for write."
 
@@ -405,7 +405,9 @@ is first opened with zero access and its device type read with
 answer `GetFinalPathNameByHandleW`. A disk, volume or CD-ROM device is
 refused before any handle with write access exists, so
 `\\.\GLOBALROOT\Device\Harddisk0\DR0` and a symlink to `\??\PhysicalDrive0`
-are refused like `disk:0`. Character devices and pipes are refused (0006).
+are refused like `disk:0`. The rule and its evidence are in
+`docs/research/0001-endpoint-classification.md`. Character devices and pipes
+are refused (0006).
 Sources go through the same probe, so `\\.\CdRom0` is a read-only device
 source with its own unit, not an accidental file.
 

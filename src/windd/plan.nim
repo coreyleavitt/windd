@@ -13,9 +13,6 @@ type
     transferSize*: int        # requested; 0 means the default (1 MiB)
     notrunc*: bool            # conv=notrunc: never shorten the target
 
-  Refusal* = object
-    msg*: string
-
   Transfer* = object
     ## One target-aligned window and everything needed to execute it.
     dstOff*: int64            # window start in the target, a multiple of unit

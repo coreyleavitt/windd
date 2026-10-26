@@ -1,0 +1,69 @@
+## The pure spelling layer: what the operand says, before anything is opened.
+## It never decides what an object is; the probe does that (RFC-0001 Endpoints).
+
+import std/strutils
+import vendor/results
+import errors, wide
+
+type
+  Hint* = enum
+    hkPath      ## anything else: the probe classifies the opened object
+    hkDisk      ## disk:N
+    hkVolume    ## vol:X, vol:{GUID}
+
+  EndpointSpec* = object
+    spelling*: string   ## as the caller wrote it
+    path*: string       ## what to open
+    hint*: Hint
+
+proc isGuid(s: string): bool =
+  ## {8-4-4-4-12} hex digits.
+  if s.len != 38 or s[0] != '{' or s[^1] != '}': return false
+  for i in 1 ..< 37:
+    if i in {9, 14, 19, 24}:
+      if s[i] != '-': return false
+    elif s[i] notin HexDigits: return false
+  true
+
+proc refuse(msg: string): Result[EndpointSpec, Refusal] =
+  err(Refusal(msg: msg))
+
+proc classify*(spelling: string): Result[EndpointSpec, Refusal] =
+  if spelling == "-":
+    return refuse("'-' (standard streams) is not supported yet (planned: RFC-0006, streams)")
+  let lower = spelling.toLowerAscii
+
+  if lower.startsWith("disk:"):
+    let n = spelling[5 .. ^1]
+    if n.len == 0 or n.len > 4 or not n.allCharsInSet(Digits):
+      return refuse("bad disk number in '" & spelling & "' (expected disk:N, e.g. disk:0)")
+    return ok(EndpointSpec(spelling: spelling, path: "\\\\.\\PhysicalDrive" & n,
+                           hint: hkDisk))
+
+  if lower.startsWith("vol:"):
+    var v = spelling[4 .. ^1]
+    if v.len >= 1 and v.len <= 2 and v[0] in Letters and (v.len == 1 or v[1] == ':'):
+      return ok(EndpointSpec(spelling: spelling,
+                             path: "\\\\.\\" & v[0].toUpperAscii & ":", hint: hkVolume))
+    if isGuid(v):
+      return ok(EndpointSpec(spelling: spelling, path: "\\\\?\\Volume" & v,
+                             hint: hkVolume))
+    return refuse("bad volume in '" & spelling &
+                  "' (expected vol:X, vol:X: or vol:{GUID})")
+
+  if spelling.len == 2 and spelling[0] in Letters and spelling[1] == ':':
+    return refuse("'" & spelling & "' is a drive-relative path on Windows, not the volume; " &
+                  "use vol:" & spelling[0].toUpperAscii & " for the volume")
+
+  # Everything else is a path for the probe. GetFullPathNameW maps nul, NUL,
+  # nul.txt and C:\nul to \\.\nul, and leaves \\.\ and \\?\ paths alone.
+  let full = fullPath(spelling)
+  if not full.ok:
+    return refuse(spelling & ": not a valid path (error " & $full.code & ")")
+  let p = full.path
+  if p.len >= 4 and p[0 .. 1] == "\\\\" and p[2] in {'?', '.'} and p[3] == '\\':
+    ok(EndpointSpec(spelling: spelling, path: p, hint: hkPath))
+  elif p.len >= 2 and p[0 .. 1] == "\\\\":
+    ok(EndpointSpec(spelling: spelling, path: "\\\\?\\UNC\\" & p[2 .. ^1], hint: hkPath))
+  else:
+    ok(EndpointSpec(spelling: spelling, path: "\\\\?\\" & p, hint: hkPath))

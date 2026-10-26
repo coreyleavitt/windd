@@ -1,0 +1,286 @@
+## s6 gate: endpoints are classified by probing the opened object, never by
+## spelling. Everything here uses objects a container has: \\.\C: opens (and
+## answers a length query) but cannot be read, and no physical disk exists.
+## The probe line must precede any open line, so a refused target is proven
+## never to have reached an open with write access.
+##
+## Helpers return bool; unittest's `check` inside a helper does not fail the
+## calling test.
+
+import std/[os, osproc, sequtils, streams, strtabs, strutils, unittest]
+import windd/[win32, wide]
+
+const K = 1024
+
+let exe = getEnv("WINDD_EXE")
+
+proc createSymbolicLinkW(link, target: pointer; flags: uint32): uint8
+  {.importc: "CreateSymbolicLinkW", stdcall, dynlib: "kernel32".}
+proc queryDosDeviceW(name, buf: pointer; ch: uint32): uint32
+  {.importc: "QueryDosDeviceW", stdcall, dynlib: "kernel32".}
+proc getVolumeNameForVolumeMountPointW(mountPoint, buf: pointer; ch: uint32): int32
+  {.importc: "GetVolumeNameForVolumeMountPointW", stdcall, dynlib: "kernel32".}
+proc createNamedPipeW(name: pointer; openMode, pipeMode, maxInstances, outBuf,
+                      inBuf, timeout: uint32; sec: pointer): Handle
+  {.importc: "CreateNamedPipeW", stdcall, dynlib: "kernel32".}
+
+proc pattern(n: int; seed = 0): string =
+  result = newString(n)
+  for i in 0 ..< n:
+    result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) and 0xFF)
+
+type Run = object
+  code: int
+  output: string
+  trace: seq[string]
+
+var counter = 0
+
+proc scratch(name: string): string =
+  inc counter
+  getTempDir() / ("windd_s6_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+
+proc run(args: openArray[string]): Run =
+  let traceFile = scratch("trace.txt")
+  var env = newStringTable(modeCaseInsensitive)
+  for k, v in envPairs(): env[k] = v
+  env["WINDD_TRACE"] = traceFile
+  let p = startProcess(exe, args = @args, env = env, options = {poStdErrToStdOut})
+  result.output = p.outputStream.readAll()
+  result.code = p.waitForExit()
+  p.close()
+  if fileExists(traceFile):
+    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
+    removeFile(traceFile)
+
+proc field(line, key: string): string =
+  for part in line.splitWhitespace:
+    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
+
+proc linesOf(r: Run; prefix: string): seq[string] =
+  r.trace.filterIt(it.startsWith(prefix))
+
+proc probeKind(r: Run; role: string): string =
+  let l = r.linesOf("probe role=" & role)
+  if l.len == 1: field(l[0], "kind") else: "<" & $l.len & " probe lines>"
+
+proc neverOpenedDst(r: Run): bool =
+  r.linesOf("open role=dst").len == 0
+
+proc wideBuf(w: seq[uint16]): string =
+  var n = 0
+  while n < w.len and w[n] != 0: inc n
+  fromWide(w.toOpenArray(0, n - 1))
+
+proc cVolumeGuidPath(): string =
+  ## \\?\Volume{GUID} for C:, without the trailing backslash.
+  let mp = toWide("C:\\")
+  var buf = newSeq[uint16](100)
+  if getVolumeNameForVolumeMountPointW(addr mp[0], addr buf[0], 100) == 0: return ""
+  result = wideBuf(buf)
+  result.removeSuffix('\\')
+
+proc cDevicePath(): string =
+  ## \Device\... that C: is a DOS name for.
+  let n = toWide("C:")
+  var buf = newSeq[uint16](1024)
+  if queryDosDeviceW(addr n[0], addr buf[0], 1024) == 0: return ""
+  wideBuf(buf)
+
+proc expectDeviceRefusal(r: Run; role = "dst"): bool =
+  result = r.code == 1 and "RFC-0002" in r.output and
+           r.probeKind(role) == "device" and r.neverOpenedDst()
+  if not result:
+    echo "expected a device refusal, got code ", r.code, ": ", r.output.strip,
+         " | trace: ", r.trace
+
+suite "device targets are refused by the probe":
+  test "WINDD_EXE names a built exe":
+    check exe.len > 0
+    check fileExists(exe)
+
+  test "the container exposes the objects these tests need":
+    check cVolumeGuidPath().startsWith("\\\\?\\Volume{")
+    check cDevicePath().startsWith("\\Device\\")
+    echo "C: guid path: ", cVolumeGuidPath(), "  device: ", cDevicePath()
+
+  test "of=\\\\.\\C: is a device":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    let r = run(@["if=" & src, "of=\\\\.\\C:"])
+    check expectDeviceRefusal(r)
+    check "devtype=0x" in r.linesOf("probe")[0]
+    echo "\\\\.\\C: -> ", r.linesOf("probe")
+    removeFile(src)
+
+  test "of=\\\\?\\Volume{GUID} without the trailing backslash is a device":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    let g = cVolumeGuidPath()
+    check g.len > 0
+    let r = run(@["if=" & src, "of=" & g])
+    check expectDeviceRefusal(r)
+    echo g, " -> ", r.linesOf("probe")
+    removeFile(src)
+
+  test "of=\\\\.\\GLOBALROOT\\Device\\... is a device":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    let d = cDevicePath()
+    check d.len > 0
+    let r = run(@["if=" & src, "of=\\\\.\\GLOBALROOT" & d])
+    check expectDeviceRefusal(r)
+    echo "GLOBALROOT" & d, " -> ", r.linesOf("probe")
+    removeFile(src)
+
+  test "a file symlink to a device is a device":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    var refused = false
+    for target in ["\\\\.\\C:", "\\??\\C:"]:
+      let link = scratch("link.bin")
+      let l = toWide(link)
+      let t = toWide(target)
+      if createSymbolicLinkW(addr l[0], addr t[0], 0) == 0:
+        echo "CreateSymbolicLinkW(", target, ") failed: ", getLastError()
+        continue
+      let r = run(@["if=" & src, "of=" & link])
+      echo "symlink -> ", target, ": code ", r.code, " ", r.linesOf("probe")
+      if expectDeviceRefusal(r): refused = true
+      removeFile(link)
+      if refused: break
+    check refused
+    removeFile(src)
+
+  test "disk:0 and vol:C are refused at the spelling layer, before any probe":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    for target in ["disk:0", "vol:C", "vol:C:", "vol:{01234567-89ab-cdef-0123-456789abcdef}"]:
+      let r = run(@["if=" & src, "of=" & target])
+      check r.code == 1
+      check "RFC-0002" in r.output
+      check r.trace.len == 0
+    removeFile(src)
+
+suite "other refusals":
+  test "a bare drive letter is refused and suggests vol:X":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    for (t, hint) in [("C:", "vol:C"), ("c:", "vol:C")]:
+      let r = run(@["if=" & src, "of=" & t])
+      check r.code == 1
+      check hint in r.output
+      check r.trace.len == 0
+    removeFile(src)
+
+  test "- names RFC-0006":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    for r in [run(@["if=" & src, "of=-"]), run(@["if=-", "of=" & scratch("d.bin")])]:
+      check r.code == 1
+      check "RFC-0006" in r.output
+      check r.trace.len == 0
+    removeFile(src)
+
+  test "a directory target is refused as a directory":
+    let src = scratch("src.bin")
+    let dir = scratch("dir")
+    writeFile(src, pattern(64 * K))
+    createDir(dir)
+    let r = run(@["if=" & src, "of=" & dir])
+    check r.code == 1
+    check "is a directory" in r.output
+    check r.probeKind("dst") == "directory"
+    check r.neverOpenedDst()
+    removeDir(dir)
+    removeFile(src)
+
+  test "a directory source is refused as a directory":
+    let dir = scratch("dir")
+    createDir(dir)
+    let r = run(@["if=" & dir, "of=" & scratch("d.bin")])
+    check r.code == 1
+    check "is a directory" in r.output
+    removeDir(dir)
+
+  test "a named pipe target is refused, naming RFC-0006":
+    let name = "\\\\.\\pipe\\windd-test-" & $getCurrentProcessId()
+    let w = toWide(name)
+    let pipe = createNamedPipeW(addr w[0], 3, 0, 1, 4096, 4096, 0, nil)
+    check pipe != invalidHandleValue
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    let r = run(@["if=" & src, "of=" & name])
+    check r.code == 1
+    check "RFC-0006" in r.output
+    check r.probeKind("dst") == "pipe"
+    check r.neverOpenedDst()
+    discard closeHandle(pipe)
+    removeFile(src)
+
+  test "a nul source is refused":
+    let r = run(@["if=nul", "of=" & scratch("d.bin")])
+    check r.code == 1
+    check r.probeKind("src") == "null"
+
+  test "device sources are not yet enabled (s8)":
+    for source in ["vol:C", "\\\\.\\C:"]:
+      let r = run(@["if=" & source, "of=" & scratch("d.bin")])
+      check r.code == 1
+      check "device sources are not yet enabled" in r.output
+      check r.probeKind("src") == "device"
+      check r.linesOf("open").len == 0
+
+suite "nul target":
+  test "of=nul, NUL and C:\\nul copy and exit 0, with kind=null":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(3 * 64 * K + 100))
+    for target in ["nul", "NUL", "C:\\nul"]:
+      let r = run(@["if=" & src, "of=" & target])
+      check r.code == 0
+      check r.probeKind("dst") == "null"
+      let o = r.linesOf("open role=dst")
+      check o.len == 1
+      if o.len == 1:
+        check field(o[0], "kind") == "null"
+        check parseInt(field(o[0], "unit")) in [512, 4096]
+    removeFile(src)
+
+suite "regular targets":
+  test "a new target and an existing target copy byte-exact":
+    let src = scratch("src.bin")
+    let dst = scratch("dst.bin")
+    let data = pattern(3 * 64 * K)
+    writeFile(src, data)
+    var r = run(@["if=" & src, "of=" & dst])
+    check r.code == 0
+    check r.probeKind("dst") == "absent"
+    check readFile(dst) == data
+    writeFile(dst, pattern(256 * K, seed = 5))
+    r = run(@["if=" & src, "of=" & dst])
+    check r.code == 0
+    check r.probeKind("dst") == "file"
+    check r.probeKind("src") == "file"
+    check readFile(dst) == data
+    check r.trace.mapIt(it.split(' ')[0]) == @["probe", "probe", "open", "open", "xfer"]
+    removeFile(src)
+    removeFile(dst)
+
+  test "a symlink to a regular file is followed":
+    let src = scratch("src.bin")
+    let real = scratch("real.bin")
+    let link = scratch("link.bin")
+    let data = pattern(64 * K)
+    writeFile(src, data)
+    writeFile(real, pattern(128 * K, seed = 3))
+    let l = toWide(link)
+    let t = toWide(real)
+    if createSymbolicLinkW(addr l[0], addr t[0], 0) != 0:
+      let r = run(@["if=" & src, "of=" & link])
+      check r.code == 0
+      check readFile(real) == data
+      removeFile(link)
+    else:
+      echo "symlink creation unavailable, skipped"
+    removeFile(src)
+    removeFile(real)

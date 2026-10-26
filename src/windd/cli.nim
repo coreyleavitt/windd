@@ -3,11 +3,10 @@
 ##
 ## The argv here is the interim surface of RFC-0001 s3 and s5: if=, of=,
 ## --transfer-size=, skip=, seek=, count=, iflag=, oflag=seek_bytes and
-## conv=notrunc, with a fixed bs of 512. s10 replaces the parse; s6 replaces
-## the spelling guard.
+## conv=notrunc, with a fixed bs of 512. s10 replaces the parse.
 
 import std/[options, strutils]
-import engine, endpoint, plan, trace, win32file
+import engine, endpoint, memendpoint, plan, probe, spelling, trace, win32file
 
 const
   usage = "usage: windd if=<file> of=<file> [skip=N] [seek=N] [count=N] " &
@@ -97,14 +96,6 @@ proc parseArgs(args: seq[string]): Option[Args] =
   if not (a.haveSrc and a.haveDst): return none(Args)
   some(a)
 
-proc isDeviceSpelling(target: string): bool =
-  ## Interim interlock (replaced by the object probe in s6): refuse any
-  ## spelling that names a device, before anything is opened.
-  let t = target.replace('/', '\\').toLowerAscii
-  t.startsWith("\\\\.\\") or t.startsWith("\\\\?\\") or
-    t.startsWith("disk:") or t.startsWith("vol:") or
-    (t.len == 2 and t[0] in {'a' .. 'z'} and t[1] == ':')
-
 proc fail(msg: string): int =
   stderr.writeLine "windd: " & msg
   stderr.flushFile
@@ -116,18 +107,67 @@ proc runCli*(args: seq[string]): int =
     stderr.writeLine usage
     return 1
   let a = parsed.get
-  if isDeviceSpelling(a.dst):
+  let ss = classify(a.src)
+  if ss.isErr: return fail(ss.error.msg)
+  let ds = classify(a.dst)
+  if ds.isErr: return fail(ds.error.msg)
+  if ds.get.hint != hkPath:
     return fail("device targets are not supported (planned: RFC-0002, safe device writes): " &
                 a.dst)
 
-  let src = openFile(a.src, rSrc)
+  # Classify what each path opens as, before anything is opened for I/O.
+  let sp = probe(ss.get.path, rSrc)
+  if sp.isErr:
+    stderr.writeLine "windd: " & $sp.error
+    return 2
+  trace(probeLine(rSrc, sp.get))
+  case sp.get.kind
+  of okFile, okAbsent: discard    # an absent source fails to open, exit 2
+  of okStorageDevice:
+    return fail("device sources are not yet enabled: " & a.src)
+  of okNull:
+    return fail("nul is not a source: " & a.src)
+  of okDirectory:
+    return fail("source is a directory: " & a.src)
+  of okPipe, okCharDevice:
+    return fail("pipes and character devices are not supported " &
+                "(planned: RFC-0006, streams): " & a.src)
+
+  let dp = probe(ds.get.path, rDst)
+  if dp.isErr:
+    stderr.writeLine "windd: " & $dp.error
+    return 2
+  trace(probeLine(rDst, dp.get))
+  case dp.get.kind
+  of okFile, okAbsent, okNull: discard
+  of okStorageDevice:
+    return fail("device targets are not supported (planned: RFC-0002, safe device writes): " &
+                a.dst)
+  of okPipe, okCharDevice:
+    return fail("pipes and character devices are not supported " &
+                "(planned: RFC-0006, streams): " & a.dst)
+  of okDirectory:
+    return fail("target is a directory: " & a.dst)
+
+  let src = openFile(ss.get.path, a.src, rSrc)
   if src.isErr:
     stderr.writeLine "windd: " & $src.error
     return 2
-  let dst = openFile(a.dst, rDst)
-  if dst.isErr:
-    stderr.writeLine "windd: " & $dst.error
-    return 2
+  var dst: Endpoint
+  var dstOpen: string
+  if dp.get.kind == okNull:
+    # nul has no length and no sectors; take the source's unit, at least 512.
+    dst = newNullEndpoint(max(src.get.geo.unit, 512))
+    dstOpen = openLine(rDst, a.dst, "null", dst.geo.unit, 0, 0)
+  else:
+    let f = openFile(ds.get.path, a.dst, rDst, dp.get.id)
+    if f.isErr:
+      if f.error.msg == targetChangedMsg:
+        return fail(targetChangedMsg & ": " & a.dst)
+      stderr.writeLine "windd: " & $f.error
+      return 2
+    dst = f.get
+    dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.mode, f.get.attrs)
 
   let req = PlanRequest(
     srcOff: a.skip * (if a.skipBytes: 1'i64 else: block512),
@@ -135,15 +175,15 @@ proc runCli*(args: seq[string]): int =
     count: if a.count.isSome: some(a.count.get * (if a.countBytes: 1'i64 else: block512))
            else: none(int64),
     notrunc: a.notrunc, transferSize: a.transferSize)
-  let p = plan(req, src.get.geo, dst.get.geo)
+  let p = plan(req, src.get.geo, dst.geo)
   if p.isErr:
     return fail(p.error.msg)
 
-  for f in [src.get, dst.get]:
-    trace(openLine(f.role, f.spelling, f.geo.unit, f.mode, f.attrs))
+  trace(openLine(rSrc, a.src, "file", src.get.geo.unit, src.get.mode, src.get.attrs))
+  trace(dstOpen)
   trace(xferLine(p.get.transfer))
 
-  let outcome = copy(p.get, src.get, dst.get, nil)
+  let outcome = copy(p.get, src.get, dst, nil)
   if outcome.error.isSome:
     stderr.writeLine "windd: " & $outcome.error.get
     return 3

@@ -11,6 +11,12 @@ type
     code*: uint32   # Win32 error code; 0 for windd's own conditions
     msg*: string
 
+type
+  Refusal* = object
+    ## A pure layer's "no": the message is the whole explanation.
+    msg*: string
+
+const targetChangedMsg* = "target changed while opening"
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
 
 proc `$`*(e: WinddError): string =

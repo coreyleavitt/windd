@@ -5,7 +5,7 @@
 ## overlapped executor later.
 
 import std/[options, strutils]
-import endpoint, win32
+import endpoint, probe, wide, win32
 
 type
   FileHandle = object
@@ -27,63 +27,18 @@ proc `=destroy`(f: FileHandle) =
 
 proc `=copy`(dst: var FileHandle; src: FileHandle) {.error.}
 
-proc toWide(s: string): seq[uint16] =
-  let n = multiByteToWideChar(CP_UTF8, 0, cstring(s), int32(s.len), nil, 0)
-  result = newSeq[uint16](n + 1)
-  if n > 0:
-    discard multiByteToWideChar(CP_UTF8, 0, cstring(s), int32(s.len), addr result[0], n)
-
-proc fromWide(w: openArray[uint16]): string =
-  if w.len == 0: return ""
-  let n = wideCharToMultiByte(CP_UTF8, 0, unsafeAddr w[0], int32(w.len), nil, 0, nil, nil)
-  result = newString(n)
-  if n > 0:
-    discard wideCharToMultiByte(CP_UTF8, 0, unsafeAddr w[0], int32(w.len),
-                                addr result[0], n, nil, nil)
-
-proc messageFor*(code: DWORD): string =
-  ## FormatMessageW text in the neutral language, without the trailing CRLF.
-  var buf: array[512, uint16]
-  let n = formatMessageW(FORMAT_MESSAGE_FROM_SYSTEM or FORMAT_MESSAGE_IGNORE_INSERTS,
-                         nil, code, 0, addr buf[0], DWORD(buf.len), nil)
-  result = fromWide(buf.toOpenArray(0, int(n) - 1))
-  while result.len > 0 and result[^1] in {'\r', '\n', ' '}:
-    result.setLen(result.len - 1)
-  if result.len == 0:
-    result = "error " & $code
-
 proc win32Error(op: IoOp; role: Role; offset: int64; code: DWORD;
                 context = ""): WinddError =
   let text = messageFor(code)
   WinddError(op: op, role: role, offset: offset, code: code,
              msg: if context.len > 0: context & ": " & text else: text)
 
-proc extendedPath(path: string): Result[string, WinddError] =
-  ## Absolute, with the \\?\ (or \\?\UNC\) prefix so length limits and
-  ## reserved names such as con or com1 do not apply.
+proc openFile*(path, spelling: string; role: Role;
+               probedId = none(FileIdInfo)): Result[Win32File, WinddError] =
+  ## `path` is the spelling layer's output. A target is opened OPEN_ALWAYS and
+  ## never truncated; before it is trusted with a write, the handle is
+  ## classified again, and must be the very file the probe saw.
   let w = toWide(path)
-  let need = getFullPathNameW(addr w[0], 0, nil, nil)
-  if need == 0:
-    return err(win32Error(opOpen, rSrc, 0, getLastError(), path))
-  var buf = newSeq[uint16](int(need) + 1)
-  let n = getFullPathNameW(addr w[0], DWORD(buf.len), addr buf[0], nil)
-  if n == 0 or int(n) >= buf.len:
-    return err(win32Error(opOpen, rSrc, 0, getLastError(), path))
-  let full = fromWide(buf.toOpenArray(0, int(n) - 1))
-  if full.len >= 4 and full[0 .. 1] == "\\\\" and full[2] in {'?', '.'} and full[3] == '\\':
-    ok(full)
-  elif full.len >= 2 and full[0 .. 1] == "\\\\":
-    ok("\\\\?\\UNC\\" & full[2 .. ^1])
-  else:
-    ok("\\\\?\\" & full)
-
-proc openFile*(path: string; role: Role): Result[Win32File, WinddError] =
-  let ext = extendedPath(path)
-  if ext.isErr:
-    var e = ext.error
-    e.role = role
-    return err(e)
-  let w = toWide(ext.get)
   let (access, share, disposition) =
     if role == rSrc:
       (GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, OPEN_EXISTING)
@@ -92,27 +47,41 @@ proc openFile*(path: string; role: Role): Result[Win32File, WinddError] =
   let h = createFileW(addr w[0], access, share, nil, disposition,
                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING, nil)
   if h == invalidHandleValue:
-    return err(win32Error(opOpen, role, 0, getLastError(), path))
-  let f = Win32File(fh: FileHandle(h: h), spelling: path, role: role)
+    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
+  let f = Win32File(fh: FileHandle(h: h), spelling: spelling, role: role)
+
+  if role == rDst:
+    let now = reclassify(h, spelling)
+    if now.isErr:
+      var e = now.error
+      e.role = role
+      return err(e)
+    var changed = now.get.kind != okFile
+    if not changed and probedId.isSome:
+      let id = now.get.id
+      changed = id.isNone or id.get.volumeSerialNumber != probedId.get.volumeSerialNumber or
+                id.get.fileId != probedId.get.fileId
+    if changed:
+      return err(WinddError(op: opOpen, role: role, msg: targetChangedMsg))
 
   var storage: FileStorageInfo
   if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                   DWORD(sizeof storage)) == 0:
-    return err(win32Error(opOpen, role, 0, getLastError(), path))
+    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
   var size: int64
   if getFileSizeEx(h, addr size) == 0:
-    return err(win32Error(opOpen, role, 0, getLastError(), path))
+    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
   var basic: FileBasicInfo
   if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
                                   DWORD(sizeof basic)) == 0:
-    return err(win32Error(opOpen, role, 0, getLastError(), path))
+    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
   var iosb: IoStatusBlock
   var mode: uint32
   let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
                                       FileModeInformationClass)
   if status < 0:
     return err(WinddError(op: opOpen, role: role, code: uint32(status),
-                          msg: path & ": NtQueryInformationFile failed (NTSTATUS 0x" &
+                          msg: spelling & ": NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
 
   let unit = int(storage.logicalBytesPerSector)

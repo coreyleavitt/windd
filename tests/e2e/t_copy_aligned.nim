@@ -154,14 +154,34 @@ suite "windd interim argv and interlock":
   test "device-spelled targets exit 1 naming RFC-0002 and open nothing":
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
-    for target in ["\\\\.\\PhysicalDrive0", "//./PhysicalDrive0",
-                   "\\\\?\\GLOBALROOT\\Device\\Harddisk0\\DR0",
-                   "\\\\.\\physicaldrive0", "//?/globalroot/device/harddisk0/dr0",
-                   "disk:0", "vol:C", "C:", "c:"]:
+    for target in ["disk:0", "vol:C"]:
       let r = run(@["if=" & src, "of=" & target])
       check r.code == 1
       check "RFC-0002" in r.output
       check r.trace.len == 0
+    removeFile(src)
+
+  test "a bare drive letter exits 1 and suggests vol:X (s6: was RFC-0002)":
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    for target in ["C:", "c:"]:
+      let r = run(@["if=" & src, "of=" & target])
+      check r.code == 1
+      check "vol:C" in r.output
+      check r.trace.len == 0
+    removeFile(src)
+
+  test "device-namespace paths that do not exist exit 2 and never open the target (s6: was exit 1)":
+    # The container has no PhysicalDrive0 or Harddisk0: the probe finds them
+    # absent and the open fails. Existing devices are refused in t_endpoints.
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    for target in ["\\\\.\\PhysicalDrive0", "//./PhysicalDrive0",
+                   "\\\\?\\GLOBALROOT\\Device\\Harddisk0\\DR0",
+                   "\\\\.\\physicaldrive0", "//?/globalroot/device/harddisk0/dr0"]:
+      let r = run(@["if=" & src, "of=" & target])
+      check r.code == 2
+      check r.linesOf("open").len == 0
     removeFile(src)
 
   test "an unknown operand exits 1 with a usage line":

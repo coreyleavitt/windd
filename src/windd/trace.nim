@@ -2,14 +2,29 @@
 ## The keys and their order are a contract that tests parse (RFC-0001 Trace).
 
 import std/[os, strutils]
-import errors
+import errors, probe
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
-proc openLine*(role: Role; endpoint: string; unit: int; mode, attrs: uint32): string =
+proc roleName(role: Role): string = (if role == rSrc: "src" else: "dst")
+
+proc probeLine*(role: Role; p: Probed): string =
+  ## Always precedes the `open` line of the same role.
+  let kind = case p.kind
+    of okFile: "file"
+    of okDirectory: "directory"
+    of okStorageDevice: "device"
+    of okNull: "null"
+    of okPipe: "pipe"
+    of okCharDevice: "char"
+    of okAbsent: "absent"
+  "probe role=" & roleName(role) & " kind=" & kind & " devtype=0x" &
+    toHex(BiggestInt(p.deviceType), 2)
+
+proc openLine*(role: Role; endpoint, kind: string; unit: int; mode, attrs: uint32): string =
   ## `buffered` is the constant 0 until a buffered fallback exists (s19).
-  "open role=" & (if role == rSrc: "src" else: "dst") & " endpoint=" & endpoint &
-    " kind=file unit=" & $unit & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
+  "open role=" & roleName(role) & " endpoint=" & endpoint &
+    " kind=" & kind & " unit=" & $unit & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
     " buffered=0"
 
 proc xferLine*(size: int): string = "xfer size=" & $size

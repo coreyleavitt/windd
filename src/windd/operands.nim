@@ -21,7 +21,7 @@ type
   OFlag* = enum ofSeekBytes, ofSync, ofDsync, ofDirect, ofNocache
   Conv* = enum cvNotrunc, cvExcl, cvNocreat, cvFsync, cvFdatasync
   Status* = enum stDefault, stProgress, stNoxfer, stNone
-  Action* = enum aCopy, aHelp, aVersion
+  Action* = enum aCopy, aHelp, aVersion, aList
 
   Operands* = object
     action*: Action
@@ -44,6 +44,7 @@ const
     "usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]\n" &
     "             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]\n" &
     "             [--transfer-size=N]\n" &
+    "       windd list\n" &
     "       windd --help | --version"
   defaultBlock = 512'i64
   maxTransferSize* = 1'i64 shl 40
@@ -211,6 +212,12 @@ proc parseNumber(operand, value: string; minimum: int64): Result[int64, UsageErr
 proc parse*(args: openArray[string]): Result[Operands, UsageError] =
   if args.len == 0:
     return err(usageErr(""))
+
+  if args[0] == "list":
+    # A command, not an operand: only as the first argument, and alone.
+    if args.len > 1:
+      return err(usageErr("list takes no arguments"))
+    return ok(Operands(action: aList))
 
   var o = Operands(action: aCopy)
   var bs, ibs, obs: Option[int64]

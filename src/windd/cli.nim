@@ -2,8 +2,8 @@
 ## the entry point. The operand grammar itself is operands.nim's.
 
 import std/[monotimes, options, os, strutils, times]
-import engine, endpoint, help, memendpoint, operands, output, plan, probe, progress, spelling, summary,
-       trace, version, win32device, win32file
+import engine, endpoint, help, inventory, memendpoint, operands, output, plan, probe, progress,
+       spelling, summary, trace, version, win32device, win32file, win32inventory
 
 proc progressInterval(): Duration =
   ## One second, as GNU; WINDD_PROGRESS_INTERVAL_MS overrides it so a fast
@@ -33,6 +33,13 @@ proc runCli*(args: seq[string]): int =
     return 0
   of aHelp:
     emit(sOut, helpText)
+    return 0
+  of aList:
+    let disks = enumerate()
+    if disks.isErr:
+      say(sErr, "windd: " & $disks.error)
+      return 2
+    emit(sOut, render(disks.get, consoleWidthOr(sOut, 120)))
     return 0
   of aCopy: discard
   let pol = policy(a)

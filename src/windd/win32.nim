@@ -217,3 +217,46 @@ type ConsoleScreenBufferInfo* = object
 
 proc getConsoleScreenBufferInfo*(h: Handle; info: ptr ConsoleScreenBufferInfo): int32
   {.importc: "GetConsoleScreenBufferInfo", stdcall.}
+
+# ---- inventory (windd list): volumes, extents, disk interfaces ----
+
+const
+  IOCTL_STORAGE_GET_DEVICE_NUMBER* = 0x002D1080'u32
+  IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS* = 0x00560000'u32
+  StorageDeviceProperty* = 0'u32
+
+  ERROR_MORE_DATA* = 234'u32
+  ERROR_INSUFFICIENT_BUFFER* = 122'u32
+  ERROR_NO_MORE_ITEMS* = 259'u32
+  ERROR_NO_MORE_FILES* = 18'u32
+
+  DIGCF_PRESENT* = 0x2'u32
+  DIGCF_DEVICEINTERFACE* = 0x10'u32
+
+proc findFirstVolumeW*(name: pointer; len: DWORD): Handle
+  {.importc: "FindFirstVolumeW", stdcall.}
+
+proc findNextVolumeW*(h: Handle; name: pointer; len: DWORD): int32
+  {.importc: "FindNextVolumeW", stdcall.}
+
+proc findVolumeClose*(h: Handle): int32 {.importc: "FindVolumeClose", stdcall.}
+
+proc getVolumePathNamesForVolumeNameW*(volume: pointer; names: pointer; len: DWORD;
+                                       returned: ptr DWORD): int32
+  {.importc: "GetVolumePathNamesForVolumeNameW", stdcall.}
+
+proc setupDiGetClassDevsW*(classGuid: pointer; enumerator: pointer; hwnd: Handle;
+                           flags: DWORD): Handle
+  {.importc: "SetupDiGetClassDevsW", stdcall, dynlib: "setupapi".}
+
+proc setupDiEnumDeviceInterfaces*(devs: Handle; devInfo: pointer; classGuid: pointer;
+                                  index: DWORD; data: pointer): int32
+  {.importc: "SetupDiEnumDeviceInterfaces", stdcall, dynlib: "setupapi".}
+
+proc setupDiGetDeviceInterfaceDetailW*(devs: Handle; data: pointer; detail: pointer;
+                                       size: DWORD; required: ptr DWORD;
+                                       devInfo: pointer): int32
+  {.importc: "SetupDiGetDeviceInterfaceDetailW", stdcall, dynlib: "setupapi".}
+
+proc setupDiDestroyDeviceInfoList*(devs: Handle): int32
+  {.importc: "SetupDiDestroyDeviceInfoList", stdcall, dynlib: "setupapi".}

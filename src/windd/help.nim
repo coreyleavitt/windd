@@ -41,6 +41,9 @@ const
     ("--help", "--help", "show this text"),
     ("--version", "--version", "show the version")]
 
+const acceptedCommands*: array[1, Doc] = [
+  ("list", "list", "list disks and volumes with the disk:N / vol:X spelling to paste (no elevation needed)")]
+
 const documentedEnv*: array[2, tuple[name, text: string]] = [
   ("WINDD_TRACE=FILE", "append one key=value line per event to FILE"),
   ("WINDD_PROGRESS_INTERVAL_MS=N", "status=progress interval in milliseconds (default 1000)")]
@@ -51,6 +54,8 @@ proc render(d: Doc): string =
 proc buildHelp(): string =
   result = usageSynopsis & "\n\nOperands:\n"
   for d in acceptedOperands: result.add render(d)
+  result.add "\nCommands:\n"
+  for d in acceptedCommands: result.add render(d)
   result.add """
 
 Sizes (N): plain bytes, or with the GNU suffixes c (1) w (2) b (512),

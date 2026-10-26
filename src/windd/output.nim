@@ -48,6 +48,11 @@ proc consoleWidth*(s: Stream): int =
   if getConsoleScreenBufferInfo(h, addr info) == 0: return 80
   max(int(info.windowRight) - int(info.windowLeft) + 1, 1)
 
+proc consoleWidthOr*(s: Stream; fallback: int): int =
+  ## The console's width, or `fallback` when the stream is a file or a pipe.
+  let w = consoleWidth(s)
+  if w > 0: w else: fallback
+
 proc say*(s: Stream; text: string) =
   ## One line: text and a newline in a single write.
   emit(s, text & "\n")

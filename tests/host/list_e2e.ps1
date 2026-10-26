@@ -1,0 +1,162 @@
+# list_e2e.ps1 - s15 gate: `windd list` run under a NON-ELEVATED token shows
+# the disks and volumes of two fixtures (RFC-0001 s15). Requires elevation
+# (to attach the fixtures and to start the demoted process) and bin\windd.exe
+# (dev.ps1 build).
+#
+# Fixtures, both fixed VHDs attached read-only, detached in `finally`:
+#   raw        5 MiB, no partition table
+#   formatted  64 MiB, one NTFS volume with a drive letter
+# `windd list` runs through Invoke-Demoted (the token ci_probe selected: UAC
+# linked, SAFER, or a standard local user), which is first proven not to carry
+# the high integrity label. The listing must show each fixture's disk:N with
+# its exact size in bytes, and the formatted fixture's vol:X with its extent
+# offset and length under that disk. The spellings it printed are then pasted
+# into real copies. One line per vector; ends with LIST-E2E: PASS.
+$ErrorActionPreference = 'Stop'
+
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  [Console]::Error.WriteLine('list_e2e: this script must run from an elevated shell')
+  exit 1
+}
+. "$PSScriptRoot\New-FixedVhd.ps1"
+Import-Module "$PSScriptRoot\Demote.psm1" -Force
+
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$exe = Join-Path $repo 'bin\windd.exe'
+if (-not (Test-Path $exe)) {
+  [Console]::Error.WriteLine("list_e2e: $exe not found; build it with dev.ps1 build")
+  exit 1
+}
+$results = Join-Path $repo 'testresults'
+[IO.Directory]::CreateDirectory($results) | Out-Null
+
+$failures = 0
+function Vector([string] $name, [bool] $ok, [string] $detail = '') {
+  if ($ok) { Write-Host "ok   $name" }
+  else {
+    Write-Host "FAIL $name $detail"
+    $script:failures++
+  }
+}
+
+# The listing as rows, each tagged with the disk it sits under. The leading
+# comma keeps a one-row listing an array.
+function Get-ListRows([string] $text) {
+  $rows = New-Object System.Collections.Generic.List[object]
+  $disk = $null
+  foreach ($l in ($text -split "`r?`n")) {
+    if ($l -match '^disk:(\d+)\s') {
+      $disk = [int] $Matches[1]
+      $rows.Add([pscustomobject]@{ Kind = 'disk'; Disk = $disk; Line = $l })
+    } elseif ($l -match '^  vol:') {
+      $rows.Add([pscustomobject]@{ Kind = 'vol'; Disk = $disk; Line = $l })
+    }
+  }
+  , $rows.ToArray()
+}
+
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-list-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($tmp) | Out-Null
+$rawVhd = Join-Path $tmp 'raw.vhd'
+$fmtVhd = Join-Path $tmp 'fmt.vhd'
+
+try {
+  # ---------------- fixtures ----------------
+  $rawBytes = 5MB
+  $payload = New-Object byte[] $rawBytes
+  [Random]::new(1515).NextBytes($payload)
+  $payload[510] = 0; $payload[511] = 0
+  New-FixedVhd -Path $rawVhd -Payload $payload | Out-Null
+  $raw = Mount-TestVhd -Path $rawVhd
+  $rawN = $raw.Number
+  Write-Host "raw fixture: PhysicalDrive$rawN, $rawBytes bytes"
+
+  $fmtBytes = 64MB
+  $fmt = New-FormattedVhd -Path $fmtVhd -SizeBytes $fmtBytes
+  $mf = Mount-TestVhd -Path $fmtVhd -WaitForVolume
+  $fmtN = $mf.Number
+  $letter = $mf.Volume.DriveLetter
+  if (-not $letter) {
+    # A read-only attach can come up without the letter the format used.
+    try {
+      Get-Partition -DiskNumber $fmtN | Where-Object { $_.Type -ne 'Reserved' } |
+        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
+    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
+    $v = Get-Partition -DiskNumber $fmtN | Get-Volume | Where-Object { $_.DriveLetter } | Select-Object -First 1
+    if ($v) { $letter = "$($v.DriveLetter):" }
+  }
+  if ($letter) {
+    $volSpell = 'vol:' + $letter.TrimEnd(':').ToUpperInvariant()
+  } else {
+    $volSpell = 'vol:' + $mf.Volume.Path.TrimEnd('\').Substring('\\?\Volume'.Length)
+  }
+  Write-Host "formatted fixture: PhysicalDrive$fmtN, $fmtBytes bytes, $volSpell, partition offset $($fmt.PartitionOffset) size $($fmt.PartitionSize)"
+
+  # ---------------- the demoted run ----------------
+  $who = Invoke-Demoted -FilePath 'whoami.exe' -ArgumentList '/groups'
+  [IO.File]::WriteAllText((Join-Path $results 'list_e2e_whoami.txt'), $who.StdOut)
+  Vector "demoted process ($($who.TokenKind) via $($who.Method)) lacks the high integrity label" `
+    ($who.ExitCode -eq 0 -and $who.StdOut -notmatch 'S-1-16-12288') "exit=$($who.ExitCode) $($who.StdErr)"
+
+  $run = Invoke-Demoted -FilePath $exe -ArgumentList @('list')
+  [IO.File]::WriteAllText((Join-Path $results 'list_e2e_list.txt'), $run.StdOut)
+  [IO.File]::WriteAllText((Join-Path $results 'list_e2e_list_stderr.txt'), $run.StdErr)
+  Write-Host '--- windd list (demoted) ---'
+  Write-Host $run.StdOut
+  Write-Host '----------------------------'
+
+  Vector 'demoted windd list exits 0 with nothing on stderr' `
+    ($run.ExitCode -eq 0 -and $run.StdErr.Trim().Length -eq 0) "exit=$($run.ExitCode) stderr=$($run.StdErr.Trim())"
+  Vector 'listing starts with the header' ($run.StdOut -match '^DISK\s+SIZE\s+BYTES\s+BUS\s') $run.StdOut
+
+  $rows = Get-ListRows $run.StdOut
+
+  # raw fixture
+  $rawRow = @($rows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $rawN })
+  Vector "raw fixture: disk:$rawN is listed once" ($rawRow.Count -eq 1) "rows=$($rawRow.Count)"
+  Vector "raw fixture: disk:$rawN shows its exact size $rawBytes" `
+    ($rawRow.Count -eq 1 -and $rawRow[0].Line -match "^disk:$rawN\s+.*\b$rawBytes\b") ($rawRow | ForEach-Object Line)
+  Vector "raw fixture: disk:$rawN has no volume rows" `
+    (@($rows | Where-Object { $_.Kind -eq 'vol' -and $_.Disk -eq $rawN }).Count -eq 0)
+
+  # formatted fixture
+  $fmtRow = @($rows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $fmtN })
+  Vector "formatted fixture: disk:$fmtN is listed once" ($fmtRow.Count -eq 1) "rows=$($fmtRow.Count)"
+  Vector "formatted fixture: disk:$fmtN shows its exact size $fmtBytes" `
+    ($fmtRow.Count -eq 1 -and $fmtRow[0].Line -match "^disk:$fmtN\s+.*\b$fmtBytes\b") ($fmtRow | ForEach-Object Line)
+
+  $off = [uint64] $fmt.PartitionOffset
+  $len = [uint64] $fmt.PartitionSize
+  $volRows = @($rows | Where-Object { $_.Kind -eq 'vol' -and $_.Disk -eq $fmtN })
+  $mine = @($volRows | Where-Object { $_.Line -match ('^  ' + [regex]::Escape($volSpell) + '\s') })
+  Vector "formatted fixture: $volSpell is listed under disk:$fmtN" ($mine.Count -eq 1) "volume rows: $($volRows | ForEach-Object Line)"
+  Vector "formatted fixture: $volSpell shows extent offset $off" `
+    ($mine.Count -eq 1 -and $mine[0].Line -match "\boff\s+$off\b") ($mine | ForEach-Object Line)
+  Vector "formatted fixture: $volSpell shows extent length $len" `
+    ($mine.Count -eq 1 -and $mine[0].Line -match "\blen\s+$len\b") ($mine | ForEach-Object Line)
+  if ($letter) {
+    Vector "formatted fixture: $volSpell lists its mount point $($letter.TrimEnd(':')):\" `
+      ($mine.Count -eq 1 -and $mine[0].Line.Contains($letter.TrimEnd(':') + ':\')) ($mine | ForEach-Object Line)
+  }
+
+  # ---------------- the spellings are pasteable ----------------
+  # Elevated, read-only: one block from each listed source into nul.
+  foreach ($spell in @("disk:$rawN", "disk:$fmtN", $volSpell)) {
+    $o = & $exe "if=$spell" 'of=nul' 'count=1' 2>&1 | Out-String
+    Vector "pasting $spell into a copy reads" ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE $($o.Trim())"
+  }
+} catch {
+  Write-Host "FAIL exception: $($_.Exception.Message)"
+  Write-Host $_.ScriptStackTrace
+  $failures++
+} finally {
+  try { Remove-DemotionUser } catch { Write-Host "warning: Remove-DemotionUser: $($_.Exception.Message)" }
+  foreach ($v in @($rawVhd, $fmtVhd)) {
+    try { Dismount-TestVhd -Path $v } catch { Write-Host "warning: could not detach ${v}: $($_.Exception.Message)" }
+  }
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
+if ($failures -gt 0) { Write-Host "LIST-E2E: FAIL ($failures)"; exit 1 }
+Write-Host 'LIST-E2E: PASS'

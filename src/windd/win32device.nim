@@ -51,14 +51,14 @@ proc pageSize(): int =
   getSystemInfo(addr info[0])
   int(cast[ptr uint32](addr info[4])[])
 
-proc u32At(b: openArray[byte]; off: int): uint32 =
+proc u32At*(b: openArray[byte]; off: int): uint32 =
   uint32(b[off]) or (uint32(b[off + 1]) shl 8) or (uint32(b[off + 2]) shl 16) or
     (uint32(b[off + 3]) shl 24)
 
-proc i64At(b: openArray[byte]; off: int): int64 =
+proc i64At*(b: openArray[byte]; off: int): int64 =
   int64(uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32))
 
-proc ioctl(h: Handle; code: uint32; inBuf: pointer; inSize: int;
+proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
            outBuf: pointer; outSize: int): bool =
   var returned: DWORD
   deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
@@ -68,9 +68,9 @@ proc queryProperty(h: Handle; propertyId: uint32; buf: var array[64, byte]): boo
   var q = StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery)
   ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr buf[0], buf.len)
 
-proc isUnit(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
+proc isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
 
-proc sectorSize(h: Handle): Option[int] =
+proc sectorSize*(h: Handle): Option[int] =
   ## StorageAccessAlignmentProperty's BytesPerLogicalSector; where the device
   ## (a USB bridge, or possibly a volume handle) does not answer, the drive
   ## geometry's BytesPerSector; last, the file system's logical sector size.
@@ -88,6 +88,16 @@ proc sectorSize(h: Handle): Option[int] =
      isUnit(storage.logicalBytesPerSector):
     return some(int(storage.logicalBytesPerSector))
   none(int)
+
+proc adapterMaxTransfer*(h: Handle; unit: int): int =
+  ## The adapter's limits through StorageAdapterProperty; where it does not
+  ## answer, only the DWORD bound. The one place maxTransfer is computed: the
+  ## copy path and `windd list` both call it.
+  var adapter: array[64, byte]
+  if queryProperty(h, StorageAdapterProperty, adapter):
+    deviceMaxTransfer(u32At(adapter, 8), u32At(adapter, 12), pageSize(), unit)
+  else:
+    deviceMaxTransfer(0, 0, pageSize(), unit)
 
 proc isWholeDisk(h: Handle; length: int64): bool =
   ## A whole disk's partition-zero info starts at offset 0 and spans the disk.
@@ -132,12 +142,7 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
-  var adapter: array[64, byte]
-  let maxXfer =
-    if queryProperty(h, StorageAdapterProperty, adapter):
-      deviceMaxTransfer(u32At(adapter, 8), u32At(adapter, 12), pageSize(), unit)
-    else:
-      deviceMaxTransfer(0, 0, pageSize(), unit)
+  let maxXfer = adapterMaxTransfer(h, unit)
 
   var iosb: IoStatusBlock
   var mode: uint32

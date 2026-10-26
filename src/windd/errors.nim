@@ -1,0 +1,25 @@
+## The error value carried through the copy path. Nothing here raises.
+
+type
+  IoOp* = enum opRead, opWrite, opSetEof, opFlush
+  Role* = enum rSrc, rDst
+
+  WinddError* = object
+    op*: IoOp
+    role*: Role
+    offset*: int64
+    code*: uint32   # Win32 error code; 0 for windd's own conditions
+    msg*: string
+
+const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
+
+proc `$`*(e: WinddError): string =
+  let opName = case e.op
+    of opRead: "reading"
+    of opWrite: "writing"
+    of opSetEof: "setting the end of"
+    of opFlush: "flushing"
+  let roleName = if e.role == rSrc: "source" else: "target"
+  result = opName & " " & roleName & " at offset " & $e.offset & ": " & e.msg
+  if e.code != 0:
+    result.add " (error " & $e.code & ")"

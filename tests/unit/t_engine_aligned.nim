@@ -1,0 +1,216 @@
+## s2 gate: the pure aligned engine over memory endpoints.
+
+import std/[options, strutils, unittest]
+import vendor/results
+import windd/[alignedbuf, endpoint, errors, memendpoint, plan, engine]
+
+proc pattern(n: int): seq[byte] =
+  ## Non-repeating bytes: each index hashed, so a shifted copy cannot match.
+  result = newSeq[byte](n)
+  for i in 0 ..< n:
+    result[i] = byte(((uint64(i) + 1) * 2654435761'u64 shr 7) and 0xFF)
+
+proc readAt(e: Endpoint; buf: AlignedBuf; off: int64; len: int): Result[int, WinddError] =
+  let io = e.newIo(ioRead, off, len, buf.data)
+  e.start(io)
+  e.finish(io)
+
+suite "MemEndpoint enforces unbuffered rules":
+  test "an aligned read returns the data":
+    let src = pattern(8192)
+    let e = newMemEndpoint(src, 4096, role = rSrc)
+    let b = newAlignedBuf(4096)
+    let r = readAt(e, b, 4096, 4096)
+    check r.isOk
+    check r.get == 4096
+    check @(toOpenArray(b.data, 0, 4095)) == src[4096 ..< 8192]
+
+  test "a misaligned offset, length or buffer address is error 87":
+    let e = newMemEndpoint(pattern(8192), 4096, role = rSrc)
+    let b = newAlignedBuf(8192)
+    check readAt(e, b, 512, 4096).error.code == 87
+    check readAt(e, b, 0, 512).error.code == 87
+    let io = e.newIo(ioRead, 0, 4096,
+                     cast[ptr UncheckedArray[byte]](cast[int](b.data) + 512))
+    e.start(io)
+    check e.finish(io).error.code == 87
+
+  test "a transfer longer than maxTransfer is error 87":
+    let e = newMemEndpoint(pattern(8192), 512, maxTransfer = 4096, role = rSrc)
+    let b = newAlignedBuf(8192)
+    check readAt(e, b, 0, 8192).error.code == 87
+    check readAt(e, b, 0, 4096).isOk
+
+  test "a read crossing the end returns only the bytes up to the end":
+    let e = newMemEndpoint(pattern(1000), 512, role = rSrc)
+    let b = newAlignedBuf(1024)
+    check readAt(e, b, 512, 512).get == 488
+    check readAt(e, b, 1024, 512).get == 0
+
+  test "out-of-order finish: each Io carries its own state":
+    let src = pattern(16384)
+    let e = newMemEndpoint(src, 4096, role = rSrc)
+    let b1 = newAlignedBuf(4096)
+    let b2 = newAlignedBuf(8192)
+    let io1 = e.newIo(ioRead, 4096, 4096, b1.data)
+    let io2 = e.newIo(ioRead, 8192, 8192, b2.data)
+    e.start(io1)
+    e.start(io2)
+    check e.finish(io2).get == 8192
+    check e.finish(io1).get == 4096
+    check @(toOpenArray(b1.data, 0, 4095)) == src[4096 ..< 8192]
+    check @(toOpenArray(b2.data, 0, 8191)) == src[8192 ..< 16384]
+
+proc geo(unit: int; length = none(int64); maxTransfer = int.high): Geometry =
+  Geometry(length: length, unit: unit, maxTransfer: maxTransfer)
+
+suite "plan":
+  test "transfer is the requested size rounded up to the unit":
+    let r = plan(PlanRequest(transferSize: 5000), geo(4096, some(1'i64 shl 20)),
+                 geo(4096))
+    check r.isOk
+    check r.get.transfer == 8192
+    check r.get.len == 1 shl 20
+
+  test "the default transfer size is 1 MiB":
+    let r = plan(PlanRequest(), geo(512, some(1'i64 shl 30)), geo(512))
+    check r.get.transfer == 1 shl 20
+
+  test "mixed units plan at the larger unit":
+    let r = plan(PlanRequest(), geo(512, some(8192'i64)), geo(4096))
+    check r.get.unit == 4096
+
+  test "maxTransfer caps the transfer, rounded down to the unit":
+    let cap = 64 * 1024 + 100
+    let r = plan(PlanRequest(transferSize: 1 shl 20), geo(512, some(1'i64 shl 22)),
+                 geo(512, maxTransfer = cap))
+    check r.get.transfer == 64 * 1024
+    var n = 0
+    var total = 0'i64
+    for t in transfers(r.get):
+      check t.len <= 64 * 1024
+      total += t.len
+      inc n
+    check total == 1'i64 shl 22
+    check n == 64
+
+  test "a cap below the unit is refused":
+    let r = plan(PlanRequest(), geo(4096, some(8192'i64)), geo(4096, maxTransfer = 2048))
+    check r.isErr
+
+  test "no count on a lengthless source is refused":
+    check plan(PlanRequest(), geo(512), geo(512)).isErr
+    check plan(PlanRequest(count: some(4096'i64)), geo(512), geo(512)).isOk
+
+  test "srcOff past the end plans zero bytes":
+    let r = plan(PlanRequest(srcOff: 16384), geo(4096, some(8192'i64)), geo(4096))
+    check r.get.len == 0
+    var n = 0
+    for t in transfers(r.get): inc n
+    check n == 0
+
+  test "unaligned srcOff, dstOff or count is refused, naming s4":
+    let s = geo(4096, some(1'i64 shl 20))
+    for req in [PlanRequest(srcOff: 512), PlanRequest(dstOff: 512),
+                PlanRequest(count: some(100'i64))]:
+      let r = plan(req, s, geo(4096))
+      check r.isErr
+      check "s4" in r.error.msg
+
+  test "transfers ascend by whole units; the last may be shorter":
+    let r = plan(PlanRequest(srcOff: 4096, dstOff: 8192, transferSize: 8192),
+                 geo(4096, some(24576'i64)), geo(4096))
+    var got: seq[Transfer]
+    for t in transfers(r.get): got.add t
+    check got.len == 3
+    check (got[0].srcOff, got[0].dstOff, got[0].len) == (4096'i64, 8192'i64, 8192)
+    check (got[1].srcOff, got[1].dstOff, got[1].len) == (12288'i64, 16384'i64, 8192)
+    check (got[2].srcOff, got[2].dstOff, got[2].len) == (20480'i64, 24576'i64, 4096)
+
+proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
+             req: PlanRequest; srcMax = int.high; dstMax = int.high):
+    tuple[outcome: Outcome, src, dst: MemEndpoint] =
+  let src = newMemEndpoint(srcData, srcUnit, srcMax, rSrc)
+  let dst = newMemEndpoint(dstData, dstUnit, dstMax, rDst)
+  let p = plan(req, src.geo, dst.geo).get
+  (copy(p, src, dst), src, dst)
+
+suite "engine":
+  test "a 4 KiB-unit source copies byte for byte":
+    let data = pattern(3 * 65536 + 4096)
+    let r = runCopy(data, 4096, @[], 4096, PlanRequest(transferSize: 65536))
+    check r.outcome.error.isNone
+    check r.dst.contents == data
+    check r.outcome.bytesIn == data.len
+    check r.outcome.bytesOut == data.len
+
+  test "a 512-unit source copies byte for byte":
+    let data = pattern(200 * 512)
+    let r = runCopy(data, 512, @[], 512, PlanRequest(transferSize: 8192))
+    check r.outcome.error.isNone
+    check r.dst.contents == data
+    check r.outcome.bytesIn == data.len
+    check r.outcome.bytesOut == data.len
+
+  test "a 512 source into a 4096 target copies at the larger unit":
+    let data = pattern(16384)
+    let r = runCopy(data, 512, @[], 4096, PlanRequest())
+    check r.outcome.error.isNone
+    check r.dst.contents == data
+
+  test "a window copies exactly that window and truncates the target after it":
+    let data = pattern(65536)
+    let old = pattern(131072)
+    let req = PlanRequest(srcOff: 8192, dstOff: 16384, count: some(24576'i64),
+                          transferSize: 8192)
+    let r = runCopy(data, 4096, old, 4096, req)
+    check r.outcome.error.isNone
+    let got = r.dst.contents
+    check got.len == 16384 + 24576
+    check got[0 ..< 16384] == old[0 ..< 16384]
+    check got[16384 ..< got.len] == data[8192 ..< 32768]
+    check r.outcome.bytesOut == 24576
+
+  test "srcOff past the end copies nothing but still truncates":
+    let old = pattern(16384)
+    let r = runCopy(pattern(8192), 4096, old, 4096,
+                    PlanRequest(srcOff: 32768, dstOff: 4096))
+    check r.outcome.error.isNone
+    check r.outcome.bytesIn == 0
+    check r.dst.contents == old[0 ..< 4096]
+
+  test "maxTransfer is honoured end to end":
+    let data = pattern(1 shl 20)
+    let cap = 64 * 1024 + 100
+    let r = runCopy(data, 512, @[], 512, PlanRequest(transferSize: 1 shl 20),
+                    srcMax = cap, dstMax = cap)
+    check r.outcome.error.isNone
+    check r.dst.contents == data
+
+  test "a short source read is the source-shorter error at its offset":
+    let data = pattern(64 * 1024)
+    let src = newMemEndpoint(data, 4096, role = rSrc)
+    src.geo.length = some(int64(128 * 1024))
+    let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
+    let p = plan(PlanRequest(dstOff: 8192, transferSize: 32768), src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isSome
+    check o.error.get.op == opRead
+    check o.error.get.role == rSrc
+    check o.error.get.offset == 64 * 1024
+    check o.error.get.code == 0
+    check o.error.get.msg == "source shorter than planned (changed during the copy?)"
+    check o.bytesIn == 64 * 1024
+    check o.bytesOut == 64 * 1024
+    check dst.contents.len == 8192 + 64 * 1024
+    check dst.contents[8192 ..< dst.contents.len] == data
+
+  test "copying to a null endpoint attempts no setEof":
+    let data = pattern(32768)
+    let src = newMemEndpoint(data, 512, role = rSrc)
+    let dst = newNullEndpoint()
+    let p = plan(PlanRequest(), src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isNone
+    check o.bytesOut == data.len
+    check o.bytesIn == data.len

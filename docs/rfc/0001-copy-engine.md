@@ -27,7 +27,7 @@ body  = "windd.rc compiled by rc.exe in dev.ps1 before `nim c`; linked with {.li
 [[slice]]
 id    = "s2"
 title = "Pure aligned engine over memory endpoints: plan, transfers, engine, Mem/Null endpoints, Result and WinddError values"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_aligned.nim"
 body  = "Modules: results (vendored), errors, plan (aligned ranges only), engine, memendpoint. Mem and Null are the second and third consumers of the Endpoint interface, so it is exercised by more than Win32File before it freezes; a throwaway test also drives it through an out-of-order start/finish pair to prove the shape RFC-0003 needs. Units 512 and 4096; transfer cap from Geometry.maxTransfer below the requested transfer size."
 

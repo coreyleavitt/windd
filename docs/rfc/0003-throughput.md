@@ -1,0 +1,122 @@
++++
+type       = "rfc"
+id         = "0003"
+title      = "RFC-0003 — Throughput: overlapped I/O pipeline and block-size selection"
+state      = "seed"
+profile    = "rfc-flow@6"
+wiring     = "unproven"
+review     = "unreviewed"
+size       = "m"
+value      = "med"
+blocked_by = ["0001"]
+
+[[slice]]
+id    = "s0"
+title = "Measurement spike: diskspd baseline vs RFC-0001 sync loop vs overlapped QD 2/4/8 at bs 64K..16M on NVMe, SATA SSD, USB 3 stick; record results in this RFC"
+state = "pending"
+gate  = "bench/spike.ps1"
+body  = "Fixes the design before it is written: queue depth, buffer count, default bs, and whether reader/writer need separate threads. Without this table the rest of the RFC is guesswork."
+
+[[slice]]
+id    = "s1"
+title = "Overlapped pipeline: N aligned buffers in a ring, reads and writes in flight concurrently, ordered completion, byte-exact against RFC-0001 E2E vectors"
+state = "pending"
+gate  = "tests/e2e/t_copy_file.nim"
+
+[[slice]]
+id    = "s2"
+title = "Throughput gate: windd within the cost target of diskspd on the bench devices, measured by bench/compare.ps1"
+state = "pending"
+gate  = "bench/compare.ps1"
+
+[[slice]]
+id    = "s3"
+title = "Default bs and queue depth from the spike table; bs=auto picks by device bus type and alignment"
+state = "pending"
+gate  = "tests/unit/t_autotune.nim"
+
+[[item]]
+id       = "io-model"
+title    = "Which overlapped I/O completion model?"
+question = "Should the pipeline drive overlapped I/O with event handles on one thread, an I/O completion port, or two threads doing synchronous I/O over a shared ring?"
+state    = "open"
+owner    = "corey"
+kind     = "design"
+recommendation = "io-model.A"
+lean     = "Two handles and a handful of buffers is far below the scale where IOCP pays off; one thread waiting on per-buffer events keeps ordering trivial and has no locking. To be confirmed or overturned by spike s0."
+
+[[option]]
+id    = "io-model.A"
+of    = "io-model"
+title = "Single thread, OVERLAPPED + per-buffer events, WaitForMultipleObjects"
+cost  = "64-handle wait limit caps the ring (far above any useful depth)."
+
+[[option]]
+id    = "io-model.B"
+of    = "io-model"
+title = "I/O completion port"
+cost  = "More machinery for two handles; completion order must be re-sequenced."
+
+[[option]]
+id    = "io-model.C"
+of    = "io-model"
+title = "Reader and writer threads, synchronous I/O, bounded ring"
+cost  = "Cross-thread synchronization over the ring (threads:on is already the Nim 2 default); QD capped at 1 per side."
+
+[[item]]
+id       = "cost-target"
+title    = "What throughput does windd owe?"
+question = "What absolute throughput target should the gate in s2 enforce?"
+state    = "open"
+owner    = "corey"
+kind     = "design"
+recommendation = "cost-target.A"
+lean     = "diskspd is Microsoft's reference for what a device can sustain; matching it within a small margin is a target that means something on every device, unlike a fixed MB/s."
+
+[[option]]
+id    = "cost-target.A"
+of    = "cost-target"
+title = "At least 95% of diskspd sequential read+write throughput at the same bs and QD"
+cost  = "Requires diskspd on the bench host."
+
+[[option]]
+id    = "cost-target.B"
+of    = "cost-target"
+title = "Fixed numbers per device class (for example, saturate USB 3 at 400 MB/s)"
+cost  = "Device-dependent; passes or fails on hardware rather than on the code."
++++
+
+# RFC-0003 — Throughput: overlapped I/O pipeline and block-size selection
+
+**Depends on:** RFC-0001 (engine contract and E2E vectors)
+
+## Summary
+
+RFC-0001's engine is a single synchronous loop, so the device idles while
+each buffer is written and the target idles while each buffer is read. RFC-0001's `transfers(plan)` schedule is unchanged here; this RFC replaces only
+the executor. It overlaps reads and writes across a ring of aligned buffers, so a copy
+runs close to the slower device's sustained bandwidth.
+
+## Load-bearing property
+
+**A device-to-file or file-to-device copy runs within the `cost-target` of
+diskspd's sequential throughput on the same device, and remains byte-exact
+against every RFC-0001 E2E vector.**
+
+## Method
+
+Per the flow's algorithm rule, the design is fixed by measurement, not
+asserted. Spike s0 runs before any engine code changes:
+
+- **Baseline:** `diskspd -b<bs> -o<qd> -t1 -w0/-w100 -Sh -si` (sequential,
+  caching disabled) per device and block size, giving the device's attainable
+  bandwidth.
+- **Candidates:** the RFC-0001 sync loop, and an overlapped prototype at
+  queue depth 2, 4 and 8.
+- **Output:** a table in this RFC (device × bs × QD × MB/s) that fixes the
+  default `bs`, ring depth, and `io-model`.
+
+The pipeline itself is the standard bounded producer/consumer ring. Each
+buffer is a state machine (free → reading → full → writing → free). Writes
+are issued in source order, so the output stays ordered even when
+completions arrive out of order.

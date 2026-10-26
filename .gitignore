@@ -1,0 +1,7 @@
+nimcache/
+*.exe
+*.pdb
+*.ilk
+*.vhd
+*.vhdx
+testresults/

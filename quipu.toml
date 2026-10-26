@@ -1,0 +1,23 @@
+# quipu v1. The documents themselves are the ledgers (+++ TOML front matter);
+# handoffs carry no fence and are not documents.
+
+# Device E2E needs an elevated host shell (no physical disks in containers);
+# everything else runs in the Windows build container via dev.ps1.
+[[runner]]
+match = "tests/host/*.ps1"
+command = "pwsh -NoProfile -File {path}"
+
+# Benchmarks run on the host against real devices (diskspd baseline).
+[[runner]]
+match = "bench/*.ps1"
+command = "pwsh -NoProfile -File {path}"
+
+[[runner]]
+match = "tests/**.nim"
+command = "pwsh -NoProfile -File dev.ps1 test {path}"
+
+[record]
+globs = ["docs/rfc/*.md"]
+
+[roadmap]
+review_cap = 3

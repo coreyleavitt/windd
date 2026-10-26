@@ -1,0 +1,33 @@
+// Resources for windd.exe. tools/container.ps1 compiles this with rc.exe and
+// defines WINDD_VER_NUM (X,Y,Z,N) and WINDD_VER_STR (the version string).
+#include <winver.h>
+
+1 24 "windd.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION    WINDD_VER_NUM
+PRODUCTVERSION WINDD_VER_NUM
+FILEFLAGSMASK  VS_FFI_FILEFLAGSMASK
+FILEFLAGS      0
+FILEOS         VOS_NT_WINDOWS32
+FILETYPE       VFT_APP
+FILESUBTYPE    VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription",  "windd - native Windows dd"
+      VALUE "FileVersion",      WINDD_VER_STR
+      VALUE "InternalName",     "windd"
+      VALUE "LegalCopyright",   "Licensed under the Apache License 2.0"
+      VALUE "OriginalFilename", "windd.exe"
+      VALUE "ProductName",      "windd"
+      VALUE "ProductVersion",   WINDD_VER_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

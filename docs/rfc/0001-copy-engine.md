@@ -20,7 +20,7 @@ body  = "Preceded by the environment probe recorded in the handoff (not a slice)
 [[slice]]
 id    = "s1"
 title = "Exe resources: VERSIONINFO and manifest (asInvoker, longPathAware, UTF-8 code page) embedded, static CRT, verified from the built exe"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_exe_resources.nim"
 body  = "windd.rc compiled by rc.exe in dev.ps1 before `nim c`; linked with {.link: windd.res.} and /MANIFEST:NO (otherwise link.exe embeds a second RT_MANIFEST). Version string from `git describe` passed into the .rc and into --version. Gate reads back VerQueryValueW, FindResource(RT_MANIFEST) containing longPathAware and UTF-8, and asserts the PE import table has no VCRUNTIME140.dll."
 

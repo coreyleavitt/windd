@@ -15,8 +15,37 @@ $exe = 'C:\app\bin\windd.exe'
 $scratch = 'C:\scratch'
 New-Item -ItemType Directory -Force "$scratch\tmp", "$scratch\bin" | Out-Null
 
+# Version string and numeric quad from git, computed once per run:
+# vX.Y.Z-N-gSHA[-dirty] becomes X.Y.Z-N-gSHA[-dirty]; with no tag it is
+# 0.0.0-<commit count>-g<sha>[-dirty].
+function Get-Version {
+  # git writes to stderr when there is no tag; that is not an error here.
+  $ErrorActionPreference = 'Continue'
+  $dirty = if (git status --porcelain 2>$null) { '-dirty' } else { '' }
+  $d = git describe --tags --long --match 'v*' 2>$null
+  if ($LASTEXITCODE -eq 0 -and "$d" -match '^v(\d+)\.(\d+)\.(\d+)-(\d+)-g([0-9a-f]+)$') {
+    $m = $Matches
+    return @{ Str = "$($m[1]).$($m[2]).$($m[3])-$($m[4])-g$($m[5])$dirty"
+              Quad = "$($m[1]),$($m[2]),$($m[3]),$([Math]::Min([int]$m[4], 65535))" }
+  }
+  $count = [int](git rev-list --count HEAD)
+  $sha = git rev-parse --short HEAD
+  @{ Str = "0.0.0-$count-g$sha$dirty"; Quad = "0,0,0,$([Math]::Min($count, 65535))" }
+}
+$version = Get-Version
+Write-Host "windd version $($version.Str)"
+$versionDef = "-d:winddVersion=$($version.Str)"
+
 function Build {
-  & nim c --hints:off -d:release --nimcache:C:\nc\windd "-o:$exe" src\windd.nim
+  $res = 'C:\nc\windd\windd.res'
+  New-Item -ItemType Directory -Force 'C:\nc\windd' | Out-Null
+  & rc.exe /nologo "/fo$res" "/dWINDD_VER_NUM=$($version.Quad)" `
+    "/dWINDD_VER_STR=\`"$($version.Str)\`"" src\windd.rc
+  if ($LASTEXITCODE -ne 0) { Write-Host 'RC FAILED'; exit 1 }
+  # cl.exe links the exe; everything after /link goes to link.exe, and
+  # /MANIFEST:NO keeps it from adding a second manifest next to the .res one.
+  & nim c --hints:off -d:release $versionDef --nimcache:C:\nc\windd "-o:$exe" `
+    "--passL:/link $res /MANIFEST:NO" src\windd.nim
   if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED'; exit 1 }
 }
 
@@ -37,7 +66,7 @@ $failed = @()
 foreach ($t in $tests) {
   $name = [IO.Path]::GetFileNameWithoutExtension($t)
   Write-Host "== $t"
-  & nim c --hints:off -r "--nimcache:C:\nc\t\$name" "-o:$scratch\bin\$name.exe" $t
+  & nim c --hints:off $versionDef -r "--nimcache:C:\nc\t\$name" "-o:$scratch\bin\$name.exe" $t
   if ($LASTEXITCODE -ne 0) { $failed += $t }
 }
 if ($failed) { Write-Host "FAILED: $($failed -join ', ')"; exit 1 }

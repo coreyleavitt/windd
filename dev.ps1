@@ -28,6 +28,7 @@ if ($Command -eq 'test' -and $Paths.Count -eq 0) { Fail 'test needs at least one
 # Pick the first engine that reports a Windows OSType.
 $candidates = @($env:DOCKER_HOST,
                 'npipe:////./pipe/docker_engine_windows',
+                'npipe:////./pipe/docker_engine',
                 'npipe:////./pipe/dockerDesktopWindowsEngine') | Where-Object { $_ }
 $engine = $null
 foreach ($c in $candidates) {

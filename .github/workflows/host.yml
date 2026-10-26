@@ -1,0 +1,51 @@
+name: host
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  host:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Every container gate; also builds bin\windd.exe for the host scripts.
+      - name: Container gates
+        run: pwsh dev.ps1 test tests
+
+      # The runner is an administrator, so the host scripts run elevated.
+      - name: Host gates
+        run: |
+          $failed = @()
+          $scripts = Get-ChildItem tests/host -Filter *.ps1 |
+            Where-Object { $_.Name -notlike 'New-*' } | Sort-Object Name
+          foreach ($s in $scripts) {
+            & pwsh -NoProfile -File $s.FullName
+            $code = $LASTEXITCODE
+            $name = $s.BaseName
+            if ($code -eq 0) {
+              Write-Host "HOST-GATE ${name}: PASS"
+            } else {
+              Write-Host "HOST-GATE ${name}: FAIL (exit $code)"
+              $failed += $name
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "failed: $($failed -join ', ')"
+            exit 1
+          }
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testresults
+          path: testresults/
+          if-no-files-found: ignore

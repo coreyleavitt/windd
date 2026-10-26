@@ -121,6 +121,28 @@ suite "unaligned target":
       check r.dst.contents[0 ..< 2 * u + 123] == old[0 ..< 2 * u + 123]
       check r.dst.contents[2 * u + 123 .. ^1] == src[17 ..< 17 + 3 * u + 1]
 
+suite "count beyond the source":
+  test "a count past the source's end is clamped to what is there":
+    let src = newMemEndpoint(pattern(3000), 512, role = rSrc)
+    let dst = newMemEndpoint(@[], 512, role = rDst)
+    check plan(PlanRequest(srcOff: 1024, count: some(100000'i64)), src.geo, dst.geo).get.len ==
+          1976
+    check plan(PlanRequest(srcOff: 1024, count: some(100'i64)), src.geo, dst.geo).get.len ==
+          100
+    check plan(PlanRequest(srcOff: 5000, count: some(100'i64)), src.geo, dst.geo).get.len == 0
+    let nul = newNullEndpoint()
+    check plan(PlanRequest(count: some(100'i64)), nul.geo, dst.geo).get.len == 100
+
+  test "a copy with a count past the end of the source succeeds with the short length":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let src = pattern(3 * u + 17)
+      let old = pattern(9 * u, 4)
+      for nt in [false, true]:
+        let r = runCase(su, du, src, old, u + 3, u + 5, 100 * u, 2 * u, nt)
+        check r.outcome.error.isNone
+        check r.dst.contents == oracle(old, src, u + 3, u + 5, 2 * u + 14, nt)
+
 suite "the zero pad":
   test "the last window has zeros after the payload, whatever the buffer held":
     for (su, du) in combos:
@@ -163,6 +185,30 @@ suite "notrunc and truncate":
       let u = max(su, du)
       check caseOk(su, du, pattern(8 * u), pattern(2 * u + 9, 3), 3, 2 * u + 4, 3 * u + 1,
                 2 * u, notrunc = true)
+
+  test "notrunc with nothing to write leaves a shorter target untouched":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let old = pattern(100, 8)
+      let r = runCase(su, du, pattern(4 * u), old, 0, 3 * u + 9, 0, 2 * u, notrunc = true)
+      check r.outcome.error.isNone
+      check r.dst.writeLog.len == 0
+      check r.dst.contents == old
+
+  test "notrunc with a first-transfer failure onto a shorter target leaves it untouched":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let old = pattern(100, 8)
+      let src = pattern(8 * u)
+      let w = runCase(su, du, src, old, 0, 3 * u + 9, 2 * u, 2 * u, notrunc = true,
+                      dstFail = some(int64(3 * u + 9)))
+      check w.outcome.error.isSome
+      check w.outcome.bytesOut == 0
+      check w.dst.contents == old
+      let r = runCase(su, du, src, old, 0, 3 * u + 9, 2 * u, 2 * u, notrunc = true,
+                      srcFail = some(0'i64))
+      check r.outcome.error.isSome
+      check r.dst.contents == old
 
   test "len 0 in truncate mode truncates to dstOff and writes nothing":
     for (su, du) in combos:
@@ -216,6 +262,11 @@ suite "plan fields":
     check finalEof(n, 0) == 4096
     check finalEof(n, 1000) == 4096
     check finalEof(n, 3500) == 4200
+    let short = newMemEndpoint(pattern(100), 512, role = rDst)
+    let z = plan(PlanRequest(dstOff: 700, count: some(1000'i64), notrunc: true),
+                 src.geo, short.geo).get
+    check finalEof(z, 0) == 100
+    check finalEof(z, 1) == 701
 
   test "the largest window is clamped to the span of a small copy":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
@@ -304,16 +355,19 @@ suite "short reads at the edges":
       let u = max(su, du)
       let src = pattern(5 * u + 50)
       let (s, d, l) = (17, 3, 5 * u + 200)
+      # Planned against a long source, executed against one that shrank.
       let probe = runCase(su, du, pattern(20 * u), @[], s, d, l, 2 * u)
       let ts = all(probe.p)
       var k = 0
       while int(ts[k].srcOff) + ts[k].srcSkip + ts[k].payload <= src.len: inc k
-      let r = runCase(su, du, src, @[], s, d, l, 2 * u)
-      check r.outcome.error.isSome
-      let e = r.outcome.error.get
+      let short = newMemEndpoint(src, su, role = rSrc)
+      let dst = newMemEndpoint(@[], du, role = rDst)
+      let o = copy(probe.p, short, dst)
+      check o.error.isSome
+      let e = o.error.get
       check (e.op, e.role, e.code, e.msg) == (opRead, rSrc, 0'u32, sourceShorterMsg)
       check e.offset == ts[k].srcOff
-      check r.outcome.bytesOut == prefix(ts, k)
+      check o.bytesOut == prefix(ts, k)
 
   test "a target that shrank under a head merge is an error naming the target":
     for (su, du) in combos:
@@ -344,11 +398,32 @@ suite "short reads at the edges":
       check o.error.get.msg == "target shorter than planned (changed during the copy?)"
 
 suite "maxTransfer with a shifted source":
-  test "the staging read is split to fit the endpoint cap":
+  test "every transfer's source and window length fit the endpoint caps":
+    let cap = 64 * 1024 + 100
+    let src = pattern(400 * 1024)
+    for (su, du) in combos:
+      for (s, d) in [(17, 33), (0, 17), (17, 0), (100, 100), (3, 5000)]:
+        let r = runCase(su, du, src, @[], s, d, 300 * 1024 + 7, 1 shl 20, cap = cap)
+        for t in transfers(r.p):
+          check t.srcLen <= cap
+          check t.len <= cap
+
+  test "the engine never exceeds the cap: a copy over capped memory endpoints succeeds":
     let cap = 64 * 1024 + 100
     let src = pattern(400 * 1024)
     let old = pattern(100 * 1024, 5)
     for (su, du) in combos:
-      let r = runCase(su, du, src, old, 17, 33, 300 * 1024 + 7, 1 shl 20, cap = cap)
-      check r.outcome.error.isNone
-      check r.dst.contents == oracle(old, src, 17, 33, 300 * 1024 + 7, false)
+      for (s, d) in [(17, 33), (0, 17), (17, 0), (100, 100), (3, 5000)]:
+        let r = runCase(su, du, src, old, s, d, 300 * 1024 + 7, 1 shl 20, cap = cap)
+        check r.outcome.error.isNone      # a read over the cap would be error 87
+        check r.dst.contents == oracle(old, src, s, d, 300 * 1024 + 7, false)
+
+  test "a source cap that leaves no room for a shifted window is refused":
+    let dst = newMemEndpoint(@[], 512, role = rDst)
+    let src = newMemEndpoint(pattern(8192), 512, maxTransfer = 512, role = rSrc)
+    check plan(PlanRequest(srcOff: 17), src.geo, dst.geo).isErr
+    check plan(PlanRequest(srcOff: 17, dstOff: 17), src.geo, dst.geo).isOk
+    check plan(PlanRequest(srcOff: 512), src.geo, dst.geo).isOk
+    let wide = newMemEndpoint(pattern(8192), 512, maxTransfer = 1024, role = rSrc)
+    let p = plan(PlanRequest(srcOff: 17, transferSize: 1 shl 20), wide.geo, dst.geo).get
+    check p.transfer == 512

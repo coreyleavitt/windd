@@ -1,20 +1,43 @@
 ## The only module that prints: argv in, messages out, an exit code back to
 ## the entry point.
 ##
-## The argv here is the interim surface of RFC-0001 s3: if=, of= and
-## --transfer-size=. s10 replaces the parse; s6 replaces the spelling guard.
+## The argv here is the interim surface of RFC-0001 s3 and s5: if=, of=,
+## --transfer-size=, skip=, seek=, count=, iflag=, oflag=seek_bytes and
+## conv=notrunc, with a fixed bs of 512. s10 replaces the parse; s6 replaces
+## the spelling guard.
 
 import std/[options, strutils]
 import engine, endpoint, plan, trace, win32file
 
 const
-  usage = "usage: windd if=<file> of=<file> [--transfer-size=<n>[K|M|G]]"
+  usage = "usage: windd if=<file> of=<file> [skip=N] [seek=N] [count=N] " &
+          "[iflag=skip_bytes,count_bytes] [oflag=seek_bytes] [conv=notrunc] " &
+          "[--transfer-size=<n>[K|M|G]]"
   maxTransferSize = 1'i64 shl 40
 
 type Args = object
   src, dst: string
   haveSrc, haveDst: bool
   transferSize: int
+  skip, seek: int64             # in blocks, or bytes under the matching flag
+  count: Option[int64]          # likewise
+  skipBytes, countBytes, seekBytes, notrunc: bool
+
+const block512 = 512'i64     # the fixed bs of this interim parse (bs= arrives in s10)
+
+proc parseCount(s: string): Option[int64] =
+  ## A plain non-negative integer: digits only, no suffix, no sign.
+  if s.len == 0 or s.len > 15 or not s.allCharsInSet(Digits):
+    return none(int64)
+  some(parseBiggestInt(s))
+
+proc parseFlags(s: string; allowed: openArray[string]): Option[seq[string]] =
+  ## A comma list drawn only from `allowed`.
+  var found: seq[string]
+  for f in s.split(','):
+    if f notin allowed: return none(seq[string])
+    found.add f
+  some(found)
 
 proc parseSize(s: string): Option[int] =
   ## A positive integer with an optional binary K, M or G suffix.
@@ -46,6 +69,29 @@ proc parseArgs(args: seq[string]): Option[Args] =
       let n = parseSize(arg["--transfer-size=".len .. ^1])
       if n.isNone: return none(Args)
       a.transferSize = n.get
+    elif arg.startsWith("skip="):
+      let n = parseCount(arg[5 .. ^1])
+      if n.isNone: return none(Args)
+      a.skip = n.get
+    elif arg.startsWith("seek="):
+      let n = parseCount(arg[5 .. ^1])
+      if n.isNone: return none(Args)
+      a.seek = n.get
+    elif arg.startsWith("count="):
+      let n = parseCount(arg[6 .. ^1])
+      if n.isNone: return none(Args)
+      a.count = n
+    elif arg.startsWith("iflag="):
+      let f = parseFlags(arg[6 .. ^1], ["skip_bytes", "count_bytes"])
+      if f.isNone: return none(Args)
+      a.skipBytes = "skip_bytes" in f.get
+      a.countBytes = "count_bytes" in f.get
+    elif arg.startsWith("oflag="):
+      let f = parseFlags(arg[6 .. ^1], ["seek_bytes"])
+      if f.isNone: return none(Args)
+      a.seekBytes = true
+    elif arg == "conv=notrunc":
+      a.notrunc = true
     else:
       return none(Args)
   if not (a.haveSrc and a.haveDst): return none(Args)
@@ -83,7 +129,13 @@ proc runCli*(args: seq[string]): int =
     stderr.writeLine "windd: " & $dst.error
     return 2
 
-  let p = plan(PlanRequest(transferSize: a.transferSize), src.get.geo, dst.get.geo)
+  let req = PlanRequest(
+    srcOff: a.skip * (if a.skipBytes: 1'i64 else: block512),
+    dstOff: a.seek * (if a.seekBytes: 1'i64 else: block512),
+    count: if a.count.isSome: some(a.count.get * (if a.countBytes: 1'i64 else: block512))
+           else: none(int64),
+    notrunc: a.notrunc, transferSize: a.transferSize)
+  let p = plan(req, src.get.geo, dst.get.geo)
   if p.isErr:
     return fail(p.error.msg)
 

@@ -42,16 +42,23 @@ proc ceilTo(n: int64; unit: int): int64 = floorTo(n + unit - 1, unit)
 proc plan*(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal] =
   let unit = max(src.unit, dst.unit)
   let requested = if r.transferSize == 0: defaultTransfer else: r.transferSize
-  let cap = min(src.maxTransfer, dst.maxTransfer)
+  # A source window is one read: with differing shifts it is up to one unit
+  # longer than the target window, so the window shrinks to leave that room.
+  let shifted = (r.srcOff - r.dstOff) mod unit != 0
+  let srcCap = if shifted and src.maxTransfer < int.high: src.maxTransfer - unit
+               else: src.maxTransfer
+  let cap = min(srcCap, dst.maxTransfer)
   if cap < unit:
-    return err(Refusal(msg: "the endpoints' maximum transfer is smaller than the sector size"))
+    return err(Refusal(msg: "the endpoints' maximum transfer is too small for the sector size"))
   let transfer = min(roundUp(requested, unit), cap div unit * unit)
 
+  # GNU: a count past the source's end copies what is there.
   var len: int64
-  if r.count.isSome:
-    len = r.count.get
-  elif src.length.isSome:
+  if src.length.isSome:
     len = max(0'i64, src.length.get - r.srcOff)
+    if r.count.isSome: len = min(len, r.count.get)
+  elif r.count.isSome:
+    len = r.count.get
   else:
     return err(Refusal(msg: "the source has no length, so a count is required"))
 
@@ -62,7 +69,10 @@ proc plan*(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal] =
 
 proc finalEof*(p: CopyPlan; confirmed: int64): int64 =
   ## The target's length once `confirmed` payload bytes are on disk.
-  if p.notrunc: max(p.oldLen, p.dstOff + confirmed) else: p.dstOff + confirmed
+  ## Under notrunc, nothing written means nothing touched.
+  if not p.notrunc: p.dstOff + confirmed
+  elif confirmed == 0: p.oldLen
+  else: max(p.oldLen, p.dstOff + confirmed)
 
 proc windowBytes*(p: CopyPlan): int =
   ## The largest window the plan will issue: what the engine must allocate.

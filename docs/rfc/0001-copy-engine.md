@@ -48,7 +48,7 @@ body  = "Over MemSource/MemSink (which see whole sectors), units 512 and 4096 an
 [[slice]]
 id    = "s5"
 title = "Edges end to end: unaligned skip and seek, notrunc, truncate-before-write, exact preservation and exact final size through windd.exe"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_edges.nim"
 body  = "Interim argv adds seek=, skip=, count= with iflag=skip_bytes,count_bytes and oflag=seek_bytes, and conv=notrunc. Sizes {0, 1, 511, 4095, 64K-1, 64K+1, 3*64K+17}; skip=17 bytes; seek into the middle of a longer target in both modes (truncate: old bytes below dstOff preserved, file ends at dstOff+len, per GNU's ftruncate(seek)); notrunc onto a longer target with an unaligned end keeps the old length exactly."
 

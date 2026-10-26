@@ -13,22 +13,11 @@ const targetShorterMsg = "target shorter than planned (changed during the copy?)
 
 proc readInto(e: Endpoint; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Result[int, WinddError] =
-  ## Reads [off, off + len) in pieces no larger than the endpoint's maximum
-  ## transfer. Returns the bytes read; fewer than len means the end was hit.
-  let step = max(e.geo.unit, e.geo.maxTransfer div e.geo.unit * e.geo.unit)
-  var done = 0
-  while done < len:
-    let n = min(step, len - done)
-    let io = e.newIo(ioRead, off + done, n,
-                     cast[ptr UncheckedArray[byte]](cast[int](buf) + done))
-    e.start(io)
-    let got = e.finish(io)
-    if got.isErr:
-      return got
-    done += got.get
-    if got.get < n:
-      break
-  IoResult.ok(done)
+  ## One read of [off, off + len); the planner keeps it within the endpoint's
+  ## maximum transfer. Returns the bytes read; fewer than len means the end.
+  let io = e.newIo(ioRead, off, len, buf)
+  e.start(io)
+  e.finish(io)
 
 proc at(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)

@@ -66,10 +66,12 @@ const
   FILE_SHARE_READ* = 0x1'u32
   FILE_SHARE_WRITE* = 0x2'u32
   FILE_SHARE_DELETE* = 0x4'u32
+  CREATE_NEW* = 1'u32
   OPEN_EXISTING* = 3'u32
   OPEN_ALWAYS* = 4'u32
   FILE_ATTRIBUTE_NORMAL* = 0x80'u32
   FILE_FLAG_NO_BUFFERING* = 0x20000000'u32
+  FILE_FLAG_WRITE_THROUGH* = 0x80000000'u32
 
   ERROR_HANDLE_EOF* = 38'u32
   ERROR_IO_PENDING* = 997'u32
@@ -167,3 +169,6 @@ type
   StoragePropertyQuery* = object      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte
     propertyId*, queryType*: uint32
     additional*: array[4, uint8]
+
+proc flushFileBuffers*(h: Handle): int32
+  {.importc: "FlushFileBuffers", stdcall.}

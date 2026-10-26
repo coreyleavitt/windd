@@ -5,6 +5,11 @@ import std/[options, strutils]
 import endpoint, probe, wide, win32, win32io
 
 type
+  TargetDisposition* = enum
+    tdAlways      ## OPEN_ALWAYS: the default and conv=notrunc
+    tdCreateNew   ## conv=excl: CREATE_NEW, an existing target fails
+    tdExisting    ## conv=nocreat: OPEN_EXISTING, an absent target fails
+
   Win32File* = ref object of Endpoint
     fh: OsHandle
     spelling*: string    # the path as the caller gave it
@@ -12,18 +17,25 @@ type
     attrs*: uint32       # FileBasicInfo.FileAttributes
 
 proc openFile*(path, spelling: string; role: Role;
-               probedId = none(FileIdInfo)): Result[Win32File, WinddError] =
-  ## `path` is the spelling layer's output. A target is opened OPEN_ALWAYS and
-  ## never truncated; before it is trusted with a write, the handle is
+               probedId = none(FileIdInfo);
+               disposition = tdAlways; writeThrough = false): Result[Win32File, WinddError] =
+  ## `path` is the spelling layer's output. A target is opened with `disposition`
+  ## (OPEN_ALWAYS by default) and never truncated, with write-through when
+  ## asked; before it is trusted with a write, the handle is
   ## classified again, and must be the very file the probe saw.
   let w = toWide(path)
-  let (access, share, disposition) =
+  let (access, share, createDisp) =
     if role == rSrc:
       (GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, OPEN_EXISTING)
     else:
-      (GENERIC_READ or GENERIC_WRITE, FILE_SHARE_READ, OPEN_ALWAYS)
-  let h = createFileW(addr w[0], access, share, nil, disposition,
-                      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING, nil)
+      (GENERIC_READ or GENERIC_WRITE, FILE_SHARE_READ,
+       case disposition
+       of tdAlways: OPEN_ALWAYS
+       of tdCreateNew: CREATE_NEW
+       of tdExisting: OPEN_EXISTING)
+  let h = createFileW(addr w[0], access, share, nil, createDisp,
+                      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING or
+                      (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32), nil)
   if h == invalidHandleValue:
     return err(win32Error(opOpen, role, 0, getLastError(), spelling))
   let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role)
@@ -87,4 +99,9 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   if setFileInformationByHandle(e.fh.h, FileEndOfFileInfoClass, addr info,
                                 DWORD(sizeof info)) == 0:
     return VoidResult.err(win32Error(opSetEof, e.role, n, getLastError()))
+  VoidResult.ok()
+
+method flush*(e: Win32File): Result[void, WinddError] =
+  if flushFileBuffers(e.fh.h) == 0:
+    return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError()))
   VoidResult.ok()

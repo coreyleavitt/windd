@@ -188,7 +188,7 @@ suite "windd interim argv and interlock":
     let src = scratch("src.bin")
     let dst = scratch("dst.bin")
     writeFile(src, pattern(64 * K))
-    let r = run(@["if=" & src, "of=" & dst, "bs=4M"])
+    let r = run(@["if=" & src, "of=" & dst, "frob=4M"])
     check r.code == 1
     check "usage" in r.output.toLowerAscii
     check not fileExists(dst)

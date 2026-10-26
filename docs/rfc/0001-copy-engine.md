@@ -83,7 +83,7 @@ body  = "Delivers decision d2. .github/workflows/host.yml on runs-on: windows-20
 [[slice]]
 id    = "s10"
 title = "Operand grammar (pure): the accepted / no-op / refused table, GNU units and suffixes, bare windd prints usage"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "Replaces the interim argv parse of s3 and s5 in place. --version stays from s0; --help text lands with s12."
 

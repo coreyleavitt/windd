@@ -277,10 +277,10 @@ suite "windd edges: operand refusals":
     let sp = scratch("src.bin")
     let dp = scratch("dst.bin")
     writeFile(sp, pattern(4 * K))
-    for bad in ["skip=-1", "skip=abc", "skip=1K", "skip=", "seek=-3", "seek=", "seek=0x10",
-                "count=", "count=1M", "count=1.5", "iflag=fullblock", "iflag=skip_bytes,foo",
-                "iflag=", "iflag=skip_bytes,", "oflag=append", "oflag=", "oflag=seek_bytes,sync",
-                "conv=sync", "conv=notrunc,sync", "conv=", "bs=512"]:
+    for bad in ["skip=-1", "skip=abc", "skip=", "seek=-3", "seek=", "seek=1.5",
+                "count=", "count=1.5", "iflag=skip_bytes,foo",
+                "iflag=", "iflag=skip_bytes,", "oflag=append", "oflag=",
+                "conv=sync", "conv=notrunc,sync", "conv=", "bs=0", "bs=1m"]:
       let r = run(@["if=" & sp, "of=" & dp, bad])
       check r.code == 1
       check not fileExists(dp)

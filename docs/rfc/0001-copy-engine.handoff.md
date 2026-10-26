@@ -60,7 +60,7 @@
 - [ ] s7 host VHD fixture builder
 - [ ] s8 device reads E2E (property complete)
 - [ ] s9 CI host leg: windows-2025 workflow + ci_probe.ps1
-- [ ] s10 operand grammar (pure)
+- [x] s10 operand grammar (pure)
 - [ ] s11 summary
 - [ ] s12 operands E2E
 - [ ] s13 progress

@@ -37,3 +37,5 @@ proc trace*(line: string) =
   if open(f, path, fmAppend):
     f.writeLine line
     f.close()
+
+proc flushLine*(role: Role): string = "flush role=" & roleName(role)

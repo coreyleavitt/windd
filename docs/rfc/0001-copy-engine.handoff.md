@@ -28,7 +28,7 @@
 - [x] s0 toolchain skeleton, --version constant
 - [x] s1 exe resources (rc, manifest, VERSIONINFO, static CRT check)
 - [x] s2 pure aligned engine over Mem/Null endpoints
-- [ ] s3 walking skeleton E2E, kernel-readback unbuffered proof (property: files)
+- [x] s3 walking skeleton E2E, kernel-readback unbuffered proof (property: files)
 - [ ] s4 pure edges
 - [ ] s5 edges E2E
 - [ ] s6 endpoint classification (zero-access device probe)

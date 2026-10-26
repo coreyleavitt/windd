@@ -214,3 +214,33 @@ suite "engine":
     check o.error.isNone
     check o.bytesOut == data.len
     check o.bytesIn == data.len
+
+type ShortWriter = ref object of MemEndpoint
+  ## A target whose write after the first transfer reports one unit fewer
+  ## than asked, as a full disk or a quota can.
+  writes: int
+
+method finish(e: ShortWriter; io: Io): Result[int, WinddError] =
+  let r = procCall finish(MemEndpoint(e), io)
+  if io.kind == ioWrite:
+    inc e.writes
+    if e.writes == 2:
+      return IoResult.ok(io.len - e.geo.unit)
+  r
+
+suite "engine write count":
+  test "a short write is an error at its offset and is not confirmed":
+    let data = pattern(4 * 8192)
+    let src = newMemEndpoint(data, 4096, role = rSrc)
+    let base = newMemEndpoint(@[], 4096, role = rDst)
+    let dst = ShortWriter(geo: base.geo, caps: base.caps, role: rDst)
+    let p = plan(PlanRequest(dstOff: 4096, transferSize: 8192), src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isSome
+    check o.error.get.op == opWrite
+    check o.error.get.role == rDst
+    check o.error.get.offset == 4096 + 8192
+    check o.error.get.code == 0
+    check o.error.get.msg == "short write"
+    check o.bytesOut == 8192
+    check dst.contents.len == 4096 + 8192

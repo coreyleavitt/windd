@@ -34,7 +34,7 @@ body  = "Modules: results (vendored), errors, plan (aligned ranges only), engine
 [[slice]]
 id    = "s3"
 title = "Walking skeleton: file-to-file copy of unit-multiple sizes through windd.exe, all I/O unbuffered, proven by kernel readback"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_aligned.nim"
 body  = "Produces the load-bearing property for file sources. Modules: AlignedBuf (VirtualAlloc), Win32File endpoint, minimal cli. argv for this slice: if=, of=, --transfer-size=; anything else exits 1; an of= spelled \\\\.\\, \\\\?\\, disk:, vol: or a bare X: is refused from the spelling (the interim guard s6 replaces). WINDD_TRACE=<path> writes one key=value line per handle including the raw FileModeInformation DWORD; the test decodes FILE_NO_INTERMEDIATE_BUFFERING itself. Vectors: --transfer-size=64K, sizes {unit, 64K, 3*64K}. Mutation: removing FILE_FLAG_NO_BUFFERING fails this gate."
 

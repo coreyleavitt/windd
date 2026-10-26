@@ -36,6 +36,10 @@ proc copy*(p: CopyPlan; src, dst: Endpoint): Outcome =
     if put.isErr:
       result.error = some(put.error)
       break
+    if put.get != t.len:
+      result.error = some(WinddError(op: opWrite, role: rDst, offset: t.dstOff,
+                                     msg: "short write"))
+      break
     result.bytesOut += t.len
 
   if resizable:

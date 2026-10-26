@@ -98,6 +98,10 @@ proc humanReadable(n, fromBlock, toBlock: uint64; base1024: bool): string =
     num = cFormat("%.0f", (scaled * 10) / 10)
   num & suffix(exponent, base1024)
 
+proc humanIec*(n: int64): string =
+  ## The IEC form of the summary line ("64 MiB", "1.5 GiB", "512 B").
+  humanReadable(uint64(max(n, 0)), 1, 1, true)
+
 proc abbreviationLacksPrefix(s: string): bool =
   s[s.len - 2] == ' '
 

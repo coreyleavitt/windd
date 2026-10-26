@@ -111,7 +111,7 @@ body  = "Progress math is a pure fold over (bytes, elapsed) samples with an inje
 [[slice]]
 id    = "s14"
 title = "Disk inventory model and render (pure): DiskInfo and VolumeInfo, pasteable disk:N / vol:X spellings"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 
 [[slice]]

@@ -80,7 +80,7 @@
 - [x] s11 summary
 - [x] s12 operands E2E
 - [x] s13 progress
-- [ ] s14 inventory model + render (pure)
+- [x] s14 inventory model + render (pure)
 - [ ] s15 windd list (host, de-elevated token)
 - [ ] s16 errors, exit 2/3
 - [ ] s17 elevation hint (host, self-demoting)

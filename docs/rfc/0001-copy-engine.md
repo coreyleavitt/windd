@@ -2,109 +2,152 @@
 type       = "rfc"
 id         = "0001"
 title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device reads"
-state      = "draft"
+state      = "ready"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
-round      = 1
+round      = 2
 size       = "l"
 value      = "high"
 
 [[slice]]
 id    = "s0"
-title = "Toolchain skeleton: Dockerfile, dev.ps1, static exe with manifest and version resource; windd --version through the real exe"
+title = "Toolchain skeleton: Dockerfile, dev.ps1, windd --version (a constant) through the real exe"
 state = "pending"
 gate  = "tests/e2e/t_version.nim"
-body  = "Dockerfile FROM ghcr.io/coreyleavitt/nim:2.2.10-windows. dev.ps1: fails fast unless docker reports a windows server OS; passes -m 8g; mounts the repo at C:\\app and a named nimcache volume; `build` writes windd.exe into the mount; `test <path>` builds the exe, then compiles and runs the test with WINDD_EXE set and TEMP pointed at the container's own scratch disk (never C:\\app). Uses `nim c -r`, never `nimble test`. nim.cfg: --mm:orc, static CRT (/MT), embedded manifest (asInvoker, longPathAware, activeCodePage UTF-8) and VERSIONINFO. argv via GetCommandLineW + CommandLineToArgvW. Spike recorded in the handoff: `fsutil fsinfo sectorinfo` and a NO_BUFFERING open+aligned write on both C:\\app and the scratch disk, to establish what the container filesystem does."
+body  = "Preceded by the environment probe recorded in the handoff (not a slice): Docker Desktop in Windows-containers mode, `docker info` OSType windows, image pulled, a hello `nim c` in the container; `fsutil fsinfo sectorinfo` plus a NO_BUFFERING open and aligned write on the scratch disk and on C:\\app; a read-only CreateFileW on \\\\.\\PhysicalDrive0 and \\\\.\\C: inside the container with IOCTL_DISK_GET_LENGTH_INFO. If the scratch disk refuses NO_BUFFERING, stop and escalate: s3 cannot pass in the container. Slice: Dockerfile FROM ghcr.io/coreyleavitt/nim:2.2.10-windows; dev.ps1 fails fast unless docker reports a windows OSType, passes -m 8g, mounts the repo at C:\\app and a named nimcache volume; `build` writes windd.exe into the mount; `test <path>` builds the exe, then compiles and runs the test with WINDD_EXE set and TEMP on the container's scratch disk (never C:\\app). `nim c -r`, never `nimble test`. nim.cfg: --mm:orc, --path:src."
 
 [[slice]]
 id    = "s1"
-title = "Walking skeleton: file-to-file copy of unit-multiple sizes through plan -> transfers -> engine, all I/O unbuffered, proven by kernel readback"
+title = "Exe resources: VERSIONINFO and manifest (asInvoker, longPathAware, UTF-8 code page) embedded, static CRT, verified from the built exe"
 state = "pending"
-gate  = "tests/e2e/t_copy_aligned.nim"
-body  = "Produces the load-bearing property. Modules: plan (pure), buffer (AlignedBuf over VirtualAlloc), source/sink (Win32File + Mem adapters), engine. E2E with --transfer-size=64K so transfer and unit boundaries are distinct: sizes {unit, 64K, 3*64K}. WINDD_TRACE=1 prints each handle's NtQueryInformationFile(FileModeInformation); the test asserts FILE_NO_INTERMEDIATE_BUFFERING on both handles. Mutation check: removing FILE_FLAG_NO_BUFFERING fails this gate."
+gate  = "tests/e2e/t_exe_resources.nim"
+body  = "windd.rc compiled by rc.exe in dev.ps1 before `nim c`; linked with {.link: windd.res.} and /MANIFEST:NO (otherwise link.exe embeds a second RT_MANIFEST). Version string from `git describe` passed into the .rc and into --version. Gate reads back VerQueryValueW, FindResource(RT_MANIFEST) containing longPathAware and UTF-8, and asserts the PE import table has no VCRUNTIME140.dll."
 
 [[slice]]
 id    = "s2"
-title = "Edges: unaligned tail and head by read-modify-write with zeroed pad; target EOF rules; bytes outside the range preserved"
+title = "Pure aligned engine over memory endpoints: plan, transfers, engine, Mem/Null endpoints, Result and WinddError values"
 state = "pending"
-gate  = "tests/e2e/t_copy_edges.nim"
-body  = "Plan emits head/tail edge transfers (merge the existing sector when the target holds data there, zero pad otherwise) and the final EOF (truncate: dstOff+len; notrunc: max(oldEOF, dstOff+len)). Unit tests run the plan over MemSource/MemSink with unit 512 and 4096. E2E vectors: sizes {0, 1, 511, 4095, 64K-1, 64K+1, 3*64K+17}; notrunc onto a longer target with an unaligned end; seek into the middle of a longer target. Asserts exact bytes inside the range, exact preservation outside it, exact final size."
+gate  = "tests/unit/t_engine_aligned.nim"
+body  = "Modules: results (vendored), errors, plan (aligned ranges only), engine, memendpoint. Mem and Null are the second and third consumers of the Endpoint interface, so it is exercised by more than Win32File before it freezes; a throwaway test also drives it through an out-of-order start/finish pair to prove the shape RFC-0003 needs. Units 512 and 4096; transfer cap from Geometry.maxTransfer below the requested transfer size."
 
 [[slice]]
 id    = "s3"
-title = "Operand grammar (pure): the accepted / no-op / refused table, GNU units and suffixes, --help, --version"
+title = "Walking skeleton: file-to-file copy of unit-multiple sizes through windd.exe, all I/O unbuffered, proven by kernel readback"
 state = "pending"
-gate  = "tests/unit/t_operands.nim"
+gate  = "tests/e2e/t_copy_aligned.nim"
+body  = "Produces the load-bearing property for file sources. Modules: AlignedBuf (VirtualAlloc), Win32File endpoint, minimal cli. argv for this slice: if=, of=, --transfer-size=; anything else exits 1; an of= spelled \\\\.\\, \\\\?\\, disk:, vol: or a bare X: is refused from the spelling (the interim guard s6 replaces). WINDD_TRACE=<path> writes one key=value line per handle including the raw FileModeInformation DWORD; the test decodes FILE_NO_INTERMEDIATE_BUFFERING itself. Vectors: --transfer-size=64K, sizes {unit, 64K, 3*64K}. Mutation: removing FILE_FLAG_NO_BUFFERING fails this gate."
 
 [[slice]]
 id    = "s4"
-title = "Operands end to end: skip/seek/count in block and byte units, conv and flag operands, count=0, skip past EOF, of=nul, same-file and overlap refusal"
+title = "Pure edges: target-aligned windows, source skip, head/tail merge counts, zero pad, final EOF on every exit path"
 state = "pending"
-gate  = "tests/e2e/t_operands.nim"
-body  = "Every accepted operand in the grammar table has a vector here through windd.exe; every refused one asserts exit 1 and that the message names the owning RFC. Same-file detection by FileIdInfo (volume serial + 128-bit file id), so hardlinks and alternate spellings are caught."
+gate  = "tests/unit/t_plan_edges.nim"
+body  = "Over MemSource/MemSink (which see whole sectors), units 512 and 4096 and the mixed 512/4096 pair: misaligned srcOff only, dstOff only, both with different shifts, len < unit across a sector boundary, head and tail in one sector, target shorter than dstOff, notrunc onto a longer target with an unaligned end, failure and stop after k transfers (EOF finalised to the confirmed prefix). This is the gate that sees the zero pad."
 
 [[slice]]
 id    = "s5"
-title = "Endpoint classification: device spellings, GetFileType after open, nul, refusals for device targets, '-', bare 'X:', pipes and character devices"
+title = "Edges end to end: unaligned skip and seek, notrunc, truncate-before-write, exact preservation and exact final size through windd.exe"
 state = "pending"
-gate  = "tests/e2e/t_endpoints.nim"
-body  = "Device targets are refused from the spelling, before any open. Refusals are Refusal values from the planner (exit 1). Runs in the container: no device is opened."
+gate  = "tests/e2e/t_copy_edges.nim"
+body  = "Interim argv adds seek=, skip=, count= with iflag=skip_bytes,count_bytes and oflag=seek_bytes, and conv=notrunc. Sizes {0, 1, 511, 4095, 64K-1, 64K+1, 3*64K+17}; skip=17 bytes; seek into the middle of a longer target in both modes (truncate: old bytes below dstOff preserved, file ends at dstOff+len, per GNU's ftruncate(seek)); notrunc onto a longer target with an unaligned end keeps the old length exactly."
 
 [[slice]]
 id    = "s6"
-title = "Host fixture builder: fixed-format VHD from a payload (raw pattern, and partitioned + formatted variant), read-only attach, disk-number discovery"
+title = "Endpoint classification: spellings, zero-access probe of the opened object's device type, refusals for device targets, streams, pipes and character devices"
 state = "pending"
-gate  = "tests/host/fixture_selftest.ps1"
-body  = "tests/host/New-FixedVhd.ps1. Footer per the VHD spec (cookie conectix, features 2, version 0x00010000, data offset all-ones, big-endian sizes, CHS from the spec algorithm, disk type 2, one's-complement checksum). Payload >= 3 MiB, a 512 multiple, and sector 0 must not end 0x55AA. Attach with Mount-DiskImage -Access ReadOnly; poll Get-DiskImage until Attached, read .Number. Formatted variant: diskpart creates partition and NTFS volume, then detach; the partition's bytes are read from the .vhd file at the partition offset as the oracle. Self-test: attach, Get-Disk size equals payload, detach in finally. The script refuses to run unelevated with a clear message."
+gate  = "tests/e2e/t_endpoints.nim"
+body  = "Replaces s3's spelling guard. Every target is first opened with zero access and classified by NtQueryVolumeInformationFile(FileFsDeviceInformation); a file additionally requires GetFinalPathNameByHandleW to succeed. A device target is refused (exit 1) before any handle with write access exists, whatever the spelling: \\\\.\\GLOBALROOT\\Device\\Harddisk0\\DR0, \\\\.\\Harddisk0Partition1 and a symlink to \\??\\PhysicalDrive0 are vectors. nul is recognised from GetFullPathNameW's \\\\.\\nul, so NUL, nul.txt and C:\\nul match. vol:C, vol:C: and vol:{GUID} parse. Runs in the container; no device is opened for write."
 
 [[slice]]
 id    = "s7"
-title = "Device reads end to end: disk:N, \\\\.\\PhysicalDriveN, vol:X, \\\\.\\X: imaged byte-exact against the fixture oracles, unbuffered by kernel readback"
+title = "Host fixture builder: fixed-format VHD from a payload (raw pattern, and partitioned + formatted variant), read-only attach, disk-number discovery"
 state = "pending"
-gate  = "tests/host/device_e2e.ps1"
-body  = "Opens with FILE_SHARE_READ|FILE_SHARE_WRITE; size from IOCTL_DISK_GET_LENGTH_INFO; unit from StorageAccessAlignmentProperty; transfer capped by StorageAdapterProperty.MaximumTransferLength; volume handles issue FSCTL_ALLOW_EXTENDED_DASD_IO so the last sectors are readable. The last transfer is clamped to the known length; any short read that is not exactly the remainder is an I/O error. Misaligned skip on a device is handled by the head edge (discard), not refused. Also covers skip/count ranges on the disk."
+gate  = "tests/host/fixture_selftest.ps1"
+body  = "tests/host/New-FixedVhd.ps1. Footer per the VHD spec (cookie conectix, features 2, version 0x00010000, data offset all-ones, big-endian sizes, CHS from the spec algorithm, disk type 2, one's-complement checksum). Payload >= 3 MiB, a 512 multiple, and sector 0 must not end 0x55AA. Attach with Mount-DiskImage -Access ReadOnly; poll Get-DiskImage until Attached, read .Number. Formatted variant: diskpart creates partition and NTFS volume, then detach; the partition's bytes are read from the .vhd file at the partition offset as the oracle. Self-test: attach, Get-Disk size equals payload, detach in finally. Refuses to run unelevated."
 
 [[slice]]
 id    = "s8"
-title = "windd list: disks and volumes without elevation (vendor/product, size, bus, removable, sector sizes, max transfer, volume letters)"
+title = "Device reads end to end: disk:N, \\\\.\\PhysicalDriveN, vol:X, \\\\.\\X: imaged byte-exact against the fixture oracles, unbuffered by kernel readback"
 state = "pending"
-gate  = "tests/host/list_e2e.ps1"
-body  = "Zero-access handles only: size from IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.DiskSize (FILE_ANY_ACCESS; GET_LENGTH_INFO needs read access), IOCTL_STORAGE_QUERY_PROPERTY (device, alignment, adapter), IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS. render(seq[DiskInfo]) is pure and unit-tested. Host E2E attaches the fixture elevated, then runs windd list under a basic-user token (runas /trustlevel:0x20000) and asserts the fixture's number, size and volume letter."
+gate  = "tests/host/device_e2e.ps1"
+body  = "Completes the load-bearing property. Win32Device endpoint: FILE_SHARE_READ|FILE_SHARE_WRITE; length from IOCTL_DISK_GET_LENGTH_INFO; unit from StorageAccessAlignmentProperty, falling back to IOCTL_DISK_GET_DRIVE_GEOMETRY_EX BytesPerSector when the bridge does not support it; transfer cap min(MaximumTransferLength, MaximumPhysicalPages * page size), 0 and 0xFFFFFFFF meaning unbounded; volume handles issue FSCTL_ALLOW_EXTENDED_DASD_IO. Vectors: whole disk, whole volume, skip/count ranges including skip=17 bytes, --transfer-size=16M (trace shows the clamped size), disk to nul. Short read that is not exactly the remainder is an I/O error."
 
 [[slice]]
 id    = "s9"
-title = "Progress and summary: status=progress|noxfer|none, console redraw vs redirected lines, GNU three-line summary"
+title = "CI host leg: windows-2025 workflow builds windd.exe in the container and runs every tests/host script elevated; environment probe"
 state = "pending"
-gate  = "tests/e2e/t_status.nim"
-body  = "Progress math is a pure fold over (bytes, elapsed) samples with an injected clock. \\r redraw only when GetConsoleMode succeeds on stderr; otherwise newline-terminated lines. WINDD_PROGRESS_INTERVAL_MS (documented) makes the line observable on a fast copy. Summary: 'a+b records in', 'c+d records out', 'N bytes (x MB, y MiB) copied, t s, r MB/s'. E2E asserts each status value, records for 3*bs+17, and empty stderr for none."
+gate  = "tests/host/ci_probe.ps1"
+body  = "Delivers decision d2. .github/workflows/host.yml on runs-on: windows-2025 (pinned; the image is servercore ltsc2025 and runners support process isolation only): build job via dev.ps1, then tests/host/*.ps1. ci_probe.ps1 runs locally too and asserts: Mount-DiskImage attaches a fixed VHD, a console exists for ctrl events, and which de-elevation token is available (UAC linked token, else SAFER basic user); it records the result in its output."
 
 [[slice]]
 id    = "s10"
-title = "Error values and exit codes: FormatMessageW text with operation, endpoint, offset; exit 2 on open, exit 3 mid-copy with partial-output summary"
+title = "Operand grammar (pure): the accepted / no-op / refused table, GNU units and suffixes, bare windd prints usage"
 state = "pending"
-gate  = "tests/e2e/t_errors.nim"
-body  = "WinddError is a value {op, endpoint, offset, code, text} rendered only in cli. Exit 3 producer: the test LockFileEx-locks bytes [2T, 3T) of the source, so ReadFile fails at that offset; asserts exit 3, the offset in the message, and a summary of exactly 2T bytes written."
+gate  = "tests/unit/t_operands.nim"
+body  = "Replaces the interim argv parse of s3 and s5 in place. --version stays from s0; --help text lands with s12."
 
 [[slice]]
 id    = "s11"
-title = "Elevation hint: ERROR_ACCESS_DENIED opening a device while unelevated says to run elevated (TokenElevation)"
+title = "Summary: GNU three-line summary with records from ibs/obs, rendered pure, written as UTF-16 to a console and UTF-8 when redirected"
 state = "pending"
-gate  = "tests/host/unelevated_errors.ps1"
+gate  = "tests/e2e/t_summary.nim"
+body  = "Record math lives in the pure summary renderer, not the plan. Vectors: 3*bs+17 bytes, ibs=512 obs=4096 (in and out record counts differ), status=noxfer, status=none (empty stderr). WriteConsoleW when GetConsoleMode succeeds on stderr."
 
 [[slice]]
 id    = "s12"
-title = "Interrupt: Ctrl+C / Ctrl+Break / console close finish the in-flight transfer and edge fix-up, print the summary, exit 4"
+title = "Operands end to end: every accepted operand through windd.exe, refusals, open dispositions, same-file and overlap, argv by CommandLineToArgvW, --help"
 state = "pending"
-gate  = "tests/e2e/t_interrupt.nim"
-body  = "SetConsoleCtrlHandler. E2E spawns windd.exe in a new process group on a large source with a small transfer size, sends CTRL_BREAK via GenerateConsoleCtrlEvent, asserts exit 4, a summary, and that the target is a byte-exact prefix of the expected output with no garbage past it."
+gate  = "tests/e2e/t_operands.nim"
+body  = "Every accepted operand in the grammar table has a vector; every refused one asserts exit 1 and a message naming the owning RFC. conv=excl/nocreat give exit 2 from the open. conv=fsync/fdatasync and oflag=sync/dsync are asserted through the trace (flush line; FILE_WRITE_THROUGH in the mode DWORD). Same-file: hardlink, alternate spelling, 8.3 name refused; f and f:stream allowed. Overlap with dstOff > srcOff refused under notrunc. argv: a Unicode path, and of=\"D:\\dir\\\" matching CommandLineToArgvW's rule. Directory and read-only targets get their own messages."
 
 [[slice]]
 id    = "s13"
-title = "Filesystems that refuse unbuffered I/O: reopen that endpoint buffered, report it in the summary and trace"
+title = "Progress: status=progress, console redraw vs redirected lines, clipped to console width, observable on a fast copy"
+state = "pending"
+gate  = "tests/e2e/t_status.nim"
+body  = "Progress math is a pure fold over (bytes, elapsed) samples with an injected clock. WINDD_PROGRESS_INTERVAL_MS (documented) makes the line observable. \\r redraw only on a console."
+
+[[slice]]
+id    = "s14"
+title = "Disk inventory model and render (pure): DiskInfo and VolumeInfo, pasteable disk:N / vol:X spellings"
+state = "pending"
+gate  = "tests/unit/t_inventory_render.nim"
+
+[[slice]]
+id    = "s15"
+title = "windd list on the host under a de-elevated token: disks and volumes with size, bus, removable, sector sizes, max transfer, mount points"
+state = "pending"
+gate  = "tests/host/list_e2e.ps1"
+body  = "Zero-access handles only: size from IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.DiskSize, IOCTL_STORAGE_QUERY_PROPERTY (device, alignment, adapter), volumes by FindFirstVolumeW with the two-call IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS pattern (spanned volumes) and GetVolumePathNamesForVolumeNameW. The script runs elevated, attaches the fixture, then runs windd list under the token s9's probe selected and asserts the fixture's number, size and mount point."
+
+[[slice]]
+id    = "s16"
+title = "Error values and exit codes: FormatMessageW text with operation, endpoint, offset; exit 2 on open, exit 3 mid-copy with the confirmed prefix"
+state = "pending"
+gate  = "tests/e2e/t_errors.nim"
+body  = "Exit 3 producer: the test opens the source with FILE_SHARE_READ|FILE_SHARE_WRITE and LockFileEx-locks bytes [2T, 3T), so windd's read fails with ERROR_LOCK_VIOLATION at that offset; asserts exit 3, the offset in the message, a summary of exactly 2T bytes and a target of exactly dstOff+2T bytes. A sharing violation on open is exit 2. A source shorter than planned reports that in words (code 0)."
+
+[[slice]]
+id    = "s17"
+title = "Elevation hint: ERROR_ACCESS_DENIED opening a device under a non-elevated token says to run elevated"
+state = "pending"
+gate  = "tests/host/unelevated_errors.ps1"
+body  = "Like every host script it runs elevated, and demotes itself to the token s9's probe selected to run windd against \\\\.\\PhysicalDriveN; asserts exit 2 and the hint. TokenElevation decides whether the hint is added."
+
+[[slice]]
+id    = "s18"
+title = "Interrupt: Ctrl+C and Ctrl+Break finish the in-flight transfer and edge fix-up, finalise EOF, print the summary, exit 4"
+state = "pending"
+gate  = "tests/e2e/t_interrupt.nim"
+body  = "SetConsoleCtrlHandler; windd also calls SetConsoleCtrlHandler(nil, FALSE) at startup so Ctrl+C works when started in a new process group. The handler sets an atomic stop flag and blocks until the main thread has finished (bounded for CTRL_CLOSE_EVENT). Harness spawns windd.exe with CREATE_NEW_PROCESS_GROUP via raw CreateProcessW, on a large source with a small transfer size, onto a pre-existing longer target; sends CTRL_BREAK and CTRL_C in two vectors; asserts exit 4, a summary, and a target that is exactly the confirmed prefix. Asserts a console exists and goes red, not skipped, if not."
+
+[[slice]]
+id    = "s19"
+title = "Filesystems that refuse unbuffered I/O: a positively identified endpoint is opened buffered and named in the summary and trace"
 state = "pending"
 gate  = "tests/e2e/t_nobuf_fallback.nim"
-body  = "Triggered only by ERROR_INVALID_PARAMETER / ERROR_NOT_SUPPORTED on the NO_BUFFERING open or first aligned transfer. Producer: the real filesystem s0's spike found (for example the container's mapped C:\\app), else a compile-time fault seam (-d:winddNobufSeam, compiled out of release) on the Win32File adapter. Asserts byte-exact output, the summary line naming the buffered endpoint, and FileModeInformation without the flag on exactly that handle."
+body  = "Fallback only when the NO_BUFFERING open fails, or a one-sector aligned probe at open fails, with ERROR_INVALID_PARAMETER or ERROR_NOT_SUPPORTED; never on a mid-range transfer failure, which stays exit 3 (an alignment bug must not be absorbed). Producer: the real filesystem the probe found (for example C:\\app), else the compile-time seam -d:winddNobufSeam on Win32File (a test build, the one stated exception to testing the release exe). Asserts byte-exact output, the summary line naming the buffered endpoint, the mode DWORD without the flag on exactly that handle; s3's gate also asserts no endpoint is reported buffered."
 
 [[decision]]
 id       = "d1"
@@ -120,12 +163,19 @@ state    = "settled"
 date     = 2026-10-26
 owner    = "corey"
 resolves = ["device-e2e-home"]
-reason   = "Corey picked option C. Consequence: windd needs a GitHub remote and a windows-latest workflow running tests/host/*.ps1 before the host gates (s6, s7, s8, s11) count as green; remote created 2026-10-26 (github.com/coreyleavitt/windd, private, Apache-2.0)."
+reason   = "Corey picked option C. Consequence: windd needs a GitHub remote and a windows-latest workflow running tests/host/*.ps1 before the host gates count as green; remote created 2026-10-26 (github.com/coreyleavitt/windd, private, Apache-2.0). Round 2 pins the runner to windows-2025 (the image is ltsc2025; hosted runners have process isolation only) and puts the workflow on slice s9."
+
+[[decision]]
+id       = "d3"
+title    = "Round 2: one Endpoint type with start/finish I/O, target-aligned transfers, GNU truncate-before-write, device sources before the operand grammar"
+state    = "settled"
+date     = 2026-10-26
+reason   = "Round 2 (depth, breadth, design, feasibility, liveness) found each of these to have a clear best answer: the Source/Sink split could not serve RMW merge or 0004 verify without a second object per handle; a blocking readAt froze out 0003; a single-offset Transfer could not express a shifted copy; deferring EOF to the end left stale bytes after exit 3/4; and the device half of the load-bearing property sat behind four slices that do not feed it. Rejected: preallocating the target (a throughput concern for 0003), a range-list plan for 0005 (no 0001 producer), an Observer that carries bytes before 0004 reads them."
 
 [[item]]
 id       = "device-e2e-home"
 title    = "Where does the elevated device E2E run?"
-question = "Device reads need administrator rights and an attached virtual disk, which the Windows container cannot provide. Where do the host gates (s6, s7, s8, s11) run?"
+question = "Device reads need administrator rights and an attached virtual disk, which the Windows container cannot provide. Where do the host gates run?"
 state    = "resolved"
 owner    = "corey"
 kind     = "design"
@@ -172,9 +222,9 @@ Win32 API directly. This base RFC delivers the engine every later RFC builds
 on:
 
 - a pure copy planner that turns operands and endpoint geometry into a
-  byte-exact transfer schedule;
-- positional, aligned `Source`/`Sink` interfaces with Win32 and in-memory
-  implementations;
+  byte-exact schedule of self-describing, sector-aligned transfers;
+- one `Endpoint` interface with positional, aligned, start/finish I/O, and
+  Win32 file, Win32 device, memory and null implementations;
 - always-unbuffered I/O, with misaligned edges handled by read-modify-write
   instead of a second I/O mode;
 - files, volumes and physical disks as sources;
@@ -204,79 +254,112 @@ by the planner with an error naming that RFC.
 **For every supported source (file, volume, physical disk) and a file target,
 `windd.exe` makes target bytes `[dstOff, dstOff + len)` equal to source bytes
 `[srcOff, srcOff + len)`. It leaves every target byte outside that range as
-the operands say (preserved under `conv=notrunc`, truncated at
-`dstOff + len` otherwise). Every transfer on an endpoint whose filesystem
-supports it is unbuffered, verified by reading the handle's mode back from
-the kernel, not by windd's own report.**
+GNU dd would (preserved under `conv=notrunc`; otherwise bytes below `dstOff`
+preserved and the file ending at `dstOff + len`). Every transfer on an
+endpoint whose filesystem supports it is unbuffered, verified by reading the
+handle's mode back from the kernel, not by windd's own report.**
 
-s1 produces this end to end for aligned file-to-file copies. s2 extends it to
-unaligned edges, and s7 to device sources. Each is proven through the real
+s3 produces this end to end for aligned file-to-file copies and s5 extends it
+to unaligned edges. s8 completes it for device sources. The slices are
+ordered so the device half arrives as soon as its prerequisites exist (the
+classifier, s6, and the fixture, s7), ahead of the operand grammar, progress
+and inventory, which do not feed it. Each step is proven through the real
 executable.
 
 ## Modules
 
 Decisions live in a pure planner. The engine executes a schedule and has no
-policy of its own.
+policy of its own. Errors are values throughout (`results`, vendored from
+status-im/nim-results under `src/vendor/`, since the build container has no
+nimble); nothing in the copy path raises.
 
 ```nim
 # operands.nim  pure: argv -> Operands, or a usage error
 proc parse(args: openArray[string]): Result[Operands, UsageError]
 
-# endpoint.nim  spelling -> EndpointSpec (pure); open + probe (I/O)
-type EndpointKind = enum ekFile, ekVolume, ekDisk, ekNull
-type Geometry = object
-  length: int64              # known for every 0001 endpoint
-  unit: int                  # logical sector size, power of two
-  maxTransfer: int           # adapter limit; int.high for files
-  fileId: FileIdInfo         # same-file detection
-proc classify(spelling: string): Result[EndpointSpec, Refusal]
-proc open(spec: EndpointSpec; mode: OpenMode): Result[Endpoint, WinddError]
+# endpoint.nim  one interface for every endpoint
+type
+  Cap = enum cRead, cWrite, cResize      # cResize: setEof is meaningful
+  Geometry = object
+    length: Option[int64]                # none for nul
+    unit: int                            # logical sector size, power of two
+    maxTransfer: int                     # adapter limit; int.high for files
+    identity: Option[FileIdentity]       # none for devices and nul
+  Io = ref object of RootObj             # adapters add OVERLAPPED and event
+    off: int64
+    len: int
+    buf: AlignedBuf
+  Endpoint = ref object of RootObj
+    geo: Geometry
+    caps: set[Cap]
+method start(e: Endpoint; k: IoKind; io: Io) {.base.}   # may complete at once
+method finish(e: Endpoint; io: Io): Result[int, WinddError] {.base.}
+method setEof(e: Endpoint; n: int64): Result[void, WinddError] {.base.}
+method flush(e: Endpoint): Result[void, WinddError] {.base.}
+# Win32File, Win32Device (cRead only in 0001), MemEndpoint, NullEndpoint ({cWrite})
+proc classify(spelling: string): Result[EndpointSpec, Refusal]   # pure
+proc open(spec: EndpointSpec; role: Role): Result[Endpoint, WinddError]
 
 # plan.nim  the deep pure core
-type Transfer = object
-  srcOff, dstOff: int64      # both multiples of plan.unit
-  len: int                   # multiple of plan.unit
-  edge: set[Edge]            # {eHead, eTail}: merge or discard partial sectors
-type CopyPlan = object
-  srcOff, dstOff, len: int64 # byte-exact
-  unit: int                  # max(src.unit, dst.unit)
-  transfer: int              # independent of bs; multiple of unit, <= maxTransfer
-  finalEof: Option[int64]    # none = leave target length alone
-  records: RecordMath        # ibs/obs accounting for the summary only
+type
+  Transfer = object                # self-describing; no state between transfers
+    dstOff: int64                  # aligned target window
+    len: int
+    srcOff: int64                  # aligned source window
+    srcLen: int                    # len, or len + unit when shifts differ
+    srcSkip: int                   # payload starts at buf[srcSkip]
+    headMerge, tailMerge: int      # bytes kept from the target's existing sectors
+    payload: int                   # bytes copied; the rest of the window is zero
+  CopyPlan = object
+    srcOff, dstOff, len: int64     # byte-exact
+    unit: int                      # max(src.unit, dst.unit)
+    transfer: int                  # multiple of unit, <= both maxTransfers
+    truncateTo: Option[int64]      # applied before the first write
+    eof: EofRule                   # how the final length follows the confirmed prefix
 proc plan(o: Operands; src, dst: Geometry): Result[CopyPlan, Refusal]
-iterator transfers(p: CopyPlan): Transfer
+iterator transfers(p: CopyPlan): Transfer   # ascending srcOff and dstOff
+proc finalEof(p: CopyPlan; oldLen: int64; confirmed: int64): Option[int64]
 
-# source.nim / sink.nim  positional and aligned
-type Source = ref object of RootObj
-method readAt(s: Source; off: int64; buf: AlignedBuf; len: int): int
-type Sink = ref object of RootObj
-method readAt(k: Sink; off: int64; buf: AlignedBuf; len: int): int   # edge merge
-method writeAt(k: Sink; off: int64; buf: AlignedBuf; len: int)
-method setEof(k: Sink; n: int64)
-method flush(k: Sink)
-# Win32File, Win32Device (source only in 0001), MemSource/MemSink, NullSink
-
-# engine.nim
-proc copy(p: CopyPlan; src: Source; dst: Sink; obs: Observer;
-          stop: StopToken): Outcome
-# observe.nim  Observer receives blockDone(dstOff, view) in source order
-# progress.nim pure fold over samples; injected clock
+# engine.nim  synchronous executor: start; finish; per transfer
+type
+  Outcome = object
+    bytesIn, bytesOut: int64       # bytesOut = confirmed payload prefix
+    stopped: bool                  # exit 4
+    error: Option[WinddError]      # exit 3; takes precedence over stopped
+    buffered: set[Role]
+proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
+          stop: ptr Atomic[bool]): Outcome
+# observe.nim   Observer.blockDone(dstOff, len), once per transfer, in plan order
+# progress.nim  pure fold over samples; injected clock
+# summary.nim   pure: Outcome + ibs/obs -> GNU three-line summary (record math here)
 # inventory.nim enumerate(): seq[DiskInfo] (I/O); render(...): string (pure)
-# errors.nim   WinddError value; exitCode(e)
-# cli.nim      the only module that prints or exits
+# errors.nim    WinddError value; exitCode(outcome)
+# cli.nim       the only module that prints or exits
 ```
+
+`Win32File.finish` is `GetOverlappedResult(bWait = TRUE)`, which also works
+on handles opened without `FILE_FLAG_OVERLAPPED`, so one adapter serves both
+this RFC's synchronous engine and RFC-0003's overlapped executor. Mem and
+Null complete inside `start`.
 
 Why this shape serves the series without reshaping:
 
-- **0002** adds a locking `Win32Device` sink and deletes one planner refusal.
-- **0003** replaces only the executor: `transfers(p)` is already a schedule
-  that can be issued N-deep.
-- **0004** is an `Observer` (the view carries bytes in source order from day
-  one), and verify is a plan over the target into `NullSink`.
-- **0005** wraps `Source` and re-issues a failed transfer as `len/unit`
-  sector transfers at known offsets.
-- **0006** adds sequential sources and sinks with `unit = 1`, where all the
-  edge arithmetic degenerates correctly.
+- **0002** gives `Win32Device` `cWrite` behind its locks and deletes one
+  planner refusal.
+- **0003** replaces only the executor: it keeps N `Io` records in flight
+  over the same `transfers(p)` schedule, waits on their handles, and issues
+  writes in plan order. A transfer with a merge is a barrier for its sector.
+  s2's throwaway out-of-order test proves the interface carries this before
+  it freezes.
+- **0004** widens `blockDone` to carry the payload view (exactly
+  `buf[srcSkip ..< srcSkip + payload]`: no discarded head, no merged or
+  zeroed bytes) when its hash is the first reader. Verify is a plan over the
+  target into `NullEndpoint`, reading through the same `Win32File`.
+- **0005** wraps an `Endpoint`: `finish` that sees a read error re-issues
+  the transfer as `len / unit` sector reads on the inner endpoint, at QD 1.
+  Resuming from a map widens `plan` to a range list then, not now.
+- **0006** adds sequential endpoints with `unit = 1` and `length = none`,
+  where the edge arithmetic degenerates to plain copies.
 
 ## Design
 
@@ -289,85 +372,146 @@ Windows-containers mode; podman cannot run them. Container tests put their
 temp files on the container's own scratch disk, never the `C:\app` bind
 mount. Under Hyper-V isolation that mount is served over VSMB, whose
 unbuffered-I/O behaviour differs from NTFS, so tests there would not be
-representative. s0 records what each filesystem actually does.
+representative. The environment probe before s0 records what each
+filesystem actually does.
 
-The exe links the CRT statically (`/MT`) and embeds a manifest (`asInvoker`,
-`longPathAware`, UTF-8 active code page) and a `VERSIONINFO`. Arguments come
-from `GetCommandLineW` + `CommandLineToArgvW`, so Windows quoting rules
-(`of="D:\dir\"`) and Unicode paths are exact. Win32 declarations are direct
-`importc` in `src/windd/win32.nim`.
+The exe links the CRT statically (`/MT`, Nim's MSVC default) and embeds a
+manifest (`asInvoker`, `longPathAware`, UTF-8 active code page) and a
+`VERSIONINFO` built by `rc.exe`, linked with `/MANIFEST:NO` so the linker
+does not add a second manifest (s1). Arguments come from `GetCommandLineW` +
+`CommandLineToArgvW`, so Unicode paths are exact and quoting follows the
+Windows rule (s12). Win32 declarations are direct `importc` in
+`src/windd/win32.nim`; `ntdll` functions are imported with `dynlib`.
 
 Supported: Windows 10 1809+ / Server 2019+, x64. ARM64 and signed
-distribution are out of scope for this RFC.
+distribution are out of scope for this RFC. Host gates run on a local
+elevated shell and on GitHub `windows-2025` (s9).
 
 ### Endpoints
 
 | Spelling | Kind | Notes |
 |---|---|---|
 | `\\.\PhysicalDriveN`, `disk:N` | physical disk | source only in 0001 |
-| `\\.\X:`, `vol:X`, `\\?\Volume{GUID}` | volume | source only in 0001 |
-| `nul` | null sink | the read-benchmark idiom |
+| `\\.\X:`, `vol:X`, `vol:X:`, `vol:{GUID}`, `\\?\Volume{GUID}` | volume | source only in 0001 |
+| `nul` (any form `GetFullPathNameW` maps to `\\.\nul`) | null | the read-benchmark idiom |
 | `-` | stream | refused, names RFC-0006 |
 | bare `X:` | refused | drive-relative path on Win32; message suggests `vol:X` |
-| anything else | file | `GetFileType` after open must be DISK; CHAR/PIPE refused (RFC-0006) |
+| anything else | probed | see below |
 
-Paths are made absolute with `GetFullPathNameW` and given the `\\?\` prefix
-when long.
+Classification of a target never relies on the spelling alone. Every target
+is first opened with zero access and its device type read with
+`NtQueryVolumeInformationFile(FileFsDeviceInformation)`; a file must also
+answer `GetFinalPathNameByHandleW`. A disk, volume or CD-ROM device is
+refused before any handle with write access exists, so
+`\\.\GLOBALROOT\Device\Harddisk0\DR0` and a symlink to `\??\PhysicalDrive0`
+are refused like `disk:0`. Character devices and pipes are refused (0006).
+Sources go through the same probe, so `\\.\CdRom0` is a read-only device
+source with its own unit, not an accidental file.
 
-Devices open with `FILE_SHARE_READ | FILE_SHARE_WRITE`. Length comes from
-`IOCTL_DISK_GET_LENGTH_INFO`, unit from `StorageAccessAlignmentProperty`, and
-the transfer cap from `StorageAdapterProperty.MaximumTransferLength`. Volume
+Paths are made absolute with `GetFullPathNameW` and always given the `\\?\`
+(or `\\?\UNC\`) prefix, so behaviour does not depend on path length and
+`con.img` or `com1` are ordinary files.
+
+**Opening.** `open` never truncates. Truncation happens only after the plan
+succeeded (see "The plan"), so a refusal (same file, overlap, device target)
+leaves the target untouched. The source is opened before the target.
+
+| Operand | Target disposition |
+|---|---|
+| (default), `conv=notrunc` | `OPEN_ALWAYS` |
+| `conv=excl` | `CREATE_NEW` (exists: exit 2) |
+| `conv=nocreat` | `OPEN_EXISTING` (absent: exit 2) |
+
+Sharing: a file source opens with `FILE_SHARE_READ | FILE_SHARE_WRITE |
+FILE_SHARE_DELETE`, like dd, which never blocks other processes; a file
+target with `FILE_SHARE_READ` only, so no other writer can interleave.
+Devices open with `FILE_SHARE_READ | FILE_SHARE_WRITE`. Directory and
+read-only targets are refused with their own messages rather than the
+access-denied text that would suggest elevation.
+
+**Devices.** Length comes from `IOCTL_DISK_GET_LENGTH_INFO`; unit from
+`StorageAccessAlignmentProperty`, falling back to the geometry's
+`BytesPerSector` where a USB bridge does not implement it; the transfer cap
+from `min(MaximumTransferLength, MaximumPhysicalPages * page size)`. Volume
 handles issue `FSCTL_ALLOW_EXTENDED_DASD_IO` so the trailing sectors are
 readable. Imaging a mounted volume gives a crash-consistent-at-best snapshot.
 That is stated in `--help`; VSS snapshots are out of scope.
 
-File units come from `FileFsSectorSizeInformation` on the opened handle, not
-from a root path, so mount points and UNC paths work.
+**Files.** The unit comes from `FileFsSectorSizeInformation` on the opened
+handle, not from a root path, so mount points and UNC paths work. Identity is
+`FileIdInfo` (volume serial and 128-bit id), falling back to
+`GetFileInformationByHandle` on filesystems without it (FAT, exFAT), plus the
+stream name, so `f` and `f:backup` are different files.
 
 ### The plan
 
-`plan` works in bytes. `bs`/`ibs`/`obs` set the *units* of
-`skip`/`seek`/`count` and the records reported in the summary. They never set
-the transfer size, which is a multiple of `unit` (default 1 MiB, capped by
-`maxTransfer`, overridable with `--transfer-size`; RFC-0003 tunes it).
-`unit = max(src.unit, dst.unit)` covers 512e-to-4Kn copies.
+`plan` works in bytes. `skip` and `count` are in `ibs` units and `seek` in
+`obs` units (`bs` sets both), unless the `_bytes` flags say otherwise. The
+transfer size is a multiple of `unit`: `max(ibs, obs, 1 MiB)` rounded up,
+capped by both endpoints' `maxTransfer`, overridable with `--transfer-size`
+(also capped; the trace records the size used). So `bs=4M` gets 4 MiB I/O as
+muscle memory expects, while the default `bs=512` still copies in 1 MiB
+transfers. RFC-0003 tunes it. `unit = max(src.unit, dst.unit)` covers
+512e-to-4Kn copies.
 
-Edges:
+**Transfers are target-aligned windows.** Each `Transfer` names an aligned
+target window and the aligned source window that covers its payload. When
+`srcOff mod unit` and `dstOff mod unit` differ, the source window is one unit
+longer and `srcSkip` says where the payload starts; the engine stages through
+a second aligned buffer. Every transfer carries everything needed to execute
+it, so none depends on state left by another. That is what lets RFC-0003
+issue them N deep and RFC-0005 re-issue one alone.
 
-- A **head** that is not unit-aligned on the source is an aligned read whose
-  first `srcOff mod unit` bytes are discarded. This works on devices too, so
-  a misaligned device `skip` is not refused.
-- A head that is not unit-aligned on the target is a read-modify-write of
-  that sector.
-- A **tail** is a read-modify-write when the target already holds data past
-  `dstOff + len`. Otherwise the pad is zeroed, never left holding the previous
-  buffer's bytes.
-- **Final EOF:** `dstOff + len` when truncating, and unchanged under
-  `conv=notrunc` unless the copy extends the file. GNU truncates to
-  `seek * obs` even when `count=0`, and windd matches that.
+Edges are decided by `plan`, which knows the target's current length:
 
-A different offset shift on source and target (`srcOff mod unit` differs from
-`dstOff mod unit`) stages through a second aligned buffer. A memory copy
-costs nothing next to device I/O.
+- A source head that is not aligned is covered by the source window and
+  skipped by `srcSkip`. This works on devices too, so a misaligned device
+  `skip` is not refused.
+- `headMerge` and `tailMerge` count the bytes of the first and last target
+  sector that already hold data the operands keep. They are read from the
+  target before the window is written. Every other byte of the window that is
+  not payload is zero, never the previous buffer's contents. A target
+  shorter than `dstOff` yields a smaller merge, not a short-read special
+  case.
+- One rule for every read: it must return exactly the bytes requested. A
+  source read that returns fewer is the error "source shorter than planned
+  (changed during the copy?)".
 
-The last transfer is clamped to the known length. A short read is accepted
-only when it is exactly the remaining byte count; otherwise it is an I/O
-error, because devices fail past their end instead of returning short.
+**Length of the target**, matching GNU dd (`ftruncate(seek * obs)` at open,
+writes extend the file):
 
-**Same file and overlap.** Identity is decided by `FileIdInfo`, so hardlinks
-and alternate spellings count. The same file is refused unless
-`conv=notrunc`. With `notrunc`, overlapping ranges are refused when
+- Truncate mode (the default): after planning and before the first write,
+  `setEof(dstOff)`. Bytes below `dstOff` are kept; a shorter target is
+  extended with zeros. GNU truncates to `seek * obs` even when `count=0`.
+- `conv=notrunc`: no truncation.
+- On every exit path (0, 3, 4) the engine sets the final length from the
+  confirmed prefix: `dstOff + bytesOut` when truncating,
+  `max(oldLen, dstOff + bytesOut)` under notrunc. This undoes the extension a
+  full-sector tail write causes, and it makes the target after an error or an
+  interrupt exactly the confirmed prefix. The failed transfer is not
+  confirmed even if part of it reached the disk.
+
+**Same file and overlap.** Identity is decided by `Geometry.identity`, so
+hardlinks and alternate spellings count; when either side has no identity
+(a device, `nul`), they are not the same file. The same file is refused
+unless `conv=notrunc`. With `notrunc`, overlapping ranges are refused when
 `dstOff > srcOff`, because a forward copy would overwrite bytes not yet read.
-The source is always opened before the target is created or truncated.
 
-**Unbuffered I/O everywhere it is supported.** When a filesystem refuses
-unbuffered I/O (some redirectors and third-party filesystems), that endpoint
-is reopened buffered, and the summary and trace say so (s13). Compressed and
-EFS NTFS files may silently take the cached path. The trace's kernel readback
-makes that visible, and RFC-0004 must account for it.
+**Unbuffered I/O everywhere it is supported.** Some redirectors and
+third-party filesystems refuse `FILE_FLAG_NO_BUFFERING`. windd falls back to
+buffered I/O for an endpoint only when the unbuffered open, or a one-sector
+aligned probe right after it, fails with `ERROR_INVALID_PARAMETER` or
+`ERROR_NOT_SUPPORTED`. A failure in the middle of the copy is never treated
+as "unbuffered unsupported", because that is also what a wrong alignment
+looks like, and absorbing it would hide the bug. The summary and the trace
+name the buffered endpoint (s19). NTFS still routes compressed and EFS files
+through the cache with the flag set, and `FileModeInformation` cannot show
+that, so the trace also reports `FILE_ATTRIBUTE_COMPRESSED` and
+`FILE_ATTRIBUTE_ENCRYPTED`; RFC-0004 must refuse to verify such files.
 
 Seeking far past EOF on NTFS makes the filesystem zero `[VDL, offset)`
-synchronously. GNU produces a hole there; sparse output is RFC-0006.
+synchronously before the first byte is copied. GNU produces a hole there;
+sparse output is RFC-0006.
 
 ### Operand grammar
 
@@ -375,79 +519,136 @@ synchronously. GNU produces a hole there; sparse output is RFC-0006.
 |---|---|---|
 | `if of bs ibs obs count skip seek` | `iflag=direct`, `oflag=direct` | `conv=noerror`, `conv=sync` (0005) |
 | `iflag=skip_bytes,count_bytes`, `oflag=seek_bytes` | `iflag=fullblock` | `conv=sparse`, `if=-`/`of=-` (0006) |
-| `conv=notrunc,excl,nocreat,fsync,fdatasync` | | `conv=ascii,ebcdic,ibm,block,unblock,lcase,ucase,swab` (out of scope) |
+| `conv=notrunc,excl,nocreat,fsync,fdatasync` | `iflag=nocache`, `oflag=nocache` | `conv=ascii,ebcdic,ibm,block,unblock,lcase,ucase,swab` (out of scope) |
+| `oflag=sync,dsync` (`FILE_FLAG_WRITE_THROUGH`) | | `oflag=append` (out of scope) |
 | `status=progress,noxfer,none` | | anything else: usage error |
 | `--help`, `--version`, `--transfer-size=` | | |
 
 GNU semantics apply throughout. `bs` defaults to 512, like GNU, so
-`count`/`skip` mean the same thing in existing scripts; throughput comes from
-the transfer size, which is separate. Size suffixes follow GNU (`c w b`,
-`K`/`KiB`=1024, `kB`=1000, `M MB G GB T`, `2x512`). `skip` past EOF warns,
-reports `0+0 records`, and exits 0. `ibs != obs` changes only the record
-accounting, because the transfer size is independent.
+`count`/`skip` mean the same thing in existing scripts. `fsync` and
+`fdatasync` both call `FlushFileBuffers` once at the end. Size suffixes
+follow GNU (`c w b`, `K`/`KiB`=1024, `kB`=1000, `M MB G GB T`, `2x512`).
+`skip` past EOF warns, reports `0+0 records`, and exits 0. `ibs != obs`
+changes only the record accounting. Bare `windd` prints usage. A refusal says
+what is unsupported in plain words and names the RFC that plans it, for
+example "conv=noerror is not supported yet (planned: RFC-0005, rescue reads)".
 
 ### Listing
 
 `windd list` uses zero-access handles, so it needs no elevation. Size comes
 from `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.DiskSize`, because `GET_LENGTH_INFO`
 needs read access. Properties come from `IOCTL_STORAGE_QUERY_PROPERTY`
-(device, alignment, adapter), and volume letters from
-`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`. RFC-0002's guards reuse this
-inventory.
+(device, alignment, adapter). Volumes are enumerated with `FindFirstVolumeW`,
+mapped to disks with the two-call `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`
+pattern (spanned volumes have several extents), and named by all their mount
+points, so volumes without a letter appear too. Each row prints the exact
+`disk:N` / `vol:X` spelling to paste into a copy.
+
+```nim
+type
+  VolumeInfo = object
+    guidPath: string
+    mountPoints: seq[string]
+    extents: seq[tuple[disk: int, off, len: int64]]
+  DiskInfo = object
+    number: int
+    vendor, product, serial: string
+    size: int64
+    bus: BusType
+    removable: bool
+    logicalSector, physicalSector, maxTransfer: int
+    volumes: seq[VolumeInfo]
+```
+
+RFC-0002's guards and self-destruct check reuse this inventory.
 
 ### Progress, errors, exit codes
 
 Progress goes to stderr at most once per interval. It redraws with `\r` only
-when stderr is a console, and prints whole lines otherwise. The final summary
-uses GNU's three-line form.
+when stderr is a console, clipped to the console width, and prints whole
+lines otherwise. Console output is written with `WriteConsoleW`; redirected
+output is UTF-8. The final summary uses GNU's three-line form.
 
 Errors are values carrying operation, endpoint, byte offset, Win32 code, and
 `FormatMessageW` text (neutral language, trailing CRLF stripped), rendered
-only by `cli`. An access-denied device open while unelevated adds "run from
-an elevated prompt".
+only by `cli`. An access-denied device open under a non-elevated token adds
+"run from an elevated prompt".
 
 | Exit | Meaning |
 |---|---|
 | 0 | success (including GNU's skip-past-EOF case) |
-| 1 | usage error or planner refusal |
-| 2 | open, permission, or sharing failure |
-| 3 | I/O failure mid-copy; summary printed with the bytes actually written |
-| 4 | interrupted; summary printed, target a clean prefix |
+| 1 | usage error or planner refusal; nothing was opened for write |
+| 2 | open, permission, sharing, `excl` or `nocreat` failure |
+| 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
+| 4 | interrupted; target is exactly the confirmed prefix |
 
-Ctrl+C, Ctrl+Break and console close finish the in-flight transfer and its
-edge fix-up, print the summary, and exit 4. RFC-0004 will take exit 5 for a
+Ctrl+C and Ctrl+Break set an atomic stop flag. The engine finishes the
+in-flight transfer and its edge fix-up, sets the final length, prints the
+summary and exits 4. The handler runs on its own thread and blocks until the
+main thread is done, which for `CTRL_CLOSE_EVENT` is bounded by the system's
+roughly five-second limit. If the finishing write fails, exit 3 wins: the
+data is suspect. A process with no console (a scheduled task, a service)
+receives no ctrl events; `--help` says so. RFC-0004 will take exit 5 for a
 verify mismatch.
+
+### Trace
+
+`WINDD_TRACE=<path>` appends one `key=value` line per event to that file, so
+progress redraws cannot interleave with it. Tests parse it, so its keys are
+a contract:
+
+```
+open role=src endpoint=<spelling> kind=file unit=512 mode=0x00000028 attrs=0x00000020 buffered=0
+xfer size=1048576
+flush role=dst
+```
+
+`mode` is the raw `FileModeInformation` value; tests decode the flags
+themselves, so a hard-coded string cannot satisfy them.
 
 ## Testing
 
-- **`tests/unit/`** covers the pure modules: operands, plan (over
-  `MemSource`/`MemSink`, with units 512 and 4096, so the 4Kn arithmetic is
-  covered even though VHDs are 512-byte only), progress, and `render`. These
-  run in the container.
+- **`tests/unit/`** covers the pure modules: the engine and plan over
+  `MemEndpoint` (units 512 and 4096 and the mixed pair, so the 4Kn arithmetic
+  is covered although VHDs are 512-byte only), operands, summary, progress,
+  and `render`. These run in the container.
 - **`tests/e2e/`** spawns the built `windd.exe` against files on the
   container's scratch disk. These run in the container.
-- **`tests/host/`** holds the elevated scripts: the fixed-VHD fixture builder,
-  device reads, the listing, and the unelevated error path. A fixed-format
-  `.vhd` is a raw payload followed by a 512-byte footer, so the fixture has
-  known contents without windd writing to a device. It is attached read-only
-  so Windows mounts nothing on it. A formatted variant gives a real volume,
-  whose oracle is the `.vhd` file's bytes at the partition offset. Each
-  script refuses to run unelevated, except `unelevated_errors.ps1`, which
-  requires the opposite.
+- **`tests/host/`** holds the host scripts: the CI probe, the fixed-VHD
+  fixture builder, device reads, the listing, and the unelevated error path.
+  Every one requires elevation, so one elevated shell runs them all; the two
+  that need a non-elevated token (s15, s17) start windd under the token s9's
+  probe selected. A fixed-format `.vhd` is a raw payload followed by a
+  512-byte footer, so the fixture has known contents without windd writing
+  to a device. It is attached read-only so Windows mounts nothing on it. A
+  formatted variant gives a real volume, whose oracle is the `.vhd` file's
+  bytes at the partition offset. The same scripts run on GitHub
+  `windows-2025` (s9).
 
 ## Definition of done
 
-Every slice gate passes against the container-built `windd.exe`, the host
-scripts included. The following mutation checks each turn a gate red:
+`windd.exe`, built in the container, run on a local elevated shell and on the
+`windows-2025` workflow, images a file, a `vol:X` and a `disk:N` into a file
+target, byte-exact against an independent oracle, with the trace showing
+`FILE_NO_INTERMEDIATE_BUFFERING` on every handle. That end-to-end run is the
+completion claim; the slice gates are how it is reached. The following
+mutation checks each turn a gate red:
 
 | Mutation | Gate that fails |
 |---|---|
-| remove `FILE_FLAG_NO_BUFFERING` | s1, s7 (kernel readback) |
-| remove the tail read-modify-write | s2 (notrunc-onto-longer vector) |
-| remove the zeroing of the pad | s2 (bytes past EOF in the last sector) |
-| remove the device-target refusal | s5 |
-| remove the extended-DASD FSCTL | s7 (last sectors of `vol:X`) |
-| remove the ctrl handler | s12 |
+| remove `FILE_FLAG_NO_BUFFERING` | s3, s8 (kernel readback), with s19's assertion that nothing fell back |
+| remove the tail merge | s4, s5 (notrunc onto a longer target) |
+| remove the zeroing of the pad | s4 (the memory sink sees whole sectors; a file's EOF hides the pad) |
+| remove the source head skip | s4, s5 (`skip=17`) |
+| remove the final-length rule | s5, s16 (target longer than the confirmed prefix) |
+| remove the zero-access device probe | s6 (`GLOBALROOT` and symlink spellings) |
+| remove the `maxTransfer` cap | s2, s8 (trace size) |
+| remove the extended-DASD FSCTL | s8 (last sectors of `vol:X`) |
+| accept any short read | s16 (source shorter than planned) |
+| remove the same-file check | s12 (hardlink vector) |
+| remove the flush | s12 (trace) |
+| remove the ctrl handler | s18 |
+| fall back on a mid-copy failure | s19 |
 
 `wiring` moves to `proven` only through `/wiring-audit`.
 
@@ -456,8 +657,8 @@ scripts included. The following mutation checks each turn a gate red:
 | Concern | RFC |
 |---|---|
 | Writing to volumes and physical disks; lock, dismount, guards | 0002 |
-| Overlapped I/O, queue depth, transfer-size tuning | 0003 |
+| Overlapped I/O, queue depth, transfer-size tuning, preallocation | 0003 |
 | Inline hashing, verify-after-write | 0004 |
-| `conv=noerror,sync`, bad-sector maps | 0005 |
+| `conv=noerror,sync`, bad-sector maps, range-list plans | 0005 |
 | stdin/stdout, compressed images, sparse output | 0006 |
-| ARM64, Authenticode signing, winget/scoop packaging | not yet assigned |
+| ARM64, Authenticode signing, winget/scoop packaging, `list --json` | not yet assigned |

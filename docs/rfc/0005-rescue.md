@@ -60,7 +60,10 @@ cost  = "No interop; another format to version."
 
 # RFC-0005 — Rescue reads: conv=noerror,sync and bad-sector maps
 
-**Depends on:** RFC-0001 (engine, device sources)
+**Depends on:** RFC-0001 (engine, device sources). The rescue wrapper is an
+`Endpoint` whose `finish`, on a read error, re-issues the transfer as
+`len / unit` sector reads on the inner endpoint. Resume widens RFC-0001's
+single-range `plan` to a list of ranges.
 
 ## Summary
 

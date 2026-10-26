@@ -93,8 +93,9 @@ cost  = "Device-dependent; passes or fails on hardware rather than on the code."
 ## Summary
 
 RFC-0001's engine is a single synchronous loop, so the device idles while
-each buffer is written and the target idles while each buffer is read. RFC-0001's `transfers(plan)` schedule is unchanged here; this RFC replaces only
-the executor. It overlaps reads and writes across a ring of aligned buffers, so a copy
+each buffer is written and the target idles while each buffer is read. RFC-0001's `transfers(plan)` schedule and `Endpoint` start/finish interface
+are unchanged here; this RFC replaces only the executor, keeping N `Io`
+records in flight and treating a transfer with a sector merge as a barrier. It overlaps reads and writes across a ring of aligned buffers, so a copy
 runs close to the slower device's sustained bandwidth.
 
 ## Load-bearing property

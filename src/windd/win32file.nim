@@ -42,8 +42,8 @@ proc openFile*(path, spelling: string; role: Role;
       # Say what is wrong rather than "access denied", which suggests elevation.
       let attrs = getFileAttributesW(addr w[0])
       if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
-        return err(WinddError(op: opOpen, role: role, code: code,
-                              msg: spelling & ": the file is read-only"))
+        return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: code,
+                              msg: "the file is read-only"))
     return err(win32Error(opOpen, role, 0, code, spelling))
   let f =Win32File(fh: OsHandle(h: h), spelling: spelling, role: role)
 
@@ -77,8 +77,8 @@ proc openFile*(path, spelling: string; role: Role;
   let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
                                       FileModeInformationClass)
   if status < 0:
-    return err(WinddError(op: opOpen, role: role, code: uint32(status),
-                          msg: spelling & ": NtQueryInformationFile failed (NTSTATUS 0x" &
+    return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: uint32(status),
+                          msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
 
   let unit = int(storage.logicalBytesPerSector)
@@ -104,16 +104,16 @@ method start*(e: Win32File; io: Io) =
   startWin32Io(e.fh.h, io)
 
 method finish*(e: Win32File; io: Io): Result[int, WinddError] =
-  finishWin32Io(e.fh.h, e.role, io)
+  finishWin32Io(e.fh.h, e.role, e.spelling, io)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)
   if setFileInformationByHandle(e.fh.h, FileEndOfFileInfoClass, addr info,
                                 DWORD(sizeof info)) == 0:
-    return VoidResult.err(win32Error(opSetEof, e.role, n, getLastError()))
+    return VoidResult.err(win32Error(opSetEof, e.role, n, getLastError(), e.spelling))
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
   if flushFileBuffers(e.fh.h) == 0:
-    return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError()))
+    return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError(), e.spelling))
   VoidResult.ok()

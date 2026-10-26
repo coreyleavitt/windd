@@ -120,8 +120,8 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
 
   var length: int64
   if not ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length):
-    return err(win32Error(opOpen, rSrc, 0, getLastError(),
-                          spelling & ": reading the device length"))
+    return err(win32Error(opOpen, rSrc, 0, getLastError(), spelling,
+                          "reading the device length"))
 
   d.kind =
     if hint != dkUnknown: hint
@@ -137,8 +137,8 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
 
   let unitOpt = sectorSize(h)
   if unitOpt.isNone:
-    return err(WinddError(op: opOpen, role: rSrc,
-                          msg: spelling & ": cannot determine the sector size"))
+    return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
+                          msg: "cannot determine the sector size"))
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
@@ -149,8 +149,8 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
   let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
                                       FileModeInformationClass)
   if status < 0:
-    return err(WinddError(op: opOpen, role: rSrc, code: uint32(status),
-                          msg: spelling & ": NtQueryInformationFile failed (NTSTATUS 0x" &
+    return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling, code: uint32(status),
+                          msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
   var basic: FileBasicInfo
   if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
@@ -170,4 +170,4 @@ method start*(e: Win32Device; io: Io) =
   startWin32Io(e.fh.h, io)
 
 method finish*(e: Win32Device; io: Io): Result[int, WinddError] =
-  finishWin32Io(e.fh.h, e.role, io)
+  finishWin32Io(e.fh.h, e.role, e.spelling, io)

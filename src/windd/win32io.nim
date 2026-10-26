@@ -22,10 +22,12 @@ proc `=destroy`(f: OsHandle) =
 proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}
 
 proc win32Error*(op: IoOp; role: Role; offset: int64; code: DWORD;
-                 context = ""): WinddError =
+                 endpoint = "", context = ""): WinddError =
+  ## `context` qualifies the reason (what was being done when it failed).
   let text = messageFor(code)
-  WinddError(op: op, role: role, offset: offset, code: code,
-             msg: if context.len > 0: context & ": " & text else: text)
+  WinddError(op: op, role: role, endpoint: endpoint, offset: offset, code: code,
+             msg: if context.len > 0 and text.len > 0: context & ": " & text
+                  elif context.len > 0: context else: text)
 
 proc newWin32Io*(kind: IoKind; off: int64; len: int;
                  buf: ptr UncheckedArray[byte]): Io =
@@ -45,7 +47,7 @@ proc startWin32Io*(h: Handle; io: Io) =
     if code != ERROR_IO_PENDING:
       w.startCode = code
 
-proc finishWin32Io*(h: Handle; role: Role; io: Io): Result[int, WinddError] =
+proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int, WinddError] =
   let w = Win32Io(io)
   var code = w.startCode
   var n: DWORD
@@ -56,5 +58,5 @@ proc finishWin32Io*(h: Handle; role: Role; io: Io): Result[int, WinddError] =
     return IoResult.ok(0)
   if code != 0:
     let op = if io.kind == ioRead: opRead else: opWrite
-    return IoResult.err(win32Error(op, role, io.off, code))
+    return IoResult.err(win32Error(op, role, io.off, code, spelling))
   IoResult.ok(int(n))

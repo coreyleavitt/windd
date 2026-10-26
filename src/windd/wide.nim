@@ -1,6 +1,6 @@
 ## UTF-8 <-> UTF-16 conversion for the Win32 wide-character entry points.
 
-import win32
+import errors, win32
 
 proc toWide*(s: string): seq[uint16] =
   ## NUL-terminated.
@@ -44,13 +44,14 @@ proc fullPath*(path: string): tuple[ok: bool, path: string, code: DWORD] =
     return (false, "", getLastError())
   (true, fromWide(buf.toOpenArray(0, int(n) - 1)), 0'u32)
 
+const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
+
 proc messageFor*(code: DWORD): string =
-  ## FormatMessageW text in the neutral language, without the trailing CRLF.
-  var buf: array[512, uint16]
+  ## FormatMessageW (the wide API, converted to UTF-8) in the neutral
+  ## language, tidied: no trailing CRLF, no final period. Empty when the
+  ## system has no text for the code; the rendered error still carries
+  ## "(error N)".
+  var buf: array[2048, uint16]
   let n = formatMessageW(FORMAT_MESSAGE_FROM_SYSTEM or FORMAT_MESSAGE_IGNORE_INSERTS,
-                         nil, code, 0, addr buf[0], DWORD(buf.len), nil)
-  result = fromWide(buf.toOpenArray(0, int(n) - 1))
-  while result.len > 0 and result[^1] in {'\r', '\n', ' '}:
-    result.setLen(result.len - 1)
-  if result.len == 0:
-    result = "error " & $code
+                         nil, code, langNeutralDefault, addr buf[0], DWORD(buf.len), nil)
+  tidyMessage(fromWide(buf.toOpenArray(0, int(n) - 1)))

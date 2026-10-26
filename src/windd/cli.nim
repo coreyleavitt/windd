@@ -13,6 +13,15 @@ proc progressInterval(): Duration =
   except ValueError: discard
   initDuration(milliseconds = if ms > 0: ms else: 1000)
 
+proc complain(e: WinddError; role: Role; spelling: string) =
+  ## The only place an error becomes text. The caller knows which side failed
+  ## and what the user typed for it, so both are stamped on here when the
+  ## layer that raised the error did not know them.
+  var v = e
+  v.role = role
+  if v.endpoint.len == 0: v.endpoint = spelling
+  say(sErr, "windd: " & $v)
+
 proc fail(msg: string): int =
   say(sErr, "windd: " & msg)
   result = 1
@@ -61,7 +70,7 @@ proc runCli*(args: seq[string]): int =
   # Classify what each path opens as, before anything is opened for I/O.
   let sp = probe(ss.get.path, rSrc)
   if sp.isErr:
-    say(sErr, "windd: " & $sp.error)
+    complain(sp.error, rSrc, a.src)
     return 2
   trace(probeLine(rSrc, sp.get))
   case sp.get.kind
@@ -77,7 +86,7 @@ proc runCli*(args: seq[string]): int =
 
   let dp = probe(ds.get.path, rDst)
   if dp.isErr:
-    say(sErr, "windd: " & $dp.error)
+    complain(dp.error, rDst, a.dst)
     return 2
   trace(probeLine(rDst, dp.get))
   case dp.get.kind
@@ -100,7 +109,7 @@ proc runCli*(args: seq[string]): int =
       of hkPath: dkUnknown
     let d = openDevice(ss.get.path, a.src, hint, sp.get.deviceType)
     if d.isErr:
-      say(sErr, "windd: " & $d.error)
+      complain(d.error, rSrc, a.src)
       return 2
     src = d.get
     srcOpen = openLine(rSrc, a.src, kindName(d.get.kind), d.get.geo.unit,
@@ -108,7 +117,7 @@ proc runCli*(args: seq[string]): int =
   else:
     let f = openFile(ss.get.path, a.src, rSrc)
     if f.isErr:
-      say(sErr, "windd: " & $f.error)
+      complain(f.error, rSrc, a.src)
       return 2
     src = f.get
     srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
@@ -125,7 +134,7 @@ proc runCli*(args: seq[string]): int =
     if f.isErr:
       if f.error.msg == targetChangedMsg:
         return fail(targetChangedMsg & ": " & a.dst)
-      say(sErr, "windd: " & $f.error)
+      complain(f.error, rDst, a.dst)
       return 2
     dst = f.get
     dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.geo.maxTransfer,
@@ -164,14 +173,15 @@ proc runCli*(args: seq[string]): int =
   emit(sErr, prog.finish())
   var code = 0
   if outcome.error.isSome:
-    say(sErr, "windd: " & $outcome.error.get)
+    let oe = outcome.error.get
+    complain(oe, oe.role, if oe.role == rSrc: a.src else: a.dst)
     code = 3
   elif pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF.
     trace(flushLine(rDst))
     let fl = dst.flush()
     if fl.isErr:
-      say(sErr, "windd: " & $fl.error)
+      complain(fl.error, rDst, a.dst)
       code = 3
   # GNU prints the statistics after a mid-copy error too, after the message.
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))

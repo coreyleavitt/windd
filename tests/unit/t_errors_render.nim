@@ -1,0 +1,56 @@
+## s16: error values rendered purely. The system text is injected, so nothing
+## here calls FormatMessageW; the e2e gate checks the real text.
+
+import std/unittest
+import windd/errors
+
+const lockText = "The process cannot access the file because another process " &
+                 "has locked a portion of the file"
+
+suite "tidyMessage":
+  test "FormatMessageW's trailing period and CRLF go":
+    check tidyMessage(lockText & ".\r\n") == lockText
+    check tidyMessage(lockText & ". \r\n") == lockText
+    check tidyMessage(lockText & "\r\n") == lockText
+
+  test "interior periods and text are untouched":
+    check tidyMessage("a. b\r\n") == "a. b"
+    check tidyMessage("") == ""
+    check tidyMessage("\r\n") == ""
+
+suite "rendering":
+  test "a read names the operation, the endpoint, the offset and the code":
+    let e = WinddError(op: opRead, role: rSrc, endpoint: "C:\\data\\in.img",
+                       offset: 8388608, code: 33, msg: tidyMessage(lockText & ".\r\n"))
+    check $e == "reading source C:\\data\\in.img at offset 8388608: " & lockText &
+                " (error 33)"
+
+  test "a write names the target":
+    let e = WinddError(op: opWrite, role: rDst, endpoint: "out.img", offset: 512,
+                       code: 112, msg: "There is not enough space on the disk")
+    check $e == "writing target out.img at offset 512: " &
+                "There is not enough space on the disk (error 112)"
+
+  test "an open has no offset":
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "out.img", code: 32,
+                       msg: "The process cannot access the file")
+    check $e == "opening target out.img: The process cannot access the file (error 32)"
+
+  test "windd's own conditions carry no code":
+    let e = WinddError(op: opRead, role: rSrc, endpoint: "in.img", offset: 4096,
+                       msg: sourceShorterMsg)
+    check $e == "reading source in.img at offset 4096: " & sourceShorterMsg
+
+  test "the end of the target and a flush say what they did":
+    check $WinddError(op: opSetEof, role: rDst, endpoint: "o", offset: 10,
+                      code: 87, msg: "x") == "setting the end of target o at offset 10: x (error 87)"
+    check $WinddError(op: opFlush, role: rDst, endpoint: "o", code: 6,
+                      msg: "x") == "flushing target o: x (error 6)"
+
+  test "a code with no system text still shows the code":
+    let e = WinddError(op: opRead, role: rSrc, endpoint: "in", offset: 0, code: 99999)
+    check $e == "reading source in at offset 0: (error 99999)"
+
+  test "no endpoint yet renders without a gap":
+    let e = WinddError(op: opOpen, role: rSrc, code: 2, msg: "not found")
+    check $e == "opening source: not found (error 2)"

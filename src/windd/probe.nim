@@ -33,9 +33,9 @@ proc ntOk(status: int32): bool =
   ## Success, or the warning that a long name was truncated into the buffer.
   status >= 0 or status == STATUS_BUFFER_OVERFLOW
 
-proc ntError(path: string; what: string; status: int32): WinddError =
+proc ntError(what: string; status: int32): WinddError =
   WinddError(op: opOpen, code: uint32(status),
-             msg: path & ": " & what & " failed (NTSTATUS 0x" &
+             msg: what & " failed (NTSTATUS 0x" &
                   toHex(uint32(status)) & ")")
 
 proc fileId*(h: Handle): Option[ObjectId] =
@@ -98,7 +98,7 @@ proc classifyHandle(h: Handle; path: string; useFsAttr: bool): Result[Probed, Wi
   let s = ntQueryVolumeInformationFile(h, addr iosb, addr dev, uint32(sizeof dev),
                                        FileFsDeviceInformationClass)
   if s < 0:
-    return err(ntError(path, "NtQueryVolumeInformationFile", s))
+    return err(ntError("NtQueryVolumeInformationFile", s))
   let t = dev.deviceType
   if t == devPipe: return ok(Probed(kind: okPipe, deviceType: t))
   if t == devNull: return ok(Probed(kind: okNull, deviceType: t))
@@ -125,8 +125,7 @@ proc probe*(path: string; role: Role): Result[Probed, WinddError] =
     let code = getLastError()
     if code == ERROR_FILE_NOT_FOUND or code == ERROR_PATH_NOT_FOUND:
       return ok(Probed(kind: okAbsent))
-    return err(WinddError(op: opOpen, role: role, code: code,
-                          msg: path & ": " & messageFor(code)))
+    return err(WinddError(op: opOpen, role: role, code: code, msg: messageFor(code)))
   defer: discard closeHandle(h)
   var r = classifyHandle(h, path, useFsAttr = true)
   if r.isErr:

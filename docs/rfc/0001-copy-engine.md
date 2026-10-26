@@ -124,7 +124,7 @@ body  = "Zero-access handles only: size from IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.Di
 [[slice]]
 id    = "s16"
 title = "Error values and exit codes: FormatMessageW text with operation, endpoint, offset; exit 2 on open, exit 3 mid-copy with the confirmed prefix"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_errors.nim"
 body  = "Exit 3 producer: the test opens the source with FILE_SHARE_READ|FILE_SHARE_WRITE and LockFileEx-locks bytes [2T, 3T), so windd's read fails with ERROR_LOCK_VIOLATION at that offset; asserts exit 3, the offset in the message, a summary of exactly 2T bytes and a target of exactly dstOff+2T bytes. A sharing violation on open is exit 2. A source shorter than planned reports that in words (code 0)."
 

@@ -230,7 +230,7 @@ suite "other refusals":
       let r = run(@["if=" & source, "of=" & scratch("d.bin")])
       echo source, " -> code ", r.code, ": ", r.output.strip, " | ", r.trace
       check r.code == 3
-      check "reading source at offset 0" in r.output
+      check ("reading source " & source & " at offset 0") in r.output
       check "(error 50)" in r.output
       check r.probeKind("src") == "device"
       let o = r.linesOf("open role=src")

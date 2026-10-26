@@ -666,7 +666,7 @@ suite "argv":
     createDir(dir)
     let r = runRaw("if=\"" & sp & "\" of=\"" & dir & "\\\"")
     check r.code == 2
-    check "windd: opening target: " in r.output
+    check "windd: opening target " in r.output
     check (dir & "\": ") in r.output           # the path, ending in the quote
     check "(error 123)" in r.output            # ERROR_INVALID_NAME
     check toSeq(walkDir(dir)).len == 0

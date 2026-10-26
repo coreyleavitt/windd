@@ -1,0 +1,320 @@
+## s16 gate: errors and exit codes through the real exe.
+##
+## Exit 3 is produced by a byte-range lock the test holds on the source
+## (LockFileEx through a second handle), so windd's read fails with
+## ERROR_LOCK_VIOLATION at a known offset. The engine is synchronous: it reads,
+## writes and confirms one transfer at a time, so the prefix before the lock is
+## exactly the transfers that finished.
+##
+## Exit 2 is produced by holding the source or the target open with share mode
+## 0, so windd's open fails with ERROR_SHARING_VIOLATION.
+##
+## "Source shorter than planned" cannot come from a count past the end (that is
+## clamped to the source, as GNU does; see the s5 handoff note), so the test
+## shrinks the source while windd is copying it. See the last suite for how that
+## is synchronised.
+
+import std/[os, osproc, streams, strtabs, strutils, unittest]
+
+const
+  K = 1024
+  GENERIC_READ = 0x80000000'u32
+  GENERIC_WRITE = 0x40000000'u32
+  FILE_SHARE_READ = 1'u32
+  FILE_SHARE_WRITE = 2'u32
+  OPEN_EXISTING = 3'u32
+  CREATE_ALWAYS = 2'u32
+  FILE_ATTRIBUTE_NORMAL = 0x80'u32
+  LOCKFILE_FAIL_IMMEDIATELY = 1'u32
+  LOCKFILE_EXCLUSIVE_LOCK = 2'u32
+  ERROR_SHARING_VIOLATION = 32
+  ERROR_LOCK_VIOLATION = 33
+  lockText = "The process cannot access the file because another process has " &
+             "locked a portion of the file"
+  sharingText = "The process cannot access the file because it is being used " &
+                "by another process"
+
+type
+  Overlapped {.pure.} = object
+    internal, internalHigh: uint
+    offset, offsetHigh: uint32
+    hEvent: pointer
+
+{.push stdcall, dynlib: "kernel32".}
+proc CreateFileW(name: pointer; access, share: uint32; sa: pointer; disp, flags: uint32;
+                 tmpl: pointer): pointer {.importc.}
+proc CloseHandle(h: pointer): int32 {.importc.}
+proc LockFileEx(h: pointer; flags, reserved, lenLow, lenHigh: uint32;
+                ov: ptr Overlapped): int32 {.importc.}
+proc SetFilePointerEx(h: pointer; dist: int64; newPos: ptr int64; whence: uint32): int32 {.importc.}
+proc SetEndOfFile(h: pointer): int32 {.importc.}
+proc WriteFile(h: pointer; buf: pointer; n: uint32; written: ptr uint32; ov: pointer): int32 {.importc.}
+{.pop.}
+
+let exe = getEnv("WINDD_EXE")
+let invalidHandle = cast[pointer](-1)
+
+proc patternAt(i: int; seed: int): char =
+  ## Non-repeating bytes, never zero, so a zero in a result is always padding.
+  char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) mod 255 + 1)
+
+proc pattern(n: int; seed = 0; first = 0): string =
+  result = newString(n)
+  for i in 0 ..< n: result[i] = patternAt(first + i, seed)
+
+var counter = 0
+
+proc scratch(name: string): string =
+  inc counter
+  getTempDir() / ("windd_s16_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+
+proc wide(s: string): seq[uint16] =
+  for c in s: result.add uint16(ord(c))       # the scratch names are ASCII
+  result.add 0
+
+proc openHandle(path: string; access, share, disp: uint32): pointer =
+  var w = wide(path)
+  CreateFileW(addr w[0], access, share, nil, disp, FILE_ATTRIBUTE_NORMAL, nil)
+
+proc drain(s: Stream): string =
+  ## Not readAll: on a process pipe it did not return while the child wrote many
+  ## small stderr lines (observed in the container).
+  while true:
+    let c = s.readStr(512)
+    if c.len == 0: break
+    result.add c
+
+type Run = object
+  code: int
+  err: string
+
+proc childEnv(extra: openArray[(string, string)] = []): StringTableRef =
+  result = newStringTable(modeCaseInsensitive)
+  for k, v in envPairs(): result[k] = v
+  for (k, v) in extra: result[k] = v
+
+proc run(args: openArray[string]): Run =
+  let p = startProcess(exe, args = @args, env = childEnv(), options = {})
+  result.err = p.errorStream.drain()
+  discard p.outputStream.drain()
+  result.code = p.waitForExit()
+  p.close()
+
+proc errLines(s: string): seq[string] =
+  s.strip(leading = false, trailing = true, chars = {'\n', '\r'}).splitLines
+
+proc writeBytes(path, data: string) = writeFile(path, data)
+
+proc lockRange(h: pointer; off, len: int64): bool =
+  var ov = Overlapped(offset: uint32(off and 0xFFFFFFFF'i64), offsetHigh: uint32(off shr 32))
+  LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK or LOCKFILE_FAIL_IMMEDIATELY, 0,
+             uint32(len and 0xFFFFFFFF'i64), uint32(len shr 32), addr ov) != 0
+
+suite "WINDD_EXE":
+  test "names a built exe":
+    check exe.len > 0
+    check fileExists(exe)
+
+suite "exit 3: a locked source range":
+  ## T is the transfer size. The source is 5T long and [2T, 3T) is locked, so
+  ## the reads of [0, T) and [T, 2T) succeed and the read at 2T fails.
+  const T = 64 * K
+  let tArg = "--transfer-size=" & $T
+  let src = pattern(5 * T)
+
+  proc withLockedSource(body: proc (sp: string) {.closure.}) =
+    let sp = scratch("src.bin")
+    writeBytes(sp, src)
+    let h = openHandle(sp, GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+    doAssert h != invalidHandle, "could not open the source for locking"
+    doAssert lockRange(h, 2 * T, T), "LockFileEx failed"
+    try: body(sp)
+    finally:
+      discard CloseHandle(h)
+      removeFile(sp)
+
+  proc messageOk(r: Run; sp: string; copied: int): bool =
+    ## The message line, then GNU's three summary lines with the confirmed bytes.
+    let l = r.err.errLines
+    result = l.len == 4 and
+      l[0] == "windd: reading source " & sp & " at offset " & $(2 * T) & ": " &
+              lockText & " (error " & $ERROR_LOCK_VIOLATION & ")" and
+      l[1] == $(copied div 512) & "+0 records in" and
+      l[2] == $(copied div 512) & "+0 records out" and
+      l[3].startsWith($copied & " bytes (")
+    if not result: echo "    stderr was:\n", r.err
+
+  test "onto an absent target: exit 3, the message, 2T copied, a target of exactly 2T":
+    withLockedSource proc (sp: string) =
+      let dp = scratch("dst.bin")
+      let r = run(@["if=" & sp, "of=" & dp, tArg])
+      check r.code == 3
+      check messageOk(r, sp, 2 * T)
+      check fileExists(dp)
+      check getFileSize(dp) == 2 * T
+      check readFile(dp) == src[0 ..< 2 * T]
+      removeFile(dp)
+
+  test "seek onto a longer target, truncate mode: dstOff + 2T bytes, bytes below dstOff kept":
+    # RFC-0001 "Length of the target": in truncate mode setEof(dstOff) runs
+    # before the first write, bytes below dstOff are kept, and on every exit
+    # path the length is dstOff + the confirmed prefix.
+    withLockedSource proc (sp: string) =
+      let dp = scratch("dst.bin")
+      const dstOff = 4096
+      let old = pattern(6 * T, seed = 7)
+      writeBytes(dp, old)
+      let r = run(@["if=" & sp, "of=" & dp, "seek=" & $dstOff, "oflag=seek_bytes", tArg])
+      check r.code == 3
+      check messageOk(r, sp, 2 * T)
+      check getFileSize(dp) == dstOff + 2 * T
+      let got = readFile(dp)
+      check got[0 ..< dstOff] == old[0 ..< dstOff]
+      check got[dstOff ..< dstOff + 2 * T] == src[0 ..< 2 * T]
+      removeFile(dp)
+
+  test "seek onto a longer target, conv=notrunc: the old length stays, bytes past the copy kept":
+    # RFC-0001 "Length of the target": under notrunc the final length is
+    # max(oldLen, dstOff + confirmed). GNU keeps the bytes past the copy, so the
+    # target is NOT cut to dstOff + 2T. The brief's "exactly dstOff + 2T" holds
+    # for the absent and truncate cases above; here the RFC's rule decides.
+    withLockedSource proc (sp: string) =
+      let dp = scratch("dst.bin")
+      const dstOff = 4096
+      let old = pattern(6 * T, seed = 7)
+      writeBytes(dp, old)
+      let r = run(@["if=" & sp, "of=" & dp, "seek=" & $dstOff, "oflag=seek_bytes",
+                    "conv=notrunc", tArg])
+      check r.code == 3
+      check messageOk(r, sp, 2 * T)
+      check getFileSize(dp) == old.len
+      var want = old
+      for i in 0 ..< 2 * T: want[dstOff + i] = src[i]
+      check readFile(dp) == want
+      removeFile(dp)
+
+  test "the lock is on the source only: the same copy without it succeeds":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, src)
+    let r = run(@["if=" & sp, "of=" & dp, tArg])
+    check r.code == 0
+    check readFile(dp) == src
+    removeFile(sp)
+    removeFile(dp)
+
+suite "exit 2: a sharing violation on open":
+  test "a source held with share mode 0: exit 2, names the source, creates nothing":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(4 * K))
+    let h = openHandle(sp, GENERIC_READ, 0, OPEN_EXISTING)
+    check h != invalidHandle
+    let r = run(@["if=" & sp, "of=" & dp])
+    discard CloseHandle(h)
+    check r.code == 2
+    check r.err.errLines == @["windd: opening source " & sp & ": " & sharingText &
+                              " (error " & $ERROR_SHARING_VIOLATION & ")"]
+    check not fileExists(dp)
+    removeFile(sp)
+
+  test "a target held with share mode 0: exit 2, names the target, leaves it untouched":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(4 * K))
+    let held = pattern(3 * K, seed = 3)
+    writeBytes(dp, held)
+    let h = openHandle(dp, GENERIC_READ or GENERIC_WRITE, 0, OPEN_EXISTING)
+    check h != invalidHandle
+    let r = run(@["if=" & sp, "of=" & dp])
+    discard CloseHandle(h)
+    check r.code == 2
+    check r.err.errLines == @["windd: opening target " & dp & ": " & sharingText &
+                              " (error " & $ERROR_SHARING_VIOLATION & ")"]
+    check readFile(dp) == held            # not truncated, not written
+    removeFile(sp)
+    removeFile(dp)
+
+suite "a source shorter than planned":
+  ## The planner clamps a count past the end to the source (GNU), so the only
+  ## way a source is shorter than planned is that it shrinks after the plan.
+  ##
+  ## Synchronisation, which needs no sleep and no race: windd runs with
+  ## status=progress and a 1 ms interval, so it writes a progress line to its
+  ## stderr about every millisecond. The test reads exactly one line and stops
+  ## reading. A pipe holds a few KiB, so windd soon blocks in its own progress
+  ## write; the 64 MiB copy at 4 KiB per transfer is tens of thousands of
+  ## transfers, far more than can finish before that. A progress line is only
+  ## written after a transfer is confirmed, so receiving the first line proves
+  ## the copy loop is running, and the stalled windd cannot reach the end. The
+  ## test then truncates the source through its own handle and drains stderr
+  ## to release windd. Where windd was when it blocked varies; the assertions
+  ## hold for any such position.
+  const
+    T = 4096
+    total = 64 * 1024 * K
+    shrunkTo = 1024 * K + 100
+
+  test "the source shrinks mid-copy: exit 3, in words, with the confirmed prefix":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    block:
+      let f = open(sp, fmWrite)
+      var at = 0
+      while at < total:
+        let n = min(1024 * K, total - at)
+        f.write pattern(n, first = at)
+        at += n
+      f.close()
+    let p = startProcess(exe, args = @["if=" & sp, "of=" & dp, "--transfer-size=" & $T,
+                                       "status=progress"],
+                         env = childEnv({"WINDD_PROGRESS_INTERVAL_MS": "1"}), options = {})
+    let es = p.errorStream
+    var first = ""
+    while not first.endsWith("\n"):
+      let c = es.readStr(1)
+      if c.len == 0: break
+      first.add c
+    check first.contains(" copied, ")        # a confirmed transfer, so the loop runs
+    let h = openHandle(sp, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+    check h != invalidHandle
+    var newPos: int64
+    check SetFilePointerEx(h, shrunkTo, addr newPos, 0) != 0
+    check SetEndOfFile(h) != 0
+    discard CloseHandle(h)
+    let rest = es.drain()
+    discard p.outputStream.drain()
+    let code = p.waitForExit()
+    p.close()
+
+    check code == 3
+    # Lines after the progress ones: the message, then the three summary lines.
+    let l = rest.errLines
+    let at = l.len - 4
+    check at >= 0 and l[at].startsWith("windd: reading source ")
+    let prefix = "windd: reading source " & sp & " at offset "
+    if at >= 0 and l[at].startsWith(prefix):
+      check l[at].endsWith(": source shorter than planned (changed during the copy?)")
+      check "(error " notin l[at]            # windd's own condition, code 0
+      let tail = l[at][prefix.len .. ^1]
+      let offset = parseInt(tail.split(':')[0])
+      check offset mod T == 0
+      check offset >= T
+      check offset <= total
+      check l[at + 3].startsWith($offset & " bytes (")
+      check l[at + 1] == $(offset div 512) & "+0 records in"
+      check getFileSize(dp) == offset
+      # Byte-equal to the source's prefix, which the pattern defines.
+      let f = open(dp, fmRead)
+      var pos = 0
+      var same = true
+      var buf = newString(1024 * K)
+      while pos < offset and same:
+        let n = min(buf.len, offset - pos)
+        buf.setLen(n)
+        same = f.readBuffer(addr buf[0], n) == n and buf == pattern(n, first = pos)
+        pos += n
+      f.close()
+      check same
+    removeFile(sp)
+    removeFile(dp)

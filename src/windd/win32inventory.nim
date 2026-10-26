@@ -30,7 +30,7 @@ proc openZero(path: string): OsHandle =
                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil))
 
 proc listError(code: DWORD; what: string): WinddError =
-  win32Error(opList, rSrc, 0, code, what)
+  win32Error(opList, rSrc, 0, code, context = what)
 
 proc asciiAt(b: openArray[byte]; off: int): string =
   ## A NUL-terminated string at `off` in a property descriptor; 0 means absent.

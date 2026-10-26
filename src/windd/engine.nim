@@ -9,6 +9,12 @@ type
     stopped*: bool                # the stop flag ended the copy early
     error*: Option[WinddError]    # takes precedence over stopped
 
+type
+  Observer* = proc (dstOff: int64; len: int) {.closure.}
+    ## blockDone: called once per transfer, in plan order, after the write is
+    ## confirmed. `len` is the payload bytes the transfer copied. The single
+    ## hook the engine offers; progress is its first consumer.
+
 const targetShorterMsg = "target shorter than planned (changed during the copy?)"
 
 proc readInto(e: Endpoint; off: int64; len: int;
@@ -22,7 +28,8 @@ proc readInto(e: Endpoint; off: int64; len: int;
 proc at(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
-proc copy*(p: CopyPlan; src, dst: Endpoint; stop: ptr Atomic[bool] = nil): Outcome =
+proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
+           stop: ptr Atomic[bool] = nil): Outcome =
   let unit = p.unit
   let wmax = windowBytes(p)
   let win = newAlignedBuf(max(wmax, unit))
@@ -102,6 +109,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; stop: ptr Atomic[bool] = nil): Outco
                                      msg: "short write"))
       break
     result.bytesOut += t.payload
+    if obs != nil: obs(t.dstOff, t.payload)
 
   if resizable:
     let r = dst.setEof(finalEof(p, result.bytesOut))

@@ -37,6 +37,17 @@ proc emit*(s: Stream; text: string) =
   else:
     writeAllBytes(h, unsafeAddr text[0], text.len)
 
+proc consoleWidth*(s: Stream): int =
+  ## Columns of the console window behind the stream, or 0 when it is not a
+  ## console (a file or a pipe).
+  let h = getStdHandle(if s == sOut: stdOutputHandle else: stdErrorHandle)
+  if h == nil or h == invalidHandleValue: return 0
+  var mode: DWORD
+  if getConsoleMode(h, addr mode) == 0: return 0
+  var info: ConsoleScreenBufferInfo
+  if getConsoleScreenBufferInfo(h, addr info) == 0: return 80
+  max(int(info.windowRight) - int(info.windowLeft) + 1, 1)
+
 proc say*(s: Stream; text: string) =
   ## One line: text and a newline in a single write.
   emit(s, text & "\n")

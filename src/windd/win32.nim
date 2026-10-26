@@ -208,3 +208,12 @@ proc localFree*(p: pointer): pointer {.importc: "LocalFree", stdcall.}
 
 proc flushFileBuffers*(h: Handle): int32
   {.importc: "FlushFileBuffers", stdcall.}
+
+type ConsoleScreenBufferInfo* = object
+  sizeX*, sizeY*, cursorX*, cursorY*: int16
+  attributes*: uint16
+  windowLeft*, windowTop*, windowRight*, windowBottom*: int16
+  maxX*, maxY*: int16
+
+proc getConsoleScreenBufferInfo*(h: Handle; info: ptr ConsoleScreenBufferInfo): int32
+  {.importc: "GetConsoleScreenBufferInfo", stdcall.}

@@ -104,7 +104,7 @@ body  = "Every accepted operand in the grammar table has a vector; every refused
 [[slice]]
 id    = "s13"
 title = "Progress: status=progress, console redraw vs redirected lines, clipped to console width, observable on a fast copy"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_status.nim"
 body  = "Progress math is a pure fold over (bytes, elapsed) samples with an injected clock. WINDD_PROGRESS_INTERVAL_MS (documented) makes the line observable. \\r redraw only on a console."
 

@@ -2,7 +2,7 @@
 ##
 ## The console path (WriteConsoleW) cannot be observed here: a container test
 ## has no console, so every byte below went through the UTF-8 WriteFile path.
-## The console path is left to s13's console work.
+## The console path is exercised through a pseudo console in t_status.nim.
 
 import std/[os, osproc, re, streams, strutils, unittest]
 

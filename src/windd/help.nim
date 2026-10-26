@@ -41,6 +41,10 @@ const
     ("--help", "--help", "show this text"),
     ("--version", "--version", "show the version")]
 
+const documentedEnv*: array[2, tuple[name, text: string]] = [
+  ("WINDD_TRACE=FILE", "append one key=value line per event to FILE"),
+  ("WINDD_PROGRESS_INTERVAL_MS=N", "status=progress interval in milliseconds (default 1000)")]
+
 proc render(d: Doc): string =
   "  " & alignLeft(d.name, 20) & " " & d.text & "\n"
 
@@ -80,8 +84,11 @@ Exit codes:
   4  interrupted; the target is exactly the confirmed prefix
 
 Environment:
-  WINDD_TRACE=FILE    append one key=value line per event to FILE
-
+"""
+  for e in documentedEnv:
+    result.add "  " & alignLeft(e.name, 27) & " " & e.text & "\n"
+  result.add "\n"
+  result.add """
 Notes:
   Imaging a mounted volume gives a crash-consistent-at-best snapshot.
   Ctrl+C and Ctrl+Break stop the copy cleanly (exit 4). A process with no

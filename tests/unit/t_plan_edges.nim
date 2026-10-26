@@ -41,7 +41,7 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   if stopAfter > 0:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
       if writes == stopAfter: stop[].store(true)
-  Run(outcome: copy(p, src, dst, stop), src: src, dst: dst, p: p)
+  Run(outcome: copy(p, src, dst, nil, stop), src: src, dst: dst, p: p)
 
 proc caseOk(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
             notrunc = false): bool =

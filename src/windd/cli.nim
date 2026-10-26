@@ -1,9 +1,17 @@
 ## The only module that prints: argv in, messages out, an exit code back to
 ## the entry point. The operand grammar itself is operands.nim's.
 
-import std/[monotimes, options]
-import engine, endpoint, help, memendpoint, operands, output, plan, probe, spelling, summary,
+import std/[monotimes, options, os, strutils, times]
+import engine, endpoint, help, memendpoint, operands, output, plan, probe, progress, spelling, summary,
        trace, version, win32device, win32file
+
+proc progressInterval(): Duration =
+  ## One second, as GNU; WINDD_PROGRESS_INTERVAL_MS overrides it so a fast
+  ## copy can be observed. Anything that is not a positive integer is ignored.
+  var ms = 1000
+  try: ms = parseInt(getEnv("WINDD_PROGRESS_INTERVAL_MS", "1000"))
+  except ValueError: discard
+  initDuration(milliseconds = if ms > 0: ms else: 1000)
 
 proc fail(msg: string): int =
   say(sErr, "windd: " & msg)
@@ -137,7 +145,16 @@ proc runCli*(args: seq[string]): int =
   trace(xferLine(p.get.transfer))
 
   let started = getMonoTime()
-  let outcome = copy(p.get, src, dst, nil)
+  var prog = initProgress(progressInterval())
+  var seen = 0'i64
+  let width = consoleWidth(sErr)
+  var obs: Observer
+  if a.status == stProgress:
+    obs = proc (dstOff: int64; len: int) =
+      seen += len
+      emit(sErr, prog.tick(seen, getMonoTime() - started, width))
+  let outcome = copy(p.get, src, dst, obs)
+  emit(sErr, prog.finish())
   var code = 0
   if outcome.error.isSome:
     say(sErr, "windd: " & $outcome.error.get)

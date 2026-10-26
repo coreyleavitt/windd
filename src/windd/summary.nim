@@ -105,8 +105,9 @@ proc records(n: int64; bs: int): tuple[full, partial: int64] =
   if n <= 0 or bs <= 0: return
   (n div bs, int64(n mod bs > 0))
 
-proc xferLine(bytes: int64; elapsed: Duration): string =
-  ## print_xfer_stats(0).
+proc transferLine*(bytes: int64; elapsed: Duration; progress = false): string =
+  ## print_xfer_stats(0), or with `progress` print_xfer_stats(progress_time):
+  ## whole seconds ("%.0f s") instead of "%g s"; the caller adds the framing.
   let w = uint64(max(bytes, 0))
   let si = humanReadable(w, 1, 1, false)
   let iec = humanReadable(w, 1, 1, true)
@@ -118,7 +119,7 @@ proc xferLine(bytes: int64; elapsed: Duration): string =
     rate = humanReadable(w, 1_000_000_000'u64, uint64(deltaNs), false) & "/s"
   else:
     rate = "Infinity B/s"
-  let secs = cFormat("%g", deltaS) & " s"
+  let secs = cFormat(if progress: "%.0f" else: "%g", deltaS) & " s"
   if abbreviationLacksPrefix(si):
     $w & (if w == 1: " byte" else: " bytes") & " copied, " & secs & ", " & rate
   elif abbreviationLacksPrefix(iec):
@@ -136,4 +137,4 @@ proc render*(o: Outcome; ibs, obs: int; elapsed: Duration; status: Status): stri
   result = $r.full & "+" & $r.partial & " records in\n" &
            $w.full & "+" & $w.partial & " records out\n"
   if status != stNoxfer:
-    result.add xferLine(o.bytesOut, elapsed) & "\n"
+    result.add transferLine(o.bytesOut, elapsed) & "\n"

@@ -463,6 +463,8 @@ suite "--help":
     check o.replace("\r\n", "\n") == helpText
     check "usage: windd" in o
     for d in acceptedOperands: check d.name in o
+    for e in documentedEnv: check e.name in o
+    check "WINDD_PROGRESS_INTERVAL_MS" in o
     for needle in ["WINDD_TRACE", "disk:N", "vol:X", "\\\\.\\PhysicalDriveN", "nul",
                    "Exit codes:", "kB (1000)", "KiB", "2x512", "conv=noerror",
                    "RFC-0005", "RFC-0006", "Ctrl+C"]:

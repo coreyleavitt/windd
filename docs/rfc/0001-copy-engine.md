@@ -62,7 +62,7 @@ body  = "Replaces s3's spelling guard. Every target is first opened with zero ac
 [[slice]]
 id    = "s7"
 title = "Host fixture builder: fixed-format VHD from a payload (raw pattern, and partitioned + formatted variant), read-only attach, disk-number discovery"
-state = "pending"
+state = "done"
 gate  = "tests/host/fixture_selftest.ps1"
 body  = "tests/host/New-FixedVhd.ps1. Footer per the VHD spec (cookie conectix, features 2, version 0x00010000, data offset all-ones, big-endian sizes, CHS from the spec algorithm, disk type 2, one's-complement checksum). Payload >= 3 MiB, a 512 multiple, and sector 0 must not end 0x55AA. Attach with Mount-DiskImage -Access ReadOnly; poll Get-DiskImage until Attached, read .Number. Formatted variant: diskpart creates partition and NTFS volume, then detach; the partition's bytes are read from the .vhd file at the partition offset as the oracle. Self-test: attach, Get-Disk size equals payload, detach in finally. Refuses to run unelevated."
 

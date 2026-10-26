@@ -57,7 +57,7 @@
 - [x] s4 pure edges
 - [x] s5 edges E2E
 - [x] s6 endpoint classification (zero-access device probe)
-- [ ] s7 host VHD fixture builder
+- [x] s7 host VHD fixture builder (FIXTURE-SELFTEST: PASS on windows-2025, run 40405453355 at 6bccb92)
 - [ ] s8 device reads E2E (property complete)
 - [ ] s9 CI host leg: windows-2025 workflow + ci_probe.ps1
 - [x] s10 operand grammar (pure)

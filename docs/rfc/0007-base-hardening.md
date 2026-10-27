@@ -22,7 +22,7 @@ id    = "s2"
 title = "The shipped exe keeps its runtime checks, and a Defect is a reported internal error with exit 6"
 state = "pending"
 gate  = "tests/e2e/t_internal_error.nim"
-body  = "Modules: nim.cfg (`@if release:` boundChecks, overflowChecks, rangeChecks, objChecks, fieldChecks on; stacktrace off; never -d:danger), src/windd.nim (`except Defect` around runCli: print `windd: internal error: <msg>`, call interruptDone(), exit 6), errors.nim (ExitClass ecInternal = 6 and the reserved ecVerify = 5, see Exit table), plus a seam-only fault marker in faults.nim that triggers a Defect (an index past a runtime-sized seq, an int64 overflow) so the e2e has a producer. The e2e runs the release seam exe: bounds and overflow Defects both exit 6 and the message names no stack; without the cfg lines the overflow case wraps silently and the test goes red. Keeps --panics:off. Help gains one exit line. Measure bench/*.ps1 before and after and record the delta here. Probe first: fact (a)."
+body  = "Modules: nim.cfg (`@if release:` boundChecks, overflowChecks, rangeChecks, objChecks, fieldChecks on; stacktrace off; never -d:danger), src/windd.nim (`except Defect` around runCli: print `windd: internal error: <msg>`, call interruptDone(), exit 6), errors.nim (ExitClass gains ecInternal, exit code 6, see Exit table), plus a seam-only fault marker in faults.nim that triggers a Defect (an index past a runtime-sized seq, an int64 overflow) so the e2e has a producer. The e2e runs the release seam exe: bounds and overflow Defects both exit 6 and the message names no stack; without the cfg lines the overflow case wraps silently and the test goes red. Keeps --panics:off. Help gains one exit line. Measure bench/*.ps1 before and after and record the delta here. Probe first: fact (a)."
 
 [[slice]]
 id    = "s3"
@@ -155,7 +155,7 @@ id    = "s21"
 title = "ExitClass values are the exit codes; help's exit table is generated; named op sets beside IoOp"
 state = "pending"
 gate  = "tests/unit/t_errors_render.nim"
-body  = "ExitClass gets explicit contiguous values and `exitCode = ord`; `exitDoc: array[ExitClass, string]` generates help's exit table (ecVerify has no line until 0004 produces it); e2e tests keep literal ints as the oracle. setupOps and offsetOps named beside IoOp in endpoint.nim. Modules: errors.nim, help.nim, endpoint.nim. Help text byte-identical. Probe first: fact (j)."
+body  = "ExitClass stays a plain enum (contiguous ordinals, so it indexes arrays) and `exitCode` stays the single exhaustive `case` from class to code; `exitDoc: array[ExitClass, string]` with help printing `exitCode(c)` beside `exitDoc[c]`, so the exit table in help is generated and a new class (0004's verify) fails to compile until it has a code and a line; e2e tests keep literal ints as the oracle. setupOps and offsetOps named beside IoOp in endpoint.nim. Modules: errors.nim, help.nim, endpoint.nim. Help text byte-identical. Probe first: fact (j)."
 
 [[slice]]
 id    = "s22"
@@ -206,40 +206,6 @@ state = "pending"
 gate  = "tests/unit/t_faults.nim"
 body  = "`sites: array[Fault, set[Site]]` with Site = siOpen | siProbe | siUnit | siTransfer | siFlush | siAlloc in faults.nim; runtimeFaults derived from it; a unit test fails when a Site has no consumer. Parametric faults wait for 0005. Modules: faults.nim, seam.nim."
 
-[[item]]
-id       = "ecverify-reserved"
-title    = "Exit 5 is held for RFC-0004, but ExitClass must be contiguous: reserve ecVerify now?"
-question = "ExitClass values are the exit codes and the enum is used as an array index (exitDoc), so it cannot have a hole. The internal-error class takes 6 because RFC-0004 will take 5. Does 0007 declare an unproduced ecVerify = 5 now, or does the internal error take 5 and RFC-0004 be renumbered?"
-state    = "open"
-owner    = "corey"
-kind     = "design"
-recommendation = "ecverify-reserved.A"
-lean     = "RFC-0001 already says in its exit contract that 0004 takes exit 5, and scripts will key on 6 from the day it ships. A reserved enum member costs one unproduced line that the exitDoc generator omits, and moves no published number."
-
-[[option]]
-id    = "ecverify-reserved.A"
-of    = "ecverify-reserved"
-title = "Declare ecVerify = 5 (reserved, no help line, never produced) and put ecInternal at 6"
-cost  = "One enum member with no producer until RFC-0004 lands; a dormant-substrate smell that a unit test (every class except ecVerify has a producer) has to carve out."
-
-[[option]]
-id    = "ecverify-reserved.B"
-of    = "ecverify-reserved"
-title = "ecInternal = 5, and RFC-0004's verify mismatch moves to 6"
-cost  = "Edits RFC-0001's published exit contract sentence and RFC-0004's s2 title; no dormant member."
-
-[[claim]]
-id    = "ecverify-reserved.c1"
-of    = "ecverify-reserved.A"
-text  = "Nim rejects an enum with holes as an array index type, so a sparse ExitClass (0..4, 6) cannot index exitDoc."
-basis = "told"
-
-[[claim]]
-id    = "ecverify-reserved.c2"
-of    = "ecverify-reserved.B"
-text  = "RFC-0001 states RFC-0004 will take exit 5, and RFC-0004 s2 names exit 5 for a verify mismatch, so B edits two documents already agreed."
-basis = "read"
-ev    = "docs/rfc/0001-copy-engine.md#L866"
 +++
 
 # RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land
@@ -673,9 +639,16 @@ and a parse bug would cancel). The RFC-0001 Trace kind list is checked
 against `ObjectKind` by a unit test. Eases 0004 (verify events are a new
 variant arm, compile-checked at every `render`).
 
-**D4 — `ExitClass` (s21).** Explicit contiguous values, `exitCode = ord`,
-`exitDoc: array[ExitClass, string]` generating help's exit table
-(`errors.nim:35-43` today, `help.nim:84-89`); e2e tests keep literal ints.
+**D4 — `ExitClass` (s21).** `ExitClass` stays a plain enum, so its ordinals
+are contiguous and it indexes arrays; `exitCode` stays the one exhaustive
+`case` from class to code, and is the only place a code is written.
+`exitDoc: array[ExitClass, string]` generates help's exit table, each line
+`exitCode(c)` beside `exitDoc[c]` (`errors.nim:35-43` today,
+`help.nim:84-89`). A new class (0004's verify) then fails to compile until it
+has both a code and a line. Making the ordinals equal the codes was
+considered and rejected: it buys nothing over the `case`, and it would force
+either a placeholder class for exit 5 (no producer until 0004) or
+renumbering an agreed exit. e2e tests keep literal ints.
 Named op sets (`setupOps`, `offsetOps`) beside `IoOp`.
 
 **D5 — fault site table (s28).** `sites: array[Fault, set[Site]]`,
@@ -702,7 +675,6 @@ body and the stated fallback applies.
 | g | `{.nodiscard.}` on a `Result` alias | s6 | per-proc `nodiscard` |
 | h | `strictCaseObjects` accepts an `and` guard chain | s10 (then s24) | nest the guards |
 | i | `requiresInit` on a case object (s9 puts it on `Transfer`, s24 makes it a variant) | s9 | s9 skips `Transfer`; s24 adds it after |
-| j | an enum with holes cannot index an array | s21 | resolves fork `ecverify-reserved` |
 | k | `execCmdEx("nim check ...")` works inside the container test runner | s1 | `dev.ps1` runs the compile-fail fixtures as a script step |
 
 ## Exit table change
@@ -719,11 +691,10 @@ verify mismatch, so 5 is spoken for and 6 is the next free code. A distinct
 code (not 3) because exit 3 promises "the target is exactly the confirmed
 prefix"; a Defect makes no such promise, and a script that retries on 3
 must not retry on a bug. It is not a Unix signal-style code (128+n) because
-Windows exit codes have no such convention and 70 (`EX_SOFTWARE`) would
-leave a gap in the contiguous `ExitClass`. Because `ExitClass` values are
-the exit codes (s21) and it indexes `exitDoc`, 5 cannot be a hole: fork
-`ecverify-reserved` decides whether `ecVerify` is declared now (recommended)
-or the numbers swap.
+Windows exit codes have no such convention, and keeping the codes small and
+dense keeps the table readable (70, `EX_SOFTWARE`, would be the BSD
+choice). `ecInternal` maps to 6 in `exitCode`; no class exists for 5 until
+RFC-0004 adds one with its producer (D4).
 
 ## RFC-0001 contracts touched
 

@@ -35,7 +35,7 @@
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import inventory, wide, win32, win32device, win32io
+import devdesc, devquery, inventory, wide, win32, win32io
 
 const
   fileDeviceDisk = 7'u32
@@ -53,15 +53,6 @@ proc listError(code: DWORD; what: string): ListFailure =
 proc problemText(step: string; code: DWORD): string =
   ## "reading extents: Access is denied (error 5)", as the other errors read.
   reason(listError(code, step))
-
-proc asciiAt(b: openArray[byte]; off: int): string =
-  ## A NUL-terminated string at `off` in a property descriptor; 0 means absent.
-  if off <= 0 or off >= b.len: return ""
-  var i = off
-  while i < b.len and b[i] != 0:
-    result.add char(b[i])
-    inc i
-  result = result.strip
 
 proc wideAt(b: openArray[byte]; off: int): string =
   ## A NUL-terminated UTF-16 string at byte offset `off`.
@@ -82,28 +73,30 @@ proc describeDisk(n: int): DiskInfo =
     d.problem = problemText("opening PhysicalDrive" & $n, getLastError())
     return d
 
-  # DISK_GEOMETRY_EX: a 24 byte DISK_GEOMETRY, then DiskSize.
   var geo: array[256, byte]
   let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len)
   if geoQuery.isErr:
     d.problem = problemText("reading disk geometry", geoQuery.error)
     return d
-  d.size = i64At(geo, 24)
+  let size = parseGeometryEx(geo, geoQuery.get).diskSize
+  if size.isNone:
+    d.problem = "reading disk geometry: the reply was truncated"
+    return d
+  d.size = size.get
 
-  # STORAGE_DEVICE_DESCRIPTOR: RemovableMedia @10, string offsets @12 (vendor),
-  # @16 (product), @24 (serial), BusType @28.
-  var q = StoragePropertyQuery(propertyId: StorageDeviceProperty,
-                               queryType: PropertyStandardQuery)
   var desc: array[2048, byte]
-  let descQuery = ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr desc[0],
-                        desc.len)
-  if descQuery.isOk:
-    d.removable = desc[10] != 0
-    d.vendor = asciiAt(desc, int(u32At(desc, 12)))
-    d.product = asciiAt(desc, int(u32At(desc, 16)))
-    d.serial = asciiAt(desc, int(u32At(desc, 24)))
-    let bus = u32At(desc, 28)
-    d.bus = if bus <= uint32(high(BusType)): BusType(bus) else: btUnknown
+  let descQuery = queryProperty(h, StorageDeviceProperty, desc)
+  let parsed = if descQuery.isOk: parseDeviceDescriptor(desc, descQuery.get)
+               else: none(DeviceDescriptor)
+  if parsed.isSome:
+    let dd = parsed.get
+    d.removable = dd.removable
+    d.vendor = dd.vendor
+    d.product = dd.product
+    d.serial = dd.serial
+    d.bus = dd.bus
+  elif descQuery.isOk:
+    d.problem = "reading device properties: the reply was truncated"
   else:
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
@@ -113,13 +106,11 @@ proc describeDisk(n: int): DiskInfo =
   let logical = sectorSize(h)
   d.logicalSector = logical.get(0)
   d.physicalSector = d.logicalSector
-  # STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR: BytesPerPhysicalSector @20.
-  var aq = StoragePropertyQuery(propertyId: StorageAccessAlignmentProperty,
-                                queryType: PropertyStandardQuery)
   var al: array[64, byte]
-  if ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr aq, sizeof aq, addr al[0], al.len).isOk:
-    let p = u32At(al, 20)
-    if isUnit(p): d.physicalSector = int(p)
+  let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al)
+  if alQuery.isOk:
+    let p = parseAccessAlignment(al, alQuery.get).physicalSector
+    if p.isSome and isUnit(p.get): d.physicalSector = int(p.get)
   d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512))
   d
 
@@ -163,14 +154,18 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
     if oh.h == invalidHandleValue:
       bad.add Unreadable(name: path, problem: problemText("opening", getLastError()))
       continue
-    # STORAGE_DEVICE_NUMBER: DeviceType, DeviceNumber, PartitionNumber.
     var sdn: array[12, byte]
     let sdnQuery = ioctl(oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
     if sdnQuery.isErr:
       bad.add Unreadable(name: path,
                          problem: problemText("reading the device number", sdnQuery.error))
-    elif u32At(sdn, 0) == fileDeviceDisk:
-      let num = int(u32At(sdn, 4))
+      continue
+    let dn = parseDeviceNumber(sdn, sdnQuery.get)
+    if dn.isNone:
+      bad.add Unreadable(name: path,
+                         problem: "reading the device number: the reply was truncated")
+    elif dn.get.deviceType == fileDeviceDisk:
+      let num = int(dn.get.deviceNumber)
       if num notin numbers: numbers.add num
   ok((numbers: numbers, unreadable: bad))
 
@@ -186,21 +181,20 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
   for attempt in 0 .. 2:
     let q = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len)
     if q.isOk:
-      let n = int(u32At(buf, 0))
-      # VOLUME_DISK_EXTENTS: count @0, DISK_EXTENT[] @8; each is DiskNumber @0,
-      # StartingOffset @8, ExtentLength @16 (24 bytes).
-      for i in 0 ..< n:
-        let o = 8 + 24 * i
-        if o + 24 > buf.len: break
-        result.extents.add (disk: int(u32At(buf, o)), off: i64At(buf, o + 8),
-                            len: i64At(buf, o + 16))
+      let ex = parseDiskExtents(buf, q.get)
+      if ex.isNone:
+        result.problem = step & ": the reply was truncated"
+      else:
+        result.extents = ex.get.extents
       return
     let e = q.error
     if e != ERROR_MORE_DATA:
       if e != ERROR_INVALID_FUNCTION:
         result.problem = problemText(step, e)
       return
-    let n = int(u32At(buf, 0))
+    # The failed call reports no byte count, but fills NumberOfDiskExtents.
+    let more = parseDiskExtents(buf, buf.len)
+    let n = if more.isSome: more.get.count else: 0
     if n < 1 or n > maxExtents:
       result.problem = step & ": implausible extent count " & $n
       return
@@ -267,28 +261,20 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
   for n in disks:
     let oh = openZero("\\\\.\\PhysicalDrive" & $n)
     if oh.h == invalidHandleValue: continue
-    # DRIVE_LAYOUT_INFORMATION_EX: PartitionStyle @0, PartitionCount @4, the
-    # style union to @48, then PARTITION_INFORMATION_EX entries of 144 bytes:
-    # StartingOffset @8, PartitionLength @16, PartitionNumber @24.
     var buf = newSeq[byte](48 + 144 * 128)
-    var read = false
+    var returned = -1
     for attempt in 0 .. 2:
       let q = ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
       if q.isOk:
-        read = true
+        returned = q.get
         break
       let e = q.error
       if e != ERROR_INSUFFICIENT_BUFFER and e != ERROR_MORE_DATA: break
       buf = newSeq[byte](buf.len * 2)
-    if not read: continue
-    for i in 0 ..< int(u32At(buf, 4)):
-      let o = 48 + 144 * i
-      if o + 144 > buf.len: break
-      let number = int(u32At(buf, o + 24))
-      if number == 0: continue          # an unused MBR slot or an extended container
-      result.add PartitionEntry(disk: n, number: number, off: i64At(buf, o + 8),
-                                len: i64At(buf, o + 16),
-                                device: symbolicLinkTarget(partitionLinkName(n, number)))
+    if returned < 0: continue
+    for p in parseDriveLayout(buf, returned):
+      result.add PartitionEntry(disk: n, number: p.number, off: p.off, len: p.len,
+                                device: symbolicLinkTarget(partitionLinkName(n, p.number)))
 
 type Partitions = proc (): seq[PartitionEntry]
 

@@ -54,6 +54,20 @@ type
     numberOfLinks*: uint32
     fileIndexHigh*, fileIndexLow*: uint32
 
+# Hand-laid structs are only as right as their size: each is checked against
+# the x64 SDK size of the structure it stands for.
+static:
+  doAssert sizeof(Overlapped) == 32            # OVERLAPPED
+  doAssert sizeof(IoStatusBlock) == 16         # IO_STATUS_BLOCK
+  doAssert sizeof(FileStorageInfo) == 28       # FILE_STORAGE_INFO
+  doAssert sizeof(FileBasicInfo) == 40         # FILE_BASIC_INFO
+  doAssert sizeof(FileEndOfFileInfo) == 8      # FILE_END_OF_FILE_INFO
+  doAssert sizeof(FileFsDeviceInfo) == 8       # FILE_FS_DEVICE_INFORMATION
+  doAssert sizeof(FileStandardInfo) == 24      # FILE_STANDARD_INFO
+  doAssert sizeof(FileIdInfo) == 24            # FILE_ID_INFO
+  doAssert sizeof(FileTime) == 8               # FILETIME
+  doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
+
 const
   FILE_FLAG_BACKUP_SEMANTICS* =0x02000000'u32
   ERROR_FILE_NOT_FOUND* = 2'u32
@@ -193,6 +207,8 @@ type
     propertyId*, queryType*: uint32
     additional*: array[4, uint8]
 
+static: doAssert sizeof(StoragePropertyQuery) == 12
+
 const FILE_ATTRIBUTE_READONLY* = 0x1'u32
 
 proc getFileAttributesW*(name: pointer): DWORD
@@ -214,6 +230,8 @@ type ConsoleScreenBufferInfo* = object
   attributes*: uint16
   windowLeft*, windowTop*, windowRight*, windowBottom*: int16
   maxX*, maxY*: int16
+
+static: doAssert sizeof(ConsoleScreenBufferInfo) == 22   # CONSOLE_SCREEN_BUFFER_INFO
 
 proc getConsoleScreenBufferInfo*(h: Handle; info: ptr ConsoleScreenBufferInfo): int32
   {.importc: "GetConsoleScreenBufferInfo", stdcall.}
@@ -281,6 +299,10 @@ type
     objectName*: ptr UnicodeString
     attributes*: uint32
     securityDescriptor*, securityQualityOfService*: pointer
+
+static:
+  doAssert sizeof(UnicodeString) == 16     # UNICODE_STRING
+  doAssert sizeof(ObjectAttributes) == 48  # OBJECT_ATTRIBUTES
 
 proc queryDosDeviceW*(name: pointer; target: pointer; max: DWORD): DWORD
   {.importc: "QueryDosDeviceW", stdcall.}

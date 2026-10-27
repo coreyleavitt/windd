@@ -149,6 +149,55 @@ state = "done"
 gate  = "tests/e2e/t_nobuf_fallback.nim"
 body  = "Fallback only when the NO_BUFFERING open fails, or a one-sector aligned probe at open fails, with ERROR_INVALID_PARAMETER or ERROR_NOT_SUPPORTED; never on a mid-range transfer failure, which stays exit 3 (an alignment bug must not be absorbed). Producer: the real filesystem the probe found (for example C:\\app), else the compile-time seam -d:winddNobufSeam on Win32File (a test build, the one stated exception to testing the release exe). Asserts byte-exact output, the summary line naming the buffered endpoint, the mode DWORD without the flag on exactly that handle; s3's gate also asserts no endpoint is reported buffered."
 
+[[slice]]
+id    = "s20"
+title = "Wiring W1: an access-denied zero-access probe of a device spelling carries the elevation hint"
+state = "pending"
+gate  = "tests/host/unelevated_errors.ps1"
+body  = "Wiring audit W1 (kind 2). wantsElevationHint is consumed by openDevice (src/windd/win32device.nim#L121) but not by the probe (src/windd/probe.nim#L128), which runs first (src/windd/cli.nim#L76-L78). A volume carrying an admin-only DACL (the s15 fixture's vol:E, demoted) is refused at the probe with error 5 and no hint. Wire the hint for a probe failure on a device spelling (classify hint != hkPath, or a \\\\.\\ / \\\\?\\ device path); add a demoted vol:E (and \\\\.\\E:) vector to unelevated_errors.ps1 asserting exit 2 and the hint."
+
+[[slice]]
+id    = "s21"
+title = "Wiring W2: the device gate proves the target handle unbuffered, takes the transfer cap from its own oracle, and measures the extended-DASD mutation"
+state = "pending"
+gate  = "tests/host/device_e2e.ps1"
+body  = "Wiring audit W2 (kind 2 on the load-bearing property; kind 7 on two mutation rows). device_e2e.ps1 decodes only `open role=src` (tests/host/device_e2e.ps1#L78-L83); the definition of done requires the mode bit on every handle. Add a dst assertion (kind=file, mode band 8, buffered=0, no 'opened buffered' notice) to every image vector. The --transfer-size=16M vector derives its expected size from windd's own maxxfer (device_e2e.ps1#L137): read the adapter limit independently (IOCTL_STORAGE_QUERY_PROPERTY StorageAdapterProperty via P/Invoke) and compare. Measure the extended-DASD mutation red once on a throwaway branch (remove the FSCTL at src/windd/win32device.nim#L141, run host.yml, record the run id, delete the branch)."
+
+[[slice]]
+id    = "s22"
+title = "Wiring W3: iflag=direct / oflag=direct forbid the buffered fallback for that endpoint"
+state = "pending"
+gate  = "tests/e2e/t_nobuf_fallback.nim"
+body  = "Wiring audit W3 (kind 7 + 5). help.nim and the RFC grammar say direct has no effect because I/O is always unbuffered; s19 made that false, and ifDirect/ofDirect are read only by the combination check (src/windd/operands.nim#L324). GNU fails an O_DIRECT open the filesystem refuses. Carry direct per role in PolicyBits into openFile; when set, a refusal that would fall back is exit 2 naming the refusal. Seam vectors: marked source with iflag=direct, marked target with oflag=direct (exit 2, nothing written), unmarked with direct copies unbuffered. Amend help and the RFC grammar cell. Also correct help's exit-1 line ('nothing was opened for write' is false on the target-changed path, src/windd/cli.nim#L141; nothing was written is true)."
+
+[[slice]]
+id    = "s23"
+title = "Wiring W4: a target shorter than one unit is probed too, so the fallback serves new targets"
+state = "pending"
+gate  = "tests/e2e/t_nobuf_fallback.nim"
+body  = "Wiring audit W4 (kind 6). openOnce probes only when size >= unit (src/windd/win32file.nim#L97), so a new or empty target, the common case, never reaches the fallback; a filesystem that refuses unbuffered I/O at the first transfer gives exit 3. Probe a target with 0 < size < unit by the same aligned one-unit read (a short read at EOF is the answer), and an empty target by an aligned one-unit write of zeros at offset 0 followed by setEof(0), which leaves it exactly as found. Extend the seam with a marker that refuses the first unbuffered write (and read) at offset 0 with 87; vectors: absent target, empty target, 100-byte target under conv=notrunc (bytes preserved) all fall back, exit 0, notice and buffered=1."
+
+[[slice]]
+id    = "s24"
+title = "Wiring W5: a device opened by path is told volume from disk by the volume-extents ioctl, not by its partition offset"
+state = "pending"
+gate  = "tests/host/device_e2e.ps1"
+body  = "Wiring audit W5 (kind 1). openDevice classifies an unhinted path with isWholeDisk (src/windd/win32device.nim#L102, #L134): partition info starting at 0 and spanning the length. A superfloppy volume (no partition table) spelled \\\\.\\X: satisfies it, is labelled disk and skips FSCTL_ALLOW_EXTENDED_DASD_IO, so its trailing sectors are unreadable. Decide by IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS (answered by the volume stack, refused by a disk) as a pure decision over (hint, cdrom, extentsAnswered) with a unit truth table; host vectors: the fixture volume via \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeN traces kind=volume, the fixture disk via \\\\?\\GLOBALROOT\\Device\\HarddiskN\\Partition0 traces kind=disk, both byte-exact."
+
+[[slice]]
+id    = "s25"
+title = "Wiring W6: skip past EOF warns; the flush trace follows the real flush and runs on exit 3; the source open line survives a target open failure"
+state = "pending"
+gate  = "tests/e2e/t_operands.nim"
+body  = "Wiring audit W6. (a) Kind 3: the grammar says skip past EOF warns; no warning exists (src/windd/plan.nim#L55, src/windd/cli.nim after plan). Print GNU's `windd: '<src>': cannot skip to specified offset` and assert it in the s12 vector at tests/e2e/t_operands.nim#L217. (b) Kind 7: `flush role=dst` is traced before dst.flush() (src/windd/cli.nim#L188-L189), so removing the flush keeps the s12 gate green; emit the line from Win32File.flush after FlushFileBuffers succeeds and amend the mutation row to what the gate observes. (c) Kind 2: conv=fsync/fdatasync is skipped on exit 3 (src/windd/cli.nim#L186 elif); flush whenever the target was opened (GNU synchronize_output runs after dd_copy whatever its status; verify against coreutils src/dd.c). (d) Kind 2: trace(srcOpen) runs after the target open's exit-2 returns (src/windd/cli.nim#L142-L152); write it as soon as the source is open and assert it on an exit-2 target vector in t_errors.nim."
+
+[[slice]]
+id    = "s26"
+title = "Wiring W7: endpoint caps are enforced, the exit-code policy is a pure function, list names a failed device-descriptor query, and the Modules sketch matches the code"
+state = "pending"
+gate  = "tests/unit/t_engine_aligned.nim"
+body  = "Wiring audit W7. (a) Kind 5: cRead/cWrite are produced by every endpoint (src/windd/win32file.nim#L135, src/windd/win32device.nim#L166, src/windd/memendpoint.nim#L29) and read by nothing (only cResize, src/windd/engine.nim#L37); the engine refuses a source without cRead and a target without cWrite as error values (unit vectors: Null as source, a read-only Mem as target). (b) Kind 3: errors.exitCode(outcome) is declared in the RFC Modules block and missing; the policy is inline at src/windd/cli.nim#L190-L204. Make it pure with a unit truth table (3 beats 4, flush failure is 3) and have cli use it. (c) Kind 2: describeDisk records the failing step for open and geometry but not for the device-descriptor query (src/windd/win32inventory.nim#L98); set problem there. (d) Kind 7: amend the RFC Modules block to the landed shape (Observer closure in engine.nim, classify in spelling.nim with cli dispatching openFile/openDevice, enumerate in win32inventory.nim, plan(PlanRequest, ...), buffered state on Win32File) and the s1 row (--passL, not {.link.})."
+
 [[decision]]
 id       = "d1"
 title    = "Command-line surface: dd operands, windd-only --flags, subcommands for non-copy actions"

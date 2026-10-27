@@ -1,8 +1,37 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3 tdd complete (20 of 20 slices, all green on CI); next is 3.5 wiring audit   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
-- **Resume:** `/wiring-audit docs/rfc/0001-copy-engine.md`
+- **Stage:** 3.5 wiring audit done, verdict NOT complete: 7 gaps (W1-W7) returned to stage 3 as slices s20-s26; `wiring` stays `unproven`   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Resume:** `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 21/27 done, 6 remaining"); stop when every slice is implemented` then `/wiring-audit docs/rfc/0001-copy-engine.md` (fast re-audit of W1-W7)
 - **Open forks:** none. Corey to review the s15 RFC §Listing amendment (6bbaee4).
+
+## Wiring audit (2026-10-26, at 5258eb6)
+Three read-only Fable lenses (copy path; listing, errors and help; proof
+chain), consolidated and checked against the code by the control loop.
+Each gap is a slice row in the fence with its file:line evidence:
+- W1 s20: the probe's access-denied error on a device spelling has no
+  elevation hint (two lenses found it independently).
+- W2 s21: device_e2e never decodes the target handle's mode (the DoD says
+  every handle); the transfer-cap oracle is windd's own maxxfer; the
+  extended-DASD mutation was never measured red.
+- W3 s22: direct flags documented as no-ops, false since s19; make them
+  forbid the fallback (GNU semantics).
+- W4 s23: an empty or new target is never probed, so the s19 fallback
+  cannot serve the common case.
+- W5 s24: a superfloppy `\\.\X:` volume is classified disk by partition
+  offset and skips the extended-DASD FSCTL.
+- W6 s25: skip past EOF does not warn (RFC says it does); the flush trace
+  precedes the real flush; no flush on exit 3; source open line lost on a
+  target open failure.
+- W7 s26: cRead/cWrite enforce nothing; exitCode(outcome) missing; list
+  hides a failed device-descriptor query; RFC Modules sketch is stale.
+Live and covered (no finding): every operand and flag, Geometry fields,
+same-file check, trace keys, s18 interrupt on every exit path, final-length
+rule on exit 0/3/4, seam isolation from the release exe, test discovery in
+the container and host.yml, no swallowed host assertion, --version thread.
+Hand-offs to /zero-tech-debt: `PolicyBits.status` (written, never read;
+cli reads `a.status`), `WAIT_OBJECT_0` (declared, unused).
+Owed by Corey before `wiring` can close per the DoD: one local elevated
+run of tests/host/*.ps1.
 
 ## Environment probe (ran 2026-10-26, before s0)
 - Windows engine: Docker Desktop 29.2.1 exposes it at
@@ -64,7 +93,7 @@
   existence and s16's notrunc lock vector its value (b5d9b64); removing
   the final setEof is unobservable on the exit-3 path.
 
-## Current position (2026-10-27 03:15, 20 of 20 done)
+## Current position (2026-10-27 03:15, 20 of 20 done; s20-s26 added by the wiring audit)
 - Done: s0-s19. s18 (e20f6e6) and s19 (bbf9c36) were certified at 72be29f
   (run 40437321331). s15 landed as 6bbaee4: container gate green from a
   worktree (24 test files), host run 40441610540 green (LIST-E2E and every
@@ -102,7 +131,7 @@
   integrity, 0005 rescue, 0006 streams/images (all seed). Each goes through
   the full flow on its own once 0001 lands.
 
-## Slices (0001, after round 2: 20)
+## Slices (0001, after round 2: 20; wiring audit: 27)
 - [x] s0 toolchain skeleton, --version constant
 - [x] s1 exe resources (rc, manifest, VERSIONINFO, static CRT check)
 - [x] s2 pure aligned engine over Mem/Null endpoints
@@ -123,6 +152,13 @@
 - [x] s17 elevation hint (host, self-demoting; UNELEVATED-ERRORS: PASS, run 40432157931 at 893252e)
 - [x] s18 interrupt (exit 4)
 - [x] s19 no-buffering-refused fallback
+- [ ] s20 W1 elevation hint on a denied device probe
+- [ ] s21 W2 device gate: target mode, independent cap oracle, DASD mutation measured
+- [ ] s22 W3 direct flags forbid the fallback
+- [ ] s23 W4 short and empty targets probed
+- [ ] s24 W5 volume vs disk by the extents ioctl
+- [ ] s25 W6 skip warning, flush trace and exit-3 flush, source open line
+- [ ] s26 W7 caps enforced, pure exitCode, list descriptor failure, Modules sketch
 
 ## Open forks (awaiting Corey)
 - none.

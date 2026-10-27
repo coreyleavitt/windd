@@ -343,12 +343,15 @@ proc mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
 type PolicyBits* = object
   ## What the operands ask of the endpoints, apart from the plan.
   excl*, nocreat*, writeThrough*, flush*: bool
+  srcDirect*, dstDirect*: bool   ## iflag=direct / oflag=direct: no buffered fallback
   status*: Status
 
 proc policy*(o: Operands): PolicyBits =
   PolicyBits(excl: cvExcl in o.conv, nocreat: cvNocreat in o.conv,
              writeThrough: o.oflag * {ofSync, ofDsync} != {},
-             flush: o.conv * {cvFsync, cvFdatasync} != {}, status: o.status)
+             flush: o.conv * {cvFsync, cvFdatasync} != {},
+             srcDirect: ifDirect in o.iflag, dstDirect: ofDirect in o.oflag,
+             status: o.status)
 
 proc toPlanRequest*(o: Operands): Result[PlanRequest, UsageError] =
   ## Applies ibs/obs units and the _bytes flags, with overflow checking, and

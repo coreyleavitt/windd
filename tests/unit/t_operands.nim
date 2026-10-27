@@ -270,6 +270,13 @@ suite "policy":
     check policy(okOf("conv=nocreat")).nocreat
     let d = policy(okOf())
     check not d.excl and not d.nocreat and not d.writeThrough and not d.flush
+    check not d.srcDirect and not d.dstDirect
+
+  test "direct is carried per role":
+    let s = policy(okOf("iflag=direct"))
+    check s.srcDirect and not s.dstDirect
+    let t = policy(okOf("oflag=direct"))
+    check t.dstDirect and not t.srcDirect
 
 suite "refusals and usage errors":
   test "conv refusals name the owning RFC, exactly":

@@ -21,7 +21,9 @@ type
 when defined(winddNobufSeam):
   # Test-build seam (RFC-0001 s19): the release exe is not built with it. A
   # marker in the spelling makes this filesystem "refuse" unbuffered I/O the
-  # way a redirector does, with ERROR_INVALID_PARAMETER.
+  # way a redirector does, with ERROR_INVALID_PARAMETER: ".nobuf." refuses the
+  # open, ".probefail." the probe, ".ioref." (s23) every I/O on an unbuffered
+  # handle after a successful open, ".midfail." a transfer past offset 0.
   proc marked(spelling, marker: string): bool = marker in spelling
 
 proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
@@ -94,26 +96,41 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
                                   DWORD(sizeof basic)) == 0:
     return err(win32Error(opOpen, role, 0, getLastError(), spelling))
   let unit = int(storage.logicalBytesPerSector)
-  if not buffered and size >= int64(unit):
-    # The probe: one unit, aligned, at offset 0 of data that already exists.
-    # A source always has it when it is at least a unit long. A target has it
-    # only if it already holds a unit (the handle has read access), and then
-    # reading it back writes nothing, so the target is never modified before
-    # the plan is made; an empty or short target gets no probe, and a refusal
-    # then shows at its first write, which is a transfer failure (exit 3).
-    # Alignment is right by construction here, so a failure is the
-    # filesystem's refusal and not a windd bug.
-    let pb = newAlignedBuf(unit)
-    let io = newWin32Io(ioRead, 0, unit, pb.data)
-    startWin32Io(h, io)
-    let r = finishWin32Io(h, role, spelling, io)
-    var code = if r.isErr: r.error.code else: 0'u32
+  if not buffered and (size > 0 or role == rDst):
+    # The probe: one unit, aligned, at offset 0. Alignment is right by
+    # construction here, so a failure is the filesystem's refusal and not a
+    # windd bug.
+    #  - size > 0 (a source, or a target with data): read the unit back. A
+    #    file shorter than a unit gives a short read at EOF, which is the
+    #    answer, not a failure. Reading writes nothing.
+    #  - size == 0, target only (new or empty; a source of size 0 is never
+    #    read, so it needs no probe): write one unit of zeros at offset 0,
+    #    then setEof(0) on the same handle. The target was empty and is empty
+    #    again, and this happens before planning and before any truncate the
+    #    plan asks for, so nothing the user wanted is lost. If setEof(0)
+    #    fails the target may be left non-empty, which is an open failure
+    #    (exit 2) and never a silent success.
+    let pb = newAlignedBuf(unit)     # VirtualAlloc: zeroed
+    let probeWrite = size == 0
+    let io = newWin32Io(if probeWrite: ioWrite else: ioRead, 0, unit, pb.data)
+    var code = 0'u32
     when defined(winddNobufSeam):
-      if code == 0 and marked(spelling, ".probefail."):
+      # Decided before any I/O, so a refused write probe leaves nothing behind.
+      if marked(spelling, ".probefail.") or marked(spelling, ".ioref."):
         code = errorInvalidParameter
+    if code == 0:
+      startWin32Io(h, io)
+      let r = finishWin32Io(h, role, spelling, io)
+      if r.isErr: code = r.error.code
     if code != 0:
       phase = phProbe
-      return err(win32Error(opRead, role, 0, code, spelling))
+      return err(win32Error(if probeWrite: opWrite else: opRead, role, 0, code, spelling))
+    if probeWrite:
+      var info = FileEndOfFileInfo(endOfFile: 0)
+      if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr info,
+                                    DWORD(sizeof info)) == 0:
+        return err(win32Error(opOpen, role, 0, getLastError(), spelling,
+                              "could not restore the empty target after the write probe"))
   var iosb: IoStatusBlock
   var mode: uint32
   let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
@@ -139,7 +156,8 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
 
 proc openFile*(path, spelling: string; role: Role;
                probedId = none(ObjectId);
-               disposition = tdAlways; writeThrough = false): Result[Win32File, WinddError] =
+               disposition = tdAlways; writeThrough = false;
+               allowFallback = true): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
@@ -148,6 +166,14 @@ proc openFile*(path, spelling: string; role: Role;
                        false, phase)
   if first.isOk or not fallsBack(first.error.code, phase):
     return first
+  if not allowFallback:
+    # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
+    # O_DIRECT open the filesystem refuses). Nothing was written.
+    var e = first.error
+    e.op = opOpen
+    e.endpoint = spelling
+    e.msg = directRefusal(role, e.msg)
+    return err(e)
   # The probe failed after the open created or found the file: reopen it as
   # it now is, whatever disposition asked for.
   let again = if phase == phProbe: tdExisting else: disposition
@@ -168,6 +194,11 @@ method finish*(e: Win32File; io: Io): Result[int, WinddError] =
   when defined(winddNobufSeam):
     # A transfer (not the open or the probe) refused with 87 after the first
     # one: the shape of an alignment bug, which must stay exit 3.
+    # A redirector that accepts the unbuffered open and refuses the I/O
+    # (s23): the probe and every transfer on an unbuffered handle give 87.
+    if not e.buffered and marked(e.spelling, ".ioref."):
+      return IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
+                                     e.role, io.off, errorInvalidParameter, e.spelling))
     if io.off > 0 and marked(e.spelling, ".midfail."):
       return IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
                                      e.role, io.off, errorInvalidParameter, e.spelling))

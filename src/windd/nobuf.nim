@@ -19,6 +19,13 @@ proc fallsBack*(code: uint32; phase: OpenPhase): bool =
   ## looks like, so it is never absorbed: it stays a copy error (exit 3).
   phase in {phOpen, phProbe} and (code == errorInvalidParameter or code == errorNotSupported)
 
+proc directRefusal*(role: Role; reason: string): string =
+  ## The open failure for a refusal that would have fallen back, when the
+  ## operand for that role (iflag=direct / oflag=direct) forbids the fallback.
+  "the filesystem refused unbuffered I/O, which " &
+    (if role == rSrc: "iflag=direct" else: "oflag=direct") & " requires" &
+    (if reason.len > 0: ": " & reason else: "")
+
 proc bufferedNotice*(role: Role; spelling, reason: string): string =
   ## The line printed before the summary for each endpoint opened buffered.
   "windd: " & (if role == rSrc: "source " else: "target ") & spelling &

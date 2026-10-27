@@ -1,10 +1,21 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3 complete again: s20-s26 landed (27 of 27), container gate green at c602fac (24 files); next is the wiring re-audit   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Stage:** 3.5 wiring re-audit done (W1-W7 closed); follow-up slices s27, s28 pending (27 of 29)   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
-- **Resume:** `/wiring-audit docs/rfc/0001-copy-engine.md` (fast re-audit of W1-W7), then dispatch one host run at the closing sha (`gh workflow run host.yml --ref main`; CI is manual-only since 2026-10-27, Corey)
+- **Resume:** implement s27 then s28 (/tdd, Sonnet in a worktree, container gate at each merge), dispatch `gh workflow run host.yml --ref main` at the s28 merge, then `quipu audit 0001/wiring proven` and `/code-review docs/rfc/0001-copy-engine.md`
 - **Open forks:** none. Corey to review the s15 RFC §Listing amendment (6bbaee4).
+
+## Wiring re-audit (2026-10-27, at bf9981e)
+Two Fable lenses (W1-W5 device path; W6-W7 plus proof chain and
+regressions). Verdict: W1-W7 all CLOSED, each with a named assertion that
+goes red without its wiring; the load-bearing property runs end to end
+(file in the container, vol:X and disk:N on the host). No unwired
+capability. Coverage, ledger and doc follow-ups became s27 (container) and
+s28 (host); Corey's owed work is now tasks t1 (local elevated run) and t2
+(s15 Listing review). Host run 40473698730 dispatched at bf9981e (first
+host proof for s25/s26). `wiring` closes via `quipu audit` after s27/s28
+land and a host run at their merge is green.
 
 ## Wiring audit (2026-10-26, at 5258eb6)
 Three read-only Fable lenses (copy path; listing, errors and help; proof

@@ -198,6 +198,34 @@ state = "done"
 gate  = "tests/unit/t_engine_aligned.nim"
 body  = "Wiring audit W7. (a) Kind 5: cRead/cWrite are produced by every endpoint (src/windd/win32file.nim#L135, src/windd/win32device.nim#L166, src/windd/memendpoint.nim#L29) and read by nothing (only cResize, src/windd/engine.nim#L37); the engine refuses a source without cRead and a target without cWrite as error values (unit vectors: Null as source, a read-only Mem as target). (b) Kind 3: errors.exitCode(outcome) is declared in the RFC Modules block and missing; the policy is inline at src/windd/cli.nim#L190-L204. Make it pure with a unit truth table (3 beats 4, flush failure is 3) and have cli use it. (c) Kind 2: describeDisk records the failing step for open and geometry but not for the device-descriptor query (src/windd/win32inventory.nim#L98); set problem there. (d) Kind 7: amend the RFC Modules block to the landed shape (Observer closure in engine.nim, classify in spelling.nim with cli dispatching openFile/openDevice, enumerate in win32inventory.nim, plan(PlanRequest, ...), buffered state on Win32File) and the s1 row (--passL, not {.link.})."
 
+[[slice]]
+id    = "s27"
+title = "Re-audit follow-ups, container side: a flush failure reaches exit 3 end to end, the file-path probe denial carries no hint, list keeps size beside a problem, and the mutation table and Trace contract match the code"
+state = "pending"
+gate  = "tests/e2e/t_operands.nim"
+body  = "Wiring re-audit at bf9981e (lenses A and B). (a) The s12 mutation row is half false: deleting the flushFileBuffers call (src/windd/win32file.nim#L215-L216) keeps the `flush role=dst` trace (#L217) and the gate green, and errors.exitCode's flushFailed arm (src/windd/errors.nim#L23-L28) is proven only by the unit truth table. Add a `.flushfail.` target marker to the winddNobufSeam build that makes Win32File.flush fail as FlushFileBuffers would; an e2e vector asserts exit 3, the flush error message and no `flush role=dst`; and a vector that combines a stop with an error proves 3 beats 4 if one can be produced, otherwise say why not. (b) isDeviceEndpoint's false side (src/windd/cli.nim#L31) is unasserted: tests/e2e/t_errors.nim#L270 denies RD, which the zero-access probe survives. Add a vector whose file-path probe fails with error 5 and assert `(error 5)`, `opening source` and no elevation hint. (c) No render vector has a disk with size > 0 and a problem (tests/unit/t_inventory_render.nim#L266-L274); add one pinning that size and sectors survive beside the `!` line (the state s26 made reachable at src/windd/win32inventory.nim#L105-L109). (d) The mutation table (docs/rfc/0001-copy-engine.md, Mutation table) lacks rows for s20, s22, s23, s24, s25 and s26 though each measured or names a gate; add them, and reword the flush row to what (a) makes true. (e) Kind 7 doc: Geometry.maxTransfer is commented `int.high for files` in the Modules block but files cap at the DWORD bound rounded to the unit (src/windd/win32file.nim#L145-L146); the Trace contract omits the `probe role= kind= devtype=` line (src/windd/trace.nim#L11-L22) and `kind=null` (src/windd/cli.nim#L148). (f) Nits: elevationHint's spacing (src/windd/errors.nim#L30), the `accepted no-ops` suite name at tests/e2e/t_operands.nim#L336 now that s22 made direct flags meaningful, MemEndpoint.flush not tracing while NullEndpoint.flush does (src/windd/memendpoint.nim#L97)."
+
+[[slice]]
+id    = "s28"
+title = "Re-audit follow-ups, host side: the device open line names its classification evidence, and a denied device target probe carries the hint"
+state = "pending"
+gate  = "tests/host/device_e2e.ps1"
+body  = "Wiring re-audit at bf9981e (lens A). (a) Removing the extents signal alone stays green on the host because the layout test covers for it; only the unit superfloppy row (tests/unit/t_devicecap.nim#L43) catches it. Record which signal decided the kind on the device open line (`evidence=hint|cdrom|extents|layout|none`, from deviceKind's inputs at src/windd/win32device.nim#L156-L159) and assert `extents` on the GLOBALROOT volume vector (tests/host/device_e2e.ps1#L270) and `layout` on Partition0 (#L277), so the s24 mutation is a standing assertion. Add the key to the RFC Trace contract. (b) The target-side complainProbe (src/windd/cli.nim#L103) has no host vector: tests/host/unelevated_errors.ps1 runs only `if=` spellings. Add a demoted `of=` device vector asserting exit 2 and the hint, distinct from the exit-1 RFC-0002 refusal that a successful probe produces."
+
+[[task]]
+id    = "t1"
+title = "Run tests/host/*.ps1 once on a local elevated shell against the container-built windd.exe"
+owner = "corey"
+state = "open"
+body  = "The definition of done names a local elevated run as well as the windows-2025 workflow. The host shell this work ran in is not elevated and Windows sudo is disabled."
+
+[[task]]
+id    = "t2"
+title = "Review the s15 amendment to the Listing section (6bbaee4)"
+owner = "corey"
+state = "open"
+body  = "Volumes whose zero-access open is denied are mapped through the object namespace; the RFC Listing section was amended to say so during s15."
+
 [[decision]]
 id       = "d1"
 title    = "Command-line surface: dd operands, windd-only --flags, subcommands for non-copy actions"

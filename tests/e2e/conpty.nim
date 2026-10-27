@@ -6,7 +6,7 @@
 ## flushes the last frame and ends the pipe; the reader is joined at EOF. One
 ## session at a time (the reader state is module-global).
 
-import std/[locks, strutils]
+import std/[locks, os, strutils]
 
 type
   StartupInfoEx {.pure.} = object
@@ -37,6 +37,7 @@ proc WaitForSingleObject(h: pointer; ms: uint32): uint32 {.importc.}
 proc GetExitCodeProcess(h: pointer; code: ptr uint32): int32 {.importc.}
 proc ReadFile(h: pointer; buf: pointer; n: uint32; got: ptr uint32; ov: pointer): int32 {.importc.}
 proc CloseHandle(h: pointer): int32 {.importc.}
+proc CancelIoEx(h: pointer; ov: pointer): int32 {.importc.}
 proc TerminateProcess(h: pointer; code: uint32): int32 {.importc.}
 proc GetLastError(): uint32 {.importc.}
 {.pop.}
@@ -48,9 +49,21 @@ var
   readerPipe: pointer
   readerBuf: string
   readerLock: Lock
+  readerEnded: bool
   reader: Thread[void]
 
 initLock(readerLock)
+
+proc readerDone(): bool =
+  withLock readerLock: result = readerEnded
+
+proc waitReaderDone(ms: int): bool =
+  var waited = 0
+  while not readerDone():
+    if waited >= ms: return false
+    sleep(5)
+    waited += 5
+  true
 
 type PtySession* = object
   ok*: bool              ## the child was created
@@ -107,14 +120,17 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0): PtySes
   discard CloseHandle(outW)
   discard CloseHandle(pi.hThread)
   readerPipe = outR
-  withLock readerLock: readerBuf = ""
+  withLock readerLock:
+    readerBuf = ""
+    readerEnded = false
   createThread(reader, proc () {.thread.} =
     {.cast(gcsafe).}:
       var buf = newString(65536)
       while true:
         var got: uint32
         if ReadFile(readerPipe, addr buf[0], 65536'u32, addr got, nil) == 0 or got == 0: break
-        withLock readerLock: readerBuf.add buf[0 ..< int(got)])
+        withLock readerLock: readerBuf.add buf[0 ..< int(got)]
+      withLock readerLock: readerEnded = true)
   result.ok = true
   result.pid = pi.pid
   result.hProcess = pi.hProcess
@@ -146,7 +162,16 @@ proc ptyFinish*(s: var PtySession): Pty =
     result.ok = true
   result.code = int(code)
   ClosePseudoConsole(s.hPC)
-  joinThread(reader)
+  # The reader ends at EOF, which ClosePseudoConsole produces. Bounded: if it
+  # does not end, cancel its blocked read; if it still does not end, say so and
+  # leave it (it holds no resource a later session needs, and is reported).
+  if not waitReaderDone(10000):
+    discard CancelIoEx(readerPipe, nil)
+    if not waitReaderDone(5000):
+      result.ok = false
+      result.why = (if result.why.len > 0: result.why & "; " else: "") &
+                   "ConPTY reader did not stop within 15 s"
+  if readerDone(): joinThread(reader)
   result.raw = ptyOutput()
   discard CloseHandle(s.hProcess)
 

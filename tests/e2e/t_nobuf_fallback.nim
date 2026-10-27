@@ -8,7 +8,8 @@
 ## the open-time probe, ".midfail." fails a later transfer. The release exe
 ## (WINDD_EXE) is also run, to prove it ignores every marker.
 
-import std/[os, osproc, sequtils, streams, strtabs, strutils, unittest]
+import std/[os, sequtils, strutils, unittest]
+import ../support/spawn
 import windd/faults
 
 const
@@ -35,22 +36,11 @@ proc scratch(name: string): string =
   inc counter
   getTempDir() / ("windd_s19_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
 
-proc drain(s: Stream): string =
-  ## Not readAll: on a process pipe it can stop before the child's later writes.
-  while true:
-    let c = s.readStr(512)
-    if c.len == 0: break
-    result.add c
-
 proc run(program: string; args: openArray[string]): Run =
   let traceFile = scratch("trace.txt")
-  var env = newStringTable(modeCaseInsensitive)
-  for k, v in envPairs(): env[k] = v
-  env["WINDD_TRACE"] = traceFile
-  let p = startProcess(program, args = @args, env = env, options = {poStdErrToStdOut})
-  result.output = p.outputStream.drain()
-  result.code = p.waitForExit()
-  p.close()
+  let c = runWindd(program, args, env = {"WINDD_TRACE": traceFile}, merge = true)
+  result.output = c.output
+  result.code = c.code
   if fileExists(traceFile):
     result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
     removeFile(traceFile)

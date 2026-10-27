@@ -7,8 +7,9 @@
 ## Helpers return bool; unittest's `check` inside a helper does not fail the
 ## calling test.
 
-import std/[os, osproc, sequtils, streams, strtabs, strutils, unittest]
+import std/[os, sequtils, strutils, unittest]
 import windd/[win32, wide]
+import ../support/spawn
 
 const K = 1024
 
@@ -42,13 +43,9 @@ proc scratch(name: string): string =
 
 proc run(args: openArray[string]): Run =
   let traceFile = scratch("trace.txt")
-  var env = newStringTable(modeCaseInsensitive)
-  for k, v in envPairs(): env[k] = v
-  env["WINDD_TRACE"] = traceFile
-  let p = startProcess(exe, args = @args, env = env, options = {poStdErrToStdOut})
-  result.output = p.outputStream.readAll()
-  result.code = p.waitForExit()
-  p.close()
+  let c = runWindd(exe, args, env = {"WINDD_TRACE": traceFile}, merge = true)
+  result.output = c.output
+  result.code = c.code
   if fileExists(traceFile):
     result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
     removeFile(traceFile)
@@ -308,12 +305,15 @@ suite "regular targets":
     writeFile(real, pattern(128 * K, seed = 3))
     let l = toWide(link)
     let t = toWide(real)
-    if createSymbolicLinkW(addr l[0], addr t[0], 0) != 0:
-      let r = run(@["if=" & src, "of=" & link])
-      check r.code == 0
-      check readFile(real) == data
-      removeFile(link)
-    else:
-      echo "symlink creation unavailable, skipped"
+    # Creating the link is the precondition of this vector; the container token
+    # is elevated, so it must succeed. Failing here, not skipping, is what keeps
+    # the vector from passing without having run (F21).
+    let made = createSymbolicLinkW(addr l[0], addr t[0], 0) != 0
+    if not made: echo "CreateSymbolicLinkW failed, error ", getLastError()
+    require made
+    let r = run(@["if=" & src, "of=" & link])
+    check r.code == 0
+    check readFile(real) == data
+    removeFile(link)
     removeFile(src)
     removeFile(real)

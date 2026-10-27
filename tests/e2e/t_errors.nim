@@ -14,7 +14,8 @@
 ## shrinks the source while windd is copying it. See the last suite for how that
 ## is synchronised.
 
-import std/[os, osproc, streams, strtabs, strutils, unittest]
+import std/[os, osproc, strutils, unittest]
+import ../support/spawn
 
 const
   K = 1024
@@ -76,29 +77,7 @@ proc openHandle(path: string; access, share, disp: uint32): pointer =
   var w = wide(path)
   CreateFileW(addr w[0], access, share, nil, disp, FILE_ATTRIBUTE_NORMAL, nil)
 
-proc drain(s: Stream): string =
-  ## Not readAll: on a process pipe it did not return while the child wrote many
-  ## small stderr lines (observed in the container).
-  while true:
-    let c = s.readStr(512)
-    if c.len == 0: break
-    result.add c
-
-type Run = object
-  code: int
-  err: string
-
-proc childEnv(extra: openArray[(string, string)] = []): StringTableRef =
-  result = newStringTable(modeCaseInsensitive)
-  for k, v in envPairs(): result[k] = v
-  for (k, v) in extra: result[k] = v
-
-proc run(args: openArray[string]): Run =
-  let p = startProcess(exe, args = @args, env = childEnv(), options = {})
-  result.err = p.errorStream.drain()
-  discard p.outputStream.drain()
-  result.code = p.waitForExit()
-  p.close()
+proc run(args: openArray[string]): ChildRun = runWindd(exe, args)
 
 proc errLines(s: string): seq[string] =
   s.strip(leading = false, trailing = true, chars = {'\n', '\r'}).splitLines
@@ -133,7 +112,7 @@ suite "exit 3: a locked source range":
       discard CloseHandle(h)
       removeFile(sp)
 
-  proc messageOk(r: Run; sp: string; copied: int): bool =
+  proc messageOk(r: ChildRun;sp: string; copied: int): bool =
     ## The message line, then GNU's three summary lines with the confirmed bytes.
     let l = r.err.errLines
     result = l.len == 4 and
@@ -241,12 +220,7 @@ suite "trace on a failed open (s25)":
     let dp = scratch("nodir") / "dst.bin"      # the directory does not exist
     writeBytes(sp, pattern(4 * K))
     let traceFile = scratch("trace.txt")
-    let p = startProcess(exe, args = @["if=" & sp, "of=" & dp],
-                         env = childEnv({"WINDD_TRACE": traceFile}), options = {})
-    discard p.errorStream.drain()
-    discard p.outputStream.drain()
-    let code = p.waitForExit()
-    p.close()
+    let code = runWindd(exe, ["if=" & sp, "of=" & dp], env = {"WINDD_TRACE": traceFile}).code
     check code == 2
     let lines = readFile(traceFile).splitLines
     removeFile(traceFile)
@@ -312,13 +286,13 @@ suite "elevation hint (s17): the container is elevated, so none appears":
     let (_, rc) = execCmdEx("icacls \"" & sp & "\" /deny *S-1-1-0:(S)")
     require rc == 0
     let traceFile = scratch("trace.txt")
-    let p = startProcess(exe, args = @["if=" & sp, "of=" & dp],
-                         env = childEnv({"WINDD_TRACE": traceFile}), options = {})
-    let err = p.errorStream.drain()
-    discard p.outputStream.drain()
-    let code = p.waitForExit()
-    p.close()
-    discard execCmdEx("icacls \"" & sp & "\" /remove:d *S-1-1-0")
+    var denied: ChildRun
+    try:
+      denied = runWindd(exe, ["if=" & sp, "of=" & dp], env = {"WINDD_TRACE": traceFile})
+    finally:
+      discard execCmdEx("icacls \"" & sp & "\" /remove:d *S-1-1-0")
+    let err = denied.err
+    let code = denied.code
     check code == 2
     check err.contains("(error 5)")
     check err.contains("opening source")
@@ -368,26 +342,26 @@ suite "a source shorter than planned":
         f.write pattern(n, first = at)
         at += n
       f.close()
-    let p = startProcess(exe, args = @["if=" & sp, "of=" & dp, "--transfer-size=" & $T,
-                                       "status=progress"],
-                         env = childEnv({"WINDD_PROGRESS_INTERVAL_MS": "1"}), options = {})
-    let es = p.errorStream
-    var first = ""
-    while not first.endsWith("\n"):
-      let c = es.readStr(1)
-      if c.len == 0: break
-      first.add c
-    check first.contains(" copied, ")        # a confirmed transfer, so the loop runs
-    let h = openHandle(sp, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
-    check h != invalidHandle
-    var newPos: int64
-    check SetFilePointerEx(h, shrunkTo, addr newPos, 0) != 0
-    check SetEndOfFile(h) != 0
-    discard CloseHandle(h)
-    let rest = es.drain()
-    discard p.outputStream.drain()
-    let code = p.waitForExit()
-    p.close()
+    # The stderr drain parks after the first line (holdErrLines), so windd soon
+    # blocks in its own progress write: `waitParked` is the synchronisation.
+    let c = spawn(exe, ["if=" & sp, "of=" & dp, "--transfer-size=" & $T, "status=progress"],
+                  env = {"WINDD_PROGRESS_INTERVAL_MS": "1"}, holdErrLines = 1)
+    let parked = c.waitParked(60000)
+    check parked
+    if parked:
+      check c.errText.contains(" copied, ")  # a confirmed transfer, so the loop runs
+      let h = openHandle(sp, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+      check h != invalidHandle
+      var newPos: int64
+      check SetFilePointerEx(h, shrunkTo, addr newPos, 0) != 0
+      check SetEndOfFile(h) != 0
+      discard CloseHandle(h)
+    else:
+      c.kill()
+    c.release()
+    let fin = c.finishOk()
+    let rest = fin.err
+    let code = fin.code
 
     check code == 3
     # Lines after the progress ones: the message, then the three summary lines.
@@ -428,12 +402,7 @@ suite "exit 2: the transfer buffers cannot be allocated (F1)":
   ## any byte moves: an open-class failure, exit 2, an existing target intact.
   let seamExe = getEnv("WINDD_SEAM_EXE")
 
-  proc runSeam(args: openArray[string]): Run =
-    let p = startProcess(seamExe, args = @args, env = childEnv(), options = {})
-    result.err = p.errorStream.drain()
-    discard p.outputStream.drain()
-    result.code = p.waitForExit()
-    p.close()
+  proc runSeam(args: openArray[string]): ChildRun = runWindd(seamExe, args)
 
   test "is a windd error with exit 2, not a Nim trace, and writes nothing":
     check seamExe.len > 0 and fileExists(seamExe)

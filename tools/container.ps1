@@ -15,24 +15,24 @@ $exe = 'C:\app\bin\windd.exe'
 $scratch = 'C:\scratch'
 New-Item -ItemType Directory -Force "$scratch\tmp", "$scratch\bin" | Out-Null
 
-# Version string and numeric quad from git, computed once per run:
-# vX.Y.Z-N-gSHA[-dirty] becomes X.Y.Z-N-gSHA[-dirty]; with no tag it is
-# 0.0.0-<commit count>-g<sha>[-dirty].
-function Get-Version {
-  # git writes to stderr when there is no tag; that is not an error here.
-  $ErrorActionPreference = 'Continue'
-  $dirty = if (git status --porcelain 2>$null) { '-dirty' } else { '' }
-  $d = git describe --tags --long --match 'v*' 2>$null
-  if ($LASTEXITCODE -eq 0 -and "$d" -match '^v(\d+)\.(\d+)\.(\d+)-(\d+)-g([0-9a-f]+)$') {
-    $m = $Matches
-    return @{ Str = "$($m[1]).$($m[2]).$($m[3])-$($m[4])-g$($m[5])$dirty"
-              Quad = "$($m[1]),$($m[2]),$($m[3]),$([Math]::Min([int]$m[4], 65535))" }
+# Version string and numeric quad (F16). dev.ps1 computes them on the host,
+# where git works in a checkout and in a `git worktree` alike, and passes them
+# in WINDD_VERSION_STR / WINDD_VERSION_QUAD: a worktree's .git file names a
+# host path this container cannot see. With neither passed, git must work here;
+# otherwise the build stops. A version without a commit is never produced.
+. 'C:\app\tools\version.ps1'
+function Resolve-Version {
+  if ($env:WINDD_VERSION_STR -or $env:WINDD_VERSION_QUAD) {
+    Assert-WinddVersionShape $env:WINDD_VERSION_STR $env:WINDD_VERSION_QUAD
+    return @{ Str = $env:WINDD_VERSION_STR; Quad = $env:WINDD_VERSION_QUAD }
   }
-  $count = [int](git rev-list --count HEAD)
-  $sha = git rev-parse --short HEAD
-  @{ Str = "0.0.0-$count-g$sha$dirty"; Quad = "0,0,0,$([Math]::Min($count, 65535))" }
+  try { Get-WinddVersion 'C:\app' }
+  catch {
+    throw ("no version was passed (WINDD_VERSION_STR / WINDD_VERSION_QUAD) and git cannot " +
+           "name HEAD in the container ($($_.Exception.Message)). Run through dev.ps1.")
+  }
 }
-$version = Get-Version
+$version = Resolve-Version
 Write-Host "windd version $($version.Str)"
 $versionDef = "-d:winddVersion=$($version.Str)"
 
@@ -50,6 +50,12 @@ function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]]
 }
 
 Build
+# The built exe must carry exactly the version this run was given.
+$reported = (& $exe --version | Out-String).Trim()
+if ($reported -ne "windd $($version.Str)") {
+  Write-Host "VERSION MISMATCH: built exe reports '$reported', expected 'windd $($version.Str)'"
+  exit 1
+}
 if ($Command -eq 'build') { exit 0 }
 
 # The seam build (bin\seam\windd.exe, apart from the release exe): the same exe

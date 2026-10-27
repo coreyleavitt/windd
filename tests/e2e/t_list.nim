@@ -5,28 +5,14 @@
 ## spelling layer as a disk or volume source. The host gate (list_e2e.ps1)
 ## proves the rows against real fixtures under a non-elevated token.
 
-import std/[os, osproc, streams, strutils, unittest]
+import std/[os, strutils, unittest]
 import vendor/results
 import windd/[help, spelling]
+import ../support/spawn
 
 let exe = getEnv("WINDD_EXE")
 
-type Run = object
-  code: int
-  outp, err: string
-
-proc drain(s: Stream): string =
-  while true:
-    let c = s.readStr(512)
-    if c.len == 0: break
-    result.add c
-
-proc run(args: openArray[string]): Run =
-  let p = startProcess(exe, args = @args, options = {})
-  result.err = p.errorStream.drain()
-  result.outp = p.outputStream.drain()
-  result.code = p.waitForExit()
-  p.close()
+proc run(args: openArray[string]): ChildRun = runWindd(exe, args)
 
 proc firstToken(line: string): string = line.strip(trailing = false).split(' ')[0]
 

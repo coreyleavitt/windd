@@ -242,3 +242,82 @@ suite "fallback, seam exe":
     r.checkBuffered("dst", false)
     removeFile(src)
     removeFile(dst)
+
+suite "iflag=direct / oflag=direct forbid the fallback (s22)":
+  test "a refused source with iflag=direct is exit 2 naming the source":
+    let src = scratch("s.nobuf.bin")
+    let dst = scratch("d.out")
+    writeFile(src, pattern(size))
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "iflag=direct", "--transfer-size=64K"])
+    check r.code == 2
+    check "opening source " & src in r.output
+    check "iflag=direct" in r.output
+    check "(error 87)" in r.output
+    check r.noticeLines.len == 0
+    check not fileExists(dst) or getFileSize(dst) == 0
+    removeFile(src)
+    if fileExists(dst): removeFile(dst)
+
+  test "a refused target with oflag=direct is exit 2 and the target is untouched":
+    let src = scratch("s.bin")
+    let dst = scratch("d.nobuf.out")
+    let old = pattern(size, 5)
+    writeFile(src, pattern(size))
+    writeFile(dst, old)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "oflag=direct", "--transfer-size=64K"])
+    check r.code == 2
+    check "opening target " & dst in r.output
+    check "oflag=direct" in r.output
+    check "(error 87)" in r.output
+    check r.noticeLines.len == 0
+    check readFile(dst) == old
+    removeFile(src)
+    removeFile(dst)
+
+  test "a probe refusal on the source with iflag=direct is exit 2":
+    let src = scratch("s.probefail.bin")
+    let dst = scratch("d.out")
+    writeFile(src, pattern(size))
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "iflag=direct", "--transfer-size=64K"])
+    check r.code == 2
+    check "opening source " & src in r.output
+    check "iflag=direct" in r.output
+    removeFile(src)
+    if fileExists(dst): removeFile(dst)
+
+  test "direct is per role: oflag=direct leaves a refused source falling back":
+    let src = scratch("s.nobuf.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "oflag=direct", "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("source", src)]
+    r.checkBuffered("src", true)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "unmarked with both direct flags: exit 0, unbuffered on both handles":
+    let src = scratch("s.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(exe, ["if=" & src, "of=" & dst, "iflag=direct", "oflag=direct",
+                      "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines.len == 0
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "help describes direct as a requirement and exit 1 as nothing written":
+    let r = run(exe, ["--help"])
+    check r.code == 0
+    check "require unbuffered I/O on the source (fail rather than fall back)" in r.output
+    check "require unbuffered I/O on the target (fail rather than fall back)" in r.output
+    check "accepted, no effect (I/O is always unbuffered)" notin r.output
+    check "usage error or refusal; nothing was written" in r.output

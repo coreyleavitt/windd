@@ -154,7 +154,7 @@ run of tests/host/*.ps1.
 - [x] s19 no-buffering-refused fallback
 - [x] s20 W1 elevation hint on a denied device probe (host, UNELEVATED-ERRORS: PASS, run 40459686780 at f6c4429; RED run 40458781674: three demoted volume hint vectors FAIL)
 - [x] s21 W2 device gate: target mode, independent cap oracle, DASD mutation measured (host: DEVICE-E2E: PASS, run 40458899629 at the same script, before the docs-only squash (d536c9b); DASD mutation red, run 40458888728: the five volume vectors fail with exit 3 short read, disk vectors stay ok; dst-assertion RED run 40458883199)
-- [ ] s22 W3 direct flags forbid the fallback
+- [x] s22 W3 direct flags forbid the fallback (container: t_nobuf_fallback green; ignoring srcDirect in cli turns the iflag=direct vectors red)
 - [ ] s23 W4 short and empty targets probed
 - [ ] s24 W5 volume vs disk by the extents ioctl
 - [ ] s25 W6 skip warning, flush trace and exit-3 flush, source open line

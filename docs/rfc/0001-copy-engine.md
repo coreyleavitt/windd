@@ -166,7 +166,7 @@ body  = "Wiring audit W2 (kind 2 on the load-bearing property; kind 7 on two mut
 [[slice]]
 id    = "s22"
 title = "Wiring W3: iflag=direct / oflag=direct forbid the buffered fallback for that endpoint"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_nobuf_fallback.nim"
 body  = "Wiring audit W3 (kind 7 + 5). help.nim and the RFC grammar say direct has no effect because I/O is always unbuffered; s19 made that false, and ifDirect/ofDirect are read only by the combination check (src/windd/operands.nim#L324). GNU fails an O_DIRECT open the filesystem refuses. Carry direct per role in PolicyBits into openFile; when set, a refusal that would fall back is exit 2 naming the refusal. Seam vectors: marked source with iflag=direct, marked target with oflag=direct (exit 2, nothing written), unmarked with direct copies unbuffered. Amend help and the RFC grammar cell. Also correct help's exit-1 line ('nothing was opened for write' is false on the target-changed path, src/windd/cli.nim#L141; nothing was written is true)."
 
@@ -556,7 +556,10 @@ aligned probe right after it, fails with `ERROR_INVALID_PARAMETER` or
 `ERROR_NOT_SUPPORTED`. A failure in the middle of the copy is never treated
 as "unbuffered unsupported", because that is also what a wrong alignment
 looks like, and absorbing it would hide the bug. The summary and the trace
-name the buffered endpoint (s19). NTFS still routes compressed and EFS files
+name the buffered endpoint (s19). `iflag=direct` and `oflag=direct` forbid the
+fallback for their endpoint, as GNU fails an O_DIRECT open the filesystem
+refuses: the refusal is an open failure (exit 2) and nothing is written (s22).
+NTFS still routes compressed and EFS files
 through the cache with the flag set, and `FileModeInformation` cannot show
 that, so the trace also reports `FILE_ATTRIBUTE_COMPRESSED` and
 `FILE_ATTRIBUTE_ENCRYPTED`; RFC-0004 must refuse to verify such files.
@@ -569,10 +572,11 @@ sparse output is RFC-0006.
 
 | Accepted | Accepted, no effect (always true) | Refused, with the owning RFC |
 |---|---|---|
-| `if of bs ibs obs count skip seek` | `iflag=direct`, `oflag=direct` | `conv=noerror`, `conv=sync` (0005) |
-| `iflag=skip_bytes,count_bytes`, `oflag=seek_bytes` | `iflag=fullblock` | `conv=sparse`, `if=-`/`of=-` (0006) |
-| `conv=notrunc,excl,nocreat,fsync,fdatasync` | `iflag=nocache`, `oflag=nocache` | `conv=ascii,ebcdic,ibm,block,unblock,lcase,ucase,swab` (out of scope) |
+| `if of bs ibs obs count skip seek` | `iflag=fullblock` | `conv=noerror`, `conv=sync` (0005) |
+| `iflag=skip_bytes,count_bytes`, `oflag=seek_bytes` | `iflag=nocache`, `oflag=nocache` | `conv=sparse`, `if=-`/`of=-` (0006) |
+| `conv=notrunc,excl,nocreat,fsync,fdatasync` | | `conv=ascii,ebcdic,ibm,block,unblock,lcase,ucase,swab` (out of scope) |
 | `oflag=sync,dsync` (`FILE_FLAG_WRITE_THROUGH`) | | `oflag=append` (out of scope) |
+| `iflag=direct`, `oflag=direct` (no buffered fallback for that endpoint, s22) | | |
 | `status=progress,noxfer,none` | | anything else: usage error |
 | `--help`, `--version`, `--transfer-size=` | | |
 
@@ -644,7 +648,7 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 | Exit | Meaning |
 |---|---|
 | 0 | success (including GNU's skip-past-EOF case) |
-| 1 | usage error or planner refusal; nothing was opened for write |
+| 1 | usage error or planner refusal; nothing was written |
 | 2 | open, permission, sharing, `excl` or `nocreat` failure |
 | 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
 | 4 | interrupted; target is exactly the confirmed prefix |

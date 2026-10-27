@@ -139,7 +139,8 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
 
 proc openFile*(path, spelling: string; role: Role;
                probedId = none(ObjectId);
-               disposition = tdAlways; writeThrough = false): Result[Win32File, WinddError] =
+               disposition = tdAlways; writeThrough = false;
+               allowFallback = true): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
@@ -148,6 +149,14 @@ proc openFile*(path, spelling: string; role: Role;
                        false, phase)
   if first.isOk or not fallsBack(first.error.code, phase):
     return first
+  if not allowFallback:
+    # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
+    # O_DIRECT open the filesystem refuses). Nothing was written.
+    var e = first.error
+    e.op = opOpen
+    e.endpoint = spelling
+    e.msg = directRefusal(role, e.msg)
+    return err(e)
   # The probe failed after the open created or found the file: reopen it as
   # it now is, whatever disposition asked for.
   let again = if phase == phProbe: tdExisting else: disposition

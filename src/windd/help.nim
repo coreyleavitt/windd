@@ -21,13 +21,13 @@ const
     ("seek=N", "seek=0", "seek N output blocks into the target"),
     ("iflag=skip_bytes", "iflag=skip_bytes", "skip= counts bytes"),
     ("iflag=count_bytes", "iflag=count_bytes", "count= counts bytes"),
-    ("iflag=direct", "iflag=direct", "accepted, no effect (I/O is always unbuffered)"),
+    ("iflag=direct", "iflag=direct", "require unbuffered I/O on the source (fail rather than fall back)"),
     ("iflag=fullblock", "iflag=fullblock", "accepted, no effect (reads are always full)"),
     ("iflag=nocache", "iflag=nocache", "accepted, no effect"),
     ("oflag=seek_bytes", "oflag=seek_bytes", "seek= counts bytes"),
     ("oflag=sync", "oflag=sync", "open the target write-through"),
     ("oflag=dsync", "oflag=dsync", "open the target write-through"),
-    ("oflag=direct", "oflag=direct", "accepted, no effect"),
+    ("oflag=direct", "oflag=direct", "require unbuffered I/O on the target (fail rather than fall back)"),
     ("oflag=nocache", "oflag=nocache", "accepted, no effect"),
     ("conv=notrunc", "conv=notrunc", "do not shorten the target"),
     ("conv=excl", "conv=excl", "fail if the target exists"),
@@ -83,7 +83,7 @@ alternate data streams (f and f:s) are different files.
 
 Exit codes:
   0  success
-  1  usage error or refusal; nothing was opened for write
+  1  usage error or refusal; nothing was written
   2  open, permission, sharing, excl or nocreat failure
   3  I/O failure mid-copy; the target is exactly the confirmed prefix
   4  interrupted; the target is exactly the confirmed prefix

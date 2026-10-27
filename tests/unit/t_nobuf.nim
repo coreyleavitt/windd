@@ -15,6 +15,16 @@ suite "fallback rule":
     for code in [87'u32, 50, 5, 0, 1117]:
       check not fallsBack(code, phTransfer)
 
+suite "direct refusal":
+  test "names the operand of the role and keeps the system reason":
+    check directRefusal(rSrc, "The parameter is incorrect") ==
+      "the filesystem refused unbuffered I/O, which iflag=direct requires: " &
+      "The parameter is incorrect"
+    check directRefusal(rDst, "x").startsWith(
+      "the filesystem refused unbuffered I/O, which oflag=direct requires")
+    check directRefusal(rDst, "") ==
+      "the filesystem refused unbuffered I/O, which oflag=direct requires"
+
 suite "notice":
   test "names the role, the spelling and the reason":
     check bufferedNotice(rDst, r"D:\x.img", "The parameter is incorrect") ==

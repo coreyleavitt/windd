@@ -130,7 +130,7 @@ proc runCli*(args: seq[string]): int =
     srcOpen = openLine(rSrc, a.src, kindName(d.get.kind), d.get.geo.unit,
                        d.get.geo.maxTransfer, d.get.mode, d.get.attrs)
   else:
-    let f = openFile(ss.get.path, a.src, rSrc)
+    let f = openFile(ss.get.path, a.src, rSrc, allowFallback = not pol.srcDirect)
     if f.isErr:
       complain(f.error, rSrc, a.src)
       return 2
@@ -146,7 +146,8 @@ proc runCli*(args: seq[string]): int =
     dstOpen = openLine(rDst, a.dst, "null", dst.geo.unit, dst.geo.maxTransfer, 0, 0)
   else:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
-    let f = openFile(ds.get.path, a.dst, rDst, dp.get.id, disp, pol.writeThrough)
+    let f = openFile(ds.get.path, a.dst, rDst, dp.get.id, disp, pol.writeThrough,
+                     allowFallback = not pol.dstDirect)
     if f.isErr:
       if f.error.msg == targetChangedMsg:
         return fail(targetChangedMsg & ": " & a.dst)

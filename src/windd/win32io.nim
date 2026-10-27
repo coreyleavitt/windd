@@ -88,18 +88,23 @@ proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int
 proc cancelWin32Io*(h: Handle; io: Io) =
   ## Ask the kernel to abandon the transfer; the record still needs its finish
   ## (which then reports ERROR_OPERATION_ABORTED, unless it had already
-  ## completed). Nothing in flight (ERROR_NOT_FOUND: it completed first) is not
-  ## an error; any other failure is a programming error (a bad handle).
+  ## completed). Total: it never raises. A CancelIoEx failure (ERROR_NOT_FOUND
+  ## because the transfer completed first, or anything else) needs no record of
+  ## its own: the transfer is simply not aborted, and `finish` waits for it and
+  ## settles it as it would for any pending record. (A bad handle makes
+  ## GetOverlappedResult fail at once, which finish reports.)
   if io.state != ioPending: return
   let w = Win32Io(io)
-  if cancelIoEx(h, addr w.ov) == 0:
-    doAssert getLastError() == ERROR_NOT_FOUND, "CancelIoEx failed"
+  discard cancelIoEx(h, addr w.ov)
+
+const waitFailed* = -2   ## waitAny's value for a wait the OS refused (bad handle)
 
 proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   ## Block until one of the records' events is signalled or `ms` elapses
   ## (INFINITE waits forever). Returns the lowest signalled index, or -1 on
-  ## timeout. At most MAXIMUM_WAIT_OBJECTS (64) wakes; a failed wait is a
-  ## programming error (a closed or nil handle).
+  ## timeout, or `waitFailed` when the OS refuses the wait (a closed or nil
+  ## handle): a value, not a raise, so a drain can fall back to `finish`. At
+  ## most MAXIMUM_WAIT_OBJECTS (64) wakes (a caller-contract assertion).
   doAssert wakes.len <= MAXIMUM_WAIT_OBJECTS, "waitAny: more than 64 wakes"
   if wakes.len == 0:
     return -1
@@ -107,5 +112,6 @@ proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
                                  0, ms)
   if r == WAIT_TIMEOUT:
     return -1
-  doAssert r < DWORD(wakes.len), "waitAny: the wait failed"
+  if r >= DWORD(wakes.len):
+    return waitFailed
   int(r - WAIT_OBJECT_0)

@@ -28,6 +28,17 @@
 ##     the start of the line; the spelling is printed whole even when it is
 ##     wider than the width.
 ##
+## Nothing enumerated is dropped. A disk or volume whose query failed is still
+## listed with the failing step, rendered like every other error:
+##
+##   * a disk with a problem keeps its `disk:N` row (unknown fields are "-")
+##     followed by an indented `  ! <step>: <reason> (error N)` line;
+##   * a volume that could not be mapped to a disk, or is not on one, goes in a
+##     trailing `volumes not mapped to a disk:` section: its spelling, mount
+##     points, then the problem or `not on a disk`;
+##   * a disk interface that could not be opened, which has no number, goes in
+##     a trailing `disk interfaces that could not be read:` section.
+##
 ## A volume that spans several disks is listed under each disk it touches,
 ## each time with only that disk's extents; the other disks are named in the
 ## `spanned with` marker.
@@ -47,6 +58,18 @@ type
     guidPath*: string                    ## \\?\Volume{GUID}\ as FindFirstVolumeW gives it
     mountPoints*: seq[string]            ## E:\ and folder mounts, as the OS reports them
     extents*: seq[tuple[disk: int, off, len: int64]]
+    problem*: string                     ## the failing step, rendered ("" when none)
+
+  Unreadable* = object
+    ## A disk interface the device tree names but that could not be opened or
+    ## queried, so there is no disk number to list it under.
+    name*: string                        ## the interface path
+    problem*: string
+
+  Inventory* = object
+    disks*: seq[DiskInfo]
+    unmapped*: seq[VolumeInfo]           ## volumes with no known disk (failed or not on a disk)
+    unreadable*: seq[Unreadable]
 
   DiskInfo* = object
     number*: int
@@ -56,6 +79,7 @@ type
     removable*: bool
     logicalSector*, physicalSector*, maxTransfer*: int
     volumes*: seq[VolumeInfo]
+    problem*: string                     ## the failing step, rendered ("" when none)
 
 proc busName*(b: BusType): string =
   case b
@@ -140,7 +164,9 @@ proc cell(s: string; w: int; a: Align): string =
     alignLeft(t, w)
 
 proc diskCells(d: DiskInfo): array[11, string] =
-  [diskSpelling(d), sizeText(d.size), $d.size, busName(d.bus),
+  let known = d.size > 0 or d.problem.len == 0
+  [diskSpelling(d), (if known: sizeText(d.size) else: "-"),
+   (if known: $d.size else: "-"), busName(d.bus),
    (if d.removable: "yes" else: "no"), numOrDash(d.logicalSector),
    numOrDash(d.physicalSector),
    (if d.maxTransfer > 0: sizeText(d.maxTransfer) else: "-"),
@@ -165,8 +191,25 @@ proc otherDisks(v: VolumeInfo; disk: int): seq[int] =
     if e.disk != disk and e.disk notin result: result.add e.disk
   result.sort()
 
-proc render*(disks: seq[DiskInfo]; width: int): string =
-  if disks.len == 0: return "no disks found\n"
+proc render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
+             unreadable: seq[Unreadable] = @[]): string =
+  proc trailing(): string =
+    if unmapped.len > 0:
+      result.add "\nvolumes not mapped to a disk:\n"
+      for v in unmapped:
+        var mounts = v.mountPoints.join(", ")
+        if mounts.len == 0: mounts = "-"
+        let why = if v.problem.len > 0: v.problem else: "not on a disk"
+        let spell = volumeSpelling(v)
+        result.add clip(indent & spell & colSep & mounts & colSep & why,
+                        width, indent.len + spell.len) & "\n"
+    if unreadable.len > 0:
+      result.add "\ndisk interfaces that could not be read:\n"
+      for u in unreadable:
+        result.add clip(indent & u.name & colSep & u.problem, width,
+                        indent.len + u.name.len) & "\n"
+  if disks.len == 0:
+    return "no disks found\n" & trailing()
 
   # ---- disk table ----
   var rows: seq[array[11, string]]
@@ -203,6 +246,8 @@ proc render*(disks: seq[DiskInfo]; width: int): string =
 
   for i, d in disks:
     result.add clip(line(rows[i]), width, spellW) & "\n"
+    if d.problem.len > 0:
+      result.add clip(indent & "! " & d.problem, width, indent.len) & "\n"
     for v in d.volumes:
       let spell = volumeSpelling(v)
       let others = otherDisks(v, d.number)
@@ -215,4 +260,6 @@ proc render*(disks: seq[DiskInfo]; width: int): string =
           l.add colSep & "spanned with disk" & (if others.len > 1: "s " else: " ") &
                 others.join(",")
         l.add colSep & mounts
+        if v.problem.len > 0: l.add colSep & "! " & v.problem
         result.add clip(l, width, indent.len + spell.len) & "\n"
+  result.add trailing()

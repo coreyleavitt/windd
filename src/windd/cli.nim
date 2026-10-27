@@ -48,7 +48,11 @@ proc runCli*(args: seq[string]): int =
     if disks.isErr:
       say(sErr, "windd: " & $disks.error)
       return 2
-    emit(sOut, render(disks.get, consoleWidthOr(sOut, 120)))
+    # Partial information is still the answer: a disk or volume that could not
+    # be read is listed with its reason (see inventory.nim), so the exit is 0.
+    let inv = disks.get
+    emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), inv.unmapped,
+                      inv.unreadable))
     return 0
   of aCopy: discard
   let pol = policy(a)

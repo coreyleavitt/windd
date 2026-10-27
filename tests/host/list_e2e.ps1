@@ -51,6 +51,14 @@ function Get-ListRows([string] $text) {
       $rows.Add([pscustomobject]@{ Kind = 'disk'; Disk = $disk; Line = $l })
     } elseif ($l -match '^  vol:') {
       $rows.Add([pscustomobject]@{ Kind = 'vol'; Disk = $disk; Line = $l })
+    } elseif ($l -match '^  ! ') {
+      $rows.Add([pscustomobject]@{ Kind = 'err'; Disk = $disk; Line = $l })
+    } elseif ($l -match '^(volumes not mapped to a disk|disk interfaces that could not be read):') {
+      $disk = $null
+      $rows.Add([pscustomobject]@{ Kind = 'section'; Disk = $null; Line = $l })
+    } elseif ($l -match '^  \S' -and $null -eq $disk -and $rows.Count -gt 0 -and
+              @($rows | Where-Object Kind -eq 'section').Count -gt 0) {
+      $rows.Add([pscustomobject]@{ Kind = 'trailing'; Disk = $null; Line = $l })
     }
   }
   , $rows.ToArray()
@@ -140,6 +148,15 @@ try {
       ($mine.Count -eq 1 -and $mine[0].Line.Contains($letter.TrimEnd(':') + ':\')) ($mine | ForEach-Object Line)
   }
 
+  # A reported failure is still a failure of this gate: nothing about either
+  # fixture may be listed with an error, under its disk or in a trailing section.
+  $errRows = @($rows | Where-Object { $_.Kind -eq 'err' -and ($_.Disk -eq $rawN -or $_.Disk -eq $fmtN) })
+  Vector 'no error rows under either fixture disk' ($errRows.Count -eq 0) ($errRows | ForEach-Object Line)
+  $volGuid = [regex]::Match($mf.Volume.Path, '\{[0-9a-fA-F-]+\}').Value
+  $trail = @($rows | Where-Object { $_.Kind -in 'vol', 'trailing' -and $null -eq $_.Disk -and
+      ($_.Line.Contains($volSpell) -or ($volGuid -and $_.Line.Contains($volGuid)) -or $_.Line -match "PhysicalDrive($rawN|$fmtN)") })
+  Vector 'neither fixture appears in a trailing (unmapped or unreadable) section' ($trail.Count -eq 0) ($trail | ForEach-Object Line)
+
   # ---------------- the spellings are pasteable ----------------
   # Elevated, read-only: one block from each listed source into nul.
   foreach ($spell in @("disk:$rawN", "disk:$fmtN", $volSpell)) {
@@ -158,5 +175,14 @@ try {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 
-if ($failures -gt 0) { Write-Host "LIST-E2E: FAIL ($failures)"; exit 1 }
+if ($failures -gt 0) {
+  # The artifact has these too; the log should carry them without a download.
+  if ($run) {
+    Write-Host '--- windd list (demoted), full, for the failure above ---'
+    Write-Host $run.StdOut
+    if ($run.StdErr.Trim().Length -gt 0) { Write-Host "stderr: $($run.StdErr)" }
+    Write-Host '----------------------------------------------------------'
+  }
+  Write-Host "LIST-E2E: FAIL ($failures)"; exit 1
+}
 Write-Host 'LIST-E2E: PASS'

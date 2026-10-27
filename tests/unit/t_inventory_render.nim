@@ -233,3 +233,62 @@ suite "render: golden":
       "disk:1  64 MiB  67108864  SATA  no   512  4096  1.0 MiB  ACME    Disk     SN1\n" &
       "  vol:E                                       off  1048576  len 66060288  E:\\\n" &
       "  vol:" & guidB & "  off 67108864  len  1048576  -\n"
+
+suite "render: failures are listed, never dropped":
+  test "an unmapped volume with an error gets a trailing section and a pasteable spelling":
+    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\", mountPoints: @["E:\\"],
+                         problem: "reading extents: Access is denied (error 5)")
+    let t = render(@[disk(1, mib64)], 200, @[bad])
+    let ls = linesOf(t)
+    let at = ls.find("volumes not mapped to a disk:")
+    check at > 0
+    check ls[at - 1] == ""
+    check ls.len == at + 2
+    check ls[at + 1] ==
+      "  vol:E  E:\\  reading extents: Access is denied (error 5)"
+    check isLetterSpelling(firstToken(ls[at + 1]), 'E')
+
+  test "an unmapped letterless volume is spelled by its GUID":
+    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\",
+                         problem: "opening volume: Access is denied (error 5)")
+    let ls = linesOf(render(@[disk(1, mib64)], 200, @[bad]))
+    check ls[^1] == "  vol:" & guidC & "  -  opening volume: Access is denied (error 5)"
+    check isGuidSpelling(firstToken(ls[^1]), guidC)
+
+  test "a volume that is simply not on a disk says so":
+    let cd = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", mountPoints: @["D:\\"])
+    let ls = linesOf(render(@[disk(1, mib64)], 200, @[cd]))
+    check ls[^1] == "  vol:D  D:\\  not on a disk"
+
+  test "no section when nothing is unmapped":
+    check "not mapped" notin render(@[disk(1, mib64)], 200)
+
+  test "a disk with an error keeps its row, dashes for the unknown, and the reason":
+    let bad = DiskInfo(number: 7, problem: "opening PhysicalDrive7: Access is denied (error 5)")
+    let ls = linesOf(render(@[disk(1, mib64), bad], 200))
+    let r = rowLines(render(@[disk(1, mib64), bad], 200))
+    check r.disks.len == 2
+    check r.disks[1].startsWith("disk:7 ")
+    check isDiskSpelling(firstToken(r.disks[1]), 7)
+    check "64 MiB" notin r.disks[1]
+    check ls[^1] == "  ! opening PhysicalDrive7: Access is denied (error 5)"
+
+  test "a volume with a mount point problem stays under its disk, with the reason":
+    let v = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\",
+                       extents: @[(disk: 1, off: 0'i64, len: 4096'i64)],
+                       problem: "reading mount points: Access is denied (error 5)")
+    let r = rowLines(render(@[disk(1, mib64, vols = @[v])], 300))
+    check r.vols.len == 1
+    check r.vols[0].endsWith("! reading mount points: Access is denied (error 5)")
+
+  test "an unreadable disk interface is listed with its path and reason":
+    let u = Unreadable(name: "\\\\?\\scsi#disk&ven_x#1", problem: "opening: Access is denied (error 5)")
+    let ls = linesOf(render(@[disk(1, mib64)], 200, @[], @[u]))
+    check "disk interfaces that could not be read:" in ls
+    check ls[^1] == "  \\\\?\\scsi#disk&ven_x#1  opening: Access is denied (error 5)"
+
+  test "failures alone still produce output, not 'no disks found' alone":
+    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", problem: "x (error 5)")
+    let t = render(@[], 120, @[bad])
+    check t.startsWith("no disks found\n")
+    check "volumes not mapped to a disk:" in t

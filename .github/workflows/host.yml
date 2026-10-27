@@ -1,8 +1,9 @@
 name: host
 
+# Manual only: the container gate runs locally at every merge; this job is
+# the only place the elevated host gates run, so it is dispatched at
+# milestones (`gh workflow run host.yml --ref main`), not on every push.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:

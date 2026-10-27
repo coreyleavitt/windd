@@ -58,7 +58,27 @@
 - Known GNU differences kept on purpose (s10, s11, s13 commits list them):
   progress redraws only on a console, at most one line per interval, and
   no extra progress line after conv=fsync.
-- s11: the summary on exit 3 is asserted by s16's lock vector.
+- s11: the summary on exit 3 is asserted by s16's lock vector (done).
+- s16: the mutation table now says s5 guards the final-length rule's
+  existence and s16's notrunc lock vector its value (b5d9b64); removing
+  the final setEof is unobservable on the exit-3 path.
+
+## Current position (2026-10-26, 15 of 20 done)
+- s15 is pushed (1de5046) but its CI run 40418785185 went red in the
+  container step on two timing-fragile t_status.nim tests (s13), so
+  list_e2e has not run yet. A fix for t_status (elapsed-derived bounds,
+  ConPTY wait-then-drain teardown) is in progress; its push re-runs CI.
+  Mark s15 done only when `LIST-E2E: PASS` shows.
+- Local main is ahead of origin with s16 (c18f980) and b5d9b64; the
+  t_status fix push carries them.
+- Next: s17 (brief written: elevation hint, host gate
+  unelevated_errors.ps1), then s18 interrupt, s19 nobuf fallback.
+- Briefs live in the session scratchpad (brief_sN.md).
+- 19:00: the t_status fix agent's slow-variant container hung for over 30
+  minutes; it was told to stop it, drop its scratch t_slow_*.nim files,
+  and push only if the new t_status passes with a hard timeout. If its new
+  ConPTY teardown is the hang, that is the next thing to fix before s17.
+- Open forks: none.
 
 ## Series
 - 0001 copy engine (ready); 0002 device writes, 0003 throughput, 0004

@@ -29,6 +29,20 @@ proc win32Error*(op: IoOp; role: Role; offset: int64; code: DWORD;
              msg: if context.len > 0 and text.len > 0: context & ": " & text
                   elif context.len > 0: context else: text)
 
+proc processIsElevated*(): bool =
+  ## TokenElevation of this process's token. If the token cannot be opened or
+  ## queried the answer is "elevated": the hint is advice for a state we have
+  ## proven, and a wrong "run elevated" on an unknown token would mislead.
+  var tok: Handle
+  if openProcessToken(getCurrentProcess(), TOKEN_QUERY, addr tok) == 0:
+    return true
+  var elevation: uint32
+  var n: DWORD
+  let ok = getTokenInformation(tok, TokenElevationClass, addr elevation,
+                               DWORD(sizeof elevation), addr n) != 0
+  discard closeHandle(tok)
+  not ok or elevation != 0
+
 proc newWin32Io*(kind: IoKind; off: int64; len: int;
                  buf: ptr UncheckedArray[byte]): Io =
   Win32Io(off: off, len: len, buf: buf, kind: kind,

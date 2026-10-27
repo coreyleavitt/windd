@@ -235,6 +235,34 @@ suite "exit 2: a sharing violation on open":
     removeFile(sp)
     removeFile(dp)
 
+suite "elevation hint (s17): the container is elevated, so none appears":
+  ## ContainerAdministrator is elevated; the hint exists only for a
+  ## non-elevated token, which tests/host/unelevated_errors.ps1 covers.
+  const hintText = "run from an elevated prompt"
+
+  test "an access-denied file open: exit 2, error 5, no hint":
+    let sp = scratch("denied.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(4 * K))
+    let (_, rc) = execCmdEx("icacls \"" & sp & "\" /deny *S-1-1-0:(RD)")
+    require rc == 0
+    let r = run(@["if=" & sp, "of=" & dp])
+    check r.code == 2
+    check r.err.contains("(error 5)")
+    check r.err.contains("opening source")
+    check hintText notin r.err
+    discard execCmdEx("icacls \"" & sp & "\" /remove:d *S-1-1-0")
+    removeFile(sp)
+    removeFile(dp)
+
+  test "a device endpoint that fails to open under the elevated token carries no hint":
+    # Whatever the container does with a physical drive (it may open, or fail
+    # with some code), an elevated process never gets the hint.
+    for spell in ["if=vol:C", "if=disk:0", "if=\\\\.\\C:", "if=\\\\.\\PhysicalDrive0"]:
+      let r = run(@[spell, "of=nul", "count=1"])
+      echo spell, " in the container: exit ", r.code, " stderr: ", r.err.strip
+      check hintText notin r.err
+
 suite "a source shorter than planned":
   ## The planner clamps a count past the end to the source (GNU), so the only
   ## way a source is shorter than planned is that it shrinks after the plan.

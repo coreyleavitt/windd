@@ -260,3 +260,16 @@ proc setupDiGetDeviceInterfaceDetailW*(devs: Handle; data: pointer; detail: poin
 
 proc setupDiDestroyDeviceInfoList*(devs: Handle): int32
   {.importc: "SetupDiDestroyDeviceInfoList", stdcall, dynlib: "setupapi".}
+
+const
+  TOKEN_QUERY* = 0x0008'u32
+  TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation
+
+proc getCurrentProcess*(): Handle {.importc: "GetCurrentProcess", stdcall.}
+
+proc openProcessToken*(process: Handle; access: DWORD; token: ptr Handle): int32
+  {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
+
+proc getTokenInformation*(token: Handle; infoClass: uint32; info: pointer;
+                          infoLen: DWORD; returned: ptr DWORD): int32
+  {.importc: "GetTokenInformation", stdcall, dynlib: "advapi32".}

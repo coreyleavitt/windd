@@ -115,7 +115,12 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
   let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
                       nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING, nil)
   if h == invalidHandleValue:
-    return err(win32Error(opOpen, rSrc, 0, getLastError(), spelling))
+    let code = getLastError()
+    var e = win32Error(opOpen, rSrc, 0, code, spelling)
+    # openDevice is only ever reached for device endpoints.
+    if wantsElevationHint(code, true, processIsElevated):
+      e.hint = elevationHint
+    return err(e)
   let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
 
   var length: int64

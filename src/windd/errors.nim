@@ -11,11 +11,21 @@ type
     offset*: int64
     code*: uint32   # Win32 error code; 0 for windd's own conditions
     msg*: string    # the reason: FormatMessageW text, tidied, or windd's own words
+    hint*: string   # advice appended after the code; empty for most errors
 
 type
   Refusal* = object
     ## A pure layer's "no": the message is the whole explanation.
     msg*: string
+
+const elevationHint* = "run from an elevated prompt"
+
+proc wantsElevationHint*(code: uint32; deviceEndpoint: bool;
+                         elevated: proc (): bool): bool =
+  ## ERROR_ACCESS_DENIED (5) opening a device endpoint under a token that is
+  ## not elevated. `elevated` is asked only once the other two conditions hold,
+  ## so no token query is made on any other error.
+  code == 5'u32 and deviceEndpoint and not elevated()
 
 const targetChangedMsg* = "target changed while opening"
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
@@ -58,3 +68,5 @@ proc `$`*(e: WinddError): string =
     result.add ": " & e.msg
   if e.code != 0:
     result.add (if e.msg.len > 0: " " else: ": ") & "(error " & $e.code & ")"
+  if e.hint.len > 0:
+    result.add "; " & e.hint

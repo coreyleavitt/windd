@@ -44,7 +44,11 @@ proc openFile*(path, spelling: string; role: Role;
       if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
         return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: code,
                               msg: "the file is read-only"))
-    return err(win32Error(opOpen, role, 0, code, spelling))
+    var e = win32Error(opOpen, role, 0, code, spelling)
+    # A file endpoint never gets the elevation hint; the decision says so.
+    if wantsElevationHint(code, false, processIsElevated):
+      e.hint = elevationHint
+    return err(e)
   let f =Win32File(fh: OsHandle(h: h), spelling: spelling, role: role)
 
   if role == rDst:

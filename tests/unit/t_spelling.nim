@@ -74,6 +74,16 @@ suite "paths":
     check path("con.img").startsWith("\\\\?\\")
     check path("com1.img").startsWith("\\\\?\\")
 
+  test "bare legacy device names are files in the current directory (F26)":
+    # GetFullPathNameW alone maps these to \\.\NAME; the RFC promises files.
+    for s in ["com1", "COM9", "con", "lpt1", "prn", "aux"]:
+      let p = path(s)
+      check p.startsWith("\\\\?\\")
+      check p.toLowerAscii.endsWith("\\" & s.toLowerAscii)
+      check not classify(s).get.isDeviceEndpoint
+    # An explicit device spelling is still the device.
+    check path("\\\\.\\com1").toLowerAscii == "\\\\.\\com1"
+
   test "every spelling of nul is the null device":
     # Older Windows also mapped nul.txt; this build's GetFullPathNameW does
     # not, and the layer follows whatever GetFullPathNameW yields.

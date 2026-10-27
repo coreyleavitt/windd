@@ -532,3 +532,71 @@ suite "the file unit query is part of establishing the unbuffered path (F5)":
       r.checkBuffered("src", false)
       removeFile(src)
       removeFile(dst)
+
+proc copiedBytes(r: Run): int =
+  ## N from the summary's "N bytes (" line; -1 when there is none.
+  for l in r.output.splitLines:
+    let i = l.find(" bytes (")
+    if i > 0 and l[0 ..< i].allCharsInSet(Digits): return parseInt(l[0 ..< i])
+  -1
+
+suite "a mid-copy failure leaves exactly the confirmed prefix (F26)":
+  ## RFC-0001 "Length of the target": on every exit path the target is the
+  ## confirmed prefix, and the failed transfer is not confirmed even if part of
+  ## it reached the disk. ".midfail." fails the second 64 KiB transfer (the
+  ## first is at offset 0 and succeeds), so the prefix is one transfer. The
+  ## contents are asserted byte for byte; the exit code alone would pass with a
+  ## target holding the failed window.
+  const T = 64 * K
+
+  test "a failing source read: the target is the first transfer, no more":
+    let src = scratch("s.midfail.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 3
+    check r.copiedBytes == T
+    check readFile(dst) == data[0 ..< T]
+    removeFile(src)
+    removeFile(dst)
+
+  test "a failing target write: the failed window is not in the target":
+    let src = scratch("s.bin")
+    let dst = scratch("d.midfail.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 3
+    check r.copiedBytes == T
+    check readFile(dst) == data[0 ..< T]
+    removeFile(src)
+    removeFile(dst)
+
+  test "truncate mode over a longer target cuts it to the prefix at a seek":
+    let src = scratch("s.midfail.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    let old = pattern(size + 5 * K, 9)
+    writeFile(src, data)
+    writeFile(dst, old)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K", "bs=4K", "seek=2"])
+    check r.code == 3
+    check r.copiedBytes == T
+    check readFile(dst) == old[0 ..< 2 * 4 * K] & data[0 ..< T]
+    removeFile(src)
+    removeFile(dst)
+
+  test "conv=notrunc keeps the old bytes past the prefix":
+    let src = scratch("s.midfail.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    let old = pattern(size + 5 * K, 9)
+    writeFile(src, data)
+    writeFile(dst, old)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K", "conv=notrunc"])
+    check r.code == 3
+    check r.copiedBytes == T
+    check readFile(dst) == data[0 ..< T] & old[T .. ^1]
+    removeFile(src)
+    removeFile(dst)

@@ -15,6 +15,8 @@ type
     strictReads*: bool                # a read ending past the length rounded up to the unit fails (code 87), as a raw disk may
     writeLog*: seq[WriteRecord]       # every write, whole windows included
     onWrite*: proc (e: MemEndpoint; writes: int) {.closure, raises: [], gcsafe.}  # after each completed write
+    onRead*: proc (e: MemEndpoint; reads: int) {.closure, raises: [], gcsafe.}    # as each read is issued, before it returns data
+    reads: int
 
 const
   errInvalidParameter = 87'u32
@@ -60,6 +62,9 @@ proc transfer(e: MemEndpoint; io: Io): IoResult =
     return badParam(e, io, "read past the end of the device")
   case io.kind
   of ioRead:
+    inc e.reads
+    if e.onRead != nil:
+      e.onRead(e, e.reads)
     let n = if io.off >= size: 0 else: int(min(int64(io.len), size - io.off))
     if n > 0:
       copyMem(io.buf, addr e.data[int(io.off)], n)

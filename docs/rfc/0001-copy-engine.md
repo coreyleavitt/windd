@@ -5,7 +5,7 @@ title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device 
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "unreviewed"
+review     = "pending"
 round      = 2
 size       = "l"
 value      = "high"
@@ -293,6 +293,16 @@ at = "fc4a7d98469dc1eae9576b4dfdf0702329e92cf6"
 owner = "corey"
 date = 2026-10-27
 reason = "Re-audit at bf9981e (two lenses): W1-W7 closed, each with an assertion that goes red without its wiring; follow-ups s27 (flush-failure seam to exit 3, mutation rows, Trace/Modules doc) and s28 (evidence= on the device open line pinned by device_e2e, demoted of= hint and S-denied no-hint vectors) landed. Load-bearing property traced from windd.exe: file->file in the container (t_copy_aligned, mode bit 0x8 on both handles), vol:X and disk:N->file on the host (device_e2e SHA-256 vs VHD bytes, both handles decoded). Host run 40478175416 green at fc4a7d9: 24 container files, all seven host gates."
+
+[[audit]]
+id = "review-1"
+closes = "review"
+verdict = "pending"
+at = "b4d3c91759d2dedc5abd74871c82842f779555d6"
+owner = "corey"
+date = 2026-10-27
+reason = "stage 4 opens after wiring proven at fc4a7d9: s0-s28 landed, surface cb82218..b4d3c91"
+ledger = "0001-review"
 +++
 
 # RFC-0001 — windd base: the unbuffered copy engine and device reads

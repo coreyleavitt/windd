@@ -31,12 +31,17 @@ suite "deviceKind":
   test "a spelling's hint wins over everything":
     for answered in [false, true]:
       for cdrom in [false, true]:
-        check deviceKind(dkDisk, cdrom, answered) == dkDisk
-        check deviceKind(dkVolume, cdrom, answered) == dkVolume
-  test "without a hint a CD-ROM is a CD-ROM, even if the extents ioctl answers":
-    check deviceKind(dkUnknown, true, false) == dkCdrom
-    check deviceKind(dkUnknown, true, true) == dkCdrom
-  test "without a hint, a handle the volume stack answers is a volume":
-    check deviceKind(dkUnknown, false, true) == dkVolume
-  test "without a hint, a handle that refuses the extents ioctl is a disk":
-    check deviceKind(dkUnknown, false, false) == dkDisk
+        for layout in [false, true]:
+          check deviceKind(dkDisk, cdrom, answered, layout) == dkDisk
+          check deviceKind(dkVolume, cdrom, answered, layout) == dkVolume
+  test "without a hint a CD-ROM is a CD-ROM, whatever the other signals say":
+    for answered in [false, true]:
+      for layout in [false, true]:
+        check deviceKind(dkUnknown, true, answered, layout) == dkCdrom
+  test "a handle the volume stack answers is a volume, superfloppy included":
+    check deviceKind(dkUnknown, false, true, false) == dkVolume
+    check deviceKind(dkUnknown, false, true, true) == dkVolume   # superfloppy
+  test "a disk needs positive evidence: refused extents and a whole-disk layout":
+    check deviceKind(dkUnknown, false, false, true) == dkDisk
+  test "neither signal (a container's overlay C:) is a volume":
+    check deviceKind(dkUnknown, false, false, false) == dkVolume

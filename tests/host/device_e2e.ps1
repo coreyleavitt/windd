@@ -12,16 +12,19 @@
 # one sector before the partition does, so without the FSCTL the trailing
 # sectors are unreadable and the copy fails or stops short.
 #
-# s24: an unhinted path is told volume from disk by IOCTL_VOLUME_GET_VOLUME_
-# DISK_EXTENTS (answered by a volume, refused by a disk). The vectors
+# s24: an unhinted path is told volume from disk with a disk only on positive
+# evidence (a volume taken for a disk loses its trailing sectors; a disk taken
+# for a volume costs one harmless FSCTL): the volume-extents ioctl answered ->
+# volume; else a whole-disk partition layout -> disk; else volume. The vectors
 # "GLOBALROOT volume device" and "GLOBALROOT Partition0" prove a real volume
 # handle answers the ioctl and a real disk handle does not. The superfloppy
 # shape itself (a file system with no partition table, which the old partition-
 # offset heuristic called a disk) cannot be produced cheaply on the runner,
 # since Format-Volume needs a partition; the unit truth table for deviceKind
-# (tests/unit/t_devicecap.nim) carries that case. Mutation: making the ioctl
-# never count as answered turns the GLOBALROOT volume vector red (kind=disk,
-# the FSCTL skipped).
+# (tests/unit/t_devicecap.nim) carries that case. Mutation: the fixture
+# volume's partition does not start at 0, so extents-never-answered alone
+# still yields volume; making the layout test always true as well turns the
+# GLOBALROOT volume vector red (kind=disk, the FSCTL skipped).
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()

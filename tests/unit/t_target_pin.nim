@@ -1,0 +1,126 @@
+## F54: a write open is pinned to what the probe saw. The hook runs between
+## the probe and the CreateFileW, so each race is deterministic.
+
+import std/[os, osproc, sequtils, strutils, unittest]
+import vendor/results
+import windd/[endpoint, errors, probe, win32file]
+
+proc fresh(name: string): string =
+  ## A scratch directory for one test, emptied first.
+  let dir = getTempDir() / "windd-f54" / name
+  if dirExists(dir): removeDir(dir)
+  createDir(dir)
+  dir
+
+proc raceHooks(onOpen: proc ()): OpenHooks =
+  ## The real hooks, with `onOpen` run before the first data open only.
+  var hooks = realHooks()
+  var fired = false
+  hooks.beforeOpen = proc (spelling: string; role: Role) =
+    if role == rDst and not fired:
+      fired = true
+      onOpen()
+  hooks
+
+proc openPinned(path: string; hooks: OpenHooks;
+                disposition = tdAlways): Result[Win32File, WinddError] =
+  let p = probe(path, rDst)
+  doAssert p.isOk
+  openFile(path, path, rDst, p.get, disposition, hooks = hooks)
+
+proc isChanged(r: Result[Win32File, WinddError]): bool =
+  r.isErr and r.error.kind == ekTargetChanged
+
+suite "an absent target is created, never adopted (F54)":
+  test "absent at the probe, created before the open: target changed, the file untouched":
+    let path = fresh("created") / "t.bin"
+    let r = openPinned(path, raceHooks(proc () = writeFile(path, "KEEP")))
+    check r.isChanged
+    check readFile(path) == "KEEP"
+
+  test "absent at the probe, a junction at the leaf before the open: nothing written through it":
+    let dir = fresh("junction")
+    let path = dir / "t.bin"
+    let victim = dir / "victim"
+    createDir(victim)
+    let r = openPinned(path, raceHooks(proc () =
+      let (o, c) = execCmdEx("cmd /c mklink /J \"" & path & "\" \"" & victim & "\"")
+      doAssert c == 0, "mklink /J failed: " & o))
+    check r.isChanged
+    check toSeq(walkDir(victim)).len == 0
+
+  test "absent at the probe, a symlink at the leaf before the open: nothing written through it":
+    let dir = fresh("symlink")
+    let path = dir / "t.bin"
+    let victim = dir / "victim.bin"
+    let r = openPinned(path, raceHooks(proc () =
+      let (o, c) = execCmdEx("cmd /c mklink \"" & path & "\" \"" & victim & "\"")
+      doAssert c == 0, "mklink failed (privilege?): " & o))
+    check r.isChanged
+    check not fileExists(victim)
+
+  test "absent at the probe, a fresh target: created empty":
+    let path = fresh("fresh") / "t.bin"
+    let r = openPinned(path, realHooks())
+    check r.isOk
+    check getFileSize(path) == 0
+
+suite "a probed file is opened as it is, never recreated (F54)":
+  test "deleted between the probe and the open: target changed, not recreated":
+    let path = fresh("deleted") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, raceHooks(proc () = removeFile(path)))
+    check r.isChanged
+    check not fileExists(path)
+
+  test "swapped for another file: target changed, both untouched":
+    let dir = fresh("swapped")
+    let path = dir / "t.bin"
+    writeFile(path, "OLD")
+    let r = openPinned(path, raceHooks(proc () =
+      moveFile(path, dir / "old.bin")
+      writeFile(path, "NEW")))
+    check r.isChanged
+    check readFile(path) == "NEW"
+    check readFile(dir / "old.bin") == "OLD"
+
+  test "a probed file with no identity is refused, and the message says why":
+    let path = fresh("noid") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openFile(path, path, rDst, Probed(kind: okFile))
+    check r.isChanged
+    check "identity" in $r.error
+    check readFile(path) == "DATA"
+
+  test "an existing target opens, contents intact":
+    let path = fresh("existing") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, realHooks())
+    check r.isOk
+    check readFile(path) == "DATA"
+
+suite "the buffered reopen keeps the pin (F54)":
+  test "a fresh target whose unbuffered probe is refused falls back and is created":
+    let path = fresh("fallback") / "t.bin"
+    var hooks = realHooks()
+    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    let r = openPinned(path, hooks)
+    check r.isOk
+    check r.get.buffered
+    check fileExists(path)
+
+  test "a swap between the two opens is still target changed":
+    let dir = fresh("fallbackswap")
+    let path = dir / "t.bin"
+    var hooks = realHooks()
+    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    var opens = 0
+    hooks.beforeOpen = proc (spelling: string; role: Role) =
+      inc opens
+      if opens == 2:
+        moveFile(path, dir / "mine.bin")
+        writeFile(path, "THEIRS")
+    let r = openPinned(path, hooks)
+    check opens == 2
+    check r.isChanged
+    check readFile(path) == "THEIRS"

@@ -85,7 +85,7 @@ proc openTarget(route: Route; spec: EndpointSpec; probed: Probed; pol: PolicyBit
     ok(Opened(ep: newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
   of rtFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
-    let f = openFile(spec.path, spec.spelling, rDst, probed.id, disp, pol.writeThrough,
+    let f = openFile(spec.path, spec.spelling, rDst, probed, disp, pol.writeThrough,
                      allowFallback = not pol.dstDirect, hooks = fileHooks())
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(fileOpened(f.get))

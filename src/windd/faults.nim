@@ -123,6 +123,7 @@ proc faultHooks*(): OpenHooks =
   ## The real hooks, with the open-time faults of the spelling laid over them.
   let real = realHooks()
   OpenHooks(
+    beforeOpen: real.beforeOpen,
     refuseOpen: proc (spelling: string): uint32 =
       if fNoBuf in parseFaults(spelling): errorInvalidParameter else: real.refuseOpen(spelling),
     refuseProbe: proc (spelling: string): uint32 =

@@ -122,7 +122,8 @@ proc `$`*(e: WinddError): string =
   ## offset where one applies, then the reason and the Win32 code. The
   ## transfer buffers belong to neither endpoint, so an allocation names none.
   if e.kind == ekTargetChanged:
-    return targetChangedMsg & (if e.endpoint.len > 0: ": " & e.endpoint else: "")
+    return targetChangedMsg & (if e.endpoint.len > 0: ": " & e.endpoint else: "") &
+           (if e.msg.len > 0: " (" & e.msg & ")" else: "")
   result = case e.op
     of opOpen: "opening"
     of opRead: "reading"

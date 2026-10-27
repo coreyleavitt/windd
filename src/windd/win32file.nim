@@ -33,6 +33,10 @@ type
       ## exists and so cannot be a decorated I/O.
     storage*: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32
       ## The FileStorageInfo query and the size it reports.
+    beforeOpen*: proc (spelling: string; role: Role)
+      ## Called immediately before each CreateFileW of a data handle: the
+      ## window between the probe and the open, so a test can make the
+      ## filesystem change in it deterministically.
 
 proc realHooks*(): OpenHooks =
   OpenHooks(
@@ -42,7 +46,8 @@ proc realHooks*(): OpenHooks =
       if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                       DWORD(sizeof storage)) == 0:
         getLastError()
-      else: 0'u32)
+      else: 0'u32,
+    beforeOpen: proc (spelling: string; role: Role) = discard)
 
 const bufferedUnit = 512
   ## The unit of a buffered handle whose filesystem gave no usable one. A
@@ -78,6 +83,9 @@ type
     ## from a failure the buffered reopen would meet again.
     err: WinddError
     phase: OpenPhase
+    opened: Probed
+      ## What the handle that failed was, once it had been read: the pin for a
+      ## reopen of what this run created (kind okFile; id none while unread).
 
   OpenStep[T] = Result[T, OpenFailure]
 
@@ -88,31 +96,56 @@ proc fatal(e: WinddError): OpenFailure =
   ## Not a refusal of unbuffered I/O: phTransfer is never absorbed.
   OpenFailure(err: e, phase: phTransfer)
 
-proc openHandle(path, spelling: string; role: Role; disposition: TargetDisposition;
+proc changed(role: Role; why = ""): OpenFailure =
+  ## The target is not what the probe saw: a refusal, nothing was written.
+  fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role, msg: why))
+
+proc openHandle(path, spelling: string; role: Role; probed: Probed;
+                disposition: TargetDisposition;
                 writeThrough, buffered: bool; hooks: OpenHooks): OpenStep[Handle] =
-  ## Step 1: CreateFileW. A target is opened with `disposition` (OPEN_ALWAYS by
-  ## default) and never truncated, with write-through when asked. A failure is
+  ## Step 1: CreateFileW. A target is never truncated, with write-through when
+  ## asked, and is opened as the probe saw it: a target the probe found absent
+  ## is created (CREATE_NEW, so anything that has appeared since is refused,
+  ## not adopted or written through), and one it found as a file is opened as
+  ## it is (OPEN_EXISTING, so a deletion since is refused, not undone).
+  ## `disposition` only adds conv=excl and conv=nocreat to that. A failure is
   ## phOpen: the only step whose failure the filesystem's refusal can be.
   let w = toWide(path)
+  let probedAbsent = probed.kind == okAbsent
   let (access, share, createDisp) =
     if role == rSrc:
       (GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, OPEN_EXISTING)
     else:
       (GENERIC_READ or GENERIC_WRITE, FILE_SHARE_READ,
        case disposition
-       of tdAlways: OPEN_ALWAYS
+       of tdAlways: (if probedAbsent: CREATE_NEW else: OPEN_EXISTING)
        of tdCreateNew: CREATE_NEW
        of tdExisting: OPEN_EXISTING)
+  # A creating open must not follow a reparse point at the leaf: CREATE_NEW
+  # through a dangling symlink would create its target. With the flag the name
+  # itself collides, which is the answer (the probe saw nothing there).
+  let createOnly = role == rDst and createDisp == CREATE_NEW
   let flags = FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or
+              (if createOnly: FILE_FLAG_OPEN_REPARSE_POINT else: 0'u32) or
               (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
               (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
   var h = invalidHandleValue
+  hooks.beforeOpen(spelling, role)
   let refused = if buffered: 0'u32 else: hooks.refuseOpen(spelling)
   if refused == 0:
     h = createFileW(addr w[0], access, share, nil, createDisp, flags, nil)
   if h != invalidHandleValue:
     return ok(h)
   let code = if refused != 0: refused else: getLastError()
+  if role == rDst and refused == 0:
+    # Whatever code a leaf that was absent at the probe and is not now gives
+    # (a directory or junction refuses a create with access denied, a file or
+    # a symlink with "exists"), its being there is the answer.
+    if probedAbsent and (code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or
+                         getFileAttributesW(addr w[0]) != 0xFFFFFFFF'u32):
+      return err(changed(role))
+    if not probedAbsent and code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+      return err(changed(role))
   if role == rDst and code == ERROR_ACCESS_DENIED:
     # Say what is wrong rather than "access denied", which suggests elevation.
     let attrs = getFileAttributesW(addr w[0])
@@ -130,7 +163,7 @@ proc verifyIsFile(h: Handle; role: Role): OpenStep[void] =
     e.role = role
     return err(fatal(e))
   if now.get.kind != okFile:
-    return err(fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role)))
+    return err(changed(role))
   ok()
 
 proc readInfo(h: Handle; role: Role; spelling: string): OpenStep[HandleInfo] =
@@ -141,17 +174,23 @@ proc readInfo(h: Handle; role: Role; spelling: string): OpenStep[HandleInfo] =
   if info.isErr: return err(fatal(info.error))
   ok(info.get)
 
-proc verifyProbedFile(hi: HandleInfo; role: Role;
-                      probedId: Option[FileIdentity]): OpenStep[void] =
-  ## Step 4, targets: "the very file the probe saw": sameFile, not exact
-  ## equality. The probe and the handle are two opens of one path, but a
+proc verifyProbedFile(hi: HandleInfo; role: Role; probed: Probed): OpenStep[void] =
+  ## Step 4, targets that existed: "the very file the probe saw": sameFile, not
+  ## exact equality. The probe and the handle are two opens of one path, but a
   ## provider may answer the identity query differently for them (FileIdInfo
   ## for one, the 64-bit index for the other); sameFile is exact for ids of one
   ## source and compares only what both sources can say across sources, and it
-  ## includes the stream.
-  if probedId.isSome and
-     (hi.identity.kind != idKnown or not sameFile(hi.identity.file, probedId.get)):
-    return err(fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role)))
+  ## includes the stream. A probe that saw a file but could not identify it
+  ## pins nothing, so the target is refused rather than trusted. The leaf must
+  ## also not have become a reparse point the probe did not see.
+  if probed.id.isNone:
+    return err(changed(role, "the probe could not read the file's identity, " &
+                             "so it cannot be checked to be the file the probe saw"))
+  if hi.identity.kind != idKnown or not sameFile(hi.identity.file, probed.id.get):
+    return err(changed(role))
+  if (hi.attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0 and
+     (probed.attrs and FILE_ATTRIBUTE_REPARSE_POINT) == 0:
+    return err(changed(role, "the file is now a reparse point"))
   ok()
 
 proc chooseUnit(h: Handle; role: Role; spelling: string;
@@ -207,21 +246,43 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
                                   "could not restore the empty target after the write probe")))
   ok()
 
-proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity];
+proc openOnce(path, spelling: string; role: Role; probed: Probed;
               disposition: TargetDisposition; writeThrough, buffered: bool;
               hooks: OpenHooks): OpenStep[Win32File] =
   ## The steps above, in order. The handle is owned by the endpoint from the
   ## moment it exists, so any step's failure closes it.
-  let h = ?openHandle(path, spelling, role, disposition, writeThrough, buffered, hooks)
+  let h = ?openHandle(path, spelling, role, probed, disposition, writeThrough,
+                      buffered, hooks)
   let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role,
                     buffered: buffered)
   if role == rDst: ? verifyIsFile(h, role)
   let hi = ?readInfo(h, role, spelling)
-  if role == rDst: ? verifyProbedFile(hi, role, probedId)
+  if role == rDst:
+    if probed.kind == okAbsent:
+      # Only a CREATE_NEW handle is this run's own; OPEN_EXISTING of a target
+      # the probe found absent opened something that has appeared since.
+      if disposition == tdExisting: return err(changed(role))
+    else:
+      ? verifyProbedFile(hi, role, probed)
+  # From here the handle is known, so a refusal carries what it was: the pin
+  # for the buffered reopen of what this run opened or created.
+  let opened = Probed(kind: okFile, deviceType: probed.deviceType,
+                      id: (if hi.identity.kind == idKnown: some(hi.identity.file)
+                           else: none(FileIdentity)),
+                      attrs: hi.attrs)
   let size = hi.size.get
-  let unit = ?chooseUnit(h, role, spelling, buffered, hooks)
+  let uq = chooseUnit(h, role, spelling, buffered, hooks)
+  if uq.isErr:
+    var e = uq.error
+    e.opened = opened
+    return err(e)
+  let unit = uq.get
   if not buffered and (size > 0 or role == rDst):
-    ? probeUnbuffered(h, role, spelling, size, unit, hooks)
+    let pr = probeUnbuffered(h, role, spelling, size, unit, hooks)
+    if pr.isErr:
+      var e = pr.error
+      e.opened = opened
+      return err(e)
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   f.geo = Geometry(length: some(size), unit: unit,
@@ -233,14 +294,14 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity]
   ok(f)
 
 proc openFile*(path, spelling: string; role: Role;
-               probedId = none(FileIdentity);
+               probed = Probed();
                disposition = tdAlways; writeThrough = false;
                allowFallback = true,
                hooks = realHooks()): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
-  let first = openOnce(path, spelling, role, probedId, disposition, writeThrough,
+  let first = openOnce(path, spelling, role, probed,disposition, writeThrough,
                        false, hooks)
   if first.isOk: return ok(first.get)
   let refused = first.error
@@ -255,9 +316,21 @@ proc openFile*(path, spelling: string; role: Role;
     e.msg = directRefusal(role, e.msg)
     return err(e)
   # The probe failed after the open created or found the file: reopen it as
-  # it now is, whatever disposition asked for.
-  let again = if refused.phase == phProbe: tdExisting else: disposition
-  let second = openOnce(path, spelling, role, probedId, again, writeThrough, true, hooks)
+  # it now is, whatever disposition asked for, and pinned to the identity of
+  # the handle this run opened, so a swap between the two opens is still a
+  # changed target. (An open that was itself refused made nothing: it repeats
+  # as it was.)
+  var again = disposition
+  var pin = probed
+  if refused.phase == phProbe:
+    again = tdExisting
+    if role == rDst:
+      pin = refused.opened
+      if pin.id.isNone:
+        return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role,
+                              msg: "the file's identity could not be read, so " &
+                                   "it cannot be checked on the buffered reopen"))
+  let second = openOnce(path, spelling, role, pin, again, writeThrough, true, hooks)
   if second.isErr: return err(second.error.err)
   let f = second.get
   f.bufferedWhy = refused.err.msg

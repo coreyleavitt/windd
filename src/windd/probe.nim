@@ -13,6 +13,8 @@ type
     id*: Option[FileIdentity]    ## probe() on okFile only; none when neither query
                                  ## answers. reclassify leaves it none: the caller
                                  ## has the handle's identity from queryHandleInfo.
+    attrs*: uint32               ## FileBasicInfo.FileAttributes of the probe handle,
+                                 ## on okFile only; 0 where the query does not answer
 
 proc ntError(what: string; status: int32): WinddError =
   WinddError(op: opOpen, code: uint32(status),
@@ -85,4 +87,8 @@ proc probe*(path: string; role: Role): Result[Probed, WinddError] =
   var p = r.get
   if p.kind == okFile:
     p.id = queryIdentity(h)    # the one identity query of the probe handle
+    var basic: FileBasicInfo
+    if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
+                                    DWORD(sizeof basic)) != 0:
+      p.attrs = basic.fileAttributes
   ok(p)

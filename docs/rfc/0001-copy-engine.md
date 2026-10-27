@@ -673,9 +673,21 @@ exists. The source is opened before the target.
 
 | Operand | Target disposition |
 |---|---|
-| (default), `conv=notrunc` | `OPEN_ALWAYS` |
+| (default), `conv=notrunc` | `CREATE_NEW` where the probe saw the target absent, `OPEN_EXISTING` where it saw a file |
 | `conv=excl` | `CREATE_NEW` (exists: exit 2) |
 | `conv=nocreat` | `OPEN_EXISTING` (absent: exit 2) |
+
+The open is pinned to what the probe saw. A target the probe found absent
+is opened `CREATE_NEW` without following a reparse point at the leaf, so
+anything that has appeared since (a file, a junction, a symlink) is "target
+changed" (exit 1) and nothing is written through it. A target the probe found
+as a file is opened `OPEN_EXISTING` (a deletion since is "target changed", not
+a silent recreation), must be the very file the probe saw, and must not have
+become a reparse point; a probe that saw a file but could not read its
+identity pins nothing, so that target is refused as "target changed" with the
+reason. The buffered reopen of a target this run opened or created is pinned
+to the identity of the handle this run opened, so a swap between the two
+opens is still "target changed".
 
 Sharing: a file source opens with `FILE_SHARE_READ | FILE_SHARE_WRITE |
 FILE_SHARE_DELETE`, like dd, which never blocks other processes; a file

@@ -6,7 +6,7 @@
 
 import std/[os, options, unittest]
 import vendor/results
-import windd/[alignedbuf, devquery, endpoint, wide, win32, win32device,
+import windd/[alignedbuf, devquery, endpoint, probe, wide, win32, win32device,
               win32file]
 
 const
@@ -17,6 +17,10 @@ proc scratchFile(name: string): string =
   let dir = getTempDir() / "windd-r1h1"
   createDir(dir)
   dir / name
+
+proc openDst(path, spelling: string): Result[Win32File, WinddError] =
+  ## A target is opened as its probe saw it.
+  openFile(path, spelling, rDst, probe(path, rDst).get)
 
 proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
   ## One transfer through the Io interface: -1 on failure.
@@ -30,7 +34,7 @@ suite "file handles are overlapped":
     let path = scratchFile("a.bin")
     writeFile(path, newString(8192))
     let src = openFile(path, path, rSrc).get
-    let dst = openFile(scratchFile("b.bin"), "b.bin", rDst).get
+    let dst = openDst(scratchFile("b.bin"), "b.bin").get
     check not src.buffered and not dst.buffered
     for f in [src, dst]:
       check (f.mode and fileSynchronousIoNonalert) == 0
@@ -47,7 +51,7 @@ suite "file handles are overlapped":
     check (f.mode and fileNoIntermediateBuffering) == 0
 
   test "transfer, setEof and flush work on an overlapped target":
-    let dst = openFile(scratchFile("d.bin"), "d.bin", rDst).get
+    let dst = openDst(scratchFile("d.bin"), "d.bin").get
     let unit = dst.geo.unit
     let buf = newAlignedBuf(unit).get
     for i in 0 ..< unit: buf.data[i] = byte(i and 0xFF)

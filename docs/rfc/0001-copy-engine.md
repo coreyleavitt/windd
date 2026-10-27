@@ -819,6 +819,9 @@ mutation checks each turn a gate red:
 | `wholeDiskLayout` always true and extents never answered (s24) | `device_e2e.ps1` GLOBALROOT volume vector (measured red, run 40468031495). Removing the extents signal alone is caught only by the `t_devicecap.nim` superfloppy row: the host layout test covers for it |
 | remove the skip-past-EOF warning (s25) | `t_operands.nim` skip warning vector (measured red). The exit-3 flush and the source-open-before-target-error vectors (`t_errors.nim`) are by inspection, not measured |
 | remove the `cRead` source check in the engine (s26) | `t_engine_aligned.nim` Null-source unit vector (measured red) |
+| pass `true` for `isDeviceEndpoint` at the source `complainProbe` in `cli.nim` (s27, s28c) | `unelevated_errors.ps1` S-denied file vector, `demoted if=<S-denied file> carries no hint` (measured: run <id>). NOT caught in the container: the `t_errors.nim` no-hint vectors (the denied-file open, the S-denied probe, the device spellings) run under an elevated token, where `wantsElevationHint` is false whatever the endpoint kind, so they pin the exit code, `(error 5)`, `opening source` and the absent probe line, and nothing about the hint's false side |
+| drop the hint from the target-side `complainProbe` (s28b) | `unelevated_errors.ps1` demoted `of=` vectors, `demoted of=<spelling> carries the hint` (measured: run <id>); the `if=` vectors stay green, and the container cannot see it (a successful elevated probe yields the exit-1 RFC-0002 refusal) |
+| a wrong or dropped BUS, REM, LOG, PHYS or MAXXFER cell, or `diskExtents` mapping a volume to the wrong disk or none (s15) | `list_e2e.ps1` column vectors (Get-Disk and raw-IOCTL oracles for the fixture disks) and the elevated `vol:C` placement vector (Get-Partition oracle); by inspection, not measured |
 | remove the ctrl handler | s18 |
 | fall back on a mid-copy failure | s19 |
 

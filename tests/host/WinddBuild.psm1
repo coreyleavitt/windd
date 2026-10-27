@@ -1,0 +1,53 @@
+# WinddBuild.psm1 - shared build-identity check for the host scripts (F17).
+#
+# Every host script that runs bin\windd.exe calls Assert-WinddBuild first, so a
+# gate can never certify a stale or foreign binary. The version is
+# `git describe` output baked in by the container build (for example
+# `0.0.0-77-gfc4a7d9`, with `-dirty` appended when the tree was dirty at
+# build); its `g<sha>` part must name this checkout's HEAD.
+#
+#   Assert-WinddBuild -Exe path -Repo root     throws unless `windd --version`
+#                                              names HEAD; returns the version
+#
+# A dirty build is rejected too (it does not describe any commit). Set
+# WINDD_ALLOW_DIRTY=1 to run a gate locally against uncommitted work; that run
+# certifies nothing and says so.
+
+function Assert-WinddBuild {
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string] $Exe,
+    [Parameter(Mandatory)][string] $Repo
+  )
+  if (-not (Test-Path -LiteralPath $Exe)) {
+    throw "build check: $Exe not found; build it with dev.ps1 build"
+  }
+  $head = (& git -C $Repo rev-parse --short HEAD 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{7,40}$') {
+    throw "build check: cannot read HEAD of ${Repo}: $head"
+  }
+  $out = (& $Exe --version 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0) { throw "build check: '$Exe --version' exited $LASTEXITCODE`: $out" }
+  if ($out -notmatch '^windd (?<v>\S+)$') { throw "build check: unexpected --version output: '$out'" }
+  $version = $Matches['v']
+  if ($version -notmatch '-g(?<sha>[0-9a-f]{7,40})(?<dirty>-dirty)?$') {
+    throw "build check: version '$version' carries no commit (expected ...-g<sha>); rebuild from a git checkout"
+  }
+  $sha = $Matches['sha']
+  $dirty = [bool] $Matches['dirty']
+  # The two abbreviations may differ in length: compare as prefixes.
+  if (-not ($head.StartsWith($sha) -or $sha.StartsWith($head))) {
+    throw "build check: $Exe is version $version but HEAD is $head; rebuild (dev.ps1 build)"
+  }
+  if ($dirty) {
+    if ($env:WINDD_ALLOW_DIRTY -eq '1') {
+      Write-Host "build check: WARNING $version is a dirty build; this run certifies no commit"
+    } else {
+      throw "build check: $Exe is a dirty build ($version); commit and rebuild, or set WINDD_ALLOW_DIRTY=1 for a local run"
+    }
+  }
+  Write-Host "build check: windd $version matches HEAD $head"
+  $version
+}
+
+Export-ModuleMember -Function Assert-WinddBuild

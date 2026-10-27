@@ -12,8 +12,10 @@
 #
 # What catches what (mutation record):
 #   * a decision that hints on every code 5 (ignores elevation and endpoint
-#     kind): the container vector (tests/e2e/t_errors.nim, elevated, a file
-#     whose ACL denies read data) goes red.
+#     kind): the demoted S-denied file vector below goes red (a plain file
+#     is not a device endpoint). The container vectors in
+#     tests/e2e/t_errors.nim run elevated, where the hint is suppressed
+#     whatever the decision, so they cannot catch this.
 #   * a decision that only drops the elevation test but keeps the device
 #     test: not observable here or in the container (an elevated device open
 #     is never access denied); t_elevation_hint.nim's truth table catches it.
@@ -34,10 +36,8 @@ Import-Module "$PSScriptRoot\Demote.psm1" -Force
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
-if (-not (Test-Path $exe)) {
-  [Console]::Error.WriteLine("unelevated_errors: $exe not found; build it with dev.ps1 build")
-  exit 1
-}
+Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 

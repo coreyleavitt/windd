@@ -207,8 +207,19 @@ function Dismount-TestVhd {
   [CmdletBinding()]
   param([Parameter(Mandatory)][string] $Path)
   $full = Resolve-FullPath $Path
-  $img = Get-DiskImage -ImagePath $full -ErrorAction SilentlyContinue
-  if ($img -and $img.Attached) { Dismount-DiskImage -ImagePath $full | Out-Null }
+  # No file, nothing can be attached. Any other query failure is real: it is
+  # retried, then thrown, never read as "detached" (that would leave the image
+  # mounted for the next run).
+  if (-not (Test-Path -LiteralPath $full)) { return }
+  $img = $null
+  for ($try = 1; $try -le 3; $try++) {
+    try { $img = Get-DiskImage -ImagePath $full -ErrorAction Stop; break }
+    catch {
+      if ($try -eq 3) { throw "cannot query the attach state of ${full}: $($_.Exception.Message)" }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  if ($img.Attached) { Dismount-DiskImage -ImagePath $full | Out-Null }
 }
 
 function Read-VhdSlice {

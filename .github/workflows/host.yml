@@ -35,7 +35,7 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 7 scripts x 300 s (4x the slowest recorded run) = 35 min <= the 40 min
+      # 8 scripts x 300 s (4x the slowest recorded run) = 40 min <= the 40 min
       # step limit. Output is captured to testresults\transcripts (uploaded
       # even on failure, timeout or cancel) and echoed into this log.
       - name: Host gates
@@ -49,6 +49,7 @@ jobs:
             samefile_fat        = 'SAMEFILE-FAT: PASS'
             unelevated_errors   = 'UNELEVATED-ERRORS: PASS'
             vhd_footer_selftest = 'VHD-FOOTER-SELFTEST: PASS'
+            WinddBuild_selftest = 'WINDDBUILD-SELFTEST: PASS'
           }
           $perScriptSeconds = 300
           $transcripts = Join-Path (Get-Location) 'testresults/transcripts'

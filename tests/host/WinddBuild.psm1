@@ -10,14 +10,16 @@
 #                                              names HEAD; returns the version
 #
 # A dirty build is rejected too (it does not describe any commit). Set
-# WINDD_ALLOW_DIRTY=1 to run a gate locally against uncommitted work; that run
-# certifies nothing and says so.
+# WINDD_ALLOW_DIRTY=1 in your own shell, or pass -AllowDirty (dev.ps1 does, for
+# its one call), to run a gate locally against uncommitted work; that run
+# certifies nothing and says so. dev.ps1 never sets the environment variable.
 
 function Assert-WinddBuild {
   [CmdletBinding()]
   param(
     [Parameter(Mandatory)][string] $Exe,
-    [Parameter(Mandatory)][string] $Repo
+    [Parameter(Mandatory)][string] $Repo,
+    [switch] $AllowDirty
   )
   if (-not (Test-Path -LiteralPath $Exe)) {
     throw "build check: $Exe not found; build it with dev.ps1 build"
@@ -40,7 +42,7 @@ function Assert-WinddBuild {
     throw "build check: $Exe is version $version but HEAD is $head; rebuild (dev.ps1 build)"
   }
   if ($dirty) {
-    if ($env:WINDD_ALLOW_DIRTY -eq '1') {
+    if ($AllowDirty -or $env:WINDD_ALLOW_DIRTY -eq '1') {
       Write-Host "build check: WARNING $version is a dirty build; this run certifies no commit"
     } else {
       throw "build check: $Exe is a dirty build ($version); commit and rebuild, or set WINDD_ALLOW_DIRTY=1 for a local run"

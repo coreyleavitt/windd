@@ -1,0 +1,97 @@
+## R1h1: every data handle is opened FILE_FLAG_OVERLAPPED, and every other
+## call made on it (the Nt queries, GetFileInformationByHandleEx,
+## SetFileInformationByHandle, FlushFileBuffers, DeviceIoControl) still works.
+## An overlapped handle has no FILE_SYNCHRONOUS_IO_NONALERT (0x20) in its
+## FileModeInformation; that bit is the kernel's own evidence.
+
+import std/[os, options, unittest]
+import vendor/results
+import windd/[alignedbuf, devquery, endpoint, wide, win32, win32device,
+              win32file]
+
+const
+  fileSynchronousIoNonalert = 0x20'u32
+  fileNoIntermediateBuffering = 0x08'u32
+
+proc scratchFile(name: string): string =
+  let dir = getTempDir() / "windd-r1h1"
+  createDir(dir)
+  dir / name
+
+proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
+  ## One transfer through the Io interface: -1 on failure.
+  let io = f.newIo(kind, off, f.geo.unit, buf.data)
+  f.start(io)
+  let r = f.finish(io)
+  if r.isOk: r.get else: -1
+
+suite "file handles are overlapped":
+  test "unbuffered source and target: no synchronous bit, still unbuffered":
+    let path = scratchFile("a.bin")
+    writeFile(path, newString(8192))
+    let src = openFile(path, path, rSrc).get
+    let dst = openFile(scratchFile("b.bin"), "b.bin", rDst).get
+    check not src.buffered and not dst.buffered
+    for f in [src, dst]:
+      check (f.mode and fileSynchronousIoNonalert) == 0
+      check (f.mode and fileNoIntermediateBuffering) != 0
+
+  test "the buffered fallback handle is overlapped too":
+    let path = scratchFile("c.bin")
+    writeFile(path, newString(8192))
+    var hooks = realHooks()
+    hooks.refuseOpen = proc (spelling: string): uint32 = 87'u32
+    let f = openFile(path, path, rSrc, hooks = hooks).get
+    check f.buffered
+    check (f.mode and fileSynchronousIoNonalert) == 0
+    check (f.mode and fileNoIntermediateBuffering) == 0
+
+  test "transfer, setEof and flush work on an overlapped target":
+    let dst = openFile(scratchFile("d.bin"), "d.bin", rDst).get
+    let unit = dst.geo.unit
+    let buf = newAlignedBuf(unit).get
+    for i in 0 ..< unit: buf.data[i] = byte(i and 0xFF)
+    check roundTrip(dst, buf, ioWrite, 0) == unit
+    check dst.setEof(int64(unit)).isOk
+    check dst.flush().isOk
+    zeroMem(buf.data, unit)
+    check roundTrip(dst, buf, ioRead, 0) == unit
+    check buf.data[5] == 5
+
+  test "a read at the end settles ok(0)":
+    let path = scratchFile("e.bin")
+    writeFile(path, newString(4096))
+    let src = openFile(path, path, rSrc).get
+    let buf = newAlignedBuf(src.geo.unit).get
+    check roundTrip(src, buf, ioRead, 4096) == 0
+
+suite "queries on an overlapped handle":
+  test "ioctl answers on an overlapped and on a synchronous handle":
+    let w = toWide("\\\\.\\C:")
+    var lengths: array[2, int64]
+    var k = 0
+    for flags in [FILE_FLAG_OVERLAPPED, 0'u32]:
+      let h = createFileW(addr w[0], GENERIC_READ,
+                          FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING,
+                          FILE_ATTRIBUTE_NORMAL or flags, nil)
+      check h != invalidHandleValue
+      if h != invalidHandleValue:
+        let r = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr lengths[k],
+                      sizeof lengths[k])
+        discard closeHandle(h)
+        check r.isOk
+        if r.isOk: check r.get == 8
+      inc k
+    check lengths[0] > 0
+    check lengths[0] == lengths[1]
+
+  test "a device endpoint opened through it: overlapped, queries all answered":
+    let d = openDevice("\\\\.\\C:", "\\\\.\\C:")
+    check d.isOk
+    if d.isOk:
+      let e = d.get
+      check (e.mode and fileSynchronousIoNonalert) == 0
+      check (e.mode and fileNoIntermediateBuffering) != 0
+      check e.geo.length.isSome and e.geo.length.get > 0
+      check e.geo.unit >= 512
+      check e.geo.maxTransfer > 0

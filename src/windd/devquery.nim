@@ -14,9 +14,21 @@ type
 
 proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
            outBuf: pointer; outSize: int): IoctlResult =
+  ## Works on a synchronous handle (windd list's) and on an overlapped one
+  ## (the copy path's data handles): the call always carries an OVERLAPPED with
+  ## its own event, which a synchronous handle ignores, and an overlapped
+  ## handle that answers ERROR_IO_PENDING is waited for here.
+  let ev = createEventW(nil, 1, 0, nil)
+  if ev == nil: return IoctlResult.err(getLastError())
+  defer: discard closeHandle(ev)
+  var ov = Overlapped(hEvent: ev)
   var returned: DWORD
   if deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
-                     addr returned, nil) != 0:
+                     addr returned, addr ov) != 0:
+    return IoctlResult.ok(int(returned))
+  let failed = getLastError()
+  if failed != ERROR_IO_PENDING: return IoctlResult.err(failed)
+  if getOverlappedResult(h, addr ov, addr returned, 1) != 0:
     IoctlResult.ok(int(returned))
   else:
     IoctlResult.err(getLastError())

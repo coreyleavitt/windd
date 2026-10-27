@@ -22,13 +22,32 @@ proc ntOk*(status: int32): bool =
   ## Success, or the warning that a long name was truncated into the buffer.
   status >= 0 or status == STATUS_BUFFER_OVERFLOW
 
+proc settled(h: Handle; iosb: var IoStatusBlock; status: int32): int32 =
+  ## An Nt query on an overlapped handle may answer STATUS_PENDING: the
+  ## request completes later and signals the file object. Wait for it, then
+  ## read the status the kernel left in the IOSB. A synchronous handle never
+  ## answers pending, so this is the identity there.
+  if status != STATUS_PENDING: return status
+  discard waitForSingleObject(h, INFINITE)
+  cast[int32](cast[uint](iosb.status) and 0xFFFFFFFF'u)
+
+proc ntQueryFile*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
+                  cls: int32): int32 =
+  ## NtQueryInformationFile that is safe on an overlapped handle.
+  settled(h, iosb, ntQueryInformationFile(h, addr iosb, info, length, cls))
+
+proc ntQueryVolume*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
+                    cls: int32): int32 =
+  ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
+  settled(h, iosb, ntQueryVolumeInformationFile(h, addr iosb, info, length, cls))
+
 proc queryIdentity*(h: Handle): Option[FileIdentity] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
   ## the stream the handle was opened on; none when neither query answers.
   var stream = ""
   var iosb: IoStatusBlock
   var buf: array[2052, byte]
-  if ntOk(ntQueryInformationFile(h, addr iosb, addr buf[0], uint32(buf.len),
+  if ntOk(ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
                                  FileNameInformationClass)):
     let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
     if chars > 0:
@@ -49,7 +68,7 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
   ## failure is an open failure (exit 2).
   var r: HandleInfo
   var iosb: IoStatusBlock
-  let status = ntQueryInformationFile(h, addr iosb, addr r.mode, uint32(sizeof r.mode),
+  let status = ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
                                       FileModeInformationClass)
   if status < 0:
     return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: uint32(status),

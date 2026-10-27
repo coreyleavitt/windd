@@ -874,8 +874,8 @@ parse it, so its keys are a contract:
 
 ```
 probe role=src kind=file|directory|device|null|pipe|char|absent devtype=0x07
-open role=src endpoint=<spelling> kind=file|disk|volume|cdrom|null unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid
-open role=src endpoint=<spelling> kind=disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000000 buffered=0 id=none evidence=hint|cdrom|extents|layout|none
+open role=src endpoint=<spelling> kind=file|disk|volume|cdrom|null unit=512 maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid
+open role=src endpoint=<spelling> kind=disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000008 attrs=0x00000000 buffered=0 id=none evidence=hint|cdrom|extents|layout|none
 xfer size=1048576
 flush role=dst
 ```
@@ -895,7 +895,9 @@ host vector pin which signal fired, so removing one signal that another covers
 for turns a vector red.
 
 `mode` is the raw `FileModeInformation` value; tests decode the flags
-themselves, so a hard-coded string cannot satisfy them. `id` is where the
+themselves, so a hard-coded string cannot satisfy them. Data handles are opened
+`FILE_FLAG_OVERLAPPED`, so `mode` never carries `FILE_SYNCHRONOUS_IO_NONALERT`
+(0x20); a unit test asserts that bit is absent. `id` is where the
 endpoint's identity came from: `fileid` (`FileIdInfo`), `index`
 (`GetFileInformationByHandle`, on FAT and exFAT), or `none` (a device or nul,
 or a file whose identity could not be established, which is refused with exit

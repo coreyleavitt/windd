@@ -25,15 +25,15 @@ proc filesystemObject(h: Handle; useFsAttr: bool): Option[bool] =
   var iosb: IoStatusBlock
   if useFsAttr:
     var attr: array[512, byte]
-    if not ntOk(ntQueryVolumeInformationFile(h, addr iosb, addr attr[0],
+    if not ntOk(ntQueryVolume(h, iosb, addr attr[0],
                                              uint32(attr.len), FileFsAttributeInformationClass)):
       return none(bool)
   var std: FileStandardInfo
-  if not ntOk(ntQueryInformationFile(h, addr iosb, addr std, uint32(sizeof std),
+  if not ntOk(ntQueryFile(h, iosb, addr std, uint32(sizeof std),
                                      FileStandardInformationClass)):
     return none(bool)
   var name: array[2048, byte]
-  if not ntOk(ntQueryInformationFile(h, addr iosb, addr name[0], uint32(name.len),
+  if not ntOk(ntQueryFile(h, iosb, addr name[0], uint32(name.len),
                                      FileNameInformationClass)):
     return none(bool)
   if cast[ptr uint32](addr name[0])[] == 0:
@@ -43,7 +43,7 @@ proc filesystemObject(h: Handle; useFsAttr: bool): Option[bool] =
 proc classifyHandle(h: Handle; useFsAttr: bool): Result[Probed, WinddError] =
   var iosb: IoStatusBlock
   var dev: FileFsDeviceInfo
-  let s = ntQueryVolumeInformationFile(h, addr iosb, addr dev, uint32(sizeof dev),
+  let s = ntQueryVolume(h, iosb, addr dev, uint32(sizeof dev),
                                        FileFsDeviceInformationClass)
   if s < 0:
     return err(ntError("NtQueryVolumeInformationFile", s))

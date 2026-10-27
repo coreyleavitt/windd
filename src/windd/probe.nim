@@ -4,7 +4,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, errors, wide, win32
+import devdesc, endpoint, errors, wide, win32
 
 type
   ObjectId* = object
@@ -15,13 +15,6 @@ type
     kind*: ObjectKind
     deviceType*: uint32          ## FileFsDeviceInformation; 0 for okAbsent
     id*: Option[ObjectId]        ## okFile only; none when neither query answers
-
-const
-  devNull = 0x15'u32
-  devPipe = 0x11'u32
-  # The research rule's set: the types a disk, volume, partition, CD or DVD,
-  # or a filesystem can report. Anything else is a character device.
-  storageTypes = [0x07'u32, 0x02, 0x33, 0x24, 0x1F, 0x2D, 0x08, 0x03, 0x09, 0x14]
 
 proc ntOk(status: int32): bool =
   ## Success, or the warning that a long name was truncated into the buffer.
@@ -94,9 +87,11 @@ proc classifyHandle(h: Handle; path: string; useFsAttr: bool): Result[Probed, Wi
   if s < 0:
     return err(ntError("NtQueryVolumeInformationFile", s))
   let t = dev.deviceType
-  if t == devPipe: return ok(Probed(kind: okPipe, deviceType: t))
-  if t == devNull: return ok(Probed(kind: okNull, deviceType: t))
-  if t notin storageTypes: return ok(Probed(kind: okCharDevice, deviceType: t))
+  case deviceTypeClass(t)
+  of dtPipe: return ok(Probed(kind: okPipe, deviceType: t))
+  of dtNull: return ok(Probed(kind: okNull, deviceType: t))
+  of dtChar: return ok(Probed(kind: okCharDevice, deviceType: t))
+  of dtCdrom, dtStorage: discard
   let fs = filesystemObject(h, useFsAttr)
   if fs.isNone: return ok(Probed(kind: okStorageDevice, deviceType: t))
   if fs.get: return ok(Probed(kind: okDirectory, deviceType: t))

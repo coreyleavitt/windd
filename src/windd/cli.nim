@@ -42,12 +42,6 @@ proc usageFail(msg: string): int =
   say(sErr, "windd: " & msg)
   exitCode(ecUsage)
 
-proc deviceHint(h: Hint): DeviceKind =
-  case h
-  of hkDisk: dkDisk
-  of hkVolume: dkVolume
-  of hkPath: dkUnknown
-
 type Opened = object
   ep: Endpoint
   line: string      # the `open` trace line
@@ -63,7 +57,7 @@ proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
   ## Ok, or the exit code of the failure, already reported.
   case route
   of rtDevice:
-    let d = openDevice(spec.path, spec.spelling, deviceHint(spec.hint), probed.deviceType)
+    let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType)
     if d.isErr: return err(report(d.error, spec.spelling))
     ok(Opened(ep: d.get,
               line: openLine(rSrc, spec.spelling, kindName(d.get.kind), d.get.geo.unit,

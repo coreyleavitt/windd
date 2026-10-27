@@ -489,8 +489,18 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 # inventory.nim pure model and render(...): string
 # win32inventory.nim  enumerate(): Result[Inventory, ListFailure] (I/O; a listing
 #               has no source, target or offset, so its failure is inventory.nim's
-#               ListFailure, not a WinddError). win32device.ioctl returns
-#               Result[int, uint32]: the bytes returned, or the code at the call.
+#               ListFailure, not a WinddError). It does not import win32device.
+# devdesc.nim   pure: the kernel descriptor decoders and the one device-type
+#               table. Each parser takes (buf, returned) and reports a field the
+#               driver did not return as absent (Option), never 0; an absent
+#               transfer limit is unknown, as for a failed query (the DWORD
+#               bound). deviceTypeClass: pipe, null, cdrom, storage, char.
+# devquery.nim  I/O: ioctl (Result[int, uint32]: the bytes returned, or the
+#               code at the call), sectorSize, adapterMaxTransfer. Shared by
+#               win32device, win32inventory.
+# win32device.nim  DeviceKind (what the device is: disk, volume, cdrom) is
+#               distinct from spelling.Hint (what the operand claimed, hkPath
+#               claiming nothing); deviceKind(hint, ...) takes the Hint.
 # errors.nim    WinddError value (the copy path's only error type);
 type ExitClass = enum ecOk, ecUsage, ecOpen, ecCopy, ecStopped
 proc exitCode(c: ExitClass): int          # the only place an exit number appears

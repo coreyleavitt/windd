@@ -210,3 +210,50 @@ Serial, one container agent at a time, each merged before the next:
 5. R2e: F60, F61 — overlapped base, decorator forwarding and re-settle.
 6. R2f: F59 — buffered notice through `OpenInfo`.
 7. R2g: F62 — dirty-build env not leaked (no container).
+
+Round 2 gate: container suite 39/39 at 84c66fd (gate worktree); host.yml run 40596008381 at 84c66fd success.
+
+## Round 3 (delta `21869a3..84c66fd`)
+
+Five sonnet reviewers (engine/cancel/stop, Win32 and target open, security,
+design, liveness and tests). No Critical or High. Most findings are defects
+in the round-2 fixes, chiefly F52's main-thread `CancelSynchronousIo`, which
+reaches any synchronous call rather than only the pre-copy ones.
+
+### Medium
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F75 | open | reviewer (engine, security, liveness; from F52) | The Ctrl+C cancel is not scoped. `CancelSynchronousIo` hits whatever the main thread is in: the write probe's restoring `setEof(0)` (leaves a unit of zeros, the message saying so is dropped), the engine's final `setEof`/flush (the event is set before the cancel, so the woken main thread reaches them first), and the summary/message write. Conversely a press during the pre-copy phase that lands between calls is only seen at the loop top, after `setEof(truncateTo)` has already truncated an existing target; and `win32handle.settled` waits INFINITE, unreached by either wake. |
+| F76 | open | reviewer (engine, design; from F52/F53) | "Aborted by the stop" is inferred at report time from code 995 plus the live global flag (`errors.abortedByStop`), not recorded where the abort happened: an independent 995 on a write (never cancelled) or read becomes exit 4 "interrupted" if Ctrl+C was pressed before the report; `win32device.bailOnStop` fabricates a 995; the device queries fold an abort into "not answered"; the stop signal is read from the global in `complain`/`report` but passed as a value elsewhere, with `noStop()` defaults on copy-path procs; `copyClass` and `runCopy` classify the flush twice. |
+| F77 | open | reviewer (liveness) | No test reaches `CancelSynchronousIo` through `windd.exe`, and the cli's stop classification (complain, report, copyClass, flushAborted) can be disabled with every test green; `installInterrupt`'s `DuplicateHandle` is unchecked and untested; the `.hang.` e2e syncs on `sleep(500)` and can pass through the loop-top flag. |
+| F78 | open | reviewer (liveness) | The stop plumbing in `devquery.ioctl` and `openDevice` is untested (removing `stop` from any call stays green), and the `t_stop_wait` header wrongly says a pending ioctl cannot be constructed (`FSCTL_PIPE_LISTEN` on an overlapped pipe server pends). |
+| F79 | open | reviewer (Win32, security; from F54) | A dangling symlink typed as `of=` probes absent, then `CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` collides with the link: refused as "target changed" with no reason, though nothing raced. Refusing is right; the diagnosis is wrong and the RFC does not say it. |
+| F80 | open | reviewer (design, Win32, security, liveness; from F54) | The target open matrix (role x disposition x probe) is a tuple-case plus post-hoc conditionals inside `openHandle`/`openOnce`, untestable without a file; `openFile(probed = Probed())` defaults to "file, no identity", a trap; `Probed` carries members the open ignores. The "now a reparse point" attribute check compares a handle that followed links, so it never sees a symlink/junction swap (the identity compare does), is untested, and can falsely refuse a file a sync engine turns into a placeholder. |
+| F81 | open | reviewer (design, liveness; from F61) | Endpoint facts are held three times (base fields, adapter fields, `OpenInfo` via `describe`); the decorator still hand-forwards methods, so a base method added later is served by the not-implemented default in the seam build only; the `fields` count check fails on a legitimate new field instead of pinning the method set. |
+| F82 | open | reviewer (design; residue of F58) | The target device refusal still has two routes: `spellingRefusal` (Option) before any probe, plus a probe taken only for its trace line, while `admitTarget` produces the same text for `okStorageDevice`; the ordering contract is implicit. |
+
+### Low (deferred)
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F83 | open | reviewer | `interrupt.nim` state is loose globals; `interruptDone` closes `mainThread` racing the handler's read; `stopSignal()` before init yields a wake-less signal; `initStop`'s assertion text. |
+| F84 | open | reviewer | `waitFailed` paths: `awaitRead` falls back to a stop-blind `finish`; `finishWin32Io` settles a record whose `GetOverlappedResult` failed without re-checking it is no longer pending (no realistic trigger). |
+| F85 | open | reviewer | `win32io` keeps free procs beside `OverlappedEndpoint` for the pre-endpoint probe; `HangIo` reimplements event creation; `awaitRead`/`awaitOverlapped` duplicate wait-with-stop; `stop.nim` imports `endpoint` for `Waitable`. |
+| F86 | open | reviewer | `bufferedNotice` has two overloads with different newline rules; `bufferedWhy` keeps only the message. |
+| F87 | open | reviewer | Target open edges: the buffered retry of a `probedAbsent` target after a `phOpen` fallback repeats `CREATE_NEW`; `conv=excl` racing a delete leaves an empty file; an identity-less provider (some SMB/WebDAV) refuses an existing target with no documented escape; `of=link:stream` lands on the link object. |
+| F88 | open | reviewer | Tests: vacuous `t_stop_wait` flag-only case; `t_cancel_real` bad-handle case never finishes the record; no engine `waitFailed` test; `t_interrupt_handler` leaks handles; temp dirs and junctions left by `t_target_pin`; `windd list` ignores the stop. |
+
+### Round 3 fix plan
+
+Decisions (control loop):
+- F75: a cancellable region. The main thread marks the pre-copy phase (probe and open of both operands, device queries) as cancellable; the handler, holding the region lock, calls `CancelSynchronousIo` only while the main thread is inside it, so a cancel can never reach the copy's finalisation, the write probe's restore, or the report. The write probe (write + restore) is a non-cancellable sub-step. The stop is checked when the region closes, before the target is opened for writing and before `setEof(truncateTo)`, so an aborted run never creates or truncates the target. `settled` waits on {handle, stop wake} inside the region. Ctrl+C contract: opening and reading stop; writes, the final length fix and the flush complete; a second press forces.
+- F76: an `ekStopped` error kind built where the abort is observed (the region wrapper, the engine's cancelled read, a device query that saw the stop); writes and allocation never produce it; device queries return an abort as an error; one `StopSignal` per run, passed explicitly (no defaults on copy-path procs; `windd list` names `noStop`); `copyClass(copyErr, flushErr, earlyEnd)` classifies each error once.
+- F80: a pure `openPlan(role, disposition, pin)` with `TargetPin = absent | present(id, attrs)` required for the target; the reparse attribute check is removed (the identity compare covers swaps).
+
+Serial agents:
+1. R3a: F75.
+2. R3b: F76.
+3. R3c: F77, F78 (+ the `.hang.` sync from F77).
+4. R3d: F79, F80.
+5. R3e: F81, F82.

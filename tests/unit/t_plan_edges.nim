@@ -440,3 +440,39 @@ suite "skip past the end warning (s25)":
     check skipWarning("skip=5", "in.bin", 5120, len, false).isNone
     check skipWarning("skip=1000", "in.bin", 1024000, len, true).isNone   # status=none
     check skipWarning("skip=1000", "in.bin", 1024000, none(int64), false).isNone
+
+suite "the source read stays inside the source":
+  test "a 512-unit source of 4096k + 512 bytes copied to a 4096-unit target":
+    let n = 3 * 4096 + 512
+    let srcData = pattern(n)
+    let src = newMemEndpoint(srcData, 512, role = rSrc)
+    let dst = newMemEndpoint(@[], 4096, role = rDst)
+    let p = plan(PlanRequest(count: none(int64)), src.info, dst.info).get
+    let ts = all(p)
+    check ts.len >= 1
+    for t in ts:
+      check t.srcOff + t.srcLen <= int64(n)           # n is already a multiple of 512
+      check t.srcLen mod 512 == 0
+      check t.srcLen >= t.srcSkip + t.payload
+
+  test "an engine over a source that refuses reads past its end copies it whole":
+    let n = 3 * 4096 + 512
+    let srcData = pattern(n)
+    let src = newMemEndpoint(srcData, 512, role = rSrc)
+    src.strictReads = true
+    let dst = newMemEndpoint(@[], 4096, role = rDst)
+    let p = plan(PlanRequest(count: none(int64)), src.info, dst.info).get
+    let o = copy(p, src, dst)
+    check o.error.isNone
+    check o.bytesOut == int64(n)
+    check dst.contents == srcData
+
+  test "an unaligned source end is rounded to the source unit, not the target's":
+    let n = 4096 + 100
+    let src = newMemEndpoint(pattern(n + 412), 512, role = rSrc)   # 4608 bytes
+    src.strictReads = true
+    let dst = newMemEndpoint(@[], 4096, role = rDst)
+    let p = plan(PlanRequest(count: some(int64(n))), src.info, dst.info).get
+    let o = copy(p, src, dst)
+    check o.error.isNone
+    check dst.contents.len == n

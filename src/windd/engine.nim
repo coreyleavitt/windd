@@ -25,9 +25,6 @@ proc readInto(e: Endpoint; off: int64; len: int;
   e.start(io)
   e.finish(io)
 
-proc at(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
-  cast[ptr UncheckedArray[byte]](cast[int](b) + i)
-
 proc allocFailure(size: int; code: uint32): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
   ## open-class failure (exit 2), with the way out in the hint.
@@ -71,35 +68,21 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
 
     let w = win.data
     # 1. The target sectors that keep existing bytes.
-    let oneSector = t.len == unit
-    if t.headMerge > 0 or t.tailMerge > 0:
-      let tailAt = t.dstSkip + t.payload      # window offset of the payload end
-      if t.headMerge > 0:
-        let need = if oneSector and t.tailMerge > 0: tailAt + t.tailMerge
-                   else: t.headMerge
-        let got = readInto(dst, t.dstOff, unit, w)
-        if got.isErr:
-          result.error = some(got.error)
-          break
-        if got.get < need:
-          result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff,
-                                         msg: targetShorterMsg))
-          break
-      if t.tailMerge > 0 and not (oneSector and t.headMerge > 0):
-        let at = t.len - unit
-        let got = readInto(dst, t.dstOff + at, unit, w.at(at))
-        if got.isErr:
-          result.error = some(got.error)
-          break
-        if got.get < tailAt - at + t.tailMerge:
-          result.error = some(WinddError(op: opRead, role: rDst,
-                                         offset: t.dstOff + at, msg: targetShorterMsg))
-          break
+    var failed = false
+    for r in t.targetReads:
+      let got = readInto(dst, t.dstOff + r.at, r.len, w.at(r.at))
+      if got.isErr:
+        result.error = some(got.error)
+        failed = true
+      elif got.get < r.need:
+        result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
+                                       msg: targetShorterMsg))
+        failed = true
+      if failed: break
+    if failed: break
 
     # 2. The source window.
-    let direct = t.srcSkip == 0 and t.dstSkip == 0 and t.headMerge == 0 and
-                 t.tailMerge == 0
-    let into = if direct: w else: stage.data
+    let into = if t.staged: stage.data else: w
     let got = readInto(src, t.srcOff, t.srcLen, into)
     if got.isErr:
       result.error = some(got.error)
@@ -110,14 +93,8 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       break
     result.bytesIn += t.payload
 
-    # 3. Compose the window: kept bytes, payload, zeros everywhere else.
-    if direct:
-      zeroMem(w.at(t.payload), t.len - t.payload)
-    else:
-      zeroMem(w.at(t.headMerge), t.dstSkip - t.headMerge)
-      copyMem(w.at(t.dstSkip), stage.data.at(t.srcSkip), t.payload)
-      let after = t.dstSkip + t.payload
-      zeroMem(w.at(after + t.tailMerge), t.len - after - t.tailMerge)
+    # 3. Compose the window.
+    compose(t, w, stage.data)
 
     # 4. Write it whole.
     let wr = dst.newIo(ioWrite, t.dstOff, t.len, w)

@@ -428,11 +428,16 @@ type
     dstOff: int64                  # aligned target window
     len: int
     srcOff: int64                  # aligned source window
-    srcLen: int                    # len, or len + unit when shifts differ
+    srcLen: int                    # covers srcSkip + payload; a multiple of the source
+                                   # unit; never past the source's own unit-rounded end
     srcSkip: int                   # payload starts at buf[srcSkip]
     dstSkip: int                   # payload starts at window byte dstSkip (first window only)
     headMerge, tailMerge: int      # bytes kept from the target's existing sectors
     payload: int                   # bytes copied; the rest of the window is zero
+    targetReads: seq[TargetRead]   # 0-2 reads of kept target sectors (one when head and tail share a unit)
+  TargetRead = object
+    at, len: int                   # window offset and length (one unit)
+    need: int                      # the least that must come back
   PlanRequest = object             # operands.toPlanRequest(Operands)
     srcOff, dstOff: int64
     count: Option[int64]
@@ -442,6 +447,8 @@ type
     srcOff, dstOff, len: int64     # byte-exact
     oldLen: int64                  # the target's length at plan time
     unit: int                      # max(src.unit, dst.unit)
+    srcEnd: int64                  # source length rounded up to its own unit (int64.high: none)
+    needsTargetRead: bool          # some transfer keeps target bytes; computed once
     transfer: int                  # multiple of unit, <= both maxTransfers
     notrunc: bool
     truncateTo: Option[int64]      # applied before the first write
@@ -455,6 +462,9 @@ proc plan(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal]
 #               the two providers: same source -> exact; mixed -> low 32 bits of
 #               the serial and the index against the zero-extended FileId)
 iterator transfers(p: CopyPlan): Transfer   # ascending srcOff and dstOff
+proc compose(t: Transfer; window, stage: ptr UncheckedArray[byte])
+# compose: pure window assembly after the reads (kept bytes, payload, zeros);
+# the engine issues t.targetReads and the source read and does no merge arithmetic
 proc finalEof(p: CopyPlan; confirmed: int64): int64
 
 # engine.nim  synchronous executor: start; finish; per transfer
@@ -618,7 +628,9 @@ transfers. RFC-0003 tunes it. `unit = max(src.unit, dst.unit)` covers
 target window and the aligned source window that covers its payload. When
 `srcOff mod unit` and `dstOff mod unit` differ, the source window is one unit
 longer and `srcSkip` says where the payload starts; the engine stages through
-a second aligned buffer. Every transfer carries everything needed to execute
+a second aligned buffer. The source read never extends past the source's own
+unit-rounded end (a device of 512-byte sectors copied to a 4K-unit target is
+not read past its last sector); the window beyond the bytes read is zero. Every transfer carries everything needed to execute
 it, so none depends on state left by another. That is what lets RFC-0003
 issue them N deep and RFC-0005 re-issue one alone.
 
@@ -628,8 +640,10 @@ Edges are decided by `plan`, which knows the target's current length:
   skipped by `srcSkip`. This works on devices too, so a misaligned device
   `skip` is not refused.
 - `headMerge` and `tailMerge` count the bytes of the first and last target
-  sector that already hold data the operands keep. They are read from the
-  target before the window is written. Every other byte of the window that is
+  sector that already hold data the operands keep. `targetReads` lists those
+  reads (offset, one unit, and the minimum bytes that must come back); the
+  engine issues them before the window is written and `compose` assembles the
+  window, so the engine does no merge arithmetic. Every other byte of the window that is
   not payload is zero, never the previous buffer's contents. A target
   shorter than `dstOff` yields a smaller merge, not a short-read special
   case.

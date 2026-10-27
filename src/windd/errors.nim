@@ -6,7 +6,12 @@ type
   IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc
   Role* = enum rSrc, rDst
 
+  ErrorKind* = enum
+    ekIo              ## an operation failed; op, code and msg say how
+    ekTargetChanged   ## the target was not the object the probe saw: a refusal, not an I/O failure
+
   WinddError* = object
+    kind*: ErrorKind
     op*: IoOp
     role*: Role
     endpoint*: string   # the spelling the user gave; the CLI fills it when empty
@@ -20,15 +25,40 @@ type
     ## A pure layer's "no": the message is the whole explanation.
     msg*: string
 
-proc exitCode*(error: Option[WinddError]; stopped, flushFailed: bool): int =
-  ## The process exit code of a copy. An error before the first byte moved (an
-  ## open refused, or the transfer buffers not allocatable) is 2, the table's
-  ## open-class failure; any other copy error, or a failed final flush, is 3,
-  ## which beats an interrupt (4); otherwise 0.
-  if error.isSome and error.get.op in {opOpen, opAlloc}: 2
-  elif error.isSome or flushFailed: 3
-  elif stopped: 4
-  else: 0
+type
+  ExitClass* = enum
+    ## The RFC exit table as a type: every way the process ends is one of
+    ## these, and `exitCode` is the only place a number appears.
+    ecOk        ## 0
+    ecUsage     ## 1: usage error or refusal; nothing was written
+    ecOpen      ## 2: a failure to set up, before any byte moves
+    ecCopy      ## 3: I/O failure mid-copy, or a failed final flush
+    ecStopped   ## 4: interrupted
+
+proc exitCode*(c: ExitClass): int =
+  case c
+  of ecOk: 0
+  of ecUsage: 1
+  of ecOpen: 2
+  of ecCopy: 3
+  of ecStopped: 4
+
+proc failureClass*(e: WinddError): ExitClass =
+  ## The class of an error value. A target that changed under the open is a
+  ## refusal (nothing was written); an error before the first byte moved (an
+  ## open, or the transfer buffers) is a set-up failure; any other is an I/O
+  ## failure mid-copy.
+  if e.kind == ekTargetChanged: ecUsage
+  elif e.op in {opOpen, opAlloc}: ecOpen
+  else: ecCopy
+
+proc copyClass*(error: Option[WinddError]; stopped, flushFailed: bool): ExitClass =
+  ## The class of a finished copy: its error's class; else a failed final
+  ## flush (3), which beats an interrupt (4); else 0.
+  if error.isSome: failureClass(error.get)
+  elif flushFailed: ecCopy
+  elif stopped: ecStopped
+  else: ecOk
 
 const elevationHint* = "run from an elevated prompt"
 
@@ -39,7 +69,7 @@ proc wantsElevationHint*(code: uint32; deviceEndpoint: bool;
   ## so no token query is made on any other error.
   code == 5'u32 and deviceEndpoint and not elevated()
 
-const targetChangedMsg* = "target changed while opening"
+const targetChangedMsg = "target changed while opening"
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
 
 proc tidyMessage*(raw: string): string =
@@ -58,6 +88,8 @@ proc `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
   ## offset where one applies, then the reason and the Win32 code. The
   ## transfer buffers belong to neither endpoint, so an allocation names none.
+  if e.kind == ekTargetChanged:
+    return targetChangedMsg & (if e.endpoint.len > 0: ": " & e.endpoint else: "")
   result = case e.op
     of opOpen: "opening"
     of opRead: "reading"

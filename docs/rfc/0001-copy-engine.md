@@ -405,7 +405,11 @@ method flush(e: Endpoint): Result[void, WinddError] {.base.}
 # (memendpoint.nim)
 # spelling.nim  pure
 proc classify(spelling: string): Result[EndpointSpec, Refusal]
-# cli.nim dispatches after the zero-access probe; there is no single open()
+# admit.nim     pure: which opener runs for an operand, or the one canonical refusal
+type Route = enum rtFile, rtDevice, rtNull
+proc admit(role: Role; spelling: string; hint: Hint; probed: ObjectKind): Result[Route, Refusal]
+proc spellingRefusal(role: Role; spelling: string; hint: Hint): Option[Refusal]
+# cli.nim probes each operand once, admits, then dispatches; there is no single open()
 proc openFile(path, spelling: string; role: Role; ...): Result[Win32File, WinddError]
 proc openDevice(path, spelling: string; ...): Result[Win32Device, WinddError]
 
@@ -462,9 +466,14 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 #               ListFailure, not a WinddError). win32device.ioctl returns
 #               Result[int, uint32]: the bytes returned, or the code at the call.
 # errors.nim    WinddError value (the copy path's only error type);
-proc exitCode(error: Option[WinddError]; stopped, flushFailed: bool): int
-#               opOpen or opAlloc error -> 2; other error or failed final flush
-#               -> 3; else stopped -> 4; else 0
+type ExitClass = enum ecOk, ecUsage, ecOpen, ecCopy, ecStopped
+proc exitCode(c: ExitClass): int          # the only place an exit number appears
+proc failureClass(e: WinddError): ExitClass
+#               ekTargetChanged -> ecUsage (1); opOpen or opAlloc -> ecOpen (2);
+#               any other -> ecCopy (3)
+proc copyClass(error: Option[WinddError]; stopped, flushFailed: bool): ExitClass
+#               the error's class; else failed final flush -> ecCopy; else
+#               stopped -> ecStopped (4); else ecOk
 # cli.nim       the only module that prints or exits
 ```
 

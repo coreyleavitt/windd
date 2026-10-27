@@ -333,7 +333,7 @@ suite "engine allocation (F1)":
     check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
     check "(error 8)" in text
     check "smaller bs=" in text
-    check exitCode(r.o.error, r.o.stopped, flushFailed = false) == 2
+    check exitCode(copyClass(r.o.error, r.o.stopped, flushFailed = false)) == 2
 
 type BareDst = ref object of Endpoint
   ## An endpoint that overrides nothing.

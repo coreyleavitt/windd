@@ -83,7 +83,7 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
       changed = id.isNone or id.get.info.volumeSerialNumber != probedId.get.info.volumeSerialNumber or
                 id.get.info.fileId != probedId.get.info.fileId
     if changed:
-      return err(WinddError(op: opOpen, role: role, msg: targetChangedMsg))
+      return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role))
 
   var storage: FileStorageInfo
   if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,

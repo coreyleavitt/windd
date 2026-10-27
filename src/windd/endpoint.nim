@@ -16,6 +16,13 @@ type
     idFileId  ## FileIdInfo: volume serial and 128-bit id
     idIndex   ## GetFileInformationByHandle: FAT, exFAT and the like
 
+  ObjectKind* = enum
+    ## What the probe found an operand to be (probe.nim); admit.nim's input.
+    okFile, okDirectory
+    okStorageDevice   ## disk, volume, partition, CD or DVD
+    okNull, okPipe, okCharDevice
+    okAbsent          ## OPEN_EXISTING failed with file or path not found
+
   FileIdentity* = object
     ## Which data an endpoint is, independent of how it was spelled: the
     ## volume serial and 128-bit file id, plus the stream, so `f` and `f:s`

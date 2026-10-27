@@ -7,12 +7,6 @@ import vendor/results
 import endpoint, errors, wide, win32
 
 type
-  ObjectKind* = enum
-    okFile, okDirectory
-    okStorageDevice   ## disk, volume, partition, CD or DVD
-    okNull, okPipe, okCharDevice
-    okAbsent          ## OPEN_EXISTING failed with file or path not found
-
   ObjectId* = object
     info*: FileIdInfo
     source*: IdSource

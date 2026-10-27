@@ -22,8 +22,8 @@
 ## cancelled and finished, and the cancellation (ERROR_OPERATION_ABORTED) is a
 ## stop, not an error.
 
-import std/[atomics, options]
-import alignedbuf, endpoint, outcome, plan, wide, win32, win32io
+import std/options
+import alignedbuf, endpoint, outcome, plan, stop, wide, win32, win32io
 export outcome
 
 type
@@ -57,27 +57,26 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
 
 type Awaited = tuple[res: IoResult, interrupted: bool]
 
-proc awaitRead(e: Endpoint; io: Io; st: Started; stopWake: Waitable): Awaited =
+proc awaitRead(e: Endpoint; io: Io; st: Started; stop: StopSignal): Awaited =
   ## Wait for a started read, or for the stop event, whichever comes first.
   ## A stop cancels the read and finishes it, so the record is settled either
   ## way; `interrupted` says the stop won.
   ## A read that already polls complete is finished without waiting. A failed
   ## wait (waitFailed) falls through to `finish`, which waits on the record
   ## itself.
-  if st == stPending and pointer(stopWake) != nil and not e.poll(io):
-    let wakes = [io.wake, stopWake]
+  if st == stPending and stop.hasWake and not e.poll(io):
+    let wakes = [io.wake, stop.waitable]
     if waitAny(wakes, INFINITE) == 1:
       e.cancel(io)
       return (e.finish(io), true)
   (e.finish(io), false)
 
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
-           stop: ptr Atomic[bool] = nil; alloc: BufAlloc = newAlignedBuf;
-           stopWake: Waitable = Waitable(nil)): Outcome =
+           stop: StopSignal = noStop(); alloc: BufAlloc = newAlignedBuf): Outcome =
   ## `alloc` makes the window and the stage buffer; a test passes one that
-  ## fails where a real machine would have to be out of commit. `stop` and
-  ## `stopWake` are the interrupt's flag and manual-reset event; the wait also
-  ## wakes on `stopWake`.
+  ## fails where a real machine would have to be out of commit. `stop` is the
+  ## interrupt: its flag is polled before every transfer and the read wait
+  ## also wakes on its event.
   # The plan is trusted: plan() has already refused every capability the
   # copy needs, so none is checked here.
   let unit = p.unit
@@ -115,7 +114,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
   # The one exit (see the header): everything between here and the finally.
   try:
     for t in transfers(p):
-      if stop != nil and stop[].load():
+      if stop.stopped:
         result.stopped = true
         break
 
@@ -133,7 +132,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       var leave = false
       for r in t.targetReads:
         let st = dst.start(dstIo, ioRead, t.dstOff + r.at, r.len, w.at(r.at))
-        let got = awaitRead(dst, dstIo, st, stopWake)
+        let got = awaitRead(dst, dstIo, st, stop)
         if got.res.isErr and not (got.interrupted and got.res.error.code == errCancelled):
           result.error = some(got.res.error)
           leave = true
@@ -150,7 +149,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       # 3. The source window.
       if not staged:
         srcStarted = src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
-      let read = awaitRead(src, srcIo, srcStarted, stopWake)
+      let read = awaitRead(src, srcIo, srcStarted, stop)
       if read.res.isErr:
         if not (read.interrupted and read.res.error.code == errCancelled):
           result.error = some(read.res.error)

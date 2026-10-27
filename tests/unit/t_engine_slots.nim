@@ -3,8 +3,8 @@
 
 import std/[options, unittest]
 import vendor/results
-import windd/[endpoint, engine, plan, win32, win32io]
-import ../support/[manualendpoint, memendpoint]
+import windd/[endpoint, engine, plan]
+import ../support/[manualendpoint, memendpoint, teststop]
 
 const
   cancelled = 995'u32
@@ -57,10 +57,10 @@ suite "the engine's single exit":
     src.geo.length = some(4096'i64)
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
-    let ev = OsHandle(h: createEventW(nil, 1, 0, nil))
+    let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
-      discard setEvent(ev.h)       # the operator presses Ctrl+C mid-read
-    let o = copy(p, src, dst, stopWake = Waitable(ev.h))
+      {.cast(gcsafe).}: ts.trigger()                 # the operator presses Ctrl+C mid-read
+    let o = copy(p, src, dst, stop = ts.sig)
     check o.error.isNone
     check o.stopped
     check o.bytesOut == 0
@@ -90,10 +90,10 @@ suite "the engine's single exit":
     src.cancelFails = true
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
-    let ev = OsHandle(h: createEventW(nil, 1, 0, nil))
+    let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
-      discard setEvent(ev.h)
-    let o = copy(p, src, dst, stopWake = Waitable(ev.h))
+      {.cast(gcsafe).}: ts.trigger()
+    let o = copy(p, src, dst, stop = ts.sig)
     check o.error.isNone
     check o.stopped
     check src.log == @["start", "poll", "cancel", "finish"]
@@ -105,13 +105,13 @@ suite "the engine's single exit":
     src.geo.length = some(4096'i64)
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
-    let ev = OsHandle(h: createEventW(nil, 1, 0, nil))
+    let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
-      discard setEvent(ev.h)       # a stop is pending too: the finished read still counts
+      {.cast(gcsafe).}: ts.trigger()                 # a stop is pending too: the finished read still counts
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
-    let o = copy(p, src, dst, stopWake = Waitable(ev.h))
+    let o = copy(p, src, dst, stop = ts.sig)
     check o.error.isNone
     check not o.stopped
     check o.bytesOut == 1024

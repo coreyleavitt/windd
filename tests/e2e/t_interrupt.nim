@@ -209,3 +209,57 @@ suite "interrupt":
     removeFile(dp)
 
   removeFile(sp)
+
+proc traceHasXfer(path: string): bool =
+  try: "xfer size" in readFile(path)
+  except IOError: false
+
+suite "interrupt reaches a blocked read":
+  ## R2b (F56): the source's read never completes (".hang." in its spelling,
+  ## seam exe), so only the stop event can end the copy: the loop-top flag
+  ## check never runs while the engine waits. Red if cli stops handing the
+  ## process's stop signal to the engine, or the handler stops setting its
+  ## event. Synchronised on the trace's xfer line (written just before the
+  ## copy starts) rather than on output, since a hung read prints nothing.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  test "the seam exe exists":
+    check seamExe.len > 0 and fileExists(seamExe)
+
+  for (name, event) in [("CTRL_BREAK", ctrlBreak), ("CTRL_C", ctrlC)]:
+    test name & " ends a copy blocked in a source read: exit 4 within the bound":
+      let sp = scratch("src.hang.bin")
+      let dp = scratch("dst.bin")
+      let tp = scratch("trace.txt")
+      writeFile(sp, newString(1024 * 1024))
+      putEnv("WINDD_TRACE", tp)
+      var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 80, 25,
+                       createNewProcessGroup)
+      delEnv("WINDD_TRACE")
+      check s.ok
+      var why = ""
+      var code = -1
+      try:
+        var waited = 0
+        while not traceHasXfer(tp):
+          if ptyWait(s, 20):
+            why = "windd exited before the copy began"
+            break
+          waited += 20
+          if waited > waitMs:
+            why = "no xfer trace line within 60 s"
+            break
+        if why.len == 0:
+          sleep(500)               # let the engine reach its wait
+          why = sendEvent(s.pid, event)
+        if why.len == 0:
+          if ptyWait(s, 15000): code = ptyExitCode(s)
+          else: why = "windd still blocked 15 s after the event (killed)"
+      finally:
+        discard ptyFinish(s)
+      if why.len > 0: echo name, " vector failed: ", why
+      check why.len == 0
+      check code == 4
+      removeFile(sp)
+      removeFile(dp)
+      removeFile(tp)

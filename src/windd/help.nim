@@ -97,8 +97,9 @@ Environment:
   result.add """
 Notes:
   Imaging a mounted volume gives a crash-consistent-at-best snapshot.
-  Ctrl+C and Ctrl+Break stop the copy cleanly (exit 4). A process with no
-  console (a scheduled task, a service) receives no such events.
+  Ctrl+C and Ctrl+Break stop the copy cleanly (exit 4). A second press while
+  it is stopping terminates the process at once. A process with no console
+  (a scheduled task, a service) receives no such events.
 """
 
 const helpText* = buildHelp()

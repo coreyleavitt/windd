@@ -378,6 +378,12 @@ proc resetEvent*(h: Handle): int32 {.importc: "ResetEvent", stdcall.}
 proc waitForSingleObject*(h: Handle; ms: DWORD): DWORD
   {.importc: "WaitForSingleObject", stdcall.}
 
+proc cancelSynchronousIo*(thread: Handle): int32
+  {.importc: "CancelSynchronousIo", stdcall.}
+  ## Cancels a synchronous (non-overlapped) call another thread is blocked in;
+  ## that call fails with ERROR_OPERATION_ABORTED. The handle needs
+  ## THREAD_TERMINATE access (a duplicate of the thread's own handle has it).
+
 const
   MAXIMUM_WAIT_OBJECTS* = 64
   WAIT_TIMEOUT* = 0x102'u32

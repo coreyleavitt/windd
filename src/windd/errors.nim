@@ -46,22 +46,52 @@ proc exitCode*(c: ExitClass): int =
   of ecCopy: 3
   of ecStopped: 4
 
-proc failureClass*(e: WinddError): ExitClass =
-  ## The class of an error value. A target that changed under the open is a
-  ## refusal (nothing was written); an error before the first byte moved (an
-  ## open, or the transfer buffers) is a set-up failure; any other is an I/O
-  ## failure mid-copy.
-  if e.kind == ekTargetChanged: ecUsage
+const errOperationAborted = 995'u32   # ERROR_OPERATION_ABORTED
+
+proc abortedByStop*(e: WinddError; stopRequested: bool): bool =
+  ## An operation the stop request itself aborted (CancelIoEx on a read,
+  ## CancelSynchronousIo on an open, probe, ioctl, flush or set-end call):
+  ## ERROR_OPERATION_ABORTED while the stop flag is set. With the flag clear
+  ## the same code is an ordinary failure.
+  stopRequested and e.kind == ekIo and e.code == errOperationAborted
+
+proc failureClass*(e: WinddError; stopRequested = false): ExitClass =
+  ## The class of an error value, and the one place an abort becomes an
+  ## interrupt: an operation the stop request aborted is exit 4 wherever it
+  ## happened. A target that changed under the open is a refusal (nothing was
+  ## written); an error before the first byte moved (an open, or the transfer
+  ## buffers) is a set-up failure; any other is an I/O failure mid-copy.
+  if abortedByStop(e, stopRequested): ecStopped
+  elif e.kind == ekTargetChanged: ecUsage
   elif e.op in {opOpen, opAlloc}: ecOpen
   else: ecCopy
 
-proc copyClass*(error: Option[WinddError]; stopped, flushFailed: bool): ExitClass =
+proc copyClass*(error: Option[WinddError]; stopped, flushFailed: bool;
+                stopRequested = false): ExitClass =
   ## The class of a finished copy: its error's class; else a failed final
-  ## flush (3), which beats an interrupt (4); else 0.
-  if error.isSome: failureClass(error.get)
+  ## flush (3), which beats an interrupt (4); else 0. `stopRequested` is the
+  ## stop flag as it stands now, so an abort during the copy's set-end is an
+  ## interrupt; `stopped` is the engine's report that the copy ended early.
+  if error.isSome: failureClass(error.get, stopRequested)
   elif flushFailed: ecCopy
   elif stopped: ecStopped
   else: ecOk
+
+proc interruptedText*(e: WinddError): string =
+  ## What an operation aborted by the stop request says: interrupted, and,
+  ## where a write may have been in progress, that the target is incomplete.
+  ## The first Ctrl+C aborts a blocked call but never a write in flight, so
+  ## only a flush or a set-end can have been cut short.
+  result = "interrupted"
+  case e.op
+  of opOpen: result.add " while opening"
+  of opRead: result.add " while reading"
+  of opWrite: result.add " while writing"
+  of opSetEof: result.add " while setting the end of the target"
+  of opFlush: result.add " while flushing"
+  of opAlloc: discard
+  if e.op in {opWrite, opSetEof, opFlush}:
+    result.add "; the target may be incomplete or not fully flushed"
 
 const elevationHint* = "run from an elevated prompt"
 

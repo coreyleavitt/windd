@@ -6,7 +6,7 @@
 ## device. A device is never opened for write here (RFC-0002).
 
 import std/options
-import devdesc, devquery, endpoint, spelling, wide, win32, win32error, win32handle, win32io
+import devdesc, devquery, endpoint, spelling, stop, wide, win32, win32error, win32handle, win32io
 
 export endpoint.Evidence
 
@@ -45,28 +45,31 @@ proc deviceKind*(hint: Hint; isCdrom, extentsAnswered,
   elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
   else: DeviceClass(kind: dkVolume, evidence: evNone)
 
-proc isWholeDiskLayout(h: Handle; length: int64): bool =
+proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): bool =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
   ## spans the length.
   var p: array[256, byte]
-  let r = ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len)
+  let r = ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len, stop)
   if r.isErr: return false
   let span = parsePartitionInfo(p, r.get)
   span.isSome and span.get.off == 0 and span.get.len == length
 
-proc volumeExtentsAnswered(h: Handle): bool =
+proc volumeExtentsAnswered(h: Handle; stop: StopSignal): bool =
   ## The volume stack answers the extents ioctl; a disk refuses it
   ## (ERROR_INVALID_FUNCTION). A spanned volume has more extents than the
   ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume.
   var buf: array[8 + 24, byte]
-  let r = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len)
+  let r = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
   r.isOk or r.error == ERROR_MORE_DATA
 
 proc openDevice*(path, spelling: string; hint = hkPath;
-                 deviceType = 0'u32): Result[Win32Device, WinddError] =
+                 deviceType = 0'u32;
+                 stop = noStop()): Result[Win32Device, WinddError] =
   ## `path` is the spelling layer's output. `hint` is what the spelling said
   ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
-  ## told apart by its handle.
+  ## told apart by its handle. The queries are stop-aware; several swallow
+  ## their own failure (a refused query is an answer), so a stop is checked
+  ## after each group and reported as the aborted open it is.
   let w = toWide(path)
   let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
                       nil, OPEN_EXISTING,
@@ -75,9 +78,12 @@ proc openDevice*(path, spelling: string; hint = hkPath;
     # openDevice is only ever reached for device endpoints.
     return err(openFailure(rSrc, spelling, getLastError(), deviceEndpoint = true))
   let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
+  template bailOnStop() =
+    if stop.stopped:
+      return err(win32Error(opOpen, rSrc, 0, ERROR_OPERATION_ABORTED, spelling))
 
   var length: int64
-  let lenQuery = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length)
+  let lenQuery = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length, stop)
   if lenQuery.isErr:
     return err(win32Error(opOpen, rSrc, 0, lenQuery.error, spelling,
                           "reading the device length"))
@@ -86,9 +92,10 @@ proc openDevice*(path, spelling: string; hint = hkPath;
                           msg: "reading the device length: the reply was truncated"))
 
   let probing = hint == hkPath and not isCdromType(deviceType)
-  let answered = probing and volumeExtentsAnswered(h)
+  let answered = probing and volumeExtentsAnswered(h, stop)
   let cls = deviceKind(hint, isCdromType(deviceType), answered,
-                       probing and not answered and isWholeDiskLayout(h, length))
+                       probing and not answered and isWholeDiskLayout(h, length, stop))
+  bailOnStop()
   d.kind = cls.kind
   d.evidence = cls.evidence
 
@@ -96,16 +103,18 @@ proc openDevice*(path, spelling: string; hint = hkPath;
     # Without this, reads stop at the file system's idea of the volume's end
     # and the trailing sectors are unreadable. Refusal is harmless: the
     # length above already covers the partition.
-    discard ioctl(h, FSCTL_ALLOW_EXTENDED_DASD_IO, nil, 0, nil, 0)
+    discard ioctl(h, FSCTL_ALLOW_EXTENDED_DASD_IO, nil, 0, nil, 0, stop)
 
-  let unitOpt = sectorSize(h)
+  let unitOpt = sectorSize(h, stop)
+  bailOnStop()
   if unitOpt.isNone:
     return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
                           msg: "cannot determine the sector size"))
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
-  let maxXfer = adapterMaxTransfer(h, unit)
+  let maxXfer = adapterMaxTransfer(h, unit, stop)
+  bailOnStop()
 
   let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject)
   if info.isErr: return err(info.error)

@@ -517,7 +517,9 @@ type
     # and before the slot is reused; payload is window[dstSkip ..< dstSkip +
     # payload] as written, valid only during the call
 proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
-          stop: ptr Atomic[bool]; alloc: BufAlloc; stopWake: Waitable): Outcome
+          stop: StopSignal; alloc: BufAlloc): Outcome
+# StopSignal (stop.nim) is one value: the flag the loop polls and the event the
+# read wait also wakes on; noStop() is the value for a caller with no interrupt.
 # The drain rule: the engine makes its slots (window, stage, one record per
 # endpoint) once, before any I/O, and has one exit. The transfer loop runs in a
 # try/finally, so a normal end, an error, a stop and a Defect all pass through
@@ -887,12 +889,22 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 | 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
 | 4 | interrupted; target is exactly the confirmed prefix |
 
-Ctrl+C and Ctrl+Break set an atomic stop flag. The engine finishes the
-in-flight transfer and its edge fix-up, sets the final length, prints the
-summary and exits 4. The handler runs on its own thread and blocks until the
-main thread is done, which for `CTRL_CLOSE_EVENT` is bounded by the system's
-roughly five-second limit. If the finishing write fails, exit 3 wins: the
-data is suspect. A process with no console (a scheduled task, a service)
+Ctrl+C and Ctrl+Break set an atomic stop flag and a manual-reset stop event
+(together one `StopSignal`), then call `CancelSynchronousIo` on the main
+thread, so a blocked open, probe, flush or set-end call is released as well as
+the engine's read wait and `devquery.ioctl`'s overlapped wait. The engine
+finishes the in-flight transfer and its edge fix-up, sets the final length,
+prints the summary and exits 4. An operation aborted
+(`ERROR_OPERATION_ABORTED`) while the flag is set is an interrupt wherever it
+happened, never an I/O error; with the flag clear it stays an error. Writes are
+never cancelled; a flush or set-end that the cancel cut short is reported as
+interrupted, and the target may then be incomplete or not fully flushed. The
+handler runs on its own thread and blocks until the main thread is done, which
+for `CTRL_CLOSE_EVENT` is bounded by the system's roughly five-second limit. A
+second press while the first is still being handled returns FALSE at once, so
+the default handler terminates the process: the operator's explicit override of
+an orderly stop that is taking too long. If the finishing write fails, exit 3
+wins: the data is suspect. A process with no console (a scheduled task, a service)
 receives no ctrl events; `--help` says so. RFC-0004 will take exit 5 for a
 verify mismatch.
 

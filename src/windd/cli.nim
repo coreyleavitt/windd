@@ -5,7 +5,7 @@
 
 import std/[monotimes, options, os, strutils, times]
 import errors, win32error
-import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam,
+import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 
 proc progressInterval(): Duration =
@@ -20,14 +20,19 @@ proc complain(e: WinddError; spelling: string) =
   ## The only place an error becomes text. The adapter that raised the error
   ## stamped the role (the one authority for it); the caller knows what the
   ## user typed for that side and supplies it when the adapter did not.
+  ## An operation the stop request aborted is not a failure: it says so.
   var v = e
   if v.endpoint.len == 0: v.endpoint = spelling
-  say(sErr, "windd: " & $v)
+  if abortedByStop(v, stopSignal().stopped):
+    say(sErr, "windd: " & interruptedText(v))
+  else:
+    say(sErr, "windd: " & $v)
 
 proc report(e: WinddError; spelling: string): int =
-  ## Print an error and return the exit code of its class.
+  ## Print an error and return the exit code of its class (an abort the stop
+  ## request caused is exit 4, here and at the end of the copy alike).
   complain(e, spelling)
-  exitCode(failureClass(e))
+  exitCode(failureClass(e, stopSignal().stopped))
 
 proc reportProbe(e: WinddError; spec: EndpointSpec): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
@@ -61,7 +66,8 @@ proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
   ## Ok, or the exit code of the failure, already reported.
   case route
   of rtDevice:
-    let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType)
+    let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType,
+                       stopSignal())
     if d.isErr: return err(report(d.error, spec.spelling))
     ok(Opened(ep: d.get))
   of rtFile:
@@ -152,8 +158,8 @@ proc runCopy(a: Operands): int =
     obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  let outcome = copy(p.get, src, dst, obs, addr stopFlag, allocatorFor(a.dst),
-                     stopWaitable())
+  let stopNow = stopSignal()
+  let outcome = copy(p.get, src, dst, obs, stopNow, allocatorFor(a.dst))
   emit(sErr, prog.finish())
 
   # Report.
@@ -161,6 +167,7 @@ proc runCopy(a: Operands): int =
     let oe = outcome.error.get
     complain(oe, if oe.role == rSrc: a.src else: a.dst)
   var flushFailed = false
+  var flushAborted = false      # the stop request aborted the flush: an interrupt
   if pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
     # whatever the copy's status (GNU runs synchronize_output after dd_copy).
@@ -168,12 +175,14 @@ proc runCopy(a: Operands): int =
     let fl = dst.flush()
     if fl.isErr:
       complain(fl.error, a.dst)
-      flushFailed = true
+      flushAborted = abortedByStop(fl.error, stopNow.stopped)
+      flushFailed = not flushAborted
     else:
       tr.traceFlush(rDst)
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.
-  let code = exitCode(copyClass(outcome.error, outcome.stopped, flushFailed))
+  let code = exitCode(copyClass(outcome.error, outcome.stopped or flushAborted,
+                                flushFailed, stopNow.stopped))
   # GNU prints the statistics after a mid-copy error too, after the message.
   if a.status != stNone: emit(sErr, notices)
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))

@@ -14,7 +14,7 @@
 ##  - the buffer allocator is the engine's own injection point.
 
 import std/strutils
-import alignedbuf, endpoint, nobuf, win32, win32error, win32file
+import alignedbuf, endpoint, nobuf, win32, win32error, win32file, win32io
 
 type
   Fault* = enum
@@ -26,6 +26,7 @@ type
     fAllocFail = ".allocfail."  ## the transfer buffers fail as under a commit limit (8)
     fUnitFail = ".unitfail."    ## the FileStorageInfo query is rejected (87)
     fUnitZero = ".unitzero."    ## FileStorageInfo reports a logical sector size of 0
+    fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
 
   FaultSpec* = set[Fault]
 
@@ -35,7 +36,7 @@ func allMarkers(): array[Fault, string] =
 const
   markers* = allMarkers()
     ## Every marker, derived from the enum, for tests that must cover all.
-  runtimeFaults = {fMidFail, fIoRef, fFlushFail}
+  runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang}
   errIoDevice = 1117'u32
   errNotEnoughMemory = 8'u32
 
@@ -57,20 +58,46 @@ proc withFaults*(ep: Endpoint): Endpoint =
                 geo: ep.geo, caps: ep.caps, identity: ep.identity, role: ep.role,
                 spelling: ep.spelling)
 
+type HangIo = ref object of Io
+  ## The record of a ".hang." source: a read that never completes by itself.
+  ## `ev` is its wake; only cancel signals it, and finish then reports the
+  ## abort the way CancelIoEx does.
+  ev: OsHandle
+
 method newIo*(e: FaultEndpoint): Result[Io, WinddError] =
-  e.inner.newIo()                  # a decorator never subclasses Io
+  if fHang notin e.faults:
+    return e.inner.newIo()         # a decorator never subclasses Io
+  let ev = createEventW(nil, 1, 0, nil)
+  if ev == nil:
+    return Result[Io, WinddError].err(
+      win32Error(opAlloc, e.role, 0, getLastError(), e.spelling, "creating the transfer event"))
+  let h = HangIo(ev: OsHandle(h: ev))
+  h.wake = Waitable(ev)
+  Result[Io, WinddError].ok(Io(h))
 
 method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Started =
+  if fHang in e.faults:
+    io.arm(kind, off, len, buf)
+    return stPending
   e.inner.start(io, kind, off, len, buf)
 
 method poll*(e: FaultEndpoint; io: Io): bool =
+  if fHang in e.faults: return io.state != ioPending
   e.inner.poll(io)
 
 method cancel*(e: FaultEndpoint; io: Io) =
+  if fHang in e.faults:
+    if io.state == ioPending: discard setEvent(HangIo(io).ev.h)
+    return
   e.inner.cancel(io)
 
 method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
+  if fHang in e.faults:
+    if io.state == ioSettled: return io.res
+    discard waitForSingleObject(HangIo(io).ev.h, INFINITE)
+    return io.settle(IoResult.err(win32Error(opRead, e.role, io.off, ERROR_OPERATION_ABORTED,
+                                             e.spelling)))
   # The transfer completes first so its resources are released; its outcome is
   # then replaced. A refusal past the first transfer has the shape of an
   # alignment bug, which must stay exit 3; ".ioref." refuses every transfer of

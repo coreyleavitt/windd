@@ -3,7 +3,7 @@
 
 import std/[atomics, options, unittest]
 import vendor/results
-import windd/[endpoint, errors, nullendpoint, plan, engine]
+import windd/[endpoint, errors, nullendpoint, plan, engine, stop]
 import ../support/memendpoint
 
 proc pattern(n: int; seed = 0): seq[byte] =
@@ -42,7 +42,8 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   if stopAfter > 0:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
       if writes == stopAfter: stop[].store(true)
-  Run(outcome: copy(p, src, dst, nil, stop), src: src, dst: dst, p: p)
+  Run(outcome: copy(p, src, dst, nil, (if stop != nil: initStop(stop) else: noStop())),
+      src: src, dst: dst, p: p)
 
 proc caseOk(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
             notrunc = false): bool =
@@ -373,7 +374,7 @@ suite "interrupt at an unaligned edge (F26)":
       if reads == readNo: flag.store(true)
     (if raiseOn == rSrc: srcEp else: dstEp).onRead = trip
     result.ts = all(p)
-    result.r = Run(outcome: copy(p, srcEp, dstEp, nil, addr flag), src: srcEp, dst: dstEp, p: p)
+    result.r = Run(outcome: copy(p, srcEp, dstEp, nil, initStop(addr flag)), src: srcEp, dst: dstEp, p: p)
 
   test "a stop during the head merge read: the head transfer is written whole, then the copy stops":
     for (su, du) in combos:

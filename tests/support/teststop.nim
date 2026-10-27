@@ -1,0 +1,26 @@
+## A test's own stop signal: the flag and the manual-reset event of a real
+## interrupt, owned by the test and driven by hand. `trigger` does what the
+## handler does, in the handler's order (flag, then event).
+
+import std/atomics
+import windd/[endpoint, stop, win32, win32io]
+
+type
+  TestStop* = ref object
+    flag: Atomic[bool]      # a ref: the signal holds this field's address
+    ev: OsHandle
+    sig*: StopSignal
+
+proc newTestStop*(withWake = true): TestStop =
+  ## `withWake = false` is a signal whose flag is polled but which wakes no wait.
+  result = TestStop()
+  result.flag.store(false)
+  if withWake:
+    result.ev = OsHandle(h: createEventW(nil, 1, 0, nil))
+    result.sig = initStop(addr result.flag, Waitable(result.ev.h))
+  else:
+    result.sig = initStop(addr result.flag)
+
+proc trigger*(t: TestStop) =
+  t.flag.store(true)
+  if t.ev.h != nil: discard setEvent(t.ev.h)

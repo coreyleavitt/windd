@@ -152,7 +152,7 @@ run of tests/host/*.ps1.
 - [x] s17 elevation hint (host, self-demoting; UNELEVATED-ERRORS: PASS, run 40432157931 at 893252e)
 - [x] s18 interrupt (exit 4)
 - [x] s19 no-buffering-refused fallback
-- [ ] s20 W1 elevation hint on a denied device probe
+- [x] s20 W1 elevation hint on a denied device probe (host, UNELEVATED-ERRORS: PASS, run 40459686780 at f6c4429; RED run 40458781674: three demoted volume hint vectors FAIL)
 - [ ] s21 W2 device gate: target mode, independent cap oracle, DASD mutation measured
 - [ ] s22 W3 direct flags forbid the fallback
 - [ ] s23 W4 short and empty targets probed

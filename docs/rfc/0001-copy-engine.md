@@ -152,7 +152,7 @@ body  = "Fallback only when the NO_BUFFERING open fails, or a one-sector aligned
 [[slice]]
 id    = "s20"
 title = "Wiring W1: an access-denied zero-access probe of a device spelling carries the elevation hint"
-state = "pending"
+state = "done"
 gate  = "tests/host/unelevated_errors.ps1"
 body  = "Wiring audit W1 (kind 2). wantsElevationHint is consumed by openDevice (src/windd/win32device.nim#L121) but not by the probe (src/windd/probe.nim#L128), which runs first (src/windd/cli.nim#L76-L78). A volume carrying an admin-only DACL (the s15 fixture's vol:E, demoted) is refused at the probe with error 5 and no hint. Wire the hint for a probe failure on a device spelling (classify hint != hkPath, or a \\\\.\\ / \\\\?\\ device path); add a demoted vol:E (and \\\\.\\E:) vector to unelevated_errors.ps1 asserting exit 2 and the hint."
 

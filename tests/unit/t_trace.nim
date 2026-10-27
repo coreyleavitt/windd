@@ -3,7 +3,7 @@
 ## only on devices. Pure: no process, no files except the tracer's own.
 
 import std/[options, os, strutils, unittest]
-import windd/[endpoint, memendpoint, trace]
+import windd/[endpoint, nullendpoint, trace]
 
 proc fileId(source: IdSource): Identity =
   known(FileIdentity(volume: 1, source: source))

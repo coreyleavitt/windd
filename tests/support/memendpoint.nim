@@ -1,7 +1,10 @@
-## In-memory and discarding endpoints. Both complete inside start.
+## The in-memory endpoint: a test fixture, never linked into the exe (cli.nim
+## does not import it). It completes inside start, enforces the alignment rules
+## of a raw device, and carries the fault and observation fields the engine and
+## planner tests drive. The discarding endpoint is src/windd/nullendpoint.nim.
 
 import std/options
-import endpoint
+import windd/endpoint
 
 type
   MemIo = ref object of Io
@@ -11,13 +14,10 @@ type
 
   MemEndpoint* = ref object of Endpoint
     data: seq[byte]
-    # Test seams: behaviour of a test endpoint, never of a real one.
     failAt*: Option[int64]            # any I/O touching this offset fails with code 33
     strictReads*: bool                # a read ending past the length rounded up to the unit fails (code 87), as a raw disk may
     writeLog*: seq[WriteRecord]       # every write, whole windows included
     onWrite*: proc (e: MemEndpoint; writes: int) {.closure.}  # after each completed write
-
-  NullEndpoint* = ref object of Endpoint
 
 const
   errInvalidParameter = 87'u32
@@ -28,10 +28,6 @@ proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
   MemEndpoint(
     geo: Geometry(length: some(int64(data.len)), unit: unit, maxTransfer: maxTransfer),
     caps: {cRead, cWrite, cResize}, role: role, data: data)
-
-proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
-  NullEndpoint(geo: Geometry(length: none(int64), unit: unit, maxTransfer: int.high),
-               caps: {cWrite}, role: rDst, spelling: spelling)
 
 proc contents*(e: MemEndpoint): seq[byte] = e.data
 
@@ -54,10 +50,6 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
   ok(io.len)
 
 method newIo*(e: MemEndpoint; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io =
-  MemIo(off: off, len: len, buf: buf, kind: kind)
-
-method newIo*(e: NullEndpoint; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Io =
   MemIo(off: off, len: len, buf: buf, kind: kind)
 
@@ -101,15 +93,3 @@ method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
 
 method flush*(e: MemEndpoint): Result[void, WinddError] =
   ok()
-
-method start*(e: NullEndpoint; io: Io) =
-  MemIo(io).res = checkRules(e, io)
-
-method finish*(e: NullEndpoint; io: Io): Result[int, WinddError] =
-  MemIo(io).res
-
-method flush*(e: NullEndpoint): Result[void, WinddError] =
-  ok()
-
-method describe*(e: NullEndpoint): OpenInfo =
-  baseInfo(e, ekNull)

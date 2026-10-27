@@ -2,7 +2,8 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, memendpoint, plan, engine]
+import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, engine]
+import ../support/memendpoint
 
 proc pattern(n: int): seq[byte] =
   ## Non-repeating bytes: each index hashed, so a shifted copy cannot match.

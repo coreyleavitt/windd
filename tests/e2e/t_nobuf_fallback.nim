@@ -9,6 +9,7 @@
 ## (WINDD_EXE) is also run, to prove it ignores every marker.
 
 import std/[os, osproc, sequtils, streams, strtabs, strutils, unittest]
+import windd/faults
 
 const
   fileNoIntermediateBuffering = 0x08
@@ -97,12 +98,14 @@ suite "fallback, release exe":
     check seamExe.len > 0 and fileExists(seamExe)
 
   test "the release exe ignores every marker: unbuffered, nothing named":
-    for marker in [".nobuf.", ".probefail.", ".midfail.", ".ioref."]:
+    # `markers` is faults.nim's own table, so a new fault cannot be forgotten.
+    # conv=fsync so the flush a target's marker would fail is exercised too.
+    for marker in markers:
       let src = scratch("a" & marker & "bin")
       let dst = scratch("b" & marker & "bin")
       let data = pattern(size)
       writeFile(src, data)
-      let r = run(exe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+      let r = run(exe, ["if=" & src, "of=" & dst, "--transfer-size=64K", "conv=fsync"])
       check r.code == 0
       check readFile(dst) == data
       check r.noticeLines.len == 0
@@ -110,6 +113,14 @@ suite "fallback, release exe":
       r.checkBuffered("dst", false)
       removeFile(src)
       removeFile(dst)
+
+  test "the release exe does not contain the marker strings; the seam exe does":
+    # Ignoring a marker is not enough: the fault code must not be linked.
+    let release = readFile(exe)
+    let seamBin = readFile(seamExe)
+    for marker in markers:
+      check marker notin release
+      check marker in seamBin
 
 suite "fallback, seam exe":
   test "unmarked paths stay unbuffered and say nothing":

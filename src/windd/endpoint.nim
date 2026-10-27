@@ -44,18 +44,31 @@ type
     caps*: set[Cap]
     role*: Role
 
+# The interface is total. Nim cannot make a method's override mandatory at
+# compile time, so no base method crashes: each default is an ordinary value
+# (a plain Io, a no-op start, a typed "not implemented" error), and an
+# endpoint that forgets an override fails that operation as a reported error
+# in words. Capabilities stay the first gate: the engine refuses a missing cap
+# before any I/O and calls setEof only for cResize.
+
+const notImplemented = "this endpoint does not implement it"
+
 method newIo*(e: Endpoint; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Io {.base.} =
-  raiseAssert "Endpoint.newIo is abstract"
+  Io(off: off, len: len, buf: buf, kind: kind)
 
 method start*(e: Endpoint; io: Io) {.base.} =
-  raiseAssert "Endpoint.start is abstract"
+  discard
 
 method finish*(e: Endpoint; io: Io): Result[int, WinddError] {.base.} =
-  raiseAssert "Endpoint.finish is abstract"
+  IoResult.err(WinddError(op: (if io.kind == ioRead: opRead else: opWrite),
+                          role: e.role, offset: io.off,
+                          msg: "transfers: " & notImplemented))
 
 method setEof*(e: Endpoint; n: int64): Result[void, WinddError] {.base.} =
-  raiseAssert "Endpoint.setEof is abstract"
+  VoidResult.err(WinddError(op: opSetEof, role: e.role, offset: n,
+                            msg: "setting the end: " & notImplemented))
 
 method flush*(e: Endpoint): Result[void, WinddError] {.base.} =
-  raiseAssert "Endpoint.flush is abstract"
+  VoidResult.err(WinddError(op: opFlush, role: e.role,
+                            msg: "flushing: " & notImplemented))

@@ -1,7 +1,7 @@
 ## The synchronous executor: runs a plan, owns no policy.
 
 import std/[atomics, options]
-import alignedbuf, endpoint, plan
+import alignedbuf, endpoint, plan, wide
 
 type
   Outcome* = object
@@ -46,16 +46,36 @@ proc capRefusal(p: CopyPlan; src, dst: Endpoint): Option[WinddError] =
   if cRead notin dst.caps and needsTargetRead(p):
     return refuse(rDst, "does not support reading, which keeping its existing bytes needs")
 
+proc allocFailure(size: int; code: uint32): WinddError =
+  ## The window or stage could not be allocated: before any I/O, so an
+  ## open-class failure (exit 2), with the way out in the hint.
+  let text = messageFor(code)
+  WinddError(op: opAlloc, code: code,
+             msg: $size & " bytes requested" & (if text.len > 0: ": " & text else: ""),
+             hint: "use a smaller bs= or --transfer-size=")
+
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
-           stop: ptr Atomic[bool] = nil): Outcome =
+           stop: ptr Atomic[bool] = nil; alloc: BufAlloc = newAlignedBuf): Outcome =
+  ## `alloc` makes the window and the stage buffer; a test passes one that
+  ## fails where a real machine would have to be out of commit.
   let refusal = capRefusal(p, src, dst)
   if refusal.isSome:
     result.error = refusal
     return
   let unit = p.unit
   let wmax = windowBytes(p)
-  let win = newAlignedBuf(max(wmax, unit))
-  let stage = newAlignedBuf(wmax + unit)
+  let winSize = max(wmax, unit)
+  let winBuf = alloc(winSize)
+  if winBuf.isErr:
+    result.error = some(allocFailure(winSize, winBuf.error))
+    return
+  let stageSize = wmax + unit
+  let stageBuf = alloc(stageSize)
+  if stageBuf.isErr:
+    result.error = some(allocFailure(stageSize, stageBuf.error))
+    return
+  let win = winBuf.get
+  let stage = stageBuf.get
   let resizable = cResize in dst.caps
 
   if resizable and p.truncateTo.isSome:

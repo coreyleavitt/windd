@@ -3,7 +3,7 @@
 
 import std/[monotimes, options, os, strutils, times]
 import errors, win32io
-import engine, endpoint, help, interrupt, inventory, memendpoint, nobuf, operands, output, plan, probe, progress,
+import alignedbuf, engine, endpoint, help, interrupt, inventory, memendpoint, nobuf, operands, output, plan, probe, progress,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 
 proc progressInterval(): Duration =
@@ -14,23 +14,22 @@ proc progressInterval(): Duration =
   except ValueError: discard
   initDuration(milliseconds = if ms > 0: ms else: 1000)
 
-proc complain(e: WinddError; role: Role; spelling: string) =
-  ## The only place an error becomes text. The caller knows which side failed
-  ## and what the user typed for it, so both are stamped on here when the
-  ## layer that raised the error did not know them.
+proc complain(e: WinddError; spelling: string) =
+  ## The only place an error becomes text. The adapter that raised the error
+  ## stamped the role (the one authority for it); the caller knows what the
+  ## user typed for that side and supplies it when the adapter did not.
   var v = e
-  v.role = role
   if v.endpoint.len == 0: v.endpoint = spelling
   say(sErr, "windd: " & $v)
 
-proc complainProbe(e: WinddError; role: Role; spec: EndpointSpec) =
+proc complainProbe(e: WinddError; spec: EndpointSpec) =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
   ## is, so the spelling decides whether access denied carries the elevation
   ## hint (a Mount-DiskImage volume refuses the probe itself).
   var v = e
   if wantsElevationHint(v.code, isDeviceEndpoint(spec), processIsElevated):
     v.hint = elevationHint
-  complain(v, role, spec.spelling)
+  complain(v, spec.spelling)
 
 proc fail(msg: string): int =
   say(sErr, "windd: " & msg)
@@ -84,7 +83,7 @@ proc runCli*(args: seq[string]): int =
   # Classify what each path opens as, before anything is opened for I/O.
   let sp = probe(ss.get.path, rSrc)
   if sp.isErr:
-    complainProbe(sp.error, rSrc, ss.get)
+    complainProbe(sp.error, ss.get)
     return 2
   trace(probeLine(rSrc, sp.get))
   case sp.get.kind
@@ -100,7 +99,7 @@ proc runCli*(args: seq[string]): int =
 
   let dp = probe(ds.get.path, rDst)
   if dp.isErr:
-    complainProbe(dp.error, rDst, ds.get)
+    complainProbe(dp.error, ds.get)
     return 2
   trace(probeLine(rDst, dp.get))
   case dp.get.kind
@@ -124,7 +123,7 @@ proc runCli*(args: seq[string]): int =
       of hkPath: dkUnknown
     let d = openDevice(ss.get.path, a.src, hint, sp.get.deviceType)
     if d.isErr:
-      complain(d.error, rSrc, a.src)
+      complain(d.error, a.src)
       return 2
     src = d.get
     srcOpen = openLine(rSrc, a.src, kindName(d.get.kind), d.get.geo.unit,
@@ -133,7 +132,7 @@ proc runCli*(args: seq[string]): int =
   else:
     let f = openFile(ss.get.path, a.src, rSrc, allowFallback = not pol.srcDirect)
     if f.isErr:
-      complain(f.error, rSrc, a.src)
+      complain(f.error, a.src)
       return 2
     src = f.get
     srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
@@ -154,7 +153,7 @@ proc runCli*(args: seq[string]): int =
     if f.isErr:
       if f.error.msg == targetChangedMsg:
         return fail(targetChangedMsg & ": " & a.dst)
-      complain(f.error, rDst, a.dst)
+      complain(f.error, a.dst)
       return 2
     dst = f.get
     dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.geo.maxTransfer,
@@ -192,11 +191,18 @@ proc runCli*(args: seq[string]): int =
     obs = proc (dstOff: int64; len: int) =
       seen += len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  let outcome = copy(p.get, src, dst, obs, addr stopFlag)
+  var alloc: BufAlloc = newAlignedBuf
+  when defined(winddNobufSeam):
+    # Test-build seam (with win32file's markers): ".allocfail." in the target
+    # spelling makes the transfer buffers fail as VirtualAlloc does under a
+    # commit limit, ERROR_NOT_ENOUGH_MEMORY (8).
+    if ".allocfail." in a.dst:
+      alloc = proc (size: int): AllocResult = AllocResult.err(8'u32)
+  let outcome = copy(p.get, src, dst, obs, addr stopFlag, alloc)
   emit(sErr, prog.finish())
   if outcome.error.isSome:
     let oe = outcome.error.get
-    complain(oe, oe.role, if oe.role == rSrc: a.src else: a.dst)
+    complain(oe, if oe.role == rSrc: a.src else: a.dst)
   var flushFailed = false
   if pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
@@ -204,7 +210,7 @@ proc runCli*(args: seq[string]): int =
     # The endpoint traces the flush once it has succeeded.
     let fl = dst.flush()
     if fl.isErr:
-      complain(fl.error, rDst, a.dst)
+      complain(fl.error, a.dst)
       flushFailed = true
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.

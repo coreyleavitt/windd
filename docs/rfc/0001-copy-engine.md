@@ -390,6 +390,10 @@ type
     geo: Geometry
     caps: set[Cap]
     role: Role
+# The interface is total: Nim cannot force an override at compile time, so no
+# base method crashes. newIo returns a plain Io, start is a no-op, and finish,
+# setEof and flush return a typed "not implemented" WinddError; a forgotten
+# override is a reported error, and the engine's cap check refuses first.
 method newIo(e: Endpoint; kind: IoKind; off: int64; len: int;
              buf: ptr UncheckedArray[byte]): Io {.base.}
 method start(e: Endpoint; io: Io) {.base.}              # may complete at once
@@ -446,13 +450,21 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 # needs cRead, the target cWrite, and the target cRead when a transfer merges
 # (NullEndpoint's oldLen is 0, so nothing merges on it). A miss is an error
 # value (op opOpen, the role, a spelling-free reason); 0002 flips Win32Device.
+# The window and stage come from an injected `alloc: BufAlloc = newAlignedBuf`
+# (alignedbuf.nim; AlignedBuf is a ref, newAlignedBuf returns Result[AlignedBuf,
+# uint32] carrying the VirtualAlloc code). A failure is an error value of op
+# opAlloc, before any I/O: nothing written, the target not even truncated.
 # progress.nim  pure fold over samples; injected clock
 # summary.nim   pure: Outcome + ibs/obs -> GNU three-line summary (record math here)
 # inventory.nim pure model and render(...): string
-# win32inventory.nim  enumerate(): Result[Inventory, WinddError] (I/O)
-# errors.nim    WinddError value;
+# win32inventory.nim  enumerate(): Result[Inventory, ListFailure] (I/O; a listing
+#               has no source, target or offset, so its failure is inventory.nim's
+#               ListFailure, not a WinddError). win32device.ioctl returns
+#               Result[int, uint32]: the bytes returned, or the code at the call.
+# errors.nim    WinddError value (the copy path's only error type);
 proc exitCode(error: Option[WinddError]; stopped, flushFailed: bool): int
-#               error or failed final flush -> 3; else stopped -> 4; else 0
+#               opOpen or opAlloc error -> 2; other error or failed final flush
+#               -> 3; else stopped -> 4; else 0
 # cli.nim       the only module that prints or exits
 ```
 
@@ -721,7 +733,7 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 |---|---|
 | 0 | success (including GNU's skip-past-EOF case) |
 | 1 | usage error or planner refusal; nothing was written |
-| 2 | open, permission, sharing, `excl` or `nocreat` failure |
+| 2 | open, permission, sharing, `excl` or `nocreat` failure, or the transfer buffers cannot be allocated (`bs=4G` on a commit-limited machine): a failure to set up, before any byte moves |
 | 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
 | 4 | interrupted; target is exactly the confirmed prefix |
 

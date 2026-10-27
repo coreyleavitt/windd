@@ -72,15 +72,23 @@ proc u32At*(b: openArray[byte]; off: int): uint32 =
 proc i64At*(b: openArray[byte]; off: int): int64 =
   int64(uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32))
 
+type
+  IoctlResult* = Result[int, uint32]
+    ## DeviceIoControl: the bytes the driver returned, or the Win32 code it
+    ## failed with, read at the call and never later.
+
 proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
-           outBuf: pointer; outSize: int): bool =
+           outBuf: pointer; outSize: int): IoctlResult =
   var returned: DWORD
-  deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
-                  addr returned, nil) != 0
+  if deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
+                     addr returned, nil) != 0:
+    IoctlResult.ok(int(returned))
+  else:
+    IoctlResult.err(getLastError())
 
 proc queryProperty(h: Handle; propertyId: uint32; buf: var array[64, byte]): bool =
   var q = StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery)
-  ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr buf[0], buf.len)
+  ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr buf[0], buf.len).isOk
 
 proc isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
 
@@ -93,7 +101,7 @@ proc sectorSize*(h: Handle): Option[int] =
     let n = u32At(buf, 16)           # BytesPerLogicalSector
     if isUnit(n): return some(int(n))
   var geo: array[256, byte]
-  if ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len):
+  if ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len).isOk:
     let n = u32At(geo, 20)           # DISK_GEOMETRY.BytesPerSector
     if isUnit(n): return some(int(n))
   var storage: FileStorageInfo
@@ -133,7 +141,7 @@ proc isWholeDiskLayout(h: Handle; length: int64): bool =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
   ## spans the length.
   var p: array[256, byte]
-  if not ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len):
+  if ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len).isErr:
     return false
   i64At(p, 8) == 0 and i64At(p, 16) == length
 
@@ -142,9 +150,8 @@ proc volumeExtentsAnswered(h: Handle): bool =
   ## (ERROR_INVALID_FUNCTION). A spanned volume has more extents than the
   ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume.
   var buf: array[8 + 24, byte]
-  if ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len):
-    return true
-  getLastError() == ERROR_MORE_DATA
+  let r = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len)
+  r.isOk or r.error == ERROR_MORE_DATA
 
 proc openDevice*(path, spelling: string; hint = dkUnknown;
                  deviceType = 0'u32): Result[Win32Device, WinddError] =
@@ -164,8 +171,9 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
   let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
 
   var length: int64
-  if not ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length):
-    return err(win32Error(opOpen, rSrc, 0, getLastError(), spelling,
+  let lenQuery = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length)
+  if lenQuery.isErr:
+    return err(win32Error(opOpen, rSrc, 0, lenQuery.error, spelling,
                           "reading the device length"))
 
   let probing = hint == dkUnknown and not isCdromType(deviceType)

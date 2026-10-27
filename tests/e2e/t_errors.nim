@@ -407,3 +407,43 @@ suite "a source shorter than planned":
       check same
     removeFile(sp)
     removeFile(dp)
+
+suite "exit 2: the transfer buffers cannot be allocated (F1)":
+  ## ".allocfail." in the target spelling (seam build) makes the window
+  ## allocation fail with ERROR_NOT_ENOUGH_MEMORY (8), as VirtualAlloc does for
+  ## bs=4G on a commit-limited machine. It happens after the open and before
+  ## any byte moves: an open-class failure, exit 2, an existing target intact.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  proc runSeam(args: openArray[string]): Run =
+    let p = startProcess(seamExe, args = @args, env = childEnv(), options = {})
+    result.err = p.errorStream.drain()
+    discard p.outputStream.drain()
+    result.code = p.waitForExit()
+    p.close()
+
+  test "is a windd error with exit 2, not a Nim trace, and writes nothing":
+    check seamExe.len > 0 and fileExists(seamExe)
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.allocfail.bin")
+    writeBytes(sp, pattern(256 * K))
+    writeBytes(dp, pattern(300 * K, seed = 7))
+    let r = runSeam(@["if=" & sp, "of=" & dp, "conv=notrunc"])
+    check r.code == 2
+    check "windd: allocating the transfer buffers: " in r.err
+    check "bytes requested" in r.err
+    check "(error 8)" in r.err
+    check "smaller bs=" in r.err
+    check "Traceback" notin r.err and "SIGSEGV" notin r.err and "Error: unhandled" notin r.err
+    check readFile(dp) == pattern(300 * K, seed = 7)
+    removeFile(sp)
+    removeFile(dp)
+
+  test "without the marker the same build copies":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(256 * K))
+    check runSeam(@["if=" & sp, "of=" & dp]).code == 0
+    check readFile(dp) == pattern(256 * K)
+    removeFile(sp)
+    removeFile(dp)

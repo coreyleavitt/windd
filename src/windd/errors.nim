@@ -3,7 +3,7 @@
 import std/options
 
 type
-  IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opList
+  IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc
   Role* = enum rSrc, rDst
 
   WinddError* = object
@@ -21,9 +21,12 @@ type
     msg*: string
 
 proc exitCode*(error: Option[WinddError]; stopped, flushFailed: bool): int =
-  ## The process exit code of a copy: a copy error or a failed final flush is
-  ## 3, which beats an interrupt (4); otherwise 0.
-  if error.isSome or flushFailed: 3
+  ## The process exit code of a copy. An error before the first byte moved (an
+  ## open refused, or the transfer buffers not allocatable) is 2, the table's
+  ## open-class failure; any other copy error, or a failed final flush, is 3,
+  ## which beats an interrupt (4); otherwise 0.
+  if error.isSome and error.get.op in {opOpen, opAlloc}: 2
+  elif error.isSome or flushFailed: 3
   elif stopped: 4
   else: 0
 
@@ -53,24 +56,19 @@ proc tidyMessage*(raw: string): string =
 
 proc `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
-  ## offset where one applies, then the reason and the Win32 code.
-  if e.op == opList:
-    # Listing has no source or target: the message is the whole account.
-    result = "listing disks: " & e.msg
-    if e.code != 0:
-      result.add " (error " & $e.code & ")"
-    return
-  let opName = case e.op
+  ## offset where one applies, then the reason and the Win32 code. The
+  ## transfer buffers belong to neither endpoint, so an allocation names none.
+  result = case e.op
     of opOpen: "opening"
     of opRead: "reading"
     of opWrite: "writing"
     of opSetEof: "setting the end of"
     of opFlush: "flushing"
-    of opList: "listing"
-  let roleName = if e.role == rSrc: "source" else: "target"
-  result = opName & " " & roleName
-  if e.endpoint.len > 0:
-    result.add " " & e.endpoint
+    of opAlloc: "allocating the transfer buffers"
+  if e.op != opAlloc:
+    result.add (if e.role == rSrc: " source" else: " target")
+    if e.endpoint.len > 0:
+      result.add " " & e.endpoint
   if e.op in {opRead, opWrite, opSetEof}:
     result.add " at offset " & $e.offset
   if e.msg.len > 0:

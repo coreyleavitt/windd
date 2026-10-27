@@ -35,7 +35,7 @@
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import errors, inventory, wide, win32, win32device, win32io
+import inventory, wide, win32, win32device, win32io
 
 const
   fileDeviceDisk = 7'u32
@@ -47,13 +47,12 @@ proc openZero(path: string): OsHandle =
   OsHandle(h: createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil))
 
-proc listError(code: DWORD; what: string): WinddError =
-  win32Error(opList, rSrc, 0, code, context = what)
+proc listError(code: DWORD; what: string): ListFailure =
+  ListFailure(step: what, code: code, text: messageFor(code))
 
 proc problemText(step: string; code: DWORD): string =
   ## "reading extents: Access is denied (error 5)", as the other errors read.
-  let e = listError(code, step)
-  e.msg & " (error " & $code & ")"
+  reason(listError(code, step))
 
 proc asciiAt(b: openArray[byte]; off: int): string =
   ## A NUL-terminated string at `off` in a property descriptor; 0 means absent.
@@ -85,8 +84,9 @@ proc describeDisk(n: int): DiskInfo =
 
   # DISK_GEOMETRY_EX: a 24 byte DISK_GEOMETRY, then DiskSize.
   var geo: array[256, byte]
-  if not ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len):
-    d.problem = problemText("reading disk geometry", getLastError())
+  let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len)
+  if geoQuery.isErr:
+    d.problem = problemText("reading disk geometry", geoQuery.error)
     return d
   d.size = i64At(geo, 24)
 
@@ -95,7 +95,9 @@ proc describeDisk(n: int): DiskInfo =
   var q = StoragePropertyQuery(propertyId: StorageDeviceProperty,
                                queryType: PropertyStandardQuery)
   var desc: array[2048, byte]
-  if ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr desc[0], desc.len):
+  let descQuery = ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr desc[0],
+                        desc.len)
+  if descQuery.isOk:
     d.removable = desc[10] != 0
     d.vendor = asciiAt(desc, int(u32At(desc, 12)))
     d.product = asciiAt(desc, int(u32At(desc, 16)))
@@ -106,7 +108,7 @@ proc describeDisk(n: int): DiskInfo =
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
     # legitimately lack them; the descriptor is the one every disk answers.
-    d.problem = problemText("reading device properties", getLastError())
+    d.problem = problemText("reading device properties", descQuery.error)
 
   let logical = sectorSize(h)
   d.logicalSector = logical.get(0)
@@ -115,13 +117,13 @@ proc describeDisk(n: int): DiskInfo =
   var aq = StoragePropertyQuery(propertyId: StorageAccessAlignmentProperty,
                                 queryType: PropertyStandardQuery)
   var al: array[64, byte]
-  if ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr aq, sizeof aq, addr al[0], al.len):
+  if ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr aq, sizeof aq, addr al[0], al.len).isOk:
     let p = u32At(al, 20)
     if isUnit(p): d.physicalSector = int(p)
   d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512))
   d
 
-proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], WinddError] =
+proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =
   # GUID_DEVINTERFACE_DISK {53f56307-b6bf-11d0-94f2-00a0c91efb8b}, little endian.
   var guid: array[16, byte] = [0x07'u8, 0x63, 0xf5, 0x53, 0xbf, 0xb6, 0xd0, 0x11,
                                0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b]
@@ -163,9 +165,10 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
       continue
     # STORAGE_DEVICE_NUMBER: DeviceType, DeviceNumber, PartitionNumber.
     var sdn: array[12, byte]
-    if not ioctl(oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len):
+    let sdnQuery = ioctl(oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
+    if sdnQuery.isErr:
       bad.add Unreadable(name: path,
-                         problem: problemText("reading the device number", getLastError()))
+                         problem: problemText("reading the device number", sdnQuery.error))
     elif u32At(sdn, 0) == fileDeviceDisk:
       let num = int(u32At(sdn, 4))
       if num notin numbers: numbers.add num
@@ -181,9 +184,8 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
   const step = "reading extents"
   var buf = newSeq[byte](8 + 24)
   for attempt in 0 .. 2:
-    var returned: DWORD
-    if deviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0],
-                       DWORD(buf.len), addr returned, nil) != 0:
+    let q = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len)
+    if q.isOk:
       let n = int(u32At(buf, 0))
       # VOLUME_DISK_EXTENTS: count @0, DISK_EXTENT[] @8; each is DiskNumber @0,
       # StartingOffset @8, ExtentLength @16 (24 bytes).
@@ -193,7 +195,7 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
         result.extents.add (disk: int(u32At(buf, o)), off: i64At(buf, o + 8),
                             len: i64At(buf, o + 16))
       return
-    let e = getLastError()
+    let e = q.error
     if e != ERROR_MORE_DATA:
       if e != ERROR_INVALID_FUNCTION:
         result.problem = problemText(step, e)
@@ -271,10 +273,11 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
     var buf = newSeq[byte](48 + 144 * 128)
     var read = false
     for attempt in 0 .. 2:
-      if ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len):
+      let q = ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
+      if q.isOk:
         read = true
         break
-      let e = getLastError()
+      let e = q.error
       if e != ERROR_INSUFFICIENT_BUFFER and e != ERROR_MORE_DATA: break
       buf = newSeq[byte](buf.len * 2)
     if not read: continue
@@ -289,7 +292,7 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
 
 type Partitions = proc (): seq[PartitionEntry]
 
-proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], WinddError] =
+proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], ListFailure] =
   ## `partitions` is consulted only for a volume that refused the open.
   var name = newSeq[uint16](260)
   let fh = findFirstVolumeW(addr name[0], DWORD(name.len))
@@ -332,7 +335,7 @@ proc firstOffset(v: VolumeInfo; disk: int): int64 =
   for e in v.extents:
     if e.disk == disk: result = min(result, e.off)
 
-proc enumerate*(): Result[Inventory, WinddError] =
+proc enumerate*(): Result[Inventory, ListFailure] =
   let setup = diskNumbersFromSetup()
   if setup.isErr: return err(setup.error)
   var table: seq[PartitionEntry]

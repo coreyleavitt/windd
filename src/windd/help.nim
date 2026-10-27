@@ -84,7 +84,8 @@ alternate data streams (f and f:s) are different files.
 Exit codes:
   0  success
   1  usage error or refusal; nothing was written
-  2  open, permission, sharing, excl or nocreat failure
+  2  open, permission, sharing, excl or nocreat failure, or no memory for
+     the transfer buffers (use a smaller bs=)
   3  I/O failure mid-copy; the target is exactly the confirmed prefix
   4  interrupted; the target is exactly the confirmed prefix
 

@@ -80,6 +80,14 @@ type
     name*: string                        ## the interface path
     problem*: string
 
+  ListFailure* = object
+    ## Why `windd list` could not enumerate at all (the device tree or the
+    ## volume list). Not a copy error: a listing has no source, target,
+    ## offset or role, so it has its own type and rendering.
+    step*: string                        ## what was being done
+    code*: uint32                        ## Win32 error code
+    text*: string                        ## the system's text for the code ("" if none)
+
   Inventory* = object
     disks*: seq[DiskInfo]
     unmapped*: seq[VolumeInfo]           ## volumes with no known disk (failed or not on a disk)
@@ -193,6 +201,15 @@ const
   flexMin = 4
   colSep = "  "
   indent = "  "
+
+proc reason*(f: ListFailure): string =
+  ## "enumerating volumes (FindFirstVolumeW): Access is denied (error 5)", also
+  ## the text a disk or volume carries beside its row.
+  result = f.step
+  if f.text.len > 0: result.add ": " & f.text
+  if f.code != 0: result.add " (error " & $f.code & ")"
+
+proc `$`*(f: ListFailure): string = "listing disks: " & reason(f)
 
 type Align = enum aLeft, aRight
 

@@ -111,7 +111,12 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
     #    plan asks for, so nothing the user wanted is lost. If setEof(0)
     #    fails the target may be left non-empty, which is an open failure
     #    (exit 2) and never a silent success.
-    let pb = newAlignedBuf(unit)     # VirtualAlloc: zeroed
+    let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
+    if pbr.isErr:
+      # phase stays phTransfer: not a refusal the buffered fallback may absorb.
+      return err(win32Error(opOpen, role, 0, pbr.error, spelling,
+                            "allocating the probe buffer"))
+    let pb = pbr.get
     let probeWrite = size == 0
     let io = newWin32Io(if probeWrite: ioWrite else: ioRead, 0, unit, pb.data)
     var code = 0'u32

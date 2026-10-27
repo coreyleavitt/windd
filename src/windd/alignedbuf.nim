@@ -1,23 +1,36 @@
 ## Page-aligned memory for unbuffered I/O, owned by one value.
 
+import vendor/results
 import win32
 
 type
-  AlignedBuf* = object
+  AlignedBufObj = object
     p: ptr UncheckedArray[byte]
     n: int
 
-proc `=destroy`(b: AlignedBuf) =
+  AlignedBuf* = ref AlignedBufObj
+    ## A reference so a fallible constructor can return it in a Result; the
+    ## pages are released when the last reference goes.
+
+  AllocResult* = Result[AlignedBuf, uint32]
+    ## The buffer, or the Win32 code VirtualAlloc failed with (8 and 1455 are
+    ## the usual ones on a commit-limited machine).
+
+  BufAlloc* = proc (size: int): AllocResult {.closure.}
+    ## The allocation seam: the engine takes one so a test can make an
+    ## allocation fail where a real machine would have to be exhausted.
+
+proc `=destroy`(b: AlignedBufObj) =
   if b.p != nil:
     discard virtualFree(b.p, 0, MEM_RELEASE)
 
-proc `=copy`(dst: var AlignedBuf; src: AlignedBuf) {.error.}
-
-proc newAlignedBuf*(size: int): AlignedBuf =
+proc newAlignedBuf*(size: int): AllocResult =
+  ## Zeroed, page-aligned memory. Failure is a value, never a raise: sizes
+  ## come from the user's `bs=` and can exceed what the machine can commit.
   let p = virtualAlloc(nil, csize_t(size), MEM_COMMIT or MEM_RESERVE, PAGE_READWRITE)
   if p == nil:
-    raise newException(OutOfMemDefect, "VirtualAlloc failed")
-  AlignedBuf(p: cast[ptr UncheckedArray[byte]](p), n: size)
+    return AllocResult.err(getLastError())
+  AllocResult.ok(AlignedBuf(p: cast[ptr UncheckedArray[byte]](p), n: size))
 
 proc len*(b: AlignedBuf): int = b.n
 

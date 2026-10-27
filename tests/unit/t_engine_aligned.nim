@@ -19,7 +19,7 @@ suite "MemEndpoint enforces unbuffered rules":
   test "an aligned read returns the data":
     let src = pattern(8192)
     let e = newMemEndpoint(src, 4096, role = rSrc)
-    let b = newAlignedBuf(4096)
+    let b = newAlignedBuf(4096).get
     let r = readAt(e, b, 4096, 4096)
     check r.isOk
     check r.get == 4096
@@ -27,7 +27,7 @@ suite "MemEndpoint enforces unbuffered rules":
 
   test "a misaligned offset, length or buffer address is error 87":
     let e = newMemEndpoint(pattern(8192), 4096, role = rSrc)
-    let b = newAlignedBuf(8192)
+    let b = newAlignedBuf(8192).get
     check readAt(e, b, 512, 4096).error.code == 87
     check readAt(e, b, 0, 512).error.code == 87
     let io = e.newIo(ioRead, 0, 4096,
@@ -37,21 +37,21 @@ suite "MemEndpoint enforces unbuffered rules":
 
   test "a transfer longer than maxTransfer is error 87":
     let e = newMemEndpoint(pattern(8192), 512, maxTransfer = 4096, role = rSrc)
-    let b = newAlignedBuf(8192)
+    let b = newAlignedBuf(8192).get
     check readAt(e, b, 0, 8192).error.code == 87
     check readAt(e, b, 0, 4096).isOk
 
   test "a read crossing the end returns only the bytes up to the end":
     let e = newMemEndpoint(pattern(1000), 512, role = rSrc)
-    let b = newAlignedBuf(1024)
+    let b = newAlignedBuf(1024).get
     check readAt(e, b, 512, 512).get == 488
     check readAt(e, b, 1024, 512).get == 0
 
   test "out-of-order finish: each Io carries its own state":
     let src = pattern(16384)
     let e = newMemEndpoint(src, 4096, role = rSrc)
-    let b1 = newAlignedBuf(4096)
-    let b2 = newAlignedBuf(8192)
+    let b1 = newAlignedBuf(4096).get
+    let b2 = newAlignedBuf(8192).get
     let io1 = e.newIo(ioRead, 4096, 4096, b1.data)
     let io2 = e.newIo(ioRead, 8192, 8192, b2.data)
     e.start(io1)
@@ -283,3 +283,91 @@ suite "engine capabilities":
     let o = copy(p, src, dst)
     check o.error.isNone
     check o.bytesOut == 4096
+
+suite "engine allocation (F1)":
+  ## A window the machine cannot commit (bs=4G on a commit-limited box) is an
+  ## error value before any I/O, never a raised defect. The allocator is
+  ## injected, so no machine has to be exhausted.
+  proc failing(onCall: int; code: uint32; sizes: ref seq[int]): BufAlloc =
+    ## The onCall-th allocation fails with `code`; the others succeed.
+    var calls = 0
+    result = proc (size: int): AllocResult =
+      inc calls
+      sizes[].add size
+      if calls == onCall: AllocResult.err(code) else: newAlignedBuf(size)
+
+  proc attempt(onCall: int; code: uint32):
+      tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int]] =
+    let src = newMemEndpoint(pattern(64 * 1024), 4096, role = rSrc)
+    let dst = newMemEndpoint(pattern(128 * 1024), 4096, role = rDst)
+    let p = plan(PlanRequest(transferSize: 32768), src.geo, dst.geo).get
+    var sizes: ref seq[int]
+    new sizes
+    (copy(p, src, dst, alloc = failing(onCall, code, sizes)), dst, sizes)
+
+  test "a window that cannot be allocated is an opAlloc error, nothing written":
+    let r = attempt(1, 8)
+    check r.o.error.isSome
+    check r.o.error.get.op == opAlloc
+    check r.o.error.get.code == 8
+    check r.o.error.get.msg.startsWith("32768 bytes requested")
+    check r.o.error.get.hint.len > 0
+    check r.o.bytesIn == 0
+    check r.o.bytesOut == 0
+    check r.dst.writeLog.len == 0
+    check r.dst.contents == pattern(128 * 1024)      # not even truncated
+
+  test "a stage buffer that cannot be allocated is the same error, with its size":
+    let r = attempt(2, 1455)
+    check r.o.error.isSome
+    check r.o.error.get.op == opAlloc
+    check r.o.error.get.code == 1455
+    check r.o.error.get.msg.startsWith("36864 bytes requested")
+    check r.sizes[] == @[32768, 36864]
+    check r.dst.writeLog.len == 0
+    check r.dst.contents == pattern(128 * 1024)
+
+  test "it renders as a normal windd error and exits 2":
+    let r = attempt(1, 8)
+    let text = $r.o.error.get
+    check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
+    check "(error 8)" in text
+    check "smaller bs=" in text
+    check exitCode(r.o.error, r.o.stopped, flushFailed = false) == 2
+
+type BareDst = ref object of Endpoint
+  ## An endpoint that overrides nothing.
+
+suite "endpoint interface is total (F14)":
+  test "the defaults are typed errors, not crashes":
+    let e = BareDst(role: rDst, caps: {cWrite, cResize})
+    let s = e.setEof(10)
+    check s.isErr
+    check s.error.op == opSetEof
+    check s.error.role == rDst
+    let f = e.flush()
+    check f.isErr
+    check f.error.op == opFlush
+    let io = e.newIo(ioWrite, 0, 512, nil)
+    e.start(io)
+    let r = e.finish(io)
+    check r.isErr
+    check r.error.op == opWrite
+
+  test "a copy onto an endpoint with no overrides reports the failure":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let geo = Geometry(length: some(0'i64), unit: 512, maxTransfer: int.high)
+    # Resizable: the engine's first call, setEof, reports it.
+    let resizable = BareDst(role: rDst, caps: {cWrite, cResize}, geo: geo)
+    let p = plan(PlanRequest(), src.geo, resizable.geo).get
+    let o = copy(p, src, resizable)
+    check o.error.isSome
+    check o.error.get.op == opSetEof
+    check o.error.get.role == rDst
+    check o.bytesOut == 0
+    # Not resizable: the first write reports it.
+    let fixed = BareDst(role: rDst, caps: {cWrite}, geo: geo)
+    let o2 = copy(p, src, fixed)
+    check o2.error.isSome
+    check o2.error.get.op == opWrite
+    check o2.bytesOut == 0

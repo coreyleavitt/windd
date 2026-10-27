@@ -1,10 +1,10 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3.5 wiring re-audit done (W1-W7 closed); follow-up slices s27, s28 pending (27 of 29)   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Stage:** 3.5 closed: W1-W7 and follow-ups s27, s28 landed (29 of 29); `wiring` proven at fc4a7d9 (host run 40478175416); next is code review   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
-- **Resume:** implement s27 then s28 (/tdd, Sonnet in a worktree, container gate at each merge), dispatch `gh workflow run host.yml --ref main` at the s28 merge, then `quipu audit 0001/wiring proven` and `/code-review docs/rfc/0001-copy-engine.md`
-- **Open forks:** none. Corey to review the s15 RFC §Listing amendment (6bbaee4).
+- **Resume:** `/code-review docs/rfc/0001-copy-engine.md` (stage 4). Close-out (stage 5) still needs Corey's tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (s15 Listing review).
+- **Open forks:** none. Owed by Corey: tasks t1 and t2 in the fence.
 
 ## Wiring re-audit (2026-10-27, at bf9981e)
 Two Fable lenses (W1-W5 device path; W6-W7 plus proof chain and
@@ -175,7 +175,7 @@ run of tests/host/*.ps1.
 - [x] s25 W6 skip warning, flush trace and exit-3 flush, source open line
 - [x] s26 W7 caps enforced, pure exitCode, list descriptor failure, Modules sketch
 - [x] s27 re-audit follow-ups, container side (`.flushfail.` seam and exit-3 flush vector; probe-denied file source vector, whose hint false side is not killable in the elevated container; list size beside a problem; mutation rows s20-s26; Trace and Modules doc fixes; nits)
-- [x] s28 re-audit follow-ups, host side (`evidence=` on the device open line: unit rows per signal, container `\\.\C:` is `extents`; host: GLOBALROOT volume asserts extents, Partition0 asserts layout; demoted `of=` device vector and demoted S-denied file source vector in unelevated_errors.ps1; green host run id appended by the control loop)
+- [x] s28 re-audit follow-ups, host side (`evidence=` on the device open line: unit rows per signal, container `\\.\C:` is `extents` locally and `none` on the runner, so the container test accepts either; host: GLOBALROOT volume asserts extents, Partition0 asserts layout; demoted `of=` device vector and demoted S-denied file source vector in unelevated_errors.ps1; green host run 40478175416 at fc4a7d9 (container 24 files, all seven host gates))
 
 ## Open forks (awaiting Corey)
 - none.

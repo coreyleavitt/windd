@@ -4,7 +4,7 @@ id         = "0001"
 title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device reads"
 state      = "in-progress"
 profile    = "rfc-flow@6"
-wiring     = "unproven"
+wiring     = "proven"
 review     = "unreviewed"
 round      = 2
 size       = "l"
@@ -284,6 +284,15 @@ id    = "device-e2e-home.c1"
 of    = "device-e2e-home"
 text  = "A Hyper-V-isolated container sees its utility VM's own PhysicalDrive0 but none of the host's disks, and ContainerAdministrator has no UAC split, so neither device imaging nor the unelevated access-denied path can be exercised in the build container."
 basis = "inferred"
+
+[[audit]]
+id = "wiring-1"
+closes = "wiring"
+verdict = "proven"
+at = "fc4a7d98469dc1eae9576b4dfdf0702329e92cf6"
+owner = "corey"
+date = 2026-10-27
+reason = "Re-audit at bf9981e (two lenses): W1-W7 closed, each with an assertion that goes red without its wiring; follow-ups s27 (flush-failure seam to exit 3, mutation rows, Trace/Modules doc) and s28 (evidence= on the device open line pinned by device_e2e, demoted of= hint and S-denied no-hint vectors) landed. Load-bearing property traced from windd.exe: file->file in the container (t_copy_aligned, mode bit 0x8 on both handles), vol:X and disk:N->file on the host (device_e2e SHA-256 vs VHD bytes, both handles decoded). Host run 40478175416 green at fc4a7d9: 24 container files, all seven host gates."
 +++
 
 # RFC-0001 — windd base: the unbuffered copy engine and device reads

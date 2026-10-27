@@ -155,6 +155,63 @@ try {
     Vector "elevated if=$spell copies the first MiB of the partition" $same
   }
 
+  # ---- demoted of= device (s28): the target-side probe is refused ----
+  # Only raw-path spellings reach the target probe's error handling: disk:N
+  # and vol:X are devices by spelling and are refused (exit 1) before any
+  # probe result is read. \\.\X: and \\?\Volume{GUID} carry no hint, so the
+  # zero-access probe of the target runs, the image file's DACL refuses it
+  # with error 5, and complainProbe(dst) must name the target and carry the
+  # hint. Exit 2 here is distinct from the exit-1 RFC-0002 refusal, which a
+  # successful probe (an elevated run) produces. The source is a plain file
+  # the demoted user can read.
+  # Mutation: dropping the hint from the dst complainProbe turns the hint
+  # vector red; the source-side vectors above stay green.
+  $devSrc = Join-Path $outDir 'devtarget_src.bin'
+  [IO.File]::WriteAllBytes($devSrc, (New-Object byte[] 4096))
+  $devTargets = @("\\?\Volume$guid")
+  if ($letter) { $devTargets = @("\\.\${L}:") + $devTargets }
+  foreach ($spell in $devTargets) {
+    $tag = 'of_' + ($spell -replace '[^A-Za-z0-9]', '_')
+    $run = Invoke-Demoted -FilePath $exe -ArgumentList @("if=$devSrc", "of=$spell")
+    [IO.File]::WriteAllText((Join-Path $results "unelevated_errors_demoted$tag.txt"),
+      "exit=$($run.ExitCode)`n--- stderr ---`n$($run.StdErr)")
+    $err = $run.StdErr.Trim()
+    Vector "demoted of=$spell exits 2" ($run.ExitCode -eq 2) "exit=$($run.ExitCode) stderr=$err"
+    Vector "demoted of=$spell names 'opening target' and the endpoint" `
+      ($err.Contains('opening target') -and $err.Contains($spell)) $err
+    Vector "demoted of=$spell carries (error 5)" ($err.Contains('(error 5)')) $err
+    Vector "demoted of=$spell carries the hint '$hint'" ($err.Contains($hint)) $err
+  }
+
+  # ---- demoted copy from a file whose zero-access probe is denied (s28) ----
+  # CreateFile adds SYNCHRONIZE to even a zero-access synchronous open, so a
+  # DACL denying (S) fails the probe with error 5. A plain file is not a
+  # device endpoint, so there is no hint. Everyone is denied: the demoted
+  # token may be the caller's own user (linked, SAFER) or a local user, so no
+  # single account is addressable. The control run, with the deny removed,
+  # proves the ACL alone caused the failure.
+  # Mutation: passing true for isDeviceEndpoint in the source complainProbe
+  # (src/windd/cli.nim) turns the no-hint vector red.
+  $denied = Join-Path $outDir 'probedenied.bin'
+  [IO.File]::WriteAllBytes($denied, (New-Object byte[] 4096))
+  $ofDenied = Join-Path $outDir 'probedenied_out.bin'
+  & icacls.exe $denied /deny '*S-1-1-0:(S)' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls deny failed: $LASTEXITCODE" }
+  try {
+    $run = Invoke-Demoted -FilePath $exe -ArgumentList @("if=$denied", "of=$ofDenied")
+  } finally {
+    & icacls.exe $denied /remove:d '*S-1-1-0' | Out-Null
+  }
+  [IO.File]::WriteAllText((Join-Path $results 'unelevated_errors_demoted_probedenied.txt'),
+    "exit=$($run.ExitCode)`n--- stderr ---`n$($run.StdErr)")
+  $err = $run.StdErr.Trim()
+  Vector 'demoted if=<S-denied file> exits 2' ($run.ExitCode -eq 2) "exit=$($run.ExitCode) stderr=$err"
+  Vector 'demoted if=<S-denied file> names opening source' ($err.Contains('opening source')) $err
+  Vector 'demoted if=<S-denied file> carries (error 5)' ($err.Contains('(error 5)')) $err
+  Vector 'demoted if=<S-denied file> carries no hint' (-not $err.Contains($hint)) $err
+  $ctl = Invoke-Demoted -FilePath $exe -ArgumentList @("if=$denied", "of=$ofDenied")
+  Vector 'demoted if=<same file, deny removed> exits 0' ($ctl.ExitCode -eq 0) "exit=$($ctl.ExitCode) stderr=$($ctl.StdErr.Trim())"
+
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace

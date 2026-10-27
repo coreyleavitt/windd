@@ -128,7 +128,8 @@ proc runCli*(args: seq[string]): int =
       return 2
     src = d.get
     srcOpen = openLine(rSrc, a.src, kindName(d.get.kind), d.get.geo.unit,
-                       d.get.geo.maxTransfer, d.get.mode, d.get.attrs)
+                       d.get.geo.maxTransfer, d.get.mode, d.get.attrs,
+                       evidence = $d.get.evidence)
   else:
     let f = openFile(ss.get.path, a.src, rSrc, allowFallback = not pol.srcDirect)
     if f.isErr:

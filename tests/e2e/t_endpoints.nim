@@ -226,7 +226,9 @@ suite "other refusals":
   test "device sources open as volumes; a container's C: then fails its first read":
     ## \\.\C: opens and answers its length here, but ReadFile fails with 50.
     ## That is an I/O failure mid-copy (exit 3), not a refusal.
-    for source in ["vol:C", "\\\\.\\C:"]:
+    ## vol:C says what it is (hint); \\.\C: is told apart by its handle, and
+    ## the container's volume stack answers the extents ioctl (measured).
+    for (source, evidence) in [("vol:C", "hint"), ("\\\\.\\C:", "extents")]:
       let r = run(@["if=" & source, "of=" & scratch("d.bin")])
       echo source, " -> code ", r.code, ": ", r.output.strip, " | ", r.trace
       check r.code == 3
@@ -237,6 +239,7 @@ suite "other refusals":
       check o.len == 1
       if o.len == 1:
         check field(o[0], "kind") == "volume"
+        check field(o[0], "evidence") == evidence
         check (parseHexInt(field(o[0], "mode")) and 0x8) == 0x8
         check parseInt(field(o[0], "maxxfer")) > 0
         check field(o[0], "buffered") == "0"

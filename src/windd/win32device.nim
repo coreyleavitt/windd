@@ -13,10 +13,24 @@ type
     dkUnknown    ## decide from the handle
     dkDisk, dkVolume, dkCdrom
 
+  Evidence* = enum
+    ## The signal that decided a device's kind; the `evidence=` word on the
+    ## device open line (RFC-0001 Trace).
+    evHint = "hint"        ## the spelling said (disk:N, vol:X)
+    evCdrom = "cdrom"      ## the probe's device type
+    evExtents = "extents"  ## the volume stack answered the extents ioctl
+    evLayout = "layout"    ## partition-zero info spans the whole device
+    evNone = "none"        ## neither signal: a volume by default
+
+  DeviceClass* = object
+    kind*: DeviceKind
+    evidence*: Evidence
+
   Win32Device* = ref object of Endpoint
     fh: OsHandle
     spelling*: string
     kind*: DeviceKind    ## dkDisk, dkVolume or dkCdrom once opened
+    evidence*: Evidence  ## what decided kind
     mode*: uint32        ## raw FileModeInformation, read back from the kernel
     attrs*: uint32       ## 0 where the device does not answer FileBasicInfo
 
@@ -100,19 +114,20 @@ proc adapterMaxTransfer*(h: Handle; unit: int): int =
     deviceMaxTransfer(0, 0, pageSize(), unit)
 
 proc deviceKind*(hint: DeviceKind; isCdrom, extentsAnswered,
-                 wholeDiskLayout: bool): DeviceKind =
-  ## What a device is. A disk only on positive evidence, because the mistakes
-  ## cost differently: a disk taken for a volume costs one FSCTL that fails
-  ## harmlessly; a volume taken for a disk loses its trailing sectors (exit 3).
-  ## So: the spelling's hint wins; else a CD-ROM; else a handle the volume
-  ## stack answers (IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS) is a volume; else a
-  ## whole-disk partition layout is a disk; else, with neither signal (a
-  ## container's overlay C:), a volume.
-  if hint != dkUnknown: hint
-  elif isCdrom: dkCdrom
-  elif extentsAnswered: dkVolume
-  elif wholeDiskLayout: dkDisk
-  else: dkVolume
+                 wholeDiskLayout: bool): DeviceClass =
+  ## What a device is, and which signal decided it. A disk only on positive
+  ## evidence, because the mistakes cost differently: a disk taken for a
+  ## volume costs one FSCTL that fails harmlessly; a volume taken for a disk
+  ## loses its trailing sectors (exit 3). So: the spelling's hint wins; else a
+  ## CD-ROM; else a handle the volume stack answers
+  ## (IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS) is a volume; else a whole-disk
+  ## partition layout is a disk; else, with neither signal (a container's
+  ## overlay C:), a volume.
+  if hint != dkUnknown: DeviceClass(kind: hint, evidence: evHint)
+  elif isCdrom: DeviceClass(kind: dkCdrom, evidence: evCdrom)
+  elif extentsAnswered: DeviceClass(kind: dkVolume, evidence: evExtents)
+  elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
+  else: DeviceClass(kind: dkVolume, evidence: evNone)
 
 proc isWholeDiskLayout(h: Handle; length: int64): bool =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
@@ -155,8 +170,10 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
 
   let probing = hint == dkUnknown and not isCdromType(deviceType)
   let answered = probing and volumeExtentsAnswered(h)
-  d.kind = deviceKind(hint, isCdromType(deviceType), answered,
-                      probing and not answered and isWholeDiskLayout(h, length))
+  let cls = deviceKind(hint, isCdromType(deviceType), answered,
+                       probing and not answered and isWholeDiskLayout(h, length))
+  d.kind = cls.kind
+  d.evidence = cls.evidence
 
   if d.kind == dkVolume:
     # Without this, reads stop at the file system's idea of the volume's end

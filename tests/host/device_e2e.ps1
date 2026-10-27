@@ -25,6 +25,12 @@
 # volume's partition does not start at 0, so extents-never-answered alone
 # still yields volume; making the layout test always true as well turns the
 # GLOBALROOT volume vector red (kind=disk, the FSCTL skipped).
+#
+# s28: the device open line names the signal that decided the kind
+# (`evidence=`). The GLOBALROOT volume vector asserts `extents` and the
+# Partition0 vector `layout`, so removing the extents signal alone is now red
+# (the volume would be decided by `layout` or `none`), which the layout test
+# used to cover for.
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -147,15 +153,23 @@ function Get-Slice([byte[]] $b, [long] $off, [long] $len) {
 }
 
 # Runs windd, then compares the output file with the wanted bytes.
-function Test-Image([string] $name, [string[]] $WinddArgs, [byte[]] $want, [string] $kind) {
+function Test-Image([string] $name, [string[]] $WinddArgs, [byte[]] $want, [string] $kind, [string] $evidence = '') {
   $out = Join-Path $tmp ("out{0}.bin" -f ($script:seq + 1))
   $r = Invoke-Windd $name (@($WinddArgs) + @("of=$out"))
   $got = if (Test-Path $out) { [IO.File]::ReadAllBytes($out) } else { [byte[]]@() }
   $same = $got.Length -eq $want.Length -and (Get-Hash $got) -eq (Get-Hash $want)
   $open = Test-SrcOpen $r $kind
   $dopen = Test-DstOpen $r
-  Vector $name ($r.Code -eq 0 -and $same -and $open -and $dopen) `
-    "code=$($r.Code) bytes=$($got.Length)/$($want.Length) equal=$same srcOpenOk=$open dstOpenOk=$dopen output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  # The signal that decided the device kind (s28), when the caller names one.
+  $evOk = $true
+  $evSeen = ''
+  if ($evidence) {
+    $so = Get-TraceLine $r 'open role=src '
+    $evSeen = if ($so.Count -eq 1) { Get-Field $so[0] 'evidence' } else { '<no single src open line>' }
+    $evOk = $evSeen -eq $evidence
+  }
+  Vector $name ($r.Code -eq 0 -and $same -and $open -and $dopen -and $evOk) `
+    "code=$($r.Code) bytes=$($got.Length)/$($want.Length) equal=$same srcOpenOk=$open dstOpenOk=$dopen evidence=$evSeen(want '$evidence') output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
   Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
   $r
 }
@@ -268,13 +282,13 @@ try {
   $volDev = $sbv.ToString().Split("`0")[0]
   Write-Host "formatted fixture: $volName is $volDev"
   Test-Image 'GLOBALROOT volume device is kind=volume, whole volume' `
-    @("if=\\?\GLOBALROOT$volDev") $oracle 'volume' | Out-Null
+    @("if=\\?\GLOBALROOT$volDev") $oracle 'volume' 'extents' | Out-Null
 
   $diskDev = "\Device\Harddisk$($mf.Number)\Partition0"
   $headLen = 4MB
   $head = Read-VhdSlice -Path $fmtVhd -Offset 0 -Length $headLen
   Test-Image 'GLOBALROOT Partition0 is kind=disk, first 4 MiB' `
-    @("if=\\?\GLOBALROOT$diskDev", "count=$($headLen / 512)") $head 'disk' | Out-Null
+    @("if=\\?\GLOBALROOT$diskDev", "count=$($headLen / 512)") $head 'disk' 'layout' | Out-Null
 
   # ---------------- target refusals on real disks ----------------
   $srcFile = Join-Path $tmp 'small.bin'

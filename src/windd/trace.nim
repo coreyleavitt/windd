@@ -23,9 +23,12 @@ proc probeLine*(role: Role; p: Probed): string =
 
 proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
                   mode, attrs: uint32;
-                  identity = none(FileIdentity); buffered = false): string =
+                  identity = none(FileIdentity); buffered = false;
+                  evidence = ""): string =
   ## `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
   ## `id` names where the identity came from: fileid, index or none.
+  ## `evidence` (device endpoints only, empty otherwise) names the signal that
+  ## decided the device kind; it is the last key, absent on file and nul lines.
   let idSource = if identity.isNone: "none"
                  else: (case identity.get.source
                         of idFileId: "fileid"
@@ -33,7 +36,8 @@ proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
                         of idNone: "none")
   "open role=" & roleName(role) & " endpoint=" & endpoint &
     " kind=" & kind & " unit=" & $unit & " maxxfer=" & $maxXfer & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
-    " buffered=" & (if buffered: "1" else: "0") & " id=" & idSource
+    " buffered=" & (if buffered: "1" else: "0") & " id=" & idSource &
+    (if evidence.len > 0: " evidence=" & evidence else: "")
 
 proc xferLine*(size: int): string = "xfer size=" & $size
 

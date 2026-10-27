@@ -28,20 +28,42 @@ suite "deviceMaxTransfer":
     check not isCdromType(0x07)
 
 suite "deviceKind":
+  ## Each row asserts the kind and the signal that decided it (the `evidence=`
+  ## word on the device open line, RFC-0001 s28).
   test "a spelling's hint wins over everything":
     for answered in [false, true]:
       for cdrom in [false, true]:
         for layout in [false, true]:
-          check deviceKind(dkDisk, cdrom, answered, layout) == dkDisk
-          check deviceKind(dkVolume, cdrom, answered, layout) == dkVolume
+          let d = deviceKind(dkDisk, cdrom, answered, layout)
+          check d.kind == dkDisk
+          check d.evidence == evHint
+          let v = deviceKind(dkVolume, cdrom, answered, layout)
+          check v.kind == dkVolume
+          check v.evidence == evHint
   test "without a hint a CD-ROM is a CD-ROM, whatever the other signals say":
     for answered in [false, true]:
       for layout in [false, true]:
-        check deviceKind(dkUnknown, true, answered, layout) == dkCdrom
+        let d = deviceKind(dkUnknown, true, answered, layout)
+        check d.kind == dkCdrom
+        check d.evidence == evCdrom
   test "a handle the volume stack answers is a volume, superfloppy included":
-    check deviceKind(dkUnknown, false, true, false) == dkVolume
-    check deviceKind(dkUnknown, false, true, true) == dkVolume   # superfloppy
+    let plain = deviceKind(dkUnknown, false, true, false)
+    check plain.kind == dkVolume
+    check plain.evidence == evExtents
+    let superfloppy = deviceKind(dkUnknown, false, true, true)
+    check superfloppy.kind == dkVolume
+    check superfloppy.evidence == evExtents
   test "a disk needs positive evidence: refused extents and a whole-disk layout":
-    check deviceKind(dkUnknown, false, false, true) == dkDisk
-  test "neither signal (a container's overlay C:) is a volume":
-    check deviceKind(dkUnknown, false, false, false) == dkVolume
+    let d = deviceKind(dkUnknown, false, false, true)
+    check d.kind == dkDisk
+    check d.evidence == evLayout
+  test "neither signal (a container's overlay C:) is a volume, on no evidence":
+    let d = deviceKind(dkUnknown, false, false, false)
+    check d.kind == dkVolume
+    check d.evidence == evNone
+  test "evidence words are the trace contract":
+    check $evHint == "hint"
+    check $evCdrom == "cdrom"
+    check $evExtents == "extents"
+    check $evLayout == "layout"
+    check $evNone == "none"

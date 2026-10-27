@@ -208,7 +208,7 @@ body  = "Wiring re-audit at bf9981e (lenses A and B). (a) The s12 mutation row i
 [[slice]]
 id    = "s28"
 title = "Re-audit follow-ups, host side: the device open line names its classification evidence, and a denied device target probe carries the hint"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_e2e.ps1"
 body  = "Wiring re-audit at bf9981e (lens A). (a) Removing the extents signal alone stays green on the host because the layout test covers for it; only the unit superfloppy row (tests/unit/t_devicecap.nim#L43) catches it. Record which signal decided the kind on the device open line (`evidence=hint|cdrom|extents|layout|none`, from deviceKind's inputs at src/windd/win32device.nim#L156-L159) and assert `extents` on the GLOBALROOT volume vector (tests/host/device_e2e.ps1#L270) and `layout` on Partition0 (#L277), so the s24 mutation is a standing assertion. Add the key to the RFC Trace contract. (b) The target-side complainProbe (src/windd/cli.nim#L103) has no host vector: tests/host/unelevated_errors.ps1 runs only `if=` spellings. Add a demoted `of=` device vector asserting exit 2 and the hint, distinct from the exit-1 RFC-0002 refusal that a successful probe produces. (c) isDeviceEndpoint's false side (src/windd/cli.nim#L31) cannot be killed in the container, whose token is elevated so the hint is suppressed whatever the spelling (s27, tests/e2e/t_errors.nim): in unelevated_errors.ps1, a demoted copy from a file whose ACL denies SYNCHRONIZE (S) to the demoted user fails the zero-access probe with error 5; assert exit 2, `(error 5)` and no hint, and measure it red with `true` passed for isDeviceEndpoint."
 
@@ -724,6 +724,7 @@ a contract:
 ```
 probe role=src kind=file|directory|device|null|pipe|char|absent devtype=0x07
 open role=src endpoint=<spelling> kind=file|disk|volume|cdrom|null unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid
+open role=src endpoint=<spelling> kind=disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000000 buffered=0 id=none evidence=hint|cdrom|extents|layout|none
 xfer size=1048576
 flush role=dst
 ```
@@ -731,6 +732,16 @@ flush role=dst
 The `probe` line is written after a successful zero-access probe and always
 precedes the `open` line of the same role; `devtype` is the device type the
 probe read, as two hex digits. A nul target's `open` line has `kind=null`.
+
+`evidence` appears only on device `open` lines, as the last key; file and nul
+lines have no classification to explain, so a fixed placeholder there would be
+noise that a test could mistake for a decision. It names the signal that
+decided the device's kind: `hint` (the spelling said: `disk:N`, `vol:X`),
+`cdrom` (the probe's device type), `extents` (the volume stack answered
+`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`), `layout` (partition-zero info spans
+the whole device) or `none` (neither signal: a volume by default). It lets a
+host vector pin which signal fired, so removing one signal that another covers
+for turns a vector red.
 
 `mode` is the raw `FileModeInformation` value; tests decode the flags
 themselves, so a hard-coded string cannot satisfy them. `id` is where the

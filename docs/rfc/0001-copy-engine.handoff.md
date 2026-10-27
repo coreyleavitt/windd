@@ -175,6 +175,7 @@ run of tests/host/*.ps1.
 - [x] s25 W6 skip warning, flush trace and exit-3 flush, source open line
 - [x] s26 W7 caps enforced, pure exitCode, list descriptor failure, Modules sketch
 - [x] s27 re-audit follow-ups, container side (`.flushfail.` seam and exit-3 flush vector; probe-denied file source vector, whose hint false side is not killable in the elevated container; list size beside a problem; mutation rows s20-s26; Trace and Modules doc fixes; nits)
+- [x] s28 re-audit follow-ups, host side (`evidence=` on the device open line: unit rows per signal, container `\\.\C:` is `extents`; host: GLOBALROOT volume asserts extents, Partition0 asserts layout; demoted `of=` device vector and demoted S-denied file source vector in unelevated_errors.ps1; green host run id appended by the control loop)
 
 ## Open forks (awaiting Corey)
 - none.

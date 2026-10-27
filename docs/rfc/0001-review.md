@@ -171,8 +171,8 @@ fix through Medium; Lows recorded and deferred.
 | F57 | fixed (7995297; t_admit) | reviewer (design) | `Route` is shared by both roles, so `cli.openSource`/`openTarget` regained `raiseAssert` arms for combinations `admit` makes unreachable (F14 regression in kind). |
 | F58 | fixed (7995297; t_admit, e2e refusal text unchanged) | reviewer (design) | The target's spelling refusal is decided twice (`cli.runCopy` early, then inside `admit`), the second unreachable. |
 | F59 | fixed (7995297; t_nobuf decorated notice) | reviewer (design) | `cli` reads `Win32File.buffered`/`bufferedWhy` and composes the notice, past `OpenInfo`; a decorated endpoint hides it. |
-| F60 | open | reviewer (design) | The overlapped transfer methods are hand-forwarded in `win32file`, `win32device` and `faults`; one intermediate base. |
-| F61 | open | reviewer (design) | `faults.withFaults` copies Endpoint fields by hand (a new field is dropped in the seam build), and `FaultEndpoint.finish` returns a substituted error without re-settling `io.res` (breaks idempotent finish). |
+| F60 | fixed (a6cb28e; OverlappedEndpoint) | reviewer (design) | The overlapped transfer methods are hand-forwarded in `win32file`, `win32device` and `faults`; one intermediate base. |
+| F61 | fixed (a6cb28e; t_nobuf copyFacts and idempotent finish) | reviewer (design) | `faults.withFaults` copies Endpoint fields by hand (a new field is dropped in the seam build), and `FaultEndpoint.finish` returns a substituted error without re-settling `io.res` (breaks idempotent finish). |
 | F62 | fixed (5330993; WinddBuild_selftest) | reviewer (harness) | `dev.ps1` sets `WINDD_ALLOW_DIRTY=1` in the caller's process and never restores it; host scripts run later in the same shell accept a dirty exe. |
 
 ### Low (deferred)

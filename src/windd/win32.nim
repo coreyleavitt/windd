@@ -262,6 +262,37 @@ proc setupDiGetDeviceInterfaceDetailW*(devs: Handle; data: pointer; detail: poin
 proc setupDiDestroyDeviceInfoList*(devs: Handle): int32
   {.importc: "SetupDiDestroyDeviceInfoList", stdcall, dynlib: "setupapi".}
 
+# Mapping a volume without opening it: its \??\ link, the disks' partition
+# links in the object namespace, and the partition table.
+
+const
+  IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = 0x00070050'u32
+  SYMBOLIC_LINK_QUERY* = 0x0001'u32
+  OBJ_CASE_INSENSITIVE* = 0x40'u32
+
+type
+  UnicodeString* = object             # UNICODE_STRING: byte counts, not NUL-terminated
+    length*, maximumLength*: uint16
+    buffer*: pointer
+
+  ObjectAttributes* = object          # OBJECT_ATTRIBUTES
+    length*: uint32
+    rootDirectory*: Handle
+    objectName*: ptr UnicodeString
+    attributes*: uint32
+    securityDescriptor*, securityQualityOfService*: pointer
+
+proc queryDosDeviceW*(name: pointer; target: pointer; max: DWORD): DWORD
+  {.importc: "QueryDosDeviceW", stdcall.}
+
+proc ntOpenSymbolicLinkObject*(h: ptr Handle; access: uint32;
+                               attrs: ptr ObjectAttributes): int32
+  {.importc: "NtOpenSymbolicLinkObject", stdcall, dynlib: "ntdll".}
+
+proc ntQuerySymbolicLinkObject*(h: Handle; target: ptr UnicodeString;
+                                returned: ptr uint32): int32
+  {.importc: "NtQuerySymbolicLinkObject", stdcall, dynlib: "ntdll".}
+
 const
   TOKEN_QUERY* = 0x0008'u32
   TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation

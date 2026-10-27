@@ -547,6 +547,21 @@ pattern (spanned volumes have several extents), and named by all their mount
 points, so volumes without a letter appear too. Each row prints the exact
 `disk:N` / `vol:X` spelling to paste into a copy.
 
+Zero access is not quite zero: `CreateFileW` with `dwDesiredAccess = 0` asks
+the kernel for `SYNCHRONIZE | FILE_READ_ATTRIBUTES`, which the I/O manager
+checks against the volume device object's security descriptor. Fixed disks
+and their volumes carry the default descriptor (World: execute, which grants
+both), but a VHD attached without an explicit descriptor gives its volumes
+the image file's ACL, so the volumes of a VHD an administrator mounted from
+a protected folder refuse a standard user with error 5 (found by s15's CI
+gate; the disk itself still opens). Such a volume is mapped without opening
+it: `QueryDosDeviceW` of its `Volume{GUID}` link gives its device object, the
+disk's `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` gives every partition's offset and
+length, and the `\Device\HarddiskN\PartitionM` links name the device object
+of the volume on each partition; the join is pure (`extentsByPartition`).
+That covers basic MBR and GPT volumes; a volume neither route maps is listed
+in the unmapped section with the open error as its reason.
+
 ```nim
 type
   VolumeInfo = object

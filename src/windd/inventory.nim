@@ -42,6 +42,20 @@
 ## A volume that spans several disks is listed under each disk it touches,
 ## each time with only that disk's extents; the other disks are named in the
 ## `spanned with` marker.
+##
+## Mapping a volume that cannot be opened. The extents ioctl needs a handle
+## on the volume, and a volume device can refuse even the zero-access open: a
+## CreateFile with no access still asks for SYNCHRONIZE | FILE_READ_ATTRIBUTES,
+## checked by the I/O manager against the volume device's security descriptor,
+## and the volumes of a VHD an administrator attached carry the image file's
+## ACL (AttachVirtualDisk with no descriptor), which grants a standard user
+## nothing. The object namespace still says where such a volume is: its
+## `\??\Volume{GUID}` link names its device object (`\Device\HarddiskVolumeN`)
+## and each `\Device\HarddiskN\PartitionM` link names the device object of
+## the volume on that partition, whose offset and length the disk's partition
+## table gives. `extentsByPartition` is that join; the producer reads the
+## links and the tables (disks open for a standard user). It covers basic
+## volumes; a volume no partition link names stays unmapped with its reason.
 
 import std/[algorithm, strutils]
 import summary
@@ -80,6 +94,37 @@ type
     logicalSector*, physicalSector*, maxTransfer*: int
     volumes*: seq[VolumeInfo]
     problem*: string                     ## the failing step, rendered ("" when none)
+
+  PartitionEntry* = object
+    ## One used entry of a disk's partition table, with the device object its
+    ## `\Device\HarddiskN\PartitionM` link names ("" when the link is missing
+    ## or could not be read: an entry that maps no volume).
+    disk*, number*: int
+    off*, len*: int64
+    device*: string
+
+proc partitionLinkName*(disk, number: int): string =
+  ## The object manager link of partition `number` on disk `disk`.
+  "\\Device\\Harddisk" & $disk & "\\Partition" & $number
+
+proc volumeLinkName*(guidPath: string): string =
+  ## The volume's `\??\` link as QueryDosDeviceW takes it: "Volume{GUID}" out
+  ## of the `\\?\Volume{GUID}\` form FindFirstVolume returns or the bare
+  ## `\\?\Volume{GUID}` device name.
+  result = guidPath
+  result.removeSuffix('\\')
+  if result.startsWith("\\\\?\\") or result.startsWith("\\\\.\\"):
+    result = result[4 .. ^1]
+
+proc extentsByPartition*(volumeDevice: string; parts: openArray[PartitionEntry]):
+    seq[tuple[disk: int, off, len: int64]] =
+  ## The extents of the volume whose device object is `volumeDevice`: every
+  ## partition whose link names that device (object names compare without
+  ## case). An empty name is unknown and matches nothing.
+  if volumeDevice.len == 0: return
+  for p in parts:
+    if p.device.len > 0 and cmpIgnoreCase(p.device, volumeDevice) == 0:
+      result.add (disk: p.disk, off: p.off, len: p.len)
 
 proc busName*(b: BusType): string =
   case b

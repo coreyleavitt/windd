@@ -17,6 +17,21 @@
 ## at all is the error `windd list` reports (exit 2); a failure of one item is
 ## not: partial information is still the answer, so the listing prints it and
 ## the exit stays 0.
+##
+## Volumes that refuse the open. "Zero access" is a Win32 notion: CreateFileW
+## with dwDesiredAccess = 0 still asks the kernel for SYNCHRONIZE |
+## FILE_READ_ATTRIBUTES, which the I/O manager checks against the volume
+## device object's security descriptor before any file system is involved.
+## Fixed disks and their volumes carry the default descriptor (World: execute,
+## which includes those two rights), but a VHD attached without an explicit
+## descriptor gives its volumes the image file's ACL, so a VHD an
+## administrator mounted from a protected folder denies a standard user with
+## error 5. Such a volume is mapped without opening it: QueryDosDeviceW of its
+## `Volume{GUID}` link gives its device object, the disks' partition tables
+## (IOCTL_DISK_GET_DRIVE_LAYOUT_EX) give every partition's offset and length,
+## and the `\Device\HarddiskN\PartitionM` links give the device object of the
+## volume on each; inventory.extentsByPartition joins the two. The tables are
+## read only once a volume has refused the open.
 
 import std/[algorithm, options, strutils]
 import vendor/results
@@ -207,7 +222,70 @@ proc mountPoints(volumeName: string): tuple[points: seq[string], problem: string
       result.points.add fromWide(buf.toOpenArray(start, i - 1))
       start = i + 1
 
-proc enumerateVolumes(): Result[seq[VolumeInfo], WinddError] =
+proc symbolicLinkTarget(name: string): string =
+  ## What the object manager link `name` points at; "" when there is no such
+  ## link or it cannot be read.
+  var w = toWide(name)
+  var us = UnicodeString(length: uint16((w.len - 1) * 2), maximumLength: uint16(w.len * 2),
+                         buffer: addr w[0])
+  var oa = ObjectAttributes(length: uint32(sizeof ObjectAttributes), objectName: addr us,
+                            attributes: OBJ_CASE_INSENSITIVE)
+  var h: Handle
+  if ntOpenSymbolicLinkObject(addr h, SYMBOLIC_LINK_QUERY, addr oa) < 0: return ""
+  defer: discard closeHandle(h)
+  var target = newSeq[uint16](1024)
+  var ts = UnicodeString(maximumLength: uint16(target.len * 2), buffer: addr target[0])
+  var need: uint32
+  if ntQuerySymbolicLinkObject(h, addr ts, addr need) < 0: return ""
+  fromWide(target.toOpenArray(0, int(ts.length div 2) - 1))
+
+proc dosDeviceTarget(name: string): string =
+  ## The current target of the `\??\` link `name` (QueryDosDeviceW's first
+  ## string); "" when there is none.
+  let w = toWide(name)
+  var buf = newSeq[uint16](512)
+  for attempt in 0 .. 2:
+    let n = queryDosDeviceW(addr w[0], addr buf[0], DWORD(buf.len))
+    if n > 0:
+      var e = 0
+      while e < int(n) and buf[e] != 0: inc e
+      return fromWide(buf.toOpenArray(0, e - 1))
+    if getLastError() != ERROR_INSUFFICIENT_BUFFER: return ""
+    buf = newSeq[uint16](buf.len * 4)
+
+proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
+  ## Every used partition of the given disks with the device its link names.
+  ## A disk that cannot be opened or queried contributes nothing: the volumes
+  ## on it stay unmapped with their own reason.
+  for n in disks:
+    let oh = openZero("\\\\.\\PhysicalDrive" & $n)
+    if oh.h == invalidHandleValue: continue
+    # DRIVE_LAYOUT_INFORMATION_EX: PartitionStyle @0, PartitionCount @4, the
+    # style union to @48, then PARTITION_INFORMATION_EX entries of 144 bytes:
+    # StartingOffset @8, PartitionLength @16, PartitionNumber @24.
+    var buf = newSeq[byte](48 + 144 * 128)
+    var read = false
+    for attempt in 0 .. 2:
+      if ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len):
+        read = true
+        break
+      let e = getLastError()
+      if e != ERROR_INSUFFICIENT_BUFFER and e != ERROR_MORE_DATA: break
+      buf = newSeq[byte](buf.len * 2)
+    if not read: continue
+    for i in 0 ..< int(u32At(buf, 4)):
+      let o = 48 + 144 * i
+      if o + 144 > buf.len: break
+      let number = int(u32At(buf, o + 24))
+      if number == 0: continue          # an unused MBR slot or an extended container
+      result.add PartitionEntry(disk: n, number: number, off: i64At(buf, o + 8),
+                                len: i64At(buf, o + 16),
+                                device: symbolicLinkTarget(partitionLinkName(n, number)))
+
+type Partitions = proc (): seq[PartitionEntry]
+
+proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], WinddError] =
+  ## `partitions` is consulted only for a volume that refused the open.
   var name = newSeq[uint16](260)
   let fh = findFirstVolumeW(addr name[0], DWORD(name.len))
   if fh == invalidHandleValue:
@@ -226,7 +304,9 @@ proc enumerateVolumes(): Result[seq[VolumeInfo], WinddError] =
     v.mountPoints = mp.points
     let oh = openZero(bare)
     if oh.h == invalidHandleValue:
-      v.problem = problemText("opening volume", getLastError())
+      let e = getLastError()
+      v.extents = extentsByPartition(dosDeviceTarget(volumeLinkName(guidPath)), partitions())
+      if v.extents.len == 0: v.problem = problemText("opening volume", e)
     else:
       let ex = diskExtents(oh.h)
       v.extents = ex.extents
@@ -250,7 +330,15 @@ proc firstOffset(v: VolumeInfo; disk: int): int64 =
 proc enumerate*(): Result[Inventory, WinddError] =
   let setup = diskNumbersFromSetup()
   if setup.isErr: return err(setup.error)
-  let vols = enumerateVolumes()
+  var table: seq[PartitionEntry]
+  var tableRead = false
+  let diskNumbers = setup.get.numbers
+  let partitions: Partitions = proc (): seq[PartitionEntry] =
+    if not tableRead:
+      table = partitionTable(diskNumbers)
+      tableRead = true
+    table
+  let vols = enumerateVolumes(partitions)
   if vols.isErr: return err(vols.error)
   var inv = Inventory(unreadable: setup.get.unreadable)
   var numbers = setup.get.numbers

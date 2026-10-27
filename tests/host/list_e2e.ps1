@@ -80,6 +80,12 @@ try {
   $rawN = $raw.Number
   Write-Host "raw fixture: PhysicalDrive$rawN, $rawBytes bytes"
 
+  # Mount-DiskImage attaches with no security descriptor, so the volume device
+  # inherits the image file's ACL: in this elevated TEMP that is SYSTEM,
+  # Administrators and the admin only, and the demoted run cannot open the
+  # volume at all (error 5 even for FILE_READ_ATTRIBUTES; the disk opens).
+  # That is deliberate: this fixture is the vector for mapping a volume to its
+  # disk without opening it. Do not grant the demotion user access to the image.
   $fmtBytes = 64MB
   $fmt = New-FormattedVhd -Path $fmtVhd -SizeBytes $fmtBytes
   $mf = Mount-TestVhd -Path $fmtVhd -WaitForVolume

@@ -1,7 +1,7 @@
 ## s16: error values rendered purely. The system text is injected, so nothing
 ## here calls FormatMessageW; the e2e gate checks the real text.
 
-import std/unittest
+import std/[options, unittest]
 import windd/errors
 
 const lockText = "The process cannot access the file because another process " &
@@ -54,3 +54,17 @@ suite "rendering":
   test "no endpoint yet renders without a gap":
     let e = WinddError(op: opOpen, role: rSrc, code: 2, msg: "not found")
     check $e == "opening source: not found (error 2)"
+
+suite "exitCode":
+  ## Policy: a copy error or a failed final flush is 3; otherwise a stop is 4;
+  ## otherwise 0. 3 beats 4.
+  test "the truth table":
+    let e = some(WinddError(op: opRead, role: rSrc))
+    check exitCode(none(WinddError), stopped = false, flushFailed = false) == 0
+    check exitCode(none(WinddError), stopped = true, flushFailed = false) == 4
+    check exitCode(none(WinddError), stopped = false, flushFailed = true) == 3
+    check exitCode(none(WinddError), stopped = true, flushFailed = true) == 3
+    check exitCode(e, stopped = false, flushFailed = false) == 3
+    check exitCode(e, stopped = true, flushFailed = false) == 3
+    check exitCode(e, stopped = false, flushFailed = true) == 3
+    check exitCode(e, stopped = true, flushFailed = true) == 3

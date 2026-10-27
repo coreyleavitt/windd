@@ -102,6 +102,11 @@ proc describeDisk(n: int): DiskInfo =
     d.serial = asciiAt(desc, int(u32At(desc, 24)))
     let bus = u32At(desc, 28)
     d.bus = if bus <= uint32(high(BusType)): BusType(bus) else: btUnknown
+  else:
+    # The row is kept: size and sectors may still be known. The alignment and
+    # adapter queries below stay optional and silent, since USB bridges
+    # legitimately lack them; the descriptor is the one every disk answers.
+    d.problem = problemText("reading device properties", getLastError())
 
   let logical = sectorSize(h)
   d.logicalSector = logical.get(0)

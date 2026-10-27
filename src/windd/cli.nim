@@ -193,11 +193,10 @@ proc runCli*(args: seq[string]): int =
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
   let outcome = copy(p.get, src, dst, obs, addr stopFlag)
   emit(sErr, prog.finish())
-  var code = 0
   if outcome.error.isSome:
     let oe = outcome.error.get
     complain(oe, oe.role, if oe.role == rSrc: a.src else: a.dst)
-    code = 3
+  var flushFailed = false
   if pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
     # whatever the copy's status (GNU runs synchronize_output after dd_copy).
@@ -205,10 +204,10 @@ proc runCli*(args: seq[string]): int =
     let fl = dst.flush()
     if fl.isErr:
       complain(fl.error, rDst, a.dst)
-      code = 3
+      flushFailed = true
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.
-  if code == 0 and outcome.stopped: code = 4
+  let code = exitCode(outcome.error, outcome.stopped, flushFailed)
   # GNU prints the statistics after a mid-copy error too, after the message.
   if a.status != stNone: emit(sErr, notices)
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))

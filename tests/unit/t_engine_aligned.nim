@@ -236,3 +236,50 @@ suite "engine write count":
     check o.error.get.msg == "short write"
     check o.bytesOut == 8192
     check dst.contents.len == 4096 + 8192
+
+suite "engine capabilities":
+  ## RFC "Endpoints": the engine refuses an endpoint that lacks the capability
+  ## the plan needs, as an error value, before any I/O.
+  test "a source without cRead is refused before anything is read or written":
+    let src = newNullEndpoint(512)          # {cWrite}: cannot be read
+    let dst = newMemEndpoint(@[], 512, role = rDst)
+    let p = plan(PlanRequest(count: some(4096'i64)), src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isSome
+    check o.error.get.role == rSrc
+    check o.error.get.msg.len > 0
+    check o.bytesIn == 0
+    check o.bytesOut == 0
+    check dst.writeLog.len == 0
+    check dst.contents.len == 0
+
+  test "a target without cWrite is refused before anything is read or written":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(@[], 512, role = rDst)
+    dst.caps = {cRead, cResize}
+    let p = plan(PlanRequest(), src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isSome
+    check o.error.get.role == rDst
+    check o.bytesIn == 0
+    check o.bytesOut == 0
+    check dst.writeLog.len == 0
+
+  test "a target that must be read for a merge needs cRead":
+    let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(8192), 512, role = rDst)
+    dst.caps = {cWrite, cResize}
+    let p = plan(PlanRequest(dstOff: 100, count: some(1000'i64), notrunc: true),
+                 src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isSome
+    check o.error.get.role == rDst
+    check dst.writeLog.len == 0
+
+  test "a write-only target needs no cRead when nothing merges":
+    let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
+    let dst = newNullEndpoint(512)
+    let p = plan(PlanRequest(), src.geo, dst.geo).get
+    let o = copy(p, src, dst)
+    check o.error.isNone
+    check o.bytesOut == 4096

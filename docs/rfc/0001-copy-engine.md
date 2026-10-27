@@ -22,7 +22,7 @@ id    = "s1"
 title = "Exe resources: VERSIONINFO and manifest (asInvoker, longPathAware, UTF-8 code page) embedded, static CRT, verified from the built exe"
 state = "done"
 gate  = "tests/e2e/t_exe_resources.nim"
-body  = "windd.rc compiled by rc.exe in dev.ps1 before `nim c`; linked with {.link: windd.res.} and /MANIFEST:NO (otherwise link.exe embeds a second RT_MANIFEST). Version string from `git describe` passed into the .rc and into --version. Gate reads back VerQueryValueW, FindResource(RT_MANIFEST) containing longPathAware and UTF-8, and asserts the PE import table has no VCRUNTIME140.dll."
+body  = "windd.rc compiled by rc.exe in dev.ps1 before `nim c`; linked with `--passL:/link <res> /MANIFEST:NO` in tools/container.ps1 (otherwise link.exe embeds a second RT_MANIFEST). Version string from `git describe` passed into the .rc and into --version. Gate reads back VerQueryValueW, FindResource(RT_MANIFEST) containing longPathAware and UTF-8, and asserts the PE import table has no VCRUNTIME140.dll."
 
 [[slice]]
 id    = "s2"
@@ -194,7 +194,7 @@ body  = "Wiring audit W6. (a) Kind 3: the grammar says skip past EOF warns; no w
 [[slice]]
 id    = "s26"
 title = "Wiring W7: endpoint caps are enforced, the exit-code policy is a pure function, list names a failed device-descriptor query, and the Modules sketch matches the code"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_aligned.nim"
 body  = "Wiring audit W7. (a) Kind 5: cRead/cWrite are produced by every endpoint (src/windd/win32file.nim#L135, src/windd/win32device.nim#L166, src/windd/memendpoint.nim#L29) and read by nothing (only cResize, src/windd/engine.nim#L37); the engine refuses a source without cRead and a target without cWrite as error values (unit vectors: Null as source, a read-only Mem as target). (b) Kind 3: errors.exitCode(outcome) is declared in the RFC Modules block and missing; the policy is inline at src/windd/cli.nim#L190-L204. Make it pure with a unit truth table (3 beats 4, flush failure is 3) and have cli use it. (c) Kind 2: describeDisk records the failing step for open and geometry but not for the device-descriptor query (src/windd/win32inventory.nim#L98); set problem there. (d) Kind 7: amend the RFC Modules block to the landed shape (Observer closure in engine.nim, classify in spelling.nim with cli dispatching openFile/openDevice, enumerate in win32inventory.nim, plan(PlanRequest, ...), buffered state on Win32File) and the s1 row (--passL, not {.link.})."
 
@@ -337,17 +337,26 @@ type
   Io = ref object of RootObj             # adapters add OVERLAPPED and event
     off: int64
     len: int
-    buf: AlignedBuf
+    buf: ptr UncheckedArray[byte]  # into an AlignedBuf the caller owns
+    kind: IoKind
   Endpoint = ref object of RootObj
     geo: Geometry
     caps: set[Cap]
-method start(e: Endpoint; k: IoKind; io: Io) {.base.}   # may complete at once
+    role: Role
+method newIo(e: Endpoint; kind: IoKind; off: int64; len: int;
+             buf: ptr UncheckedArray[byte]): Io {.base.}
+method start(e: Endpoint; io: Io) {.base.}              # may complete at once
 method finish(e: Endpoint; io: Io): Result[int, WinddError] {.base.}
 method setEof(e: Endpoint; n: int64): Result[void, WinddError] {.base.}
 method flush(e: Endpoint): Result[void, WinddError] {.base.}
-# Win32File, Win32Device (cRead only in 0001), MemEndpoint, NullEndpoint ({cWrite})
-proc classify(spelling: string): Result[EndpointSpec, Refusal]   # pure
-proc open(spec: EndpointSpec; role: Role): Result[Endpoint, WinddError]
+# Win32File (in win32file.nim; carries buffered, bufferedWhy), Win32Device
+# (win32device.nim; cRead only in 0001), MemEndpoint, NullEndpoint ({cWrite})
+# (memendpoint.nim)
+# spelling.nim  pure
+proc classify(spelling: string): Result[EndpointSpec, Refusal]
+# cli.nim dispatches after the zero-access probe; there is no single open()
+proc openFile(path, spelling: string; role: Role; ...): Result[Win32File, WinddError]
+proc openDevice(path, spelling: string; ...): Result[Win32Device, WinddError]
 
 # plan.nim  the deep pure core
 type
@@ -360,15 +369,21 @@ type
     dstSkip: int                   # payload starts at window byte dstSkip (first window only)
     headMerge, tailMerge: int      # bytes kept from the target's existing sectors
     payload: int                   # bytes copied; the rest of the window is zero
+  PlanRequest = object             # operands.toPlanRequest(Operands)
+    srcOff, dstOff: int64
+    count: Option[int64]
+    transferSize: int              # 0 = the default (1 MiB)
+    notrunc: bool
   CopyPlan = object
     srcOff, dstOff, len: int64     # byte-exact
+    oldLen: int64                  # the target's length at plan time
     unit: int                      # max(src.unit, dst.unit)
     transfer: int                  # multiple of unit, <= both maxTransfers
+    notrunc: bool
     truncateTo: Option[int64]      # applied before the first write
-    eof: EofRule                   # how the final length follows the confirmed prefix
-proc plan(o: Operands; src, dst: Geometry): Result[CopyPlan, Refusal]
+proc plan(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal]
 iterator transfers(p: CopyPlan): Transfer   # ascending srcOff and dstOff
-proc finalEof(p: CopyPlan; oldLen: int64; confirmed: int64): Option[int64]
+proc finalEof(p: CopyPlan; confirmed: int64): int64
 
 # engine.nim  synchronous executor: start; finish; per transfer
 type
@@ -376,14 +391,21 @@ type
     bytesIn, bytesOut: int64       # bytesOut = confirmed payload prefix
     stopped: bool                  # exit 4
     error: Option[WinddError]      # exit 3; takes precedence over stopped
-    buffered: set[Role]
+  Observer = proc (dstOff: int64; len: int) {.closure.}
+    # blockDone: once per transfer, in plan order
 proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
           stop: ptr Atomic[bool]): Outcome
-# observe.nim   Observer.blockDone(dstOff, len), once per transfer, in plan order
+# Cap enforcement is one check at the top of copy, before any I/O: the source
+# needs cRead, the target cWrite, and the target cRead when a transfer merges
+# (NullEndpoint's oldLen is 0, so nothing merges on it). A miss is an error
+# value (op opOpen, the role, a spelling-free reason); 0002 flips Win32Device.
 # progress.nim  pure fold over samples; injected clock
 # summary.nim   pure: Outcome + ibs/obs -> GNU three-line summary (record math here)
-# inventory.nim enumerate(): seq[DiskInfo] (I/O); render(...): string (pure)
-# errors.nim    WinddError value; exitCode(outcome)
+# inventory.nim pure model and render(...): string
+# win32inventory.nim  enumerate(): Result[Inventory, WinddError] (I/O)
+# errors.nim    WinddError value;
+proc exitCode(error: Option[WinddError]; stopped, flushFailed: bool): int
+#               error or failed final flush -> 3; else stopped -> 4; else 0
 # cli.nim       the only module that prints or exits
 ```
 

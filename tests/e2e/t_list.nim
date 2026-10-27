@@ -53,13 +53,18 @@ suite "windd list":
     check spellingsOk(r.outp)
     echo "container windd list output:\n", r.outp
 
-  test "volume rows only ever follow a disk row":
+  test "volume rows only ever follow a disk row or the unmapped-volumes header":
+    # A process-isolated container (the GitHub runner) sees its C: volume
+    # with no disk under it, so it lands in the trailing unmapped section.
     let r = run(["list"])
-    var seenDisk = false
+    var owner = false
     var ok = true
     for l in r.outp.replace("\r\n", "\n").splitLines:
-      if l.startsWith("disk:"): seenDisk = true
-      if l.startsWith("  vol:") and not seenDisk: ok = false
+      if l.startsWith("disk:") or l == "volumes not mapped to a disk:":
+        owner = true
+      elif l.len > 0 and not l.startsWith(" "):
+        owner = false
+      if l.startsWith("  vol:") and not owner: ok = false
     check ok
 
   test "list with extra arguments is a usage error":

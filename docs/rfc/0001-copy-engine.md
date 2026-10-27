@@ -117,7 +117,7 @@ gate  = "tests/unit/t_inventory_render.nim"
 [[slice]]
 id    = "s15"
 title = "windd list on the host under a de-elevated token: disks and volumes with size, bus, removable, sector sizes, max transfer, mount points"
-state = "pending"
+state = "done"
 gate  = "tests/host/list_e2e.ps1"
 body  = "Zero-access handles only: size from IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.DiskSize, IOCTL_STORAGE_QUERY_PROPERTY (device, alignment, adapter), volumes by FindFirstVolumeW with the two-call IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS pattern (spanned volumes) and GetVolumePathNamesForVolumeNameW. The script runs elevated, attaches the fixture, then runs windd list under the token s9's probe selected and asserts the fixture's number, size and mount point."
 

@@ -59,8 +59,18 @@ into main before the next starts):
 8. R1h: F2 — overlapped-capable `Io` and a real out-of-order test. Held
    (2026-10-27, Corey asked for a Nim-idiom architecture pass before 0002):
    the pass's dispatch, buffer-ownership and concurrency lens feeds this
-   brief.
-9. R1i: F16, F20, F21, F22, F26 — container harness and missing tests.
+   brief. Design settled from that lens (Corey accepted): methods kept with
+   `raises: []` bases; manual-reset event per record; every data handle
+   overlapped and every query on it overlapped-safe; `start` returns
+   done/pending with `poll`/`cancel`; records and buffers made once, owned
+   by engine slots, one drained exit; payload-view `Observer`; a stop event.
+   Split into three sequential fix slices: R1h1 overlapped handles and the
+   query ripple; R1h2 the Io interface, `t_overlapped.nim` and a manual
+   endpoint; R1h3 engine slots, drained exit, Observer, stop event. The
+   pass's other candidates went to RFC-0007 (base hardening), which blocks
+   0002.
+9. R1i: F16, F20, F21, F22, F26 — container harness and missing tests
+   (R1i1: F16, F20, F21, F22; R1i2: F26).
 Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 
 ## High

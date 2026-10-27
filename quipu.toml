@@ -21,3 +21,6 @@ globs = ["docs/rfc/*.md"]
 
 [roadmap]
 review_cap = 3
+
+[hub]
+slug = "windd"

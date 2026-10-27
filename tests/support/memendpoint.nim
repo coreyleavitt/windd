@@ -7,9 +7,6 @@ import std/options
 import windd/endpoint
 
 type
-  MemIo = ref object of Io
-    res: Result[int, WinddError]
-
   WriteRecord* = tuple[off: int64, data: seq[byte]]
 
   MemEndpoint* = ref object of Endpoint
@@ -17,7 +14,7 @@ type
     failAt*: Option[int64]            # any I/O touching this offset fails with code 33
     strictReads*: bool                # a read ending past the length rounded up to the unit fails (code 87), as a raw disk may
     writeLog*: seq[WriteRecord]       # every write, whole windows included
-    onWrite*: proc (e: MemEndpoint; writes: int) {.closure.}  # after each completed write
+    onWrite*: proc (e: MemEndpoint; writes: int) {.closure, raises: [], gcsafe.}  # after each completed write
 
 const
   errInvalidParameter = 87'u32
@@ -49,43 +46,41 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
     return badParam(e, io, "length exceeds the maximum transfer")
   ok(io.len)
 
-method newIo*(e: MemEndpoint; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io =
-  MemIo(off: off, len: len, buf: buf, kind: kind)
-
-method start*(e: MemEndpoint; io: Io) =
-  let m = MemIo(io)
-  m.res = checkRules(e, io)
-  if m.res.isErr:
-    return
+proc transfer(e: MemEndpoint; io: Io): IoResult =
+  ## The whole transfer, done at once.
+  let rules = checkRules(e, io)
+  if rules.isErr:
+    return rules
   if e.failAt.isSome and e.failAt.get >= io.off and e.failAt.get < io.off + io.len:
-    m.res = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
-                           code: errLockViolation, msg: "lock violation"))
-    return
+    return IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
+                                   code: errLockViolation, msg: "lock violation"))
   let size = int64(e.data.len)
   if e.strictReads and io.kind == ioRead and
      io.off + io.len > (size + e.geo.unit - 1) div e.geo.unit * e.geo.unit:
-    m.res = badParam(e, io, "read past the end of the device")
-    return
+    return badParam(e, io, "read past the end of the device")
   case io.kind
   of ioRead:
     let n = if io.off >= size: 0 else: int(min(int64(io.len), size - io.off))
     if n > 0:
       copyMem(io.buf, addr e.data[int(io.off)], n)
-    m.res = IoResult.ok(n)
+    result = IoResult.ok(n)
   of ioWrite:
     let endAt = io.off + io.len
     if endAt > size:
       e.data.setLen(int(endAt))
     if io.len > 0:
       copyMem(addr e.data[int(io.off)], io.buf, io.len)
-    m.res = IoResult.ok(io.len)
+    result = IoResult.ok(io.len)
     e.writeLog.add (off: io.off, data: @(toOpenArray(io.buf, 0, io.len - 1)))
     if e.onWrite != nil:
       e.onWrite(e, e.writeLog.len)
 
-method finish*(e: MemEndpoint; io: Io): Result[int, WinddError] =
-  MemIo(io).res
+method start*(e: MemEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started =
+  ## Settles inside start: no wake, poll true, cancel a no-op (the base's).
+  io.arm(kind, off, len, buf)
+  io.settle(transfer(e, io))
+  stDone
 
 method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
   e.data.setLen(int(n))

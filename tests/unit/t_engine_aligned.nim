@@ -12,8 +12,8 @@ proc pattern(n: int): seq[byte] =
     result[i] = byte(((uint64(i) + 1) * 2654435761'u64 shr 7) and 0xFF)
 
 proc readAt(e: Endpoint; buf: AlignedBuf; off: int64; len: int): Result[int, WinddError] =
-  let io = e.newIo(ioRead, off, len, buf.data)
-  e.start(io)
+  let io = e.newIo().get
+  discard e.start(io, ioRead, off, len, buf.data)
   e.finish(io)
 
 suite "MemEndpoint enforces unbuffered rules":
@@ -31,9 +31,9 @@ suite "MemEndpoint enforces unbuffered rules":
     let b = newAlignedBuf(8192).get
     check readAt(e, b, 512, 4096).error.code == 87
     check readAt(e, b, 0, 512).error.code == 87
-    let io = e.newIo(ioRead, 0, 4096,
-                     cast[ptr UncheckedArray[byte]](cast[int](b.data) + 512))
-    e.start(io)
+    let io = e.newIo().get
+    discard e.start(io, ioRead, 0, 4096,
+                    cast[ptr UncheckedArray[byte]](cast[int](b.data) + 512))
     check e.finish(io).error.code == 87
 
   test "a transfer longer than maxTransfer is error 87":
@@ -53,10 +53,11 @@ suite "MemEndpoint enforces unbuffered rules":
     let e = newMemEndpoint(src, 4096, role = rSrc)
     let b1 = newAlignedBuf(4096).get
     let b2 = newAlignedBuf(8192).get
-    let io1 = e.newIo(ioRead, 4096, 4096, b1.data)
-    let io2 = e.newIo(ioRead, 8192, 8192, b2.data)
-    e.start(io1)
-    e.start(io2)
+    let io1 = e.newIo().get
+    let io2 = e.newIo().get
+    check e.start(io1, ioRead, 4096, 4096, b1.data) == stDone
+    check e.start(io2, ioRead, 8192, 8192, b2.data) == stDone
+    check e.poll(io1) and e.poll(io2)
     check e.finish(io2).get == 8192
     check e.finish(io1).get == 4096
     check @(toOpenArray(b1.data, 0, 4095)) == src[4096 ..< 8192]
@@ -346,8 +347,8 @@ suite "endpoint interface is total (F14)":
     let f = e.flush()
     check f.isErr
     check f.error.op == opFlush
-    let io = e.newIo(ioWrite, 0, 512, nil)
-    e.start(io)
+    let io = e.newIo().get
+    check e.start(io, ioWrite, 0, 512, nil) == stDone
     let r = e.finish(io)
     check r.isErr
     check r.error.op == opWrite

@@ -20,8 +20,8 @@ proc scratchFile(name: string): string =
 
 proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
   ## One transfer through the Io interface: -1 on failure.
-  let io = f.newIo(kind, off, f.geo.unit, buf.data)
-  f.start(io)
+  let io = f.newIo().get
+  discard f.start(io, kind, off, f.geo.unit, buf.data)
   let r = f.finish(io)
   if r.isOk: r.get else: -1
 

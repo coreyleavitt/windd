@@ -186,11 +186,14 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
                                 "allocating the probe buffer")))
   let pb = pbr.get
   let probeWrite = size == 0
-  let io = newWin32Io(if probeWrite: ioWrite else: ioRead, 0, unit, pb.data)
+  let iop = newWin32Io(role, spelling)
+  if iop.isErr: return err(fatal(iop.error))
+  let io = iop.get
   # Decided before any I/O, so a refused write probe leaves nothing behind.
   var code = hooks.refuseProbe(spelling)
   if code == 0:
-    startWin32Io(h, io)
+    discard startWin32Io(h, role, spelling, io, if probeWrite: ioWrite else: ioRead,
+                         0, unit, pb.data)
     let r = finishWin32Io(h, role, spelling, io)
     if r.isErr: code = r.error.code
   if code != 0:
@@ -266,15 +269,21 @@ method describe*(e: Win32File): OpenInfo =
   result.attrs = e.attrs
   result.buffered = e.buffered
 
-method newIo*(e: Win32File; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io =
-  newWin32Io(kind, off, len, buf)
+method newIo*(e: Win32File): Result[Io, WinddError] =
+  newWin32Io(e.role, e.spelling)
 
-method start*(e: Win32File; io: Io) =
-  startWin32Io(e.fh.h, io)
+method start*(e: Win32File; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started =
+  startWin32Io(e.fh.h, e.role, e.spelling, io, kind, off, len, buf)
+
+method poll*(e: Win32File; io: Io): bool =
+  pollWin32Io(io)
 
 method finish*(e: Win32File; io: Io): Result[int, WinddError] =
   finishWin32Io(e.fh.h, e.role, e.spelling, io)
+
+method cancel*(e: Win32File; io: Io) =
+  cancelWin32Io(e.fh.h, io)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)

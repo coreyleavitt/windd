@@ -63,10 +63,11 @@
   existence and s16's notrunc lock vector its value (b5d9b64); removing
   the final setEof is unobservable on the exit-3 path.
 
-## Current position (2026-10-26 20:30, 19 of 20 done)
-- Done: s0-s14, s16-s19. s18 (e20f6e6) and s19 (bbf9c36) gated green in
-  the container at 72be29f (23 test files) and pushed; host run for
-  72be29f in progress.
+## Current position (2026-10-27 03:15, 20 of 20 done)
+- Done: s0-s19. s18 (e20f6e6) and s19 (bbf9c36) were certified at 72be29f
+  (run 40437321331). s15 landed as 6bbaee4: container gate green from a
+  worktree (24 test files), host run 40441610540 green (LIST-E2E and every
+  HOST-GATE PASS).
 - s19 notes: the seam build `bin\windd-nobufseam.exe` (`-d:winddNobufSeam`,
   markers `.nobuf.`, `.probefail.`, `.midfail.`) is the producer; the
   release exe is asserted to ignore the markers. The notice line is
@@ -74,17 +75,21 @@
   not probed (a refusal surfaces at its first write, exit 3).
 - s18 notes: conv=fsync still flushes on an interrupted copy; an interrupt
   before the engine starts exits 4 with 0 bytes.
-- s15 is the only open slice. `windd list` now lists every volume and disk
-  it enumerated, failures included (0aafa1a, 3350d8d). CI run 40436869670
-  pinned the defect: demoted, the admin-attached fixture's volume fails
-  `opening volume: Access is denied (error 5)` (zero-access open of
-  `\\?\Volume{GUID}`), while its disk opens and C:/D: map. Leading
-  hypothesis: AttachVirtualDisk with a NULL SD gives the disk the image
-  file's admin-only SD. A research-and-fix agent (brief_s15root.md in the
-  session scratchpad) is establishing the cause on a CI branch and will
-  either map volumes without opening them (device tree) or make the
-  fixture's SD representative; it pushes and marks s15 done on a green
-  LIST-E2E.
+- s15 root cause (diag run 40440012984 on the deleted branch diag-s15):
+  `CreateFileW` with access 0 asks for SYNCHRONIZE | FILE_READ_ATTRIBUTES,
+  checked against the volume device object's SD. Mount-DiskImage attaches
+  with no SD, so the fixture's volume device carried the image file's DACL
+  `O:BAG:SYD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;LA)` (the disk kept the default
+  `(A;;FX;;;WD)...`), and the demoted user was refused every open of it
+  (0, FILE_READ_ATTRIBUTES, READ_CONTROL, `E:\`, the volume interface).
+  Granting Users on the image, or attaching with C:'s device SD, made the
+  zero-access open succeed. Fix: volumes that refuse the open are mapped
+  from the object namespace (QueryDosDeviceW `Volume{GUID}` ->
+  `\Device\HarddiskVolumeN`, joined with the `\Device\HarddiskN\PartitionM`
+  links and IOCTL_DISK_GET_DRIVE_LAYOUT_EX); pure join `extentsByPartition`
+  in inventory.nim, unit test tests/unit/t_volume_map.nim. The fixture's
+  admin-only ACL is now the documented vector. RFC §Listing amended: "zero
+  access needs no elevation" holds for disks and default volumes only.
 - Then: stage 3.5 `/wiring-audit docs/rfc/0001-copy-engine.md`, stage 4
   `/code-review`, stage 5 close-out. Corey owes one local elevated run of
   `tests/host/*.ps1`. Host C: has ~7 GB free; below ~1 GB the container
@@ -112,7 +117,7 @@
 - [x] s12 operands E2E
 - [x] s13 progress
 - [x] s14 inventory model + render (pure)
-- [ ] s15 windd list (host, de-elevated token)
+- [x] s15 windd list (host, de-elevated token; LIST-E2E: PASS, run 40441610540 at 6bbaee4)
 - [x] s16 errors, exit 2/3
 - [x] s17 elevation hint (host, self-demoting; UNELEVATED-ERRORS: PASS, run 40432157931 at 893252e)
 - [x] s18 interrupt (exit 4)

@@ -55,7 +55,7 @@ $outDir = Join-Path $tmp 'out'
 $vhd = Join-Path $tmp 'raw.vhd'
 
 try {
-  $payload = New-Object byte[] (1MB)
+  $payload = New-Object byte[] (4MB)
   [Random]::new(1717).NextBytes($payload)
   New-FixedVhd -Path $vhd -Payload $payload | Out-Null
   $m = Mount-TestVhd -Path $vhd

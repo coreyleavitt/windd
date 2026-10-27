@@ -201,7 +201,7 @@ body  = "Wiring audit W7. (a) Kind 5: cRead/cWrite are produced by every endpoin
 [[slice]]
 id    = "s27"
 title = "Re-audit follow-ups, container side: a flush failure reaches exit 3 end to end, the file-path probe denial carries no hint, list keeps size beside a problem, and the mutation table and Trace contract match the code"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_operands.nim"
 body  = "Wiring re-audit at bf9981e (lenses A and B). (a) The s12 mutation row is half false: deleting the flushFileBuffers call (src/windd/win32file.nim#L215-L216) keeps the `flush role=dst` trace (#L217) and the gate green, and errors.exitCode's flushFailed arm (src/windd/errors.nim#L23-L28) is proven only by the unit truth table. Add a `.flushfail.` target marker to the winddNobufSeam build that makes Win32File.flush fail as FlushFileBuffers would; an e2e vector asserts exit 3, the flush error message and no `flush role=dst`; and a vector that combines a stop with an error proves 3 beats 4 if one can be produced, otherwise say why not. (b) isDeviceEndpoint's false side (src/windd/cli.nim#L31) is unasserted: tests/e2e/t_errors.nim#L270 denies RD, which the zero-access probe survives. Add a vector whose file-path probe fails with error 5 and assert `(error 5)`, `opening source` and no elevation hint. (c) No render vector has a disk with size > 0 and a problem (tests/unit/t_inventory_render.nim#L266-L274); add one pinning that size and sectors survive beside the `!` line (the state s26 made reachable at src/windd/win32inventory.nim#L105-L109). (d) The mutation table (docs/rfc/0001-copy-engine.md, Mutation table) lacks rows for s20, s22, s23, s24, s25 and s26 though each measured or names a gate; add them, and reword the flush row to what (a) makes true. (e) Kind 7 doc: Geometry.maxTransfer is commented `int.high for files` in the Modules block but files cap at the DWORD bound rounded to the unit (src/windd/win32file.nim#L145-L146); the Trace contract omits the `probe role= kind= devtype=` line (src/windd/trace.nim#L11-L22) and `kind=null` (src/windd/cli.nim#L148). (f) Nits: elevationHint's spacing (src/windd/errors.nim#L30), the `accepted no-ops` suite name at tests/e2e/t_operands.nim#L336 now that s22 made direct flags meaningful, MemEndpoint.flush not tracing while NullEndpoint.flush does (src/windd/memendpoint.nim#L97)."
 
@@ -360,7 +360,7 @@ type
   Geometry = object
     length: Option[int64]                # none for nul
     unit: int                            # logical sector size, power of two
-    maxTransfer: int                     # adapter limit; int.high for files
+    maxTransfer: int                     # adapter limit; files: largest unit multiple within a DWORD; Null: int.high
     identity: Option[FileIdentity]       # none for devices and nul
   Io = ref object of RootObj             # adapters add OVERLAPPED and event
     off: int64
@@ -722,10 +722,15 @@ progress redraws cannot interleave with it. Tests parse it, so its keys are
 a contract:
 
 ```
-open role=src endpoint=<spelling> kind=file|disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid
+probe role=src kind=file|directory|device|null|pipe|char|absent devtype=0x07
+open role=src endpoint=<spelling> kind=file|disk|volume|cdrom|null unit=512 maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid
 xfer size=1048576
 flush role=dst
 ```
+
+The `probe` line is written after a successful zero-access probe and always
+precedes the `open` line of the same role; `devtype` is the device type the
+probe read, as two hex digits. A nul target's `open` line has `kind=null`.
 
 `mode` is the raw `FileModeInformation` value; tests decode the flags
 themselves, so a hard-coded string cannot satisfy them. `id` is where the
@@ -776,7 +781,14 @@ mutation checks each turn a gate red:
 | remove the extended-DASD FSCTL | s8 (whole-volume copies and last sectors of `vol:X`; measured red in run 40458888728) |
 | accept any short read | s16 (source shorter than planned) |
 | remove the same-file check | s12 (hardlink vector) |
-| remove the FlushFileBuffers call or the cli flush branch | s12 (no `flush` line in the trace, which Win32File.flush writes only after the call succeeded) |
+| remove the cli flush branch | s12 (no `flush role=dst` line, which Win32File.flush writes only after the flush returned) |
+| delete only the `FlushFileBuffers` call, keeping the trace | NOT caught (measured green: the trace is windd's own report, not proof the OS flushed). Caught: the error path, by s27's `.flushfail.` seam vector (exit 3, `flushing target`, `(error 1117)`, no `flush` line), which pins the exit-3 policy and the message, not the call |
+| elevation hint emitted only from `openDevice` (s20) | the demoted volume vectors in `tests/host/unelevated_errors.ps1` (measured red, run 40458781674) |
+| ignore `srcDirect`/`dstDirect` (s22) | the direct vectors in `t_nobuf_fallback.nim` (measured red) |
+| probe a target only when its size >= unit (s23) | the `.ioref.` absent-target vector in `t_nobuf_fallback.nim` (measured red, exit 3) |
+| `wholeDiskLayout` always true and extents never answered (s24) | `device_e2e.ps1` GLOBALROOT volume vector (measured red, run 40468031495). Removing the extents signal alone is caught only by the `t_devicecap.nim` superfloppy row: the host layout test covers for it |
+| remove the skip-past-EOF warning (s25) | `t_operands.nim` skip warning vector (measured red). The exit-3 flush and the source-open-before-target-error vectors (`t_errors.nim`) are by inspection, not measured |
+| remove the `cRead` source check in the engine (s26) | `t_engine_aligned.nim` Null-source unit vector (measured red) |
 | remove the ctrl handler | s18 |
 | fall back on a mid-copy failure | s19 |
 

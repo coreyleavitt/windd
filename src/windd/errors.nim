@@ -27,7 +27,7 @@ proc exitCode*(error: Option[WinddError]; stopped, flushFailed: bool): int =
   elif stopped: 4
   else: 0
 
-const elevationHint* ="run from an elevated prompt"
+const elevationHint* = "run from an elevated prompt"
 
 proc wantsElevationHint*(code: uint32; deviceEndpoint: bool;
                          elevated: proc (): bool): bool =

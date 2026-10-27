@@ -95,6 +95,7 @@ method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
   ok()
 
 method flush*(e: MemEndpoint): Result[void, WinddError] =
+  trace(flushLine(e.role))
   ok()
 
 method start*(e: NullEndpoint; io: Io) =

@@ -333,7 +333,7 @@ suite "status levels":
     removeFile(sp)
     removeFile(dp)
 
-suite "accepted no-ops":
+suite "flags a healthy file leaves unchanged":
   test "direct, fullblock and nocache leave the bytes and the trace identical":
     let sp = scratch("src.bin")
     let dp = scratch("dst.bin")
@@ -432,6 +432,28 @@ suite "flags and flush":
     check r.linesOf("flush") == @["flush role=dst"]
     removeFile(sp)
     removeFile(dp)
+
+  test "a failing flush is exit 3, named on stderr, and not traced as done (s27)":
+    # ".flushfail." (seam build) makes Win32File.flush fail with ERROR_IO_DEVICE
+    # (1117), what FlushFileBuffers returns for a device that cannot commit.
+    let sp = scratch("src.bin")
+    let dp = scratch("d.flushfail.bin")
+    writeFile(sp, pattern(256 * K))
+    let r = run(@["if=" & sp, "of=" & dp, "--transfer-size=64K", "conv=fsync"],
+                program = seamExe)
+    check r.code == 3
+    check "windd: flushing target " & dp & ": " in r.output
+    check "(error 1117)" in r.output
+    check r.linesOf("flush").len == 0
+    check readFile(dp) == pattern(256 * K)
+    # Without the marker, the same seam exe flushes.
+    let plain = scratch("plain.bin")
+    let ok = run(@["if=" & sp, "of=" & plain, "conv=fsync"], program = seamExe)
+    check ok.code == 0
+    check ok.linesOf("flush") == @["flush role=dst"]
+    removeFile(sp)
+    removeFile(dp)
+    removeFile(plain)
 
   test "conv=fsync onto nul is a successful no-op flush":
     let sp = scratch("src.bin")

@@ -273,6 +273,22 @@ suite "render: failures are listed, never dropped":
     check "64 MiB" notin r.disks[1]
     check ls[^1] == "  ! opening PhysicalDrive7: Access is denied (error 5)"
 
+  test "a disk with a size and a problem keeps size and sectors, the ! line follows (s27)":
+    # The state describeDisk reaches when only the device-descriptor query fails.
+    var d = disk(3, mib64)
+    d.problem = "querying the device descriptor: Access is denied (error 5)"
+    let t = render(@[d], 200)
+    let ls = linesOf(t)
+    let r = rowLines(t)
+    check r.disks.len == 1
+    check isDiskSpelling(firstToken(r.disks[0]), 3)
+    check "64 MiB" in r.disks[0] and "67108864" in r.disks[0]
+    check "512" in r.disks[0] and "4096" in r.disks[0]
+    let at = ls.find(r.disks[0])
+    check at >= 0 and at + 1 < ls.len
+    check ls[at + 1] ==
+      "  ! querying the device descriptor: Access is denied (error 5)"
+
   test "a volume with a mount point problem stays under its disk, with the reason":
     let v = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\",
                        extents: @[(disk: 1, off: 0'i64, len: 4096'i64)],

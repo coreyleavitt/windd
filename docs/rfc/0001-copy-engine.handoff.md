@@ -174,6 +174,7 @@ run of tests/host/*.ps1.
 - [x] s24 W5 volume vs disk by the extents ioctl (unit: deviceKind truth table; host: GLOBALROOT volume kind=volume and Partition0 kind=disk vectors; disk only on positive evidence, neither signal is a volume; extentsAnswered=false alone stays green, since the fixture partition is not at 0 (run 40468025864); extentsAnswered=false plus wholeDiskLayout=true turns the GLOBALROOT volume vector red, exit 3 source shorter than planned (run 40468031495); full host.yml green 40467857514)
 - [x] s25 W6 skip warning, flush trace and exit-3 flush, source open line
 - [x] s26 W7 caps enforced, pure exitCode, list descriptor failure, Modules sketch
+- [x] s27 re-audit follow-ups, container side (`.flushfail.` seam and exit-3 flush vector; probe-denied file source vector, whose hint false side is not killable in the elevated container; list size beside a problem; mutation rows s20-s26; Trace and Modules doc fixes; nits)
 
 ## Open forks (awaiting Corey)
 - none.

@@ -36,21 +36,27 @@ $version = Get-Version
 Write-Host "windd version $($version.Str)"
 $versionDef = "-d:winddVersion=$($version.Str)"
 
-function Build {
-  $res = 'C:\nc\windd\windd.res'
-  New-Item -ItemType Directory -Force 'C:\nc\windd' | Out-Null
+function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]] $extra = @()) {
+  $res = "$cache\windd.res"
+  New-Item -ItemType Directory -Force $cache | Out-Null
   & rc.exe /nologo "/fo$res" "/dWINDD_VER_NUM=$($version.Quad)" `
     "/dWINDD_VER_STR=\`"$($version.Str)\`"" src\windd.rc
   if ($LASTEXITCODE -ne 0) { Write-Host 'RC FAILED'; exit 1 }
   # cl.exe links the exe; everything after /link goes to link.exe, and
   # /MANIFEST:NO keeps it from adding a second manifest next to the .res one.
-  & nim c --hints:off -d:release $versionDef --nimcache:C:\nc\windd "-o:$exe" `
+  & nim c --hints:off -d:release $versionDef @extra "--nimcache:$cache" "-o:$out" `
     "--passL:/link $res /MANIFEST:NO" src\windd.nim
   if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED'; exit 1 }
 }
 
 Build
 if ($Command -eq 'build') { exit 0 }
+
+# The s19 seam build: the same exe plus -d:winddNobufSeam, which lets a path
+# marker stand in for a filesystem that refuses FILE_FLAG_NO_BUFFERING. It is
+# a test fixture; the release exe above never contains it.
+$seamExe = 'C:\app\bin\windd-nobufseam.exe'
+Build $seamExe 'C:\nc\windd-seam' @('-d:winddNobufSeam')
 
 $tests = foreach ($p in $Paths) {
   if (Test-Path $p -PathType Container) {
@@ -60,6 +66,7 @@ $tests = foreach ($p in $Paths) {
 if (-not $tests) { Write-Host 'no tests matched'; exit 1 }
 
 $env:WINDD_EXE = $exe
+$env:WINDD_SEAM_EXE = $seamExe
 $env:TEMP = "$scratch\tmp"
 $env:TMP = "$scratch\tmp"
 $failed = @()

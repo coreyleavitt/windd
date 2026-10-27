@@ -23,8 +23,8 @@ proc probeLine*(role: Role; p: Probed): string =
 
 proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
                   mode, attrs: uint32;
-                  identity = none(FileIdentity)): string =
-  ## `buffered` is the constant 0 until a buffered fallback exists (s19).
+                  identity = none(FileIdentity); buffered = false): string =
+  ## `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
   ## `id` names where the identity came from: fileid, index or none.
   let idSource = if identity.isNone: "none"
                  else: (case identity.get.source
@@ -33,7 +33,7 @@ proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
                         of idNone: "none")
   "open role=" & roleName(role) & " endpoint=" & endpoint &
     " kind=" & kind & " unit=" & $unit & " maxxfer=" & $maxXfer & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
-    " buffered=0 id=" & idSource
+    " buffered=" & (if buffered: "1" else: "0") & " id=" & idSource
 
 proc xferLine*(size: int): string = "xfer size=" & $size
 

@@ -145,7 +145,7 @@ body  = "SetConsoleCtrlHandler; windd also calls SetConsoleCtrlHandler(nil, FALS
 [[slice]]
 id    = "s19"
 title = "Filesystems that refuse unbuffered I/O: a positively identified endpoint is opened buffered and named in the summary and trace"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_nobuf_fallback.nim"
 body  = "Fallback only when the NO_BUFFERING open fails, or a one-sector aligned probe at open fails, with ERROR_INVALID_PARAMETER or ERROR_NOT_SUPPORTED; never on a mid-range transfer failure, which stays exit 3 (an alignment bug must not be absorbed). Producer: the real filesystem the probe found (for example C:\\app), else the compile-time seam -d:winddNobufSeam on Win32File (a test build, the one stated exception to testing the release exe). Asserts byte-exact output, the summary line naming the buffered endpoint, the mode DWORD without the flag on exactly that handle; s3's gate also asserts no endpoint is reported buffered."
 

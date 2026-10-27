@@ -2,7 +2,7 @@
 ## the entry point. The operand grammar itself is operands.nim's.
 
 import std/[monotimes, options, os, strutils, times]
-import engine, endpoint, help, interrupt, inventory, memendpoint, operands, output, plan, probe, progress,
+import engine, endpoint, help, interrupt, inventory, memendpoint, nobuf, operands, output, plan, probe, progress,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 
 proc progressInterval(): Duration =
@@ -106,6 +106,7 @@ proc runCli*(args: seq[string]): int =
 
   var src: Endpoint
   var srcOpen: string
+  var notices = ""      # one line per endpoint opened buffered (s19)
   if sp.get.kind == okStorageDevice:
     let hint = case ss.get.hint
       of hkDisk: dkDisk
@@ -125,7 +126,8 @@ proc runCli*(args: seq[string]): int =
       return 2
     src = f.get
     srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
-                       f.get.mode, f.get.attrs, f.get.geo.identity)
+                       f.get.mode, f.get.attrs, f.get.geo.identity, f.get.buffered)
+    if f.get.buffered: notices.add bufferedNotice(rSrc, a.src, f.get.bufferedWhy) & "\n"
   var dst: Endpoint
   var dstOpen: string
   if dp.get.kind == okNull:
@@ -142,7 +144,8 @@ proc runCli*(args: seq[string]): int =
       return 2
     dst = f.get
     dstOpen = openLine(rDst, a.dst, "file", f.get.geo.unit, f.get.geo.maxTransfer,
-                       f.get.mode, f.get.attrs, f.get.geo.identity)
+                       f.get.mode, f.get.attrs, f.get.geo.identity, f.get.buffered)
+    if f.get.buffered: notices.add bufferedNotice(rDst, a.dst, f.get.bufferedWhy) & "\n"
 
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
@@ -191,5 +194,6 @@ proc runCli*(args: seq[string]): int =
   # a failure above (exit 3) wins over the interrupt.
   if code == 0 and outcome.stopped: code = 4
   # GNU prints the statistics after a mid-copy error too, after the message.
+  if a.status != stNone: emit(sErr, notices)
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))
   code

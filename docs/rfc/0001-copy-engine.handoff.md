@@ -115,7 +115,7 @@
 - [x] s16 errors, exit 2/3
 - [x] s17 elevation hint (host, self-demoting; UNELEVATED-ERRORS: PASS, run 40432157931 at 893252e)
 - [x] s18 interrupt (exit 4)
-- [ ] s19 no-buffering-refused fallback
+- [x] s19 no-buffering-refused fallback
 
 ## Open forks (awaiting Corey)
 - none.

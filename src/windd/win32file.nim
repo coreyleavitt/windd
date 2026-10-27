@@ -2,7 +2,7 @@
 ## The I/O itself is win32io's.
 
 import std/[options, strutils]
-import endpoint, probe, wide, win32, win32io
+import alignedbuf, endpoint, nobuf, probe, wide, win32, win32io
 
 type
   TargetDisposition* = enum
@@ -15,10 +15,18 @@ type
     spelling*: string    # the path as the caller gave it
     mode*: uint32        # raw FileModeInformation, read back from the kernel
     attrs*: uint32       # FileBasicInfo.FileAttributes
+    buffered*: bool      # opened without FILE_FLAG_NO_BUFFERING (s19)
+    bufferedWhy*: string # the refusal that caused it
 
-proc openFile*(path, spelling: string; role: Role;
-               probedId = none(ObjectId);
-               disposition = tdAlways; writeThrough = false): Result[Win32File, WinddError] =
+when defined(winddNobufSeam):
+  # Test-build seam (RFC-0001 s19): the release exe is not built with it. A
+  # marker in the spelling makes this filesystem "refuse" unbuffered I/O the
+  # way a redirector does, with ERROR_INVALID_PARAMETER.
+  proc marked(spelling, marker: string): bool = marker in spelling
+
+proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
+              disposition: TargetDisposition; writeThrough, buffered: bool;
+              phase: var OpenPhase): Result[Win32File, WinddError] =
   ## `path` is the spelling layer's output. A target is opened with `disposition`
   ## (OPEN_ALWAYS by default) and never truncated, with write-through when
   ## asked; before it is trusted with a write, the handle is
@@ -33,11 +41,20 @@ proc openFile*(path, spelling: string; role: Role;
        of tdAlways: OPEN_ALWAYS
        of tdCreateNew: CREATE_NEW
        of tdExisting: OPEN_EXISTING)
-  let h = createFileW(addr w[0], access, share, nil, createDisp,
-                      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING or
-                      (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32), nil)
+  phase = phTransfer     # until a step below says it is a refusal we may absorb
+  let flags = FILE_ATTRIBUTE_NORMAL or
+              (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
+              (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
+  var h = invalidHandleValue
+  var seamCode = 0'u32
+  when defined(winddNobufSeam):
+    if not buffered and marked(spelling, ".nobuf."):
+      seamCode = errorInvalidParameter
+  if seamCode == 0:
+    h = createFileW(addr w[0], access, share, nil, createDisp, flags, nil)
   if h == invalidHandleValue:
-    let code = getLastError()
+    let code = if seamCode != 0: seamCode else: getLastError()
+    phase = phOpen
     if role == rDst and code == ERROR_ACCESS_DENIED:
       # Say what is wrong rather than "access denied", which suggests elevation.
       let attrs = getFileAttributesW(addr w[0])
@@ -49,7 +66,7 @@ proc openFile*(path, spelling: string; role: Role;
     if wantsElevationHint(code, false, processIsElevated):
       e.hint = elevationHint
     return err(e)
-  let f =Win32File(fh: OsHandle(h: h), spelling: spelling, role: role)
+  let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role, buffered: buffered)
 
   if role == rDst:
     let now = reclassify(h, spelling)
@@ -76,6 +93,27 @@ proc openFile*(path, spelling: string; role: Role;
   if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
                                   DWORD(sizeof basic)) == 0:
     return err(win32Error(opOpen, role, 0, getLastError(), spelling))
+  let unit = int(storage.logicalBytesPerSector)
+  if not buffered and size >= int64(unit):
+    # The probe: one unit, aligned, at offset 0 of data that already exists.
+    # A source always has it when it is at least a unit long. A target has it
+    # only if it already holds a unit (the handle has read access), and then
+    # reading it back writes nothing, so the target is never modified before
+    # the plan is made; an empty or short target gets no probe, and a refusal
+    # then shows at its first write, which is a transfer failure (exit 3).
+    # Alignment is right by construction here, so a failure is the
+    # filesystem's refusal and not a windd bug.
+    let pb = newAlignedBuf(unit)
+    let io = newWin32Io(ioRead, 0, unit, pb.data)
+    startWin32Io(h, io)
+    let r = finishWin32Io(h, role, spelling, io)
+    var code = if r.isErr: r.error.code else: 0'u32
+    when defined(winddNobufSeam):
+      if code == 0 and marked(spelling, ".probefail."):
+        code = errorInvalidParameter
+    if code != 0:
+      phase = phProbe
+      return err(win32Error(opRead, role, 0, code, spelling))
   var iosb: IoStatusBlock
   var mode: uint32
   let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
@@ -85,7 +123,6 @@ proc openFile*(path, spelling: string; role: Role;
                           msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
 
-  let unit = int(storage.logicalBytesPerSector)
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   f.geo = Geometry(length: some(size), unit: unit,
@@ -100,6 +137,26 @@ proc openFile*(path, spelling: string; role: Role;
   f.attrs = basic.fileAttributes
   ok(f)
 
+proc openFile*(path, spelling: string; role: Role;
+               probedId = none(ObjectId);
+               disposition = tdAlways; writeThrough = false): Result[Win32File, WinddError] =
+  ## Unbuffered first. Only a refusal at the open or at the open-time probe,
+  ## with the codes `fallsBack` accepts, reopens the same file buffered; any
+  ## other failure is the caller's.
+  var phase: OpenPhase
+  let first = openOnce(path, spelling, role, probedId, disposition, writeThrough,
+                       false, phase)
+  if first.isOk or not fallsBack(first.error.code, phase):
+    return first
+  # The probe failed after the open created or found the file: reopen it as
+  # it now is, whatever disposition asked for.
+  let again = if phase == phProbe: tdExisting else: disposition
+  let second = openOnce(path, spelling, role, probedId, again, writeThrough, true, phase)
+  if second.isErr: return second
+  let f = second.get
+  f.bufferedWhy = first.error.msg
+  ok(f)
+
 method newIo*(e: Win32File; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Io =
   newWin32Io(kind, off, len, buf)
@@ -108,6 +165,12 @@ method start*(e: Win32File; io: Io) =
   startWin32Io(e.fh.h, io)
 
 method finish*(e: Win32File; io: Io): Result[int, WinddError] =
+  when defined(winddNobufSeam):
+    # A transfer (not the open or the probe) refused with 87 after the first
+    # one: the shape of an alignment bug, which must stay exit 3.
+    if io.off > 0 and marked(e.spelling, ".midfail."):
+      return IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
+                                     e.role, io.off, errorInvalidParameter, e.spelling))
   finishWin32Io(e.fh.h, e.role, e.spelling, io)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =

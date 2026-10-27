@@ -101,6 +101,8 @@ suite "windd file copy, aligned":
     let dstOpens = r.linesOf("open role=dst")
     check srcOpens.len == 1
     check dstOpens.len == 1
+    # s19: nothing fell back to a buffered open, and nothing says so.
+    check "opened buffered" notin r.output
     for line in srcOpens & dstOpens:
       check (hexField(line, "mode") and fileNoIntermediateBuffering) != 0
       check field(line, "buffered") == "0"

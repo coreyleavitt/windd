@@ -1,0 +1,25 @@
+## When a refusal of unbuffered I/O means "this filesystem cannot do it".
+## Pure: no handles, no I/O.
+
+import endpoint
+
+type
+  OpenPhase* = enum
+    phOpen       ## CreateFileW with FILE_FLAG_NO_BUFFERING
+    phProbe      ## the one-unit aligned read right after a successful open
+    phTransfer   ## any read or write of the copy itself
+
+const
+  errorNotSupported* = 50'u32          # ERROR_NOT_SUPPORTED
+  errorInvalidParameter* = 87'u32      # ERROR_INVALID_PARAMETER
+
+proc fallsBack*(code: uint32; phase: OpenPhase): bool =
+  ## Only a refusal at open or at the probe, and only with the two codes
+  ## filesystems use for it. A transfer failure is also what a wrong alignment
+  ## looks like, so it is never absorbed: it stays a copy error (exit 3).
+  phase in {phOpen, phProbe} and (code == errorInvalidParameter or code == errorNotSupported)
+
+proc bufferedNotice*(role: Role; spelling, reason: string): string =
+  ## The line printed before the summary for each endpoint opened buffered.
+  "windd: " & (if role == rSrc: "source " else: "target ") & spelling &
+    " was opened buffered (the filesystem refused unbuffered I/O: " & reason & ")"

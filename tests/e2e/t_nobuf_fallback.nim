@@ -1,0 +1,244 @@
+## s19 gate: a filesystem that refuses unbuffered I/O is opened buffered, and
+## only then; the exact endpoint is named in the summary and the trace.
+##
+## No filesystem in the container refuses FILE_FLAG_NO_BUFFERING (handoff
+## environment probe), so the producer is the compile-time seam in a separate
+## test build of the exe (WINDD_SEAM_EXE): a path containing ".nobuf." has its
+## unbuffered open refused with ERROR_INVALID_PARAMETER, ".probefail." fails
+## the open-time probe, ".midfail." fails a later transfer. The release exe
+## (WINDD_EXE) is also run, to prove it ignores every marker.
+
+import std/[os, osproc, sequtils, streams, strtabs, strutils, unittest]
+
+const
+  fileNoIntermediateBuffering = 0x08
+  K = 1024
+  reason = "The parameter is incorrect"
+
+let exe = getEnv("WINDD_EXE")
+let seamExe = getEnv("WINDD_SEAM_EXE")
+
+proc pattern(n: int; seed = 0): string =
+  result = newString(n)
+  for i in 0 ..< n:
+    result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) and 0xFF)
+
+type Run = object
+  code: int
+  output: string
+  trace: seq[string]
+
+var counter = 0
+
+proc scratch(name: string): string =
+  inc counter
+  getTempDir() / ("windd_s19_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+
+proc drain(s: Stream): string =
+  ## Not readAll: on a process pipe it can stop before the child's later writes.
+  while true:
+    let c = s.readStr(512)
+    if c.len == 0: break
+    result.add c
+
+proc run(program: string; args: openArray[string]): Run =
+  let traceFile = scratch("trace.txt")
+  var env = newStringTable(modeCaseInsensitive)
+  for k, v in envPairs(): env[k] = v
+  env["WINDD_TRACE"] = traceFile
+  let p = startProcess(program, args = @args, env = env, options = {poStdErrToStdOut})
+  result.output = p.outputStream.drain()
+  result.code = p.waitForExit()
+  p.close()
+  if fileExists(traceFile):
+    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
+    removeFile(traceFile)
+
+proc field(line, key: string): string =
+  for part in line.splitWhitespace:
+    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
+
+proc hasBuffering(line: string): bool =
+  ## The kernel's own FileModeInformation says the cache is in play.
+  let v = field(line, "mode")
+  doAssert v.startsWith("0x"), "no mode in: " & line
+  (parseHexInt(v) and fileNoIntermediateBuffering) == 0
+
+proc openLine(r: Run; role: string): string =
+  let ls = r.trace.filterIt(it.startsWith("open role=" & role))
+  doAssert ls.len == 1, "open lines for " & role & ": " & $ls
+  ls[0]
+
+proc noticeLines(r: Run): seq[string] =
+  r.output.splitLines.filterIt("was opened buffered" in it)
+
+proc notice(role, spelling: string): string =
+  "windd: " & role & " " & spelling & " was opened buffered (the filesystem " &
+    "refused unbuffered I/O: " & reason & ")"
+
+proc checkBuffered(r: Run; role: string; buffered: bool) =
+  ## Helper procs cannot `check`; this raises instead.
+  let line = r.openLine(role)
+  doAssert field(line, "buffered") == (if buffered: "1" else: "0"),
+           role & " buffered flag wrong in: " & line
+  doAssert hasBuffering(line) == buffered,
+           role & " mode DWORD disagrees with buffered in: " & line
+
+proc summaryAfterNotice(r: Run): bool =
+  let n = r.output.find("was opened buffered")
+  let s = r.output.find("records in")
+  n >= 0 and s > n
+
+const size = 3 * 64 * K
+
+suite "fallback, release exe":
+  test "the exe and the seam exe exist":
+    check exe.len > 0 and fileExists(exe)
+    check seamExe.len > 0 and fileExists(seamExe)
+
+  test "the release exe ignores every marker: unbuffered, nothing named":
+    for marker in [".nobuf.", ".probefail.", ".midfail."]:
+      let src = scratch("a" & marker & "bin")
+      let dst = scratch("b" & marker & "bin")
+      let data = pattern(size)
+      writeFile(src, data)
+      let r = run(exe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines.len == 0
+      r.checkBuffered("src", false)
+      r.checkBuffered("dst", false)
+      removeFile(src)
+      removeFile(dst)
+
+suite "fallback, seam exe":
+  test "unmarked paths stay unbuffered and say nothing":
+    let src = scratch("plain.bin")
+    let dst = scratch("plain.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines.len == 0
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "source refused at open: only the source is buffered":
+    let src = scratch("s.nobuf.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("source", src)]
+    check r.summaryAfterNotice
+    r.checkBuffered("src", true)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "target refused at open: only the target is buffered":
+    let src = scratch("s.bin")
+    let dst = scratch("d.nobuf.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("target", dst)]
+    check r.summaryAfterNotice
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", true)
+    removeFile(src)
+    removeFile(dst)
+
+  test "both refused: both named, both buffered":
+    let src = scratch("s.nobuf.bin")
+    let dst = scratch("d.nobuf.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("source", src), notice("target", dst)]
+    check r.summaryAfterNotice
+    r.checkBuffered("src", true)
+    r.checkBuffered("dst", true)
+    removeFile(src)
+    removeFile(dst)
+
+  test "a buffered target with an unaligned length still copies exactly":
+    let src = scratch("s.bin")
+    let dst = scratch("d.nobuf.out")
+    let old = pattern(size, 7)
+    let data = pattern(100 * K + 17, 3)
+    writeFile(src, data)
+    writeFile(dst, old)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "conv=notrunc",
+                          "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data & old[data.len .. ^1]
+    check r.noticeLines == @[notice("target", dst)]
+    removeFile(src)
+    removeFile(dst)
+
+  test "the open-time probe refusing also falls back (source)":
+    let src = scratch("s.probefail.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("source", src)]
+    r.checkBuffered("src", true)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "the probe reads an existing target back and never modifies it":
+    let src = scratch("s.bin")
+    let dst = scratch("d.probefail.out")
+    let old = pattern(size, 9)
+    let data = pattern(64 * K, 1)
+    writeFile(src, data)
+    writeFile(dst, old)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "conv=notrunc",
+                          "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data & old[data.len .. ^1]
+    check r.noticeLines == @[notice("target", dst)]
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", true)
+    removeFile(src)
+    removeFile(dst)
+
+  test "a mid-copy 87 on the source is exit 3, never a fallback":
+    let src = scratch("s.midfail.bin")
+    let dst = scratch("d.out")
+    writeFile(src, pattern(size))
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 3
+    check r.noticeLines.len == 0
+    check "(error 87)" in r.output
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "a mid-copy 87 on the target is exit 3, never a fallback":
+    let src = scratch("s.bin")
+    let dst = scratch("d.midfail.out")
+    writeFile(src, pattern(size))
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 3
+    check r.noticeLines.len == 0
+    check "(error 87)" in r.output
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)

@@ -2,7 +2,7 @@
 
 import std/[os, strutils, unittest]
 import vendor/results
-import windd/[endpoint, faults, nobuf, win32file]
+import windd/[alignedbuf, endpoint, faults, nobuf, win32file]
 
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
@@ -61,3 +61,40 @@ suite "the endpoint describes its own buffered fallback (F59)":
 
   test "an unbuffered endpoint has no notice":
     check bufferedNotice(OpenInfo(role: rDst, endpoint: "x")) == ""
+
+suite "an injected transfer error settles the record (F61)":
+  test "finish is idempotent: the injected error is the record's result":
+    let dir = getTempDir() / "windd-f61"
+    createDir(dir)
+    let path = dir / "mid.midfail.bin"
+    writeFile(path, newString(4096 * 4))
+    let f = openFile(path, path, rSrc).get
+    let d = withFaults(f)
+    check d != Endpoint(f)
+    let unit = f.geo.unit
+    let io = d.newIo().get
+    let buf = newAlignedBuf(unit).get
+    check d.start(io, ioRead, int64(unit), unit, buf.data) in {stDone, stPending}
+    let first = d.finish(io)
+    check first.isErr
+    check first.error.code == 87'u32
+    check io.state == ioSettled
+    check io.res.isErr
+    let second = d.finish(io)
+    check second.isErr
+    check second.error.code == 87'u32
+
+suite "a decorator carries every Endpoint field (F61)":
+  test "each base field of the wrapper equals the wrapped endpoint's":
+    let dir = getTempDir() / "windd-f61"
+    createDir(dir)
+    let path = dir / "carry.midfail.bin"
+    writeFile(path, newString(4096 * 2))
+    let f = openFile(path, path, rSrc).get
+    let d = withFaults(f)
+    check d != Endpoint(f)
+    var n = 0
+    for a, b in fields(Endpoint(d)[], Endpoint(f)[]):
+      check $a == $b
+      inc n
+    check n == 5    # geo, caps, identity, role, spelling: a new field fails here, then is carried

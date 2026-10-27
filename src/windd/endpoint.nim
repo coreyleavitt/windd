@@ -110,6 +110,14 @@ type
     identity*: Identity      # its source names the `id=` word
     evidence*: Option[Evidence]   # devices only
 
+proc copyFacts*(dst, src: Endpoint) =
+  ## Give `dst` every field of the Endpoint base that `src` has. A decorator
+  ## answers the same queries as what it wraps; this is its only copy, and it
+  ## walks the fields of the type, so a field added to Endpoint is carried
+  ## without anyone remembering to list it (t_nobuf.nim asserts it).
+  for d, s in fields(dst[], src[]):
+    d = s
+
 proc info*(e: Endpoint): EndpointInfo =
   EndpointInfo(geo: e.geo, caps: e.caps, identity: e.identity)
 

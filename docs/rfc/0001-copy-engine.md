@@ -439,15 +439,21 @@ method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line'
 # file and the probed one, read handle info, choose the unit, probe unbuffered
 # I/O), each failing with a typed OpenFailure (error plus phase) that openFile
 # reads to decide the buffered fallback.
-# Win32File (in win32file.nim; carries buffered, bufferedWhy), Win32Device
-# (win32device.nim; cRead only in 0001), NullEndpoint ({cWrite})
+# OverlappedEndpoint (win32io.nim) owns the overlapped handle and implements
+# newIo/start/poll/finish/cancel once; Win32File (in win32file.nim; carries
+# buffered, bufferedWhy) and Win32Device (win32device.nim; cRead only in 0001)
+# inherit it and add only open, describe, and (file) setEof/flush.
+# NullEndpoint ({cWrite})
 # (nullendpoint.nim). MemEndpoint is a test fixture (tests/support), not
 # linked into the exe.
 # Test-build faults: seam.nim wires faults.nim, which exists only under
 # -d:winddNobufSeam (built to bin\seam\windd.exe). The markers in an operand
 # are parsed once into a FaultSpec; open-time faults go through win32file's
 # OpenHooks, run-time faults (mid-copy, flush, ioref) are a FaultEndpoint
-# decorator, and allocation failure is the engine's BufAlloc.
+# decorator, and allocation failure is the engine's BufAlloc. The decorator
+# takes the base Endpoint fields with endpoint.copyFacts (a walk over the
+# type's fields, so none can be dropped) and settles an injected error into
+# the record, keeping finish idempotent.
 # spelling.nim  pure
 proc classify(spelling: string): Result[EndpointSpec, Refusal]
 # admit.nim     pure: which opener runs for an operand, or the one canonical refusal

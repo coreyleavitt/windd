@@ -54,9 +54,9 @@ proc withFaults*(ep: Endpoint): Endpoint =
   ## decorator that forwards everything and injects them.
   let fs = parseFaults(ep.spelling) * runtimeFaults
   if fs == {}: return ep
-  FaultEndpoint(inner: ep, faults: fs, buffered: ep.describe().buffered,
-                geo: ep.geo, caps: ep.caps, identity: ep.identity, role: ep.role,
-                spelling: ep.spelling)
+  let d = FaultEndpoint(inner: ep, faults: fs, buffered: ep.describe().buffered)
+  d.copyFacts(ep)
+  d
 
 type HangIo = ref object of Io
   ## The record of a ".hang." source: a read that never completes by itself.
@@ -104,8 +104,11 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   # an unbuffered handle.
   let real = e.inner.finish(io)
   if (fIoRef in e.faults and not e.buffered) or (fMidFail in e.faults and io.off > 0):
-    return IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
-                                   e.role, io.off, errorInvalidParameter, e.spelling))
+    # The injected error becomes the record's outcome, so a second finish
+    # returns it too (the Io contract).
+    return io.settle(IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
+                                             e.role, io.off, errorInvalidParameter,
+                                             e.spelling)))
   real
 
 method setEof*(e: FaultEndpoint; n: int64): Result[void, WinddError] =

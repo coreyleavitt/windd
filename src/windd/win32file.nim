@@ -11,8 +11,7 @@ type
     tdCreateNew   ## conv=excl: CREATE_NEW, an existing target fails
     tdExisting    ## conv=nocreat: OPEN_EXISTING, an absent target fails
 
-  Win32File* = ref object of Endpoint
-    fh: OsHandle
+  Win32File* = ref object of OverlappedEndpoint
     mode*: uint32        # raw FileModeInformation, read back from the kernel
     attrs*: uint32       # FileBasicInfo.FileAttributes
     buffered*: bool      # opened without FILE_FLAG_NO_BUFFERING (s19)
@@ -343,21 +342,6 @@ method describe*(e: Win32File): OpenInfo =
   result.buffered = e.buffered
   result.bufferedWhy = e.bufferedWhy
 
-method newIo*(e: Win32File): Result[Io, WinddError] =
-  newWin32Io(e.role, e.spelling)
-
-method start*(e: Win32File; io: Io; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Started =
-  startWin32Io(e.fh.h, e.role, e.spelling, io, kind, off, len, buf)
-
-method poll*(e: Win32File; io: Io): bool =
-  pollWin32Io(io)
-
-method finish*(e: Win32File; io: Io): Result[int, WinddError] =
-  finishWin32Io(e.fh.h, e.role, e.spelling, io)
-
-method cancel*(e: Win32File; io: Io) =
-  cancelWin32Io(e.fh.h, io)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)

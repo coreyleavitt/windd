@@ -115,3 +115,26 @@ proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   if r >= DWORD(wakes.len):
     return waitFailed
   int(r - WAIT_OBJECT_0)
+
+type
+  OverlappedEndpoint* = ref object of Endpoint
+    ## An endpoint that is one overlapped Win32 handle: it owns the handle and
+    ## implements the transfer methods once, over the procs above. Win32File
+    ## and Win32Device inherit it and add only what they are.
+    fh*: OsHandle
+
+method newIo*(e: OverlappedEndpoint): Result[Io, WinddError] =
+  newWin32Io(e.role, e.spelling)
+
+method start*(e: OverlappedEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started =
+  startWin32Io(e.fh.h, e.role, e.spelling, io, kind, off, len, buf)
+
+method poll*(e: OverlappedEndpoint; io: Io): bool =
+  pollWin32Io(io)
+
+method finish*(e: OverlappedEndpoint; io: Io): Result[int, WinddError] =
+  finishWin32Io(e.fh.h, e.role, e.spelling, io)
+
+method cancel*(e: OverlappedEndpoint; io: Io) =
+  cancelWin32Io(e.fh.h, io)

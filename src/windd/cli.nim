@@ -75,7 +75,7 @@ proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
     ok(Opened(ep: f.get,
               line: openLine(rSrc, spec.spelling, "file", f.get.geo.unit,
                              f.get.geo.maxTransfer, f.get.mode, f.get.attrs,
-                             f.get.geo.identity, f.get.buffered),
+                             f.get.identity, f.get.buffered),
               notice: if f.get.buffered:
                         bufferedNotice(rSrc, spec.spelling, f.get.bufferedWhy) & "\n"
                       else: ""))
@@ -98,7 +98,7 @@ proc openTarget(route: Route; spec: EndpointSpec; probed: Probed; pol: PolicyBit
     ok(Opened(ep: f.get,
               line: openLine(rDst, spec.spelling, "file", f.get.geo.unit,
                              f.get.geo.maxTransfer, f.get.mode, f.get.attrs,
-                             f.get.geo.identity, f.get.buffered),
+                             f.get.identity, f.get.buffered),
               notice: if f.get.buffered:
                         bufferedNotice(rDst, spec.spelling, f.get.bufferedWhy) & "\n"
                       else: ""))
@@ -147,18 +147,13 @@ proc runCopy(a: Operands): int =
   let dst = to.get.ep
   let notices = so.get.notice & to.get.notice
 
-  # A file whose identity cannot be established cannot be checked against the
-  # other side, and an unverifiable same-file check must not silently pass.
-  if sp.get.kind != okStorageDevice and src.geo.identity.isNone:
-    return usageFail("the source's identity could not be established, so the " &
-                     "same-file check cannot run: " & a.src)
-  if dp.get.kind != okNull and dst.geo.identity.isNone:
-    return usageFail("the target's identity could not be established, so the " &
-                     "same-file check cannot run: " & a.dst)
-
-  # Plan.
-  let p = plan(reqResult.get, src.geo, dst.geo)
-  if p.isErr: return usageFail(p.error.msg)
+  # Plan. The planner makes every refusal: identity, capability, geometry,
+  # same file and overlap.
+  let p = plan(reqResult.get, src.info, dst.info)
+  if p.isErr:
+    let rf = p.error
+    return usageFail(rf.msg & (if rf.role.isNone: ""
+                               else: ": " & (if rf.role.get == rSrc: a.src else: a.dst)))
   trace(xferLine(p.get.transfer))
   let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
                        a.status == stNone)

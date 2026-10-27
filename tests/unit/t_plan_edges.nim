@@ -37,7 +37,7 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   dst.failAt = dstFail
   let req = PlanRequest(srcOff: int64(s), dstOff: int64(d), count: some(int64(l)),
                         transferSize: t, notrunc: notrunc)
-  let p = plan(req, src.geo, dst.geo).get
+  let p = plan(req, src.info, dst.info).get
   if stopAfter > 0:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
       if writes == stopAfter: stop[].store(true)
@@ -125,13 +125,14 @@ suite "count beyond the source":
   test "a count past the source's end is clamped to what is there":
     let src = newMemEndpoint(pattern(3000), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    check plan(PlanRequest(srcOff: 1024, count: some(100000'i64)), src.geo, dst.geo).get.len ==
+    check plan(PlanRequest(srcOff: 1024, count: some(100000'i64)), src.info, dst.info).get.len ==
           1976
-    check plan(PlanRequest(srcOff: 1024, count: some(100'i64)), src.geo, dst.geo).get.len ==
+    check plan(PlanRequest(srcOff: 1024, count: some(100'i64)), src.info, dst.info).get.len ==
           100
-    check plan(PlanRequest(srcOff: 5000, count: some(100'i64)), src.geo, dst.geo).get.len == 0
-    let nul = newNullEndpoint()
-    check plan(PlanRequest(count: some(100'i64)), nul.geo, dst.geo).get.len == 100
+    check plan(PlanRequest(srcOff: 5000, count: some(100'i64)), src.info, dst.info).get.len == 0
+    var lengthless = newNullEndpoint().info   # no length; readable here, as a stream would be
+    lengthless.caps = {cRead}
+    check plan(PlanRequest(count: some(100'i64)), lengthless, dst.info).get.len == 100
 
   test "a copy with a count past the end of the source succeeds with the short length":
     for (su, du) in combos:
@@ -228,7 +229,7 @@ suite "plan fields":
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
     let req = PlanRequest(srcOff: 17, dstOff: 700, count: some(1000'i64),
                           transferSize: 1024, notrunc: true)
-    let ts = all(plan(req, src.geo, dst.geo).get)
+    let ts = all(plan(req, src.info, dst.info).get)
     check ts.len == 2
     check (ts[0].dstOff, ts[0].len, ts[0].srcOff, ts[0].srcLen, ts[0].srcSkip) ==
           (512'i64, 1024, 0'i64, 1024, 17)
@@ -243,28 +244,28 @@ suite "plan fields":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
     let p = plan(PlanRequest(srcOff: 17, dstOff: 700, count: some(1000'i64),
-                             transferSize: 1024), src.geo, dst.geo).get
+                             transferSize: 1024), src.info, dst.info).get
     check p.truncateTo == some(700'i64)
     check p.oldLen == 4096
     for t in transfers(p): check t.tailMerge == 0
     let n = plan(PlanRequest(dstOff: 700, notrunc: true, count: some(1'i64)),
-                 src.geo, dst.geo).get
+                 src.info, dst.info).get
     check n.truncateTo.isNone
 
   test "finalEof: dstOff + confirmed when truncating, at least oldLen under notrunc":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
-    let t = plan(PlanRequest(dstOff: 700, count: some(1000'i64)), src.geo, dst.geo).get
+    let t = plan(PlanRequest(dstOff: 700, count: some(1000'i64)), src.info, dst.info).get
     check finalEof(t, 0) == 700
     check finalEof(t, 1000) == 1700
     let n = plan(PlanRequest(dstOff: 700, count: some(1000'i64), notrunc: true),
-                 src.geo, dst.geo).get
+                 src.info, dst.info).get
     check finalEof(n, 0) == 4096
     check finalEof(n, 1000) == 4096
     check finalEof(n, 3500) == 4200
     let short = newMemEndpoint(pattern(100), 512, role = rDst)
     let z = plan(PlanRequest(dstOff: 700, count: some(1000'i64), notrunc: true),
-                 src.geo, short.geo).get
+                 src.info, short.info).get
     check finalEof(z, 0) == 100
     check finalEof(z, 1) == 701
 
@@ -272,10 +273,10 @@ suite "plan fields":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
     let p = plan(PlanRequest(dstOff: 100, count: some(3000'i64),
-                             transferSize: 8 shl 30), src.geo, dst.geo).get
+                             transferSize: 8 shl 30), src.info, dst.info).get
     check p.transfer == 8 shl 30
     check windowBytes(p) == 3584
-    check windowBytes(plan(PlanRequest(count: some(0'i64)), src.geo, dst.geo).get) == 0
+    check windowBytes(plan(PlanRequest(count: some(0'i64)), src.info, dst.info).get) == 0
 
 suite "failure and stop":
   test "a source failure after k transfers: offset, confirmed prefix and EOF":
@@ -375,7 +376,7 @@ suite "short reads at the edges":
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
       let p = plan(PlanRequest(dstOff: int64(2 * u + 5), count: some(100'i64),
-                               notrunc: true), src.geo, dst.geo).get
+                               notrunc: true), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
       let o = copy(p, src, dst, nil)
       check o.error.isSome
@@ -390,7 +391,7 @@ suite "short reads at the edges":
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
       let p = plan(PlanRequest(dstOff: 5, count: some(100'i64), notrunc: true),
-                   src.geo, dst.geo).get
+                   src.info, dst.info).get
       check dst.setEof(50).isOk
       let o = copy(p, src, dst, nil)
       check o.error.isSome
@@ -421,11 +422,11 @@ suite "maxTransfer with a shifted source":
   test "a source cap that leaves no room for a shifted window is refused":
     let dst = newMemEndpoint(@[], 512, role = rDst)
     let src = newMemEndpoint(pattern(8192), 512, maxTransfer = 512, role = rSrc)
-    check plan(PlanRequest(srcOff: 17), src.geo, dst.geo).isErr
-    check plan(PlanRequest(srcOff: 17, dstOff: 17), src.geo, dst.geo).isOk
-    check plan(PlanRequest(srcOff: 512), src.geo, dst.geo).isOk
+    check plan(PlanRequest(srcOff: 17), src.info, dst.info).isErr
+    check plan(PlanRequest(srcOff: 17, dstOff: 17), src.info, dst.info).isOk
+    check plan(PlanRequest(srcOff: 512), src.info, dst.info).isOk
     let wide = newMemEndpoint(pattern(8192), 512, maxTransfer = 1024, role = rSrc)
-    let p = plan(PlanRequest(srcOff: 17, transferSize: 1 shl 20), wide.geo, dst.geo).get
+    let p = plan(PlanRequest(srcOff: 17, transferSize: 1 shl 20), wide.info, dst.info).get
     check p.transfer == 512
 
 suite "skip past the end warning (s25)":

@@ -1,0 +1,61 @@
+## Which data an endpoint is, independent of how it was spelled (RFC-0001
+## "Same file and overlap"). Pure: the probe supplies the values, the planner
+## decides on them.
+
+type
+  IdSource* = enum
+    idFileId  ## FileIdInfo: 64-bit volume serial and 128-bit id
+    idIndex   ## GetFileInformationByHandle: 32-bit serial and 64-bit index (FAT, exFAT)
+
+  FileIdentity* = object
+    ## The volume serial and file id, plus the stream, so `f` and `f:s`
+    ## differ although they share a file id. An index-sourced id is the
+    ## 64-bit index zero-extended into `fileId`, the serial likewise.
+    volume*: uint64
+    fileId*: array[16, uint8]
+    stream*: string          # lowercase; empty for the default data stream
+    source*: IdSource
+
+  IdKind* = enum
+    idNotApplicable   ## a device or nul: there is no file to be the same as
+    idUnverifiable    ## a file whose identity no query could establish
+    idKnown
+
+  Identity* = object
+    ## What an endpoint can say about which data it is. The first kind is the
+    ## default value, so an endpoint that is not a file needs no assignment.
+    case kind*: IdKind
+    of idNotApplicable, idUnverifiable: discard
+    of idKnown: file*: FileIdentity
+
+proc known*(f: FileIdentity): Identity = Identity(kind: idKnown, file: f)
+
+proc unverifiable*(): Identity = Identity(kind: idUnverifiable)
+
+proc sourceName*(i: Identity): string =
+  ## The trace's `id=` value: where the identity came from.
+  case i.kind
+  of idKnown:
+    case i.file.source
+    of idFileId: "fileid"
+    of idIndex: "index"
+  of idNotApplicable, idUnverifiable: "none"
+
+proc sameFile*(a, b: FileIdentity): bool =
+  ## The common denominator of the two providers. Two ids of one source are
+  ## equal exactly. Across sources (one file reached through providers that
+  ## answer differently) only what both can say is compared: the low 32 bits
+  ## of the volume serial, and the 64-bit index against the 128-bit id, which
+  ## must be that index zero-extended (the NTFS file id is the zero-extended
+  ## file reference).
+  if a.stream != b.stream: return false
+  if a.source == b.source:
+    return a.volume == b.volume and a.fileId == b.fileId
+  if (a.volume and 0xFFFFFFFF'u64) != (b.volume and 0xFFFFFFFF'u64): return false
+  let wide = if a.source == idFileId: a else: b
+  let narrow = if a.source == idFileId: b else: a
+  for i in 0 ..< 8:
+    if wide.fileId[i] != narrow.fileId[i]: return false
+  for i in 8 ..< 16:
+    if wide.fileId[i] != 0: return false
+  true

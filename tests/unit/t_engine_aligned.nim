@@ -61,8 +61,9 @@ suite "MemEndpoint enforces unbuffered rules":
     check @(toOpenArray(b1.data, 0, 4095)) == src[4096 ..< 8192]
     check @(toOpenArray(b2.data, 0, 8191)) == src[8192 ..< 16384]
 
-proc geo(unit: int; length = none(int64); maxTransfer = int.high): Geometry =
-  Geometry(length: length, unit: unit, maxTransfer: maxTransfer)
+proc geo(unit: int; length = none(int64); maxTransfer = int.high): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: length, unit: unit, maxTransfer: maxTransfer),
+               caps: {cRead, cWrite, cResize})
 
 suite "plan":
   test "transfer is the requested size rounded up to the unit":
@@ -124,7 +125,7 @@ proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
     tuple[outcome: Outcome, src, dst: MemEndpoint] =
   let src = newMemEndpoint(srcData, srcUnit, srcMax, rSrc)
   let dst = newMemEndpoint(dstData, dstUnit, dstMax, rDst)
-  let p = plan(req, src.geo, dst.geo).get
+  let p = plan(req, src.info, dst.info).get
   (copy(p, src, dst), src, dst)
 
 suite "engine":
@@ -184,7 +185,7 @@ suite "engine":
     let src = newMemEndpoint(data, 4096, role = rSrc)
     src.geo.length = some(int64(128 * 1024))
     let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
-    let p = plan(PlanRequest(dstOff: 8192, transferSize: 32768), src.geo, dst.geo).get
+    let p = plan(PlanRequest(dstOff: 8192, transferSize: 32768), src.info, dst.info).get
     let o = copy(p, src, dst)
     check o.error.isSome
     check o.error.get.op == opRead
@@ -201,7 +202,7 @@ suite "engine":
     let data = pattern(32768)
     let src = newMemEndpoint(data, 512, role = rSrc)
     let dst = newNullEndpoint()
-    let p = plan(PlanRequest(), src.geo, dst.geo).get
+    let p = plan(PlanRequest(), src.info, dst.info).get
     let o = copy(p, src, dst)
     check o.error.isNone
     check o.bytesOut == data.len
@@ -226,7 +227,7 @@ suite "engine write count":
     let src = newMemEndpoint(data, 4096, role = rSrc)
     let base = newMemEndpoint(@[], 4096, role = rDst)
     let dst = ShortWriter(geo: base.geo, caps: base.caps, role: rDst)
-    let p = plan(PlanRequest(dstOff: 4096, transferSize: 8192), src.geo, dst.geo).get
+    let p = plan(PlanRequest(dstOff: 4096, transferSize: 8192), src.info, dst.info).get
     let o = copy(p, src, dst)
     check o.error.isSome
     check o.error.get.op == opWrite
@@ -237,49 +238,45 @@ suite "engine write count":
     check o.bytesOut == 8192
     check dst.contents.len == 4096 + 8192
 
-suite "engine capabilities":
-  ## RFC "Endpoints": the engine refuses an endpoint that lacks the capability
-  ## the plan needs, as an error value, before any I/O.
-  test "a source without cRead is refused before anything is read or written":
+suite "planner capability refusals (F7)":
+  ## RFC "Endpoints": the planner refuses an endpoint that lacks the
+  ## capability the copy needs, as a Refusal (exit 1), before any endpoint is
+  ## touched; the engine trusts the plan.
+  test "a source without cRead is refused for the source":
     let src = newNullEndpoint(512)          # {cWrite}: cannot be read
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    let p = plan(PlanRequest(count: some(4096'i64)), src.geo, dst.geo).get
-    let o = copy(p, src, dst)
-    check o.error.isSome
-    check o.error.get.role == rSrc
-    check o.error.get.msg.len > 0
-    check o.bytesIn == 0
-    check o.bytesOut == 0
-    check dst.writeLog.len == 0
-    check dst.contents.len == 0
+    let p = plan(PlanRequest(count: some(4096'i64)), src.info, dst.info)
+    check p.isErr
+    check p.error.role == some(rSrc)
+    check p.error.msg.len > 0
 
-  test "a target without cWrite is refused before anything is read or written":
+  test "a target without cWrite is refused for the target":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
     dst.caps = {cRead, cResize}
-    let p = plan(PlanRequest(), src.geo, dst.geo).get
-    let o = copy(p, src, dst)
-    check o.error.isSome
-    check o.error.get.role == rDst
-    check o.bytesIn == 0
-    check o.bytesOut == 0
-    check dst.writeLog.len == 0
+    let p = plan(PlanRequest(), src.info, dst.info)
+    check p.isErr
+    check p.error.role == some(rDst)
 
   test "a target that must be read for a merge needs cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst)
     dst.caps = {cWrite, cResize}
     let p = plan(PlanRequest(dstOff: 100, count: some(1000'i64), notrunc: true),
-                 src.geo, dst.geo).get
-    let o = copy(p, src, dst)
-    check o.error.isSome
-    check o.error.get.role == rDst
-    check dst.writeLog.len == 0
+                 src.info, dst.info)
+    check p.isErr
+    check p.error.role == some(rDst)
+
+  test "a target that is never merged needs no cRead":
+    let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(8192), 512, role = rDst)
+    dst.caps = {cWrite, cResize}
+    check plan(PlanRequest(), src.info, dst.info).isOk     # aligned, truncating
 
   test "a write-only target needs no cRead when nothing merges":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newNullEndpoint(512)
-    let p = plan(PlanRequest(), src.geo, dst.geo).get
+    let p = plan(PlanRequest(), src.info, dst.info).get
     let o = copy(p, src, dst)
     check o.error.isNone
     check o.bytesOut == 4096
@@ -300,7 +297,7 @@ suite "engine allocation (F1)":
       tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int]] =
     let src = newMemEndpoint(pattern(64 * 1024), 4096, role = rSrc)
     let dst = newMemEndpoint(pattern(128 * 1024), 4096, role = rDst)
-    let p = plan(PlanRequest(transferSize: 32768), src.geo, dst.geo).get
+    let p = plan(PlanRequest(transferSize: 32768), src.info, dst.info).get
     var sizes: ref seq[int]
     new sizes
     (copy(p, src, dst, alloc = failing(onCall, code, sizes)), dst, sizes)
@@ -359,7 +356,7 @@ suite "endpoint interface is total (F14)":
     let geo = Geometry(length: some(0'i64), unit: 512, maxTransfer: int.high)
     # Resizable: the engine's first call, setEof, reports it.
     let resizable = BareDst(role: rDst, caps: {cWrite, cResize}, geo: geo)
-    let p = plan(PlanRequest(), src.geo, resizable.geo).get
+    let p = plan(PlanRequest(), src.info, resizable.info).get
     let o = copy(p, src, resizable)
     check o.error.isSome
     check o.error.get.op == opSetEof

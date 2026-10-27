@@ -2,19 +2,14 @@
 
 import std/options
 import vendor/results
-import errors
-export results, errors
+import errors, identity
+export results, errors, identity
 
 type
   IoResult* = Result[int, WinddError]
   VoidResult* = Result[void, WinddError]
 
   Cap* = enum cRead, cWrite, cResize
-
-  IdSource* = enum
-    idNone    ## no identity could be established
-    idFileId  ## FileIdInfo: volume serial and 128-bit id
-    idIndex   ## GetFileInformationByHandle: FAT, exFAT and the like
 
   ObjectKind* = enum
     ## What the probe found an operand to be (probe.nim); admit.nim's input.
@@ -23,20 +18,18 @@ type
     okNull, okPipe, okCharDevice
     okAbsent          ## OPEN_EXISTING failed with file or path not found
 
-  FileIdentity* = object
-    ## Which data an endpoint is, independent of how it was spelled: the
-    ## volume serial and 128-bit file id, plus the stream, so `f` and `f:s`
-    ## differ although they share a file id.
-    volume*: uint64
-    fileId*: array[16, uint8]
-    stream*: string          # lowercase; empty for the default data stream
-    source*: IdSource
-
   Geometry* = object
     length*: Option[int64]   # none for nul
     unit*: int               # power of two
     maxTransfer*: int        # int.high when unbounded
-    identity*: Option[FileIdentity]  # none for a device, nul, or a filesystem without ids
+
+  EndpointInfo* = object
+    ## Everything the planner may know of one side: what it can do, how it is
+    ## laid out, and which data it is. Every refusal is made from these, so the
+    ## engine runs a plan without second-guessing it.
+    geo*: Geometry
+    caps*: set[Cap]
+    identity*: Identity
 
   IoKind* = enum ioRead, ioWrite
 
@@ -49,14 +42,18 @@ type
   Endpoint* = ref object of RootObj
     geo*: Geometry
     caps*: set[Cap]
+    identity*: Identity      # a file's; not applicable for a device or nul
     role*: Role
+
+proc info*(e: Endpoint): EndpointInfo =
+  EndpointInfo(geo: e.geo, caps: e.caps, identity: e.identity)
 
 # The interface is total. Nim cannot make a method's override mandatory at
 # compile time, so no base method crashes: each default is an ordinary value
 # (a plain Io, a no-op start, a typed "not implemented" error), and an
 # endpoint that forgets an override fails that operation as a reported error
-# in words. Capabilities stay the first gate: the engine refuses a missing cap
-# before any I/O and calls setEof only for cResize.
+# in words. Capabilities are checked by the planner before any I/O; the engine
+# calls setEof only for cResize.
 
 const notImplemented = "this endpoint does not implement it"
 

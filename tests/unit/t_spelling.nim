@@ -79,3 +79,24 @@ suite "paths":
     # not, and the layer follows whatever GetFullPathNameW yields.
     for s in ["nul", "NUL", "Nul", "C:\\nul", "c:\\NUL"]:
       check path(s).toLowerAscii == "\\\\.\\nul"
+
+suite "isDeviceEndpoint":
+  proc dev(s: string): bool =
+    let r = classify(s)
+    doAssert r.isOk, s
+    isDeviceEndpoint(r.get)
+
+  test "disk and vol spellings are devices":
+    for s in ["disk:0", "vol:E", "vol:E:", "vol:{01234567-89ab-cdef-0123-456789abcdef}"]:
+      check dev(s)
+
+  test "raw device-namespace paths are devices":
+    for s in ["\\\\.\\E:", "\\\\.\\PhysicalDrive3", "\\\\?\\Volume{abc}",
+              "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1",
+              "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1"]:
+      check dev(s)
+
+  test "file paths are not devices":
+    for s in ["x.bin", "C:\\temp\\x.bin", "\\\\?\\C:\\x", "\\\\?\\c:\\x",
+              "\\\\server\\share\\f", "\\\\?\\UNC\\server\\share\\f"]:
+      check not dev(s)

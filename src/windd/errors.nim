@@ -22,8 +22,11 @@ type
 
 type
   Refusal* = object
-    ## A pure layer's "no": the message is the whole explanation.
+    ## A pure layer's "no": the message is the whole explanation. `role` is
+    ## set when the refusal is about one side, so the caller can append the
+    ## spelling the user gave for it (the pure layers never see spellings).
     msg*: string
+    role*: Option[Role]
 
 type
   ExitClass* = enum

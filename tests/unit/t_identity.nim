@@ -1,0 +1,110 @@
+## F6, F8: the identity model and the planner's same-file decision. Pure.
+
+import std/[options, strutils, unittest]
+import vendor/results
+import windd/[endpoint, errors, plan]
+
+proc fid(lo: uint64; hi: uint64 = 0): array[16, uint8] =
+  for i in 0 ..< 8:
+    result[i] = uint8(lo shr (8 * i))
+    result[8 + i] = uint8(hi shr (8 * i))
+
+proc ident(source: IdSource; serial: uint64; lo: uint64; hi: uint64 = 0;
+           stream = ""): FileIdentity =
+  FileIdentity(volume: serial, fileId: fid(lo, hi), stream: stream, source: source)
+
+const
+  wideSerial = 0x1122334455667788'u64   # FileIdInfo: 64-bit serial
+  narrowSerial = 0x55667788'u64         # the same volume through the BY_HANDLE query
+
+suite "sameFile":
+  test "equal ids of one source are the same file":
+    check sameFile(ident(idFileId, wideSerial, 42, 7), ident(idFileId, wideSerial, 42, 7))
+    check sameFile(ident(idIndex, narrowSerial, 42), ident(idIndex, narrowSerial, 42))
+
+  test "ids of one source differing anywhere are different files":
+    check not sameFile(ident(idFileId, wideSerial, 42, 7), ident(idFileId, wideSerial, 42, 8))
+    check not sameFile(ident(idFileId, wideSerial, 42), ident(idFileId, wideSerial, 43))
+    check not sameFile(ident(idFileId, wideSerial, 42), ident(idFileId, wideSerial + 1, 42))
+    check not sameFile(ident(idIndex, narrowSerial, 42), ident(idIndex, narrowSerial + 1, 42))
+
+  test "the stream is part of the identity, in every source pairing":
+    check not sameFile(ident(idFileId, wideSerial, 42), ident(idFileId, wideSerial, 42, stream = "s"))
+    check not sameFile(ident(idFileId, wideSerial, 42), ident(idIndex, narrowSerial, 42, stream = "s"))
+    check sameFile(ident(idFileId, wideSerial, 42, stream = "s"),
+                   ident(idIndex, narrowSerial, 42, stream = "s"))
+
+  test "mixed sources: the low serial bits and the zero-extended index decide":
+    let wide = ident(idFileId, wideSerial, 0x0123456789ABCDEF'u64)
+    let narrow = ident(idIndex, narrowSerial, 0x0123456789ABCDEF'u64)
+    check sameFile(wide, narrow)
+    check sameFile(narrow, wide)       # symmetric
+
+  test "mixed sources: different low serial bits are different files":
+    let wide = ident(idFileId, wideSerial, 42)
+    check not sameFile(wide, ident(idIndex, narrowSerial + 1, 42))
+    check not sameFile(ident(idIndex, narrowSerial + 1, 42), wide)
+
+  test "mixed sources: a different index is a different file":
+    check not sameFile(ident(idFileId, wideSerial, 42), ident(idIndex, narrowSerial, 43))
+
+  test "mixed sources: a FileId with a nonzero upper half is not a zero-extended index":
+    let wide = ident(idFileId, wideSerial, 42, hi = 1)
+    check not sameFile(wide, ident(idIndex, narrowSerial, 42))
+    check not sameFile(ident(idIndex, narrowSerial, 42), wide)
+
+proc side(identity: Identity; caps = {cRead, cWrite, cResize}): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: some(4096'i64), unit: 512, maxTransfer: int.high),
+               caps: caps, identity: identity)
+
+proc refusal(r: Result[CopyPlan, Refusal]): string =
+  doAssert r.isErr, "planned"
+  r.error.msg
+
+suite "the planner decides every identity refusal":
+  let a = known(ident(idFileId, wideSerial, 42))
+  let b = known(ident(idFileId, wideSerial, 43))
+
+  test "the same file is refused without notrunc":
+    let r = plan(PlanRequest(), side(a), side(a))
+    check r.isErr
+    check "the same file" in refusal(r)
+
+  test "one file reached through two providers is refused (F6)":
+    let viaIndex = known(ident(idIndex, narrowSerial, 42))
+    check plan(PlanRequest(), side(a), side(viaIndex)).isErr
+    check plan(PlanRequest(), side(viaIndex), side(a)).isErr
+
+  test "different files, and a mixed pair that must not match, are planned":
+    check plan(PlanRequest(), side(a), side(b)).isOk
+    check plan(PlanRequest(), side(a), side(known(ident(idIndex, narrowSerial + 1, 42)))).isOk
+    check plan(PlanRequest(), side(known(ident(idFileId, wideSerial, 42, hi = 1))),
+               side(known(ident(idIndex, narrowSerial, 42)))).isOk
+
+  test "notrunc allows the same file unless the target is ahead of the source":
+    check plan(PlanRequest(notrunc: true), side(a), side(a)).isOk
+    check "overlap" in refusal(plan(PlanRequest(dstOff: 512, notrunc: true), side(a), side(a)))
+
+  test "a device or nul is never the same file":
+    check plan(PlanRequest(), side(Identity()), side(a)).isOk
+    check plan(PlanRequest(), side(a), side(Identity())).isOk
+    check plan(PlanRequest(), side(Identity()), side(Identity())).isOk
+
+  test "an unverifiable file side is refused, naming its role":
+    let u = unverifiable()
+    let rs = plan(PlanRequest(), side(u), side(b))
+    check "identity could not be established" in refusal(rs)
+    check rs.error.role == some(rSrc)
+    let rd = plan(PlanRequest(), side(a), side(u))
+    check "identity could not be established" in refusal(rd)
+    check rd.error.role == some(rDst)
+
+  test "an unverifiable side is refused before any other refusal":
+    let r = plan(PlanRequest(), side(unverifiable(), caps = {}), side(b))
+    check "identity could not be established" in refusal(r)
+
+  test "trace names the source of the identity":
+    check sourceName(a) == "fileid"
+    check sourceName(known(ident(idIndex, narrowSerial, 1))) == "index"
+    check sourceName(unverifiable()) == "none"
+    check sourceName(Identity()) == "none"

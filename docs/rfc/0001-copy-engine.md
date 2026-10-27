@@ -380,7 +380,14 @@ type
     length: Option[int64]                # none for nul
     unit: int                            # logical sector size, power of two
     maxTransfer: int                     # adapter limit; files: largest unit multiple within a DWORD; Null: int.high
-    identity: Option[FileIdentity]       # none for devices and nul
+  Identity = object                      # identity.nim; which data an endpoint is
+    case kind: IdKind                    # idNotApplicable (device, nul; the default),
+    of idUnverifiable: discard           #   idUnverifiable (a file no query could identify),
+    of idKnown: file: FileIdentity       #   idKnown (volume serial, file id, stream, source)
+  EndpointInfo = object                  # what the planner is given for each side
+    geo: Geometry
+    caps: set[Cap]
+    identity: Identity
   Io = ref object of RootObj             # adapters add OVERLAPPED and event
     off: int64
     len: int
@@ -389,11 +396,13 @@ type
   Endpoint = ref object of RootObj
     geo: Geometry
     caps: set[Cap]
+    identity: Identity
     role: Role
+proc info(e: Endpoint): EndpointInfo
 # The interface is total: Nim cannot force an override at compile time, so no
 # base method crashes. newIo returns a plain Io, start is a no-op, and finish,
 # setEof and flush return a typed "not implemented" WinddError; a forgotten
-# override is a reported error, and the engine's cap check refuses first.
+# override is a reported error, and the planner's cap check refuses first.
 method newIo(e: Endpoint; kind: IoKind; off: int64; len: int;
              buf: ptr UncheckedArray[byte]): Io {.base.}
 method start(e: Endpoint; io: Io) {.base.}              # may complete at once
@@ -436,7 +445,15 @@ type
     transfer: int                  # multiple of unit, <= both maxTransfers
     notrunc: bool
     truncateTo: Option[int64]      # applied before the first write
-proc plan(r: PlanRequest; src, dst: Geometry): Result[CopyPlan, Refusal]
+proc plan(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal]
+# plan is the single decision point for every refusal (exit 1, nothing written):
+# a file whose identity is unverifiable (either side), the source without
+# cRead, the target without cWrite, a geometry that cannot carry the copy, the
+# same file and overlap, and the target without cRead when a transfer merges.
+# Role-specific refusals set Refusal.role so cli can append the spelling.
+# identity.nim  pure: FileIdentity, Identity, sameFile (the common denominator of
+#               the two providers: same source -> exact; mixed -> low 32 bits of
+#               the serial and the index against the zero-extended FileId)
 iterator transfers(p: CopyPlan): Transfer   # ascending srcOff and dstOff
 proc finalEof(p: CopyPlan; confirmed: int64): int64
 
@@ -450,10 +467,9 @@ type
     # blockDone: once per transfer, in plan order
 proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
           stop: ptr Atomic[bool]): Outcome
-# Cap enforcement is one check at the top of copy, before any I/O: the source
-# needs cRead, the target cWrite, and the target cRead when a transfer merges
-# (NullEndpoint's oldLen is 0, so nothing merges on it). A miss is an error
-# value (op opOpen, the role, a spelling-free reason); 0002 flips Win32Device.
+# copy trusts its plan and checks no capability: plan() has refused a source
+# without cRead, a target without cWrite, and a target without cRead when a
+# transfer merges (NullEndpoint's oldLen is 0, so nothing merges on it).
 # The window and stage come from an injected `alloc: BufAlloc = newAlignedBuf`
 # (alignedbuf.nim; AlignedBuf is a ref, newAlignedBuf returns Result[AlignedBuf,
 # uint32] carrying the VirtualAlloc code). A failure is an error value of op
@@ -485,7 +501,9 @@ Null complete inside `start`.
 Why this shape serves the series without reshaping:
 
 - **0002** gives `Win32Device` `cWrite` behind its locks and deletes one
-  planner refusal.
+  refusal: the device-target refusal in `admit.nim`, whose guard until then is
+  the planner's cWrite check (a device endpoint without `cWrite` is refused as
+  a target by `plan`, exit 1). No engine code changes.
 - **0003** replaces only the executor: it keeps N `Io` records in flight
   over the same `transfers(p)` schedule, waits on their handles, and issues
   writes in plan order. A transfer with a merge is a barrier for its sector.
@@ -633,9 +651,16 @@ writes extend the file):
   interrupt exactly the confirmed prefix. The failed transfer is not
   confirmed even if part of it reached the disk.
 
-**Same file and overlap.** Identity is decided by `Geometry.identity`, so
-hardlinks and alternate spellings count; when either side has no identity
-(a device, `nul`), they are not the same file. The same file is refused
+**Same file and overlap.** Identity is decided by `Identity` (the endpoint's
+volume serial, file id and stream), so hardlinks and alternate spellings
+count. `plan` compares by the common denominator of the two providers: ids of
+one source are equal exactly; a `FileIdInfo` id and a file-index id are equal
+when the low 32 bits of the serials match and the 64-bit index equals the
+128-bit id with its upper half zero, so one file reached through providers
+that answer differently is still refused. A device or `nul` is not
+applicable, and is never the same file; a file whose identity no query could
+establish is unverifiable and is refused (exit 1), because an unverifiable
+same-file check must not silently pass. The same file is refused
 unless `conv=notrunc`. With `notrunc`, overlapping ranges are refused when
 `dstOff > srcOff`, because a forward copy would overwrite bytes not yet read.
 
@@ -741,7 +766,7 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 | Exit | Meaning |
 |---|---|
 | 0 | success (including GNU's skip-past-EOF case) |
-| 1 | usage error or planner refusal; nothing was written |
+| 1 | usage error or planner refusal (unverifiable identity, same file, overlap, a missing capability, an unusable geometry); nothing was written |
 | 2 | open, permission, sharing, `excl` or `nocreat` failure, or the transfer buffers cannot be allocated (`bs=4G` on a commit-limited machine): a failure to set up, before any byte moves |
 | 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
 | 4 | interrupted; target is exactly the confirmed prefix |

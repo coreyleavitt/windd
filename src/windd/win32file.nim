@@ -151,10 +151,11 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
   f.geo = Geometry(length: some(size), unit: unit,
                    maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit)
   let id = fileId(h)
-  if id.isSome:
-    f.geo.identity = some(FileIdentity(volume: id.get.info.volumeSerialNumber,
-                                       fileId: id.get.info.fileId,
-                                       stream: streamName(h), source: id.get.source))
+  f.identity = if id.isSome:
+                 known(FileIdentity(volume: id.get.info.volumeSerialNumber,
+                                    fileId: id.get.info.fileId,
+                                    stream: streamName(h), source: id.get.source))
+               else: unverifiable()
   f.caps = if role == rSrc: {cRead} else: {cRead, cWrite, cResize}
   f.mode = mode
   f.attrs = basic.fileAttributes

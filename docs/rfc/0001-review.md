@@ -24,4 +24,112 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 
 ## Rounds
 
-- Round 1: full surface at b4d3c91.
+- Round 1: full surface at b4d3c91. Six sonnet reviewers (engine
+  correctness, Win32 boundary, security, design, liveness, test harness),
+  three adversarial verifiers over every High and the doubted Mediums.
+
+Mandate (Corey, 2026-10-27): fix through Medium (F1-F26), Lows recorded and
+deferred. F2: reshape `Io` now (overlapped-capable open, an event per record,
+a non-blocking poll, records reused, a real out-of-order test), not an RFC
+text correction.
+
+Verdict column: CONFIRMED (verifier traced it), PLAUSIBLE (mechanism holds,
+trigger not reproduced), reviewer (not independently verified; Low only).
+
+## Round 1 fix plan
+
+Container-using agents run one at a time (one container build at a time);
+the host/CI agent runs beside them in its own worktree. Order (each merged
+into main before the next starts):
+1. R1a: F1, F14 — errors as values everywhere (fallible allocation, `ioctl`
+   as a Result, no `raiseAssert` interface bases, error types).
+2. R1b: F3 — cli decomposition: pure admission table, failure classes with
+   one `exitCode` mapping, target-changed as a kind, one dst probe.
+3. R1c: F6, F7, F8 — identity model and the same-file and cap policies in
+   `plan()`.
+4. R1d: F4, F9 — plan owns the merge reads and compose; the source read is
+   clamped to the source's end.
+5. R1e: F5, F13, F15 — device-query module, pure descriptor parsers with
+   size asserts, one handle-info query, file unit validated, query phases.
+6. R1f: F10, F12 — `openOnce` split with a typed open failure; endpoints
+   describe themselves and one reporter writes open lines; RFC sentence on
+   refusals.
+7. R1g: F11, F24 — fault decorator in place of seam conditionals; seam exe
+   out of `bin\`; release-ignores-markers covers `.flushfail.`.
+8. R1h: F2 — overlapped-capable `Io` and a real out-of-order test.
+9. R1i: F16, F20, F21, F22, F26 — container harness and missing tests.
+Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
+
+## High
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F1 | open | CONFIRMED | Window allocation failure is an uncaught defect. `alignedbuf.nim:19` raises `OutOfMemDefect`; `engine.copy` allocates window + stage of `windowBytes(p)` (up to ~4 GiB each for `bs=4G` on a >=4 GiB source); nothing catches it. Exit 1 ("nothing written") with a Nim trace, a new target already created by OPEN_ALWAYS. Same path for `win32file.nim:114` probe buffer. Three lenses. |
+| F2 | open | CONFIRMED (RFC contradiction) | RFC "Endpoints" says `GetOverlappedResult(bWait=TRUE)` lets "one adapter serve both" 0001's sync engine and 0003's overlapped executor, and 0003 says it "replaces only the executor". False: handles open without `FILE_FLAG_OVERLAPPED` (flags hardcoded, `win32file.nim:48-50`, `win32device.nim:~156`), `Io` has no event (`endpoint.nim:36-40`, `win32io.nim:46-48`), `finish` blocks, `newIo` allocates per transfer, and Mem/Null complete inside `start` so the s2 out-of-order test cannot prove it. Wrong spec assumption: escalated. |
+| F3 | open | CONFIRMED | `cli.runCli` (`cli.nim:39-215`) carries the admission tables, open dispatch, identity checks and exit classes inline; exit 1/2 are literals while `errors.exitCode` covers only 0/3/4; `cli.nim:155` picks the exit class by `f.error.msg == targetChangedMsg`; device-target refusal text duplicated (81, 109); dst probed twice on the device path (79, 101). Violates "pure logic free of I/O" (CLAUDE.md). |
+
+## Medium
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F4 | open | PLAUSIBLE | `plan.nim:112` rounds `srcLen` up to `max(src.unit, dst.unit)` with no clamp to the source end: a 512-sector device of length 4096k+512 copied to a 4K-unit target reads 3584 bytes past the device end. Volumes likely clip short (tolerated by the exact-read rule); a disk may fail the read with a non-EOF code (exit 3). Fix: clamp the read to the source's own unit-rounded end. |
+| F5 | open | CONFIRMED | File unit from `FileStorageInfo` is not validated (`win32file.nim:99`; devices use `isUnit`): 0 gives DivByZero/OOM defects, non-power-of-two breaks alignment. A failed `FileStorageInfo`/size/basic query returns with `phase = phTransfer`, so `fallsBack` never offers the buffered reopen for a redirector that rejects the class. |
+| F6 | open | PLAUSIBLE | Same-file check compares `FileIdentity` with `==` including `source` (idFileId vs idIndex) and serial width (`plan.nim:64`, `endpoint.nim:19-26`): one file reached through an asymmetric provider pair is not refused and the source is overwritten. Fix: compare the common denominator. |
+| F7 | open | CONFIRMED | Cap refusal lives in `engine.copy` (`engine.nim:38-47`), reports `opOpen` and exits 3, while the exit table says a planner refusal is 1, nothing written; `plan()` receives no caps. The RFC's "0002 deletes one planner refusal" is stale. |
+| F8 | open | CONFIRMED | `Option[FileIdentity]` none means device, nul, or unverifiable; `IdSource.idNone` never constructed; same-file policy split between `cli.nim:170,173` and `plan.nim:64`; `Geometry` carries identity. |
+| F9 | open | CONFIRMED | Engine recomputes merge arithmetic (`need`, `tailAt`, min-bytes, compose; `engine.nim:74-120`) that is pure and belongs to the plan; 0003's executor would duplicate it. `needsTargetRead` re-walks the schedule. |
+| F10 | open | CONFIRMED | Open-line descriptor assembled by hand at 3-4 sites in `cli.nim` from concrete fields (kind as string); flush traced inside adapters, open traced by cli; trace is a global env side channel re-read per event. |
+| F11 | open | CONFIRMED | Seam markers are string tests spliced into `openOnce`/`finish`/`flush` (`win32file.nim:21-28,53-55,118-121,195-206,216-220`); `.ioref.`/`.midfail.`/`.flushfail.` are decorator behaviour; `MemEndpoint.failAt/writeLog/onWrite` are public test fields on a shipped type; the seam exe is written into `bin\` beside the release exe. |
+| F12 | open | CONFIRMED | `openOnce` is ~125 lines (open, reclassify, geometry, write probe, mode readback, identity) and returns its failure phase through a `var` out-parameter. The RFC sentence "a refusal leaves the target untouched" is overstated: a refused copy still creates a missing target and touches an empty one's mtime (verifier: content unchanged; data-loss claim refuted). |
+| F13 | open | CONFIRMED | Placement and duplication: `win32inventory` imports the `win32device` adapter for generic ioctl helpers; FileModeInformation query + error duplicated (`win32file.nim:135-142`, `win32device.nim:193-200`); device-type tables split (`probe.nim:26-30`, `isCdromType`); `list` sizes disks by GEOMETRY_EX while copy uses GET_LENGTH_INFO; `Hint` and `DeviceKind` parallel enums bridged in cli; identity queried up to three times per target; `probe.nim` holds identity helpers; `win32io` holds error/elevation helpers. |
+| F14 | open | CONFIRMED | Error typing leaks: four error types flattened to strings in cli; `opList` in the copy error type; `complain` re-stamps role; `ioctl()` returns bool and callers read `getLastError()` later; abstract `raiseAssert` bases mean a missing `setEof`/`flush` override is a runtime crash, not a compile error. |
+| F15 | open | CONFIRMED | Kernel descriptor decoding is inline in I/O procs and untested in the container (`win32device.nim:93,97,112,138`; `win32inventory.nim:91-287`); hand-laid structs in `win32.nim` have no `static: doAssert sizeof`; `ioctl` ignores the returned byte count, so a short adapter descriptor makes MaximumTransferLength 0 = unbounded. |
+| F16 | open | CONFIRMED | Gate builds from a `git worktree` get version `0.0.0-0-g` silently: `container.ps1` `Get-Version` runs git with errors ignored and the worktree's `.git` file points at a host path the container cannot see; tests compare the exe only with the compiled-in constant. host.yml unaffected. |
+| F17 | open | CONFIRMED | Host scripts accept any existing `bin\windd.exe`; a local run (task t1) can certify a stale build. CI builds fresh in the same job. |
+| F18 | open | CONFIRMED | host.yml passes with zero scripts matched, requires no per-script PASS marker, uploads artifacts only on failure (never on timeout/cancel), and 7 x 10-min script timeouts exceed the 45-min job. |
+| F19 | open | CONFIRMED | s28's host mutations (S-denied vector with `isDeviceEndpoint` forced true; dst hint dropped) were never measured red, though the scripts' comments claim it; the container no-hint vectors in `t_errors.nim:271-318` cannot fail under the elevated token; the mutation table has no s27/s28 rows. |
+| F20 | open | CONFIRMED | `t_status.nim` tests 2 and 4 cannot fail the way their comments say (copies finish inside the default interval; the `ms <= 0` branch is never exercised); the ConPTY `f.len >= 3` frame count is timing-dependent; `t_interrupt` races a fast disk (fails loudly, not vacuously). |
+| F21 | open | CONFIRMED | Skips count as passes: the 8.3 vector (`t_operands.nim:~620`) discards the `fsutil` failure and `skip()`s; the file-symlink vector (`t_endpoints.nim:~587`) passes when symlink creation fails. |
+| F22 | open | CONFIRMED | No e2e `waitForExit` has a timeout and `docker run` has none, so a hung windd hangs the gate; `t_list`/`t_errors` drain stderr before stdout (help is 3730 bytes today, a latent deadlock); `conpty.nim:149` `joinThread` unbounded. |
+| F23 | open | CONFIRMED | `samefile_fat.ps1` leaves the VHD mounted if the volume wait throws after `Mount-DiskImage` (`$attached` set too late); `Dismount-TestVhd` treats a failed query as detached. |
+| F24 | open | CONFIRMED | Release-ignores-markers vector omits `.flushfail.` (`t_nobuf_fallback.nim:~100/509`). |
+| F25 | open | CONFIRMED | `windd list` disk columns (BUS, REM, LOG, PHYS, MAXXFER) and the `diskExtents` success path are unasserted on the host (`list_e2e.ps1` asserts number, size and the fixture volume only); no s15 mutation row. |
+| F26 | open | CONFIRMED | RFC promises with no test: interrupt at an unaligned edge finishes the fix-up; `.midfail.` target leaves exactly the confirmed prefix (exit asserted, contents not); share modes (second writer blocked); `con`/`com1` names and paths over MAX_PATH; character-device refusal (`probe.nim:105`, only a pipe tested). |
+
+## Low
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F27 | open | reviewer | `WINDD_PROGRESS_INTERVAL_MS=9223372036854775807` overflows `initDuration` (`cli.nim:~389`). |
+| F28 | open | reviewer, unverified | `humanReadable` non-exact path may print `0.0 kB/s` for sub-1-unit rates (`summary.nim:89-95`); check GNU human.c. |
+| F29 | open | reviewer | `parseGnuSize`: `9223372036854775808z` says too large not invalid; `512cB` accepted. |
+| F30 | open | reviewer | `openZero` reads `GetLastError` after a destructor runs (`win32inventory.nim:44-48`). |
+| F31 | open | reviewer | NTSTATUS rendered as a Win32 code `(error 3221225506)`, and an NT access denial never gets the hint (`win32file.nim:140`, `win32device.nim:197`, `probe.nim:36`). |
+| F32 | open | reviewer | `isDeviceEndpoint` treats `\\?\C:` (no separator) as a file (`spelling.nim:43-46`). |
+| F33 | open | reviewer | `disk:007` not normalised to `PhysicalDrive7` (`spelling.nim:54-59`). |
+| F34 | open | reviewer | Lone surrogates in operands become U+FFFD; refuse with `WC_ERR_INVALID_CHARS` (`wide.nim`). |
+| F35 | open | reviewer | `streamName` truncates names over ~1022 chars (`probe.nim:56-71`). |
+| F36 | open | reviewer | Inventory cuts strings by byte and passes bytes >= 0x80 as raw chars (`inventory.nim`, `win32inventory.nim:58-65`). |
+| F37 | open | reviewer | Target opened read/write by name before handle classification (nothing written; reopen-after-classify or `FILE_FLAG_OPEN_REPARSE_POINT`) (`win32file.nim:51-85`). |
+| F38 | open | reviewer | `WINDD_TRACE` target unconstrained and re-opened per event (`trace.nim:44-50`). |
+| F39 | open | reviewer | Demote output dir under `C:\ProgramData` with inherited ACL, read and recursively deleted by the elevated script (`Demote.psm1`). |
+| F40 | open | reviewer | A killed host run leaves `windd-test-user` and inheritable ACEs; `Test-PubliclyReadable` prefix match has no separator boundary; `Grant-DemotionAccess` always creates the user; `Invoke-Demoted` swallows timeouts and retries. |
+| F41 | open | reviewer | VHD fixture formats disk `$n` without re-checking it is the VHD (`New-FixedVhd.ps1`). |
+| F42 | open | reviewer | host.yml: no `permissions:` block, `persist-credentials` default, actions pinned by tag; Dockerfile base pinned by tag, not digest. |
+| F43 | open | reviewer | Cleanup (`removeFile`, `icacls /remove`) not in `defer`/`finally` in several e2e tests. |
+| F44 | open | reviewer | `dev.ps1`/`container.ps1`: unit and e2e `t_operands.nim` share a nimcache and exe name; discovery only `t_*.nim`; `StartsWith($repo)` accepts a sibling dir; missing docker throws raw. |
+| F45 | open | reviewer | Ctrl handler's blocking wait and CTRL_CLOSE bound have no discriminating vector (`interrupt.nim:23-24`). |
+| F46 | open | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
+| F47 | open | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
+| F48 | open | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
+| F49 | open | reviewer | `CopyPlan` is one contiguous extent; RFC-0005's range list breaks the confirmed-prefix invariant (more than "widen plan"). |
+| F50 | open | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
+
+## Refuted / downgraded
+
+- Design D9 "a refused copy modifies the target": refuted for content (the
+  write probe leaves an empty target empty; a non-empty target is only
+  read). Residue (creation, mtime) kept as part of F12.
+- Severity adjustments by verifiers: D2 (exit literals) folded into F3;
+  D5 (cap refusal) Medium-High -> Medium (F7); D3 is an RFC contradiction,
+  not a current defect (F2 stays High as a wrong spec assumption).

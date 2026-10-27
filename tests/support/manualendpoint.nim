@@ -21,7 +21,8 @@ type
 
   ManualEndpoint* = ref object of Endpoint
     onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
-    log*: seq[string]       # "start", "cancel", "finish", in call order
+    cancelFails*: bool      # cancel is refused: the record completes with its data
+    log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
   ManualEndpoint(geo: Geometry(unit: unit, maxTransfer: int.high),
@@ -71,6 +72,7 @@ method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
   stPending
 
 method poll*(e: ManualEndpoint; io: Io): bool =
+  e.log.add "poll"
   io.state == ioSettled or ManualIo(io).completed
 
 method finish*(e: ManualEndpoint; io: Io): Result[int, WinddError] =
@@ -85,6 +87,10 @@ method cancel*(e: ManualEndpoint; io: Io) =
   if io.state != ioPending or m.completed: return
   e.note("cancel", io)
   m.completed = true
+  if e.cancelFails:                 # CancelIoEx failed: the transfer completes anyway
+    m.outcome = IoResult.ok(io.len)
+    discard setEvent(m.ev.h)
+    return
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
                                       code: ERROR_OPERATION_ABORTED))
   discard setEvent(m.ev.h)

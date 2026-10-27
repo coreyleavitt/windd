@@ -64,8 +64,58 @@ suite "the engine's single exit":
     check o.error.isNone
     check o.stopped
     check o.bytesOut == 0
-    check src.log == @["start", "cancel", "finish"]
+    check src.log == @["start", "poll", "cancel", "finish"]
     check dst.log.len == 0
+
+  test "a cancel that fails still leaves both records finished (F51)":
+    let r = rig()
+    r.src.cancelFails = true
+    r.dst.cancelFails = true
+    r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
+      if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
+    var raised = false
+    try:
+      discard copy(r.p, r.src, r.dst)
+    except AssertionDefect:
+      raised = true
+    check raised
+    check r.src.log == @["start", "cancel", "finish"]
+    check r.dst.log == @["start", "cancel", "finish"]
+
+  test "a stop whose cancel fails settles the record and is still a stop (F51)":
+    let src = newManualEndpoint(512, rSrc)
+    let dst = newManualEndpoint(512, rDst)
+    dst.geo.length = some(4096'i64)
+    src.geo.length = some(4096'i64)
+    src.cancelFails = true
+    let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
+                 src.info, dst.info).get
+    let ev = OsHandle(h: createEventW(nil, 1, 0, nil))
+    src.onStart = proc (e: ManualEndpoint; io: Io) =
+      discard setEvent(ev.h)
+    let o = copy(p, src, dst, stopWake = Waitable(ev.h))
+    check o.error.isNone
+    check o.stopped
+    check src.log == @["start", "poll", "cancel", "finish"]
+
+  test "a read already complete is finished without entering the wait (F55)":
+    let src = newManualEndpoint(512, rSrc)
+    let dst = newManualEndpoint(512, rDst)
+    dst.geo.length = some(4096'i64)
+    src.geo.length = some(4096'i64)
+    let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
+                 src.info, dst.info).get
+    let ev = OsHandle(h: createEventW(nil, 1, 0, nil))
+    src.onStart = proc (e: ManualEndpoint; io: Io) =
+      complete(io, io.len)
+      discard setEvent(ev.h)       # a stop is pending too: the finished read still counts
+    dst.onStart = proc (e: ManualEndpoint; io: Io) =
+      complete(io, io.len)
+    let o = copy(p, src, dst, stopWake = Waitable(ev.h))
+    check o.error.isNone
+    check not o.stopped
+    check o.bytesOut == 1024
+    check src.log == @["start", "poll", "finish"]
 
 suite "the observer's payload view":
   test "the payload is the bytes written, and the offset is the window's":

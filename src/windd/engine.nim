@@ -49,7 +49,8 @@ proc allocFailure(size: int; code: uint32): WinddError =
 proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   ## The exit rule for one record: leave nothing pending. Reads are cancelled,
   ## writes run to completion; either way finish is what releases the kernel's
-  ## hold on the record and its buffer.
+  ## hold on the record and its buffer. Total: cancel and finish are `raises: []`
+  ## and a refused cancel only means finish waits for the transfer.
   if io.state != ioPending: return
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
@@ -60,7 +61,10 @@ proc awaitRead(e: Endpoint; io: Io; st: Started; stopWake: Waitable): Awaited =
   ## Wait for a started read, or for the stop event, whichever comes first.
   ## A stop cancels the read and finishes it, so the record is settled either
   ## way; `interrupted` says the stop won.
-  if st == stPending and pointer(stopWake) != nil:
+  ## A read that already polls complete is finished without waiting. A failed
+  ## wait (waitFailed) falls through to `finish`, which waits on the record
+  ## itself.
+  if st == stPending and pointer(stopWake) != nil and not e.poll(io):
     let wakes = [io.wake, stopWake]
     if waitAny(wakes, INFINITE) == 1:
       e.cancel(io)
@@ -179,8 +183,10 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       if obs != nil:
         obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
   finally:
-    drain(src, srcIo)
-    drain(dst, dstIo)
+    # Each slot is drained on its own: drain is total, and the loop has no
+    # exit but its end, so one slot can never skip the other.
+    for (e, io) in [(src, srcIo), (dst, dstIo)]:
+      drain(e, io)
 
   if resizable:
     let r = dst.setEof(finalEof(p, result.bytesOut))

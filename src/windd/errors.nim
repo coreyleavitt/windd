@@ -1,5 +1,7 @@
 ## The error value carried through the copy path. Nothing here raises.
 
+import std/options
+
 type
   IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opList
   Role* = enum rSrc, rDst
@@ -18,7 +20,14 @@ type
     ## A pure layer's "no": the message is the whole explanation.
     msg*: string
 
-const elevationHint* = "run from an elevated prompt"
+proc exitCode*(error: Option[WinddError]; stopped, flushFailed: bool): int =
+  ## The process exit code of a copy: a copy error or a failed final flush is
+  ## 3, which beats an interrupt (4); otherwise 0.
+  if error.isSome or flushFailed: 3
+  elif stopped: 4
+  else: 0
+
+const elevationHint* ="run from an elevated prompt"
 
 proc wantsElevationHint*(code: uint32; deviceEndpoint: bool;
                          elevated: proc (): bool): bool =

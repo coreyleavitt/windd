@@ -329,6 +329,14 @@ const
 
 proc getCurrentProcess*(): Handle {.importc: "GetCurrentProcess", stdcall.}
 
+proc getCurrentThread*(): Handle {.importc: "GetCurrentThread", stdcall.}
+
+const DUPLICATE_SAME_ACCESS* = 0x2'u32
+
+proc duplicateHandle*(srcProcess, src, dstProcess: Handle; dst: ptr Handle;
+                      access: DWORD; inherit: int32; options: DWORD): int32
+  {.importc: "DuplicateHandle", stdcall.}
+
 proc openProcessToken*(process: Handle; access: DWORD; token: ptr Handle): int32
   {.importc: "OpenProcessToken", stdcall, dynlib: "advapi32".}
 

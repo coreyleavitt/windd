@@ -1,25 +1,42 @@
-## The synchronous executor: runs a plan, owns no policy.
+## The executor: runs a plan, owns no policy.
+##
+## Slots. The engine owns a fixed set of slots, made once before any I/O: a
+## window buffer, a stage buffer, and one transfer record per endpoint. Every
+## transfer re-arms them (`start`); nothing is allocated per transfer. RFC-0001
+## runs depth 1: one slot plus the stage. A record that cannot be made (its
+## event) is an allocation failure, reported before any I/O.
+##
+## The safety rule. Once a transfer is issued the kernel holds pointers into
+## its record and its buffer until the completion is consumed, and neither the
+## type system nor a sink can see that pointer. So the engine has ONE exit: the
+## transfer loop runs inside a try/finally, and whatever the reason for leaving
+## it (the plan ran out, an error, a stop, a Defect unwinding) every pending
+## record is drained before the buffers and records are released. A pending
+## read is cancelled and then finished; a pending write is only finished,
+## because a write is never cancelled. No `break` or `return` may leave the
+## loop's try block by another path, and nothing is freed before the finally
+## has run.
+##
+## Stopping. After a stop (the flag, or the stop event waking a wait) the
+## engine starts nothing more: an issued write completes, an in-flight read is
+## cancelled and finished, and the cancellation (ERROR_OPERATION_ABORTED) is a
+## stop, not an error.
 
 import std/[atomics, options]
-import alignedbuf, endpoint, outcome, plan, wide
+import alignedbuf, endpoint, outcome, plan, wide, win32, win32io
 export outcome
 
 type
-  Observer* = proc (dstOff: int64; len: int) {.closure.}
+  Observer* = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.}
     ## blockDone: called once per transfer, in plan order, after the write is
-    ## confirmed. `len` is the payload bytes the transfer copied. The single
-    ## hook the engine offers; progress is its first consumer.
+    ## confirmed and before the slot is reused. `dstOff` is the window's offset
+    ## in the target; `payload` is a view of the bytes the transfer copied, as
+    ## written (`window[dstSkip ..< dstSkip + payload]`), valid only during the
+    ## call. The single hook the engine offers; progress is its first consumer.
 
-const targetShorterMsg = "target shorter than planned (changed during the copy?)"
-
-proc readInto(e: Endpoint; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Result[int, WinddError] =
-  ## One read of [off, off + len); the planner keeps it within the endpoint's
-  ## maximum transfer. Returns the bytes read; fewer than len means the end.
-  let io = e.newIo()
-  if io.isErr: return IoResult.err(io.error)
-  discard e.start(io.get, ioRead, off, len, buf)
-  e.finish(io.get)
+const
+  targetShorterMsg = "target shorter than planned (changed during the copy?)"
+  errCancelled = 995'u32      # ERROR_OPERATION_ABORTED
 
 proc allocFailure(size: int; code: uint32): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
@@ -29,10 +46,34 @@ proc allocFailure(size: int; code: uint32): WinddError =
              msg: $size & " bytes requested" & (if text.len > 0: ": " & text else: ""),
              hint: "use a smaller bs= or --transfer-size=")
 
+proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
+  ## The exit rule for one record: leave nothing pending. Reads are cancelled,
+  ## writes run to completion; either way finish is what releases the kernel's
+  ## hold on the record and its buffer.
+  if io.state != ioPending: return
+  if io.kind == ioRead: e.cancel(io)
+  discard e.finish(io)
+
+type Awaited = tuple[res: IoResult, interrupted: bool]
+
+proc awaitRead(e: Endpoint; io: Io; st: Started; stopWake: Waitable): Awaited =
+  ## Wait for a started read, or for the stop event, whichever comes first.
+  ## A stop cancels the read and finishes it, so the record is settled either
+  ## way; `interrupted` says the stop won.
+  if st == stPending and pointer(stopWake) != nil:
+    let wakes = [io.wake, stopWake]
+    if waitAny(wakes, INFINITE) == 1:
+      e.cancel(io)
+      return (e.finish(io), true)
+  (e.finish(io), false)
+
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
-           stop: ptr Atomic[bool] = nil; alloc: BufAlloc = newAlignedBuf): Outcome =
+           stop: ptr Atomic[bool] = nil; alloc: BufAlloc = newAlignedBuf;
+           stopWake: Waitable = Waitable(nil)): Outcome =
   ## `alloc` makes the window and the stage buffer; a test passes one that
-  ## fails where a real machine would have to be out of commit.
+  ## fails where a real machine would have to be out of commit. `stop` and
+  ## `stopWake` are the interrupt's flag and manual-reset event; the wait also
+  ## wakes on `stopWake`.
   # The plan is trusted: plan() has already refused every capability the
   # copy needs, so none is checked here.
   let unit = p.unit
@@ -49,6 +90,16 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
     return
   let win = winBuf.get
   let stage = stageBuf.get
+  let srcSlot = src.newIo()
+  if srcSlot.isErr:
+    result.error = some(srcSlot.error)
+    return
+  let dstSlot = dst.newIo()
+  if dstSlot.isErr:
+    result.error = some(dstSlot.error)
+    return
+  let srcIo = srcSlot.get
+  let dstIo = dstSlot.get
   let resizable = cResize in dst.caps
 
   if resizable and p.truncateTo.isSome:
@@ -57,57 +108,79 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       result.error = some(r.error)
       return
 
-  for t in transfers(p):
-    if stop != nil and stop[].load():
-      result.stopped = true
-      break
+  # The one exit (see the header): everything between here and the finally.
+  try:
+    for t in transfers(p):
+      if stop != nil and stop[].load():
+        result.stopped = true
+        break
 
-    let w = win.data
-    # 1. The target sectors that keep existing bytes.
-    var failed = false
-    for r in t.targetReads:
-      let got = readInto(dst, t.dstOff + r.at, r.len, w.at(r.at))
-      if got.isErr:
-        result.error = some(got.error)
-        failed = true
-      elif got.get < r.need:
-        result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
-                                       msg: targetShorterMsg))
-        failed = true
-      if failed: break
-    if failed: break
+      let w = win.data
+      let staged = t.staged
+      let into = if staged: stage.data else: w
 
-    # 2. The source window.
-    let into = if t.staged: stage.data else: w
-    let got = readInto(src, t.srcOff, t.srcLen, into)
-    if got.isErr:
-      result.error = some(got.error)
-      break
-    if got.get < t.srcSkip + t.payload:
-      result.error = some(WinddError(op: opRead, role: rSrc, offset: t.srcOff,
-                                     msg: sourceShorterMsg))
-      break
-    result.bytesIn += t.payload
+      # 1. A staged source read goes out first: it lands in the stage, which
+      # the target reads below never touch, so the two overlap.
+      var srcStarted = stDone
+      if staged:
+        srcStarted = src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
 
-    # 3. Compose the window.
-    compose(t, w, stage.data)
+      # 2. The target sectors that keep existing bytes.
+      var leave = false
+      for r in t.targetReads:
+        let st = dst.start(dstIo, ioRead, t.dstOff + r.at, r.len, w.at(r.at))
+        let got = awaitRead(dst, dstIo, st, stopWake)
+        if got.res.isErr and not (got.interrupted and got.res.error.code == errCancelled):
+          result.error = some(got.res.error)
+          leave = true
+        elif got.interrupted:
+          result.stopped = true
+          leave = true
+        elif got.res.get < r.need:
+          result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
+                                         msg: targetShorterMsg))
+          leave = true
+        if leave: break
+      if leave: break
 
-    # 4. Write it whole.
-    let wr = dst.newIo()
-    if wr.isErr:
-      result.error = some(wr.error)
-      break
-    discard dst.start(wr.get, ioWrite, t.dstOff, t.len, w)
-    let put = dst.finish(wr.get)
-    if put.isErr:
-      result.error = some(put.error)
-      break
-    if put.get != t.len:
-      result.error = some(WinddError(op: opWrite, role: rDst, offset: t.dstOff,
-                                     msg: "short write"))
-      break
-    result.bytesOut += t.payload
-    if obs != nil: obs(t.dstOff, t.payload)
+      # 3. The source window.
+      if not staged:
+        srcStarted = src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
+      let read = awaitRead(src, srcIo, srcStarted, stopWake)
+      if read.res.isErr:
+        if not (read.interrupted and read.res.error.code == errCancelled):
+          result.error = some(read.res.error)
+        else:
+          result.stopped = true
+        break
+      if read.interrupted:
+        result.stopped = true
+        break
+      if read.res.get < t.srcSkip + t.payload:
+        result.error = some(WinddError(op: opRead, role: rSrc, offset: t.srcOff,
+                                       msg: sourceShorterMsg))
+        break
+      result.bytesIn += t.payload
+
+      # 4. Compose the window.
+      compose(t, w, stage.data)
+
+      # 5. Write it whole. A write is never cancelled: finish waits for it.
+      discard dst.start(dstIo, ioWrite, t.dstOff, t.len, w)
+      let put = dst.finish(dstIo)
+      if put.isErr:
+        result.error = some(put.error)
+        break
+      if put.get != t.len:
+        result.error = some(WinddError(op: opWrite, role: rDst, offset: t.dstOff,
+                                       msg: "short write"))
+        break
+      result.bytesOut += t.payload
+      if obs != nil:
+        obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
+  finally:
+    drain(src, srcIo)
+    drain(dst, dstIo)
 
   if resizable:
     let r = dst.setEof(finalEof(p, result.bytesOut))

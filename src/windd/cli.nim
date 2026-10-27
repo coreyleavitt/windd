@@ -149,10 +149,11 @@ proc runCopy(a: Operands): int =
   let width = consoleWidth(sErr)
   var obs: Observer
   if a.status == stProgress:
-    obs = proc (dstOff: int64; len: int) =
-      seen += len
+    obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
+      seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  let outcome = copy(p.get, src, dst, obs, addr stopFlag, allocatorFor(a.dst))
+  let outcome = copy(p.get, src, dst, obs, addr stopFlag, allocatorFor(a.dst),
+                     stopWaitable())
   emit(sErr, prog.finish())
 
   # Report.

@@ -4,6 +4,12 @@
 ## record and signals the event, so a test chooses the completion order and
 ## drives the executor's waitAny / poll / finish against it. `cancel` completes
 ## a pending record the way CancelIoEx does, with ERROR_OPERATION_ABORTED.
+##
+## Two observation seams for executor tests: `onStart` runs at the end of every
+## start (a test completes, fails or abandons the record there, or raises a
+## Defect), and `log` records each start, cancel and finish with the first byte
+## of the record's buffer, which is read at that moment so a buffer freed too
+## early faults instead of passing silently.
 
 import windd/[endpoint, win32, win32io]
 
@@ -14,6 +20,8 @@ type
     outcome: Result[int, WinddError]
 
   ManualEndpoint* = ref object of Endpoint
+    onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
+    log*: seq[string]       # "start", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
   ManualEndpoint(geo: Geometry(unit: unit, maxTransfer: int.high),
@@ -21,12 +29,26 @@ proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
 
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)
 
+proc note(e: ManualEndpoint; what: string; io: Io) =
+  ## Log the call and touch the record's buffer: freed pages would fault here.
+  if io.buf != nil: discard io.buf[0]
+  e.log.add what
+
 proc complete*(io: Io; n: int) =
   ## Settle a started record with `n` bytes and signal its event.
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "complete: not pending"
   m.completed = true
   m.outcome = IoResult.ok(n)
+  discard setEvent(m.ev.h)
+
+proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
+  ## Settle a started record with a Win32 error and signal its event.
+  let m = ManualIo(io)
+  doAssert io.state == ioPending and not m.completed, "completeErr: not pending"
+  m.completed = true
+  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
+                                      code: code))
   discard setEvent(m.ev.h)
 
 method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
@@ -44,6 +66,8 @@ method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
   io.arm(kind, off, len, buf)
   m.completed = false
   discard resetEvent(m.ev.h)
+  e.note("start", io)
+  if e.onStart != nil: e.onStart(e, io)
   stPending
 
 method poll*(e: ManualEndpoint; io: Io): bool =
@@ -53,11 +77,13 @@ method finish*(e: ManualEndpoint; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res
   let m = ManualIo(io)
   doAssert m.completed, "finish on a record the test has not completed"
+  e.note("finish", io)
   io.settle(m.outcome)
 
 method cancel*(e: ManualEndpoint; io: Io) =
   let m = ManualIo(io)
   if io.state != ioPending or m.completed: return
+  e.note("cancel", io)
   m.completed = true
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
                                       code: ERROR_OPERATION_ABORTED))

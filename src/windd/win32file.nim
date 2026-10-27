@@ -2,7 +2,7 @@
 ## The I/O itself is win32io's.
 
 import std/[options, strutils]
-import alignedbuf, endpoint, nobuf, probe, wide, win32, win32io
+import alignedbuf, endpoint, nobuf, probe, trace, wide, win32, win32io
 
 type
   TargetDisposition* = enum
@@ -214,4 +214,5 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
 method flush*(e: Win32File): Result[void, WinddError] =
   if flushFileBuffers(e.fh.h) == 0:
     return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError(), e.spelling))
+  trace(flushLine(e.role))     # only after FlushFileBuffers succeeded
   VoidResult.ok()

@@ -187,7 +187,7 @@ body  = "Wiring audit W5 (kind 1). openDevice classifies an unhinted path with i
 [[slice]]
 id    = "s25"
 title = "Wiring W6: skip past EOF warns; the flush trace follows the real flush and runs on exit 3; the source open line survives a target open failure"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_operands.nim"
 body  = "Wiring audit W6. (a) Kind 3: the grammar says skip past EOF warns; no warning exists (src/windd/plan.nim#L55, src/windd/cli.nim after plan). Warn under GNU's condition (past the end, not at it) with exit 0 and `0+0 records`, in windd's own wording naming the skip, the source and its length (compat for what scripts parse, windd's style for human-facing text), and assert it in the s12 vector at tests/e2e/t_operands.nim#L217. (b) Kind 7: `flush role=dst` is traced before dst.flush() (src/windd/cli.nim#L188-L189), so removing the flush keeps the s12 gate green; emit the line from Win32File.flush after FlushFileBuffers succeeds and amend the mutation row to what the gate observes. (c) Kind 2: conv=fsync/fdatasync is skipped on exit 3 (src/windd/cli.nim#L186 elif); flush whenever the target was opened (GNU synchronize_output runs after dd_copy whatever its status; verify against coreutils src/dd.c). (d) Kind 2: trace(srcOpen) runs after the target open's exit-2 returns (src/windd/cli.nim#L142-L152); write it as soon as the source is open and assert it on an exit-2 target vector in t_errors.nim."
 
@@ -726,7 +726,7 @@ mutation checks each turn a gate red:
 | remove the extended-DASD FSCTL | s8 (whole-volume copies and last sectors of `vol:X`; measured red in run 40458888728) |
 | accept any short read | s16 (source shorter than planned) |
 | remove the same-file check | s12 (hardlink vector) |
-| remove the flush | s12 (trace) |
+| remove the FlushFileBuffers call or the cli flush branch | s12 (no `flush` line in the trace, which Win32File.flush writes only after the call succeeded) |
 | remove the ctrl handler | s18 |
 | fall back on a mid-copy failure | s19 |
 

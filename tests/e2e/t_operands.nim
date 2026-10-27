@@ -14,6 +14,7 @@ const
   M = 1024 * 1024
 
 let exe = getEnv("WINDD_EXE")
+let seamExe = getEnv("WINDD_SEAM_EXE")
 
 proc pattern(n: int; seed = 0): string =
   result = newString(n)
@@ -31,14 +32,17 @@ proc scratch(name: string): string =
   inc counter
   getTempDir() / ("windd_s12_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
 
-proc run(args: openArray[string]; dir = ""): Run =
+proc run(args: openArray[string]; dir = ""; program = exe): Run =
   let traceFile = scratch("trace.txt")
   var env = newStringTable(modeCaseInsensitive)
   for k, v in envPairs(): env[k] = v
   env["WINDD_TRACE"] = traceFile
-  let p = startProcess(exe, workingDir = dir, args = @args, env = env,
+  let p = startProcess(program, workingDir = dir, args = @args, env = env,
                        options = {poStdErrToStdOut})
-  result.output = p.outputStream.readAll()
+  while true:
+    let c = p.outputStream.readStr(512)    # not readAll: it can stop before later writes
+    if c.len == 0: break
+    result.output.add c
   result.code = p.waitForExit()
   p.close()
   if fileExists(traceFile):
@@ -227,6 +231,26 @@ suite "block sizes, counts, skips and seeks":
     removeFile(sp)
     removeFile(dp)
 
+  test "skip past the end warns in windd's words; at the end or inside it is silent (s25)":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeFile(sp, pattern(40 * K))
+    let past = run(@["if=" & sp, "of=" & dp, "bs=1K", "skip=1000"])
+    check past.code == 0
+    check ("windd: skip=1000 (" & $(1000 * K) & " bytes) is past the end of the source " &
+           sp & " (" & $(40 * K) & " bytes); nothing was copied") in past.output
+    check "0+0 records in" in past.output
+    check readFile(dp).len == 0
+    for n in ["40", "5"]:
+      let r = run(@["if=" & sp, "of=" & dp, "bs=1K", "skip=" & n])
+      check r.code == 0
+      check "past the end" notin r.output
+    let quiet = run(@["if=" & sp, "of=" & dp, "bs=1K", "skip=1000", "status=none"])
+    check quiet.code == 0
+    check quiet.output.len == 0
+    removeFile(sp)
+    removeFile(dp)
+
   test "the _bytes flags and the B suffix count bytes":
     let src = pattern(40 * K)
     let init = pattern(30 * K, 9)
@@ -395,6 +419,17 @@ suite "flags and flush":
       check r.code == 0
       check r.linesOf("flush") == @["flush role=dst"]
     check run(@["if=" & sp, "of=" & dp]).linesOf("flush").len == 0
+    removeFile(sp)
+    removeFile(dp)
+
+  test "conv=fsync still flushes after a mid-copy failure, which stays exit 3 (s25)":
+    let sp = scratch("s.midfail.bin")
+    let dp = scratch("dst.bin")
+    writeFile(sp, pattern(256 * K))
+    let r = run(@["if=" & sp, "of=" & dp, "--transfer-size=64K", "conv=fsync"],
+                program = seamExe)
+    check r.code == 3
+    check r.linesOf("flush") == @["flush role=dst"]
     removeFile(sp)
     removeFile(dp)
 

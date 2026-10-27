@@ -235,6 +235,33 @@ suite "exit 2: a sharing violation on open":
     removeFile(sp)
     removeFile(dp)
 
+suite "trace on a failed open (s25)":
+  test "a target open failure keeps the source open line in the trace":
+    let sp = scratch("src.bin")
+    let dp = scratch("nodir") / "dst.bin"      # the directory does not exist
+    writeBytes(sp, pattern(4 * K))
+    let traceFile = scratch("trace.txt")
+    let p = startProcess(exe, args = @["if=" & sp, "of=" & dp],
+                         env = childEnv({"WINDD_TRACE": traceFile}), options = {})
+    discard p.errorStream.drain()
+    discard p.outputStream.drain()
+    let code = p.waitForExit()
+    p.close()
+    check code == 2
+    let lines = readFile(traceFile).splitLines
+    removeFile(traceFile)
+    var srcOpens: seq[string]
+    for l in lines:
+      if l.startsWith("open role=src"): srcOpens.add l
+      check not l.startsWith("open role=dst")
+    check srcOpens.len == 1
+    if srcOpens.len == 1:
+      var mode = -1
+      for part in srcOpens[0].splitWhitespace:
+        if part.startsWith("mode="): mode = parseHexInt(part[5 .. ^1])
+      check mode >= 0 and (mode and 0x8) != 0
+    removeFile(sp)
+
 suite "elevation hint (s17): the container is elevated, so none appears":
   ## ContainerAdministrator is elevated; the hint exists only for a
   ## non-elevated token, which tests/host/unelevated_errors.ps1 covers.

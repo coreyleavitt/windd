@@ -1,7 +1,7 @@
 ## In-memory and discarding endpoints. Both complete inside start.
 
 import std/options
-import endpoint
+import endpoint, trace
 
 type
   MemIo = ref object of Io
@@ -104,4 +104,5 @@ method finish*(e: NullEndpoint; io: Io): Result[int, WinddError] =
   MemIo(io).res
 
 method flush*(e: NullEndpoint): Result[void, WinddError] =
+  trace(flushLine(e.role))
   ok()

@@ -1,6 +1,8 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3.5 wiring audit done, verdict NOT complete: 7 gaps (W1-W7) returned to stage 3 as slices s20-s26; `wiring` stays `unproven`   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Stage:** 3 again, wiring-gap slices: s20-s23 done and green on CI (run 40462898355 at 68af817); s24 in progress on branch wire-s24 (agent brief: session scratchpad brief_s24.md), then s25 (brief_s25.md), s26; 24 of 27 done. `wiring` stays `unproven` until the re-audit   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
+- **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
 - **Resume:** `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 21/27 done, 6 remaining"); stop when every slice is implemented` then `/wiring-audit docs/rfc/0001-copy-engine.md` (fast re-audit of W1-W7)
 - **Open forks:** none. Corey to review the s15 RFC §Listing amendment (6bbaee4).
 

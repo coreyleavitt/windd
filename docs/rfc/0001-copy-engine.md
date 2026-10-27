@@ -451,9 +451,11 @@ method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line'
 # spelling.nim  pure
 proc classify(spelling: string): Result[EndpointSpec, Refusal]
 # admit.nim     pure: which opener runs for an operand, or the one canonical refusal
-type Route = enum rtFile, rtDevice, rtNull
-proc admit(role: Role; spelling: string; hint: Hint; probed: ObjectKind): Result[Route, Refusal]
-proc spellingRefusal(role: Role; spelling: string; hint: Hint): Option[Refusal]
+type SrcRoute = enum srFile, srDevice    # one route type per role: no impossible arm
+type DstRoute = enum dsFile, dsNull
+proc admitSource(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal]
+proc admitTarget(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal]
+proc spellingRefusal(spelling: string; hint: Hint): Option[Refusal]  # the one disk:/vol: target refusal, before any probe
 # cli.nim probes each operand once, admits, then dispatches; there is no single open()
 proc openFile(path, spelling: string; role: Role; ...): Result[Win32File, WinddError]
 proc openDevice(path, spelling: string; ...): Result[Win32Device, WinddError]

@@ -189,7 +189,7 @@ id    = "s25"
 title = "Wiring W6: skip past EOF warns; the flush trace follows the real flush and runs on exit 3; the source open line survives a target open failure"
 state = "pending"
 gate  = "tests/e2e/t_operands.nim"
-body  = "Wiring audit W6. (a) Kind 3: the grammar says skip past EOF warns; no warning exists (src/windd/plan.nim#L55, src/windd/cli.nim after plan). Print GNU's `windd: '<src>': cannot skip to specified offset` and assert it in the s12 vector at tests/e2e/t_operands.nim#L217. (b) Kind 7: `flush role=dst` is traced before dst.flush() (src/windd/cli.nim#L188-L189), so removing the flush keeps the s12 gate green; emit the line from Win32File.flush after FlushFileBuffers succeeds and amend the mutation row to what the gate observes. (c) Kind 2: conv=fsync/fdatasync is skipped on exit 3 (src/windd/cli.nim#L186 elif); flush whenever the target was opened (GNU synchronize_output runs after dd_copy whatever its status; verify against coreutils src/dd.c). (d) Kind 2: trace(srcOpen) runs after the target open's exit-2 returns (src/windd/cli.nim#L142-L152); write it as soon as the source is open and assert it on an exit-2 target vector in t_errors.nim."
+body  = "Wiring audit W6. (a) Kind 3: the grammar says skip past EOF warns; no warning exists (src/windd/plan.nim#L55, src/windd/cli.nim after plan). Warn under GNU's condition (past the end, not at it) with exit 0 and `0+0 records`, in windd's own wording naming the skip, the source and its length (compat for what scripts parse, windd's style for human-facing text), and assert it in the s12 vector at tests/e2e/t_operands.nim#L217. (b) Kind 7: `flush role=dst` is traced before dst.flush() (src/windd/cli.nim#L188-L189), so removing the flush keeps the s12 gate green; emit the line from Win32File.flush after FlushFileBuffers succeeds and amend the mutation row to what the gate observes. (c) Kind 2: conv=fsync/fdatasync is skipped on exit 3 (src/windd/cli.nim#L186 elif); flush whenever the target was opened (GNU synchronize_output runs after dd_copy whatever its status; verify against coreutils src/dd.c). (d) Kind 2: trace(srcOpen) runs after the target open's exit-2 returns (src/windd/cli.nim#L142-L152); write it as soon as the source is open and assert it on an exit-2 target vector in t_errors.nim."
 
 [[slice]]
 id    = "s26"
@@ -583,7 +583,7 @@ sparse output is RFC-0006.
 | `status=progress,noxfer,none` | | anything else: usage error |
 | `--help`, `--version`, `--transfer-size=` | | |
 
-GNU semantics apply throughout. `bs` defaults to 512, like GNU, so
+GNU semantics apply throughout: what a script can observe (exit codes, the summary and its record counts, when a warning fires) follows GNU, while diagnostic wording is windd's own and names what, where and the values. `bs` defaults to 512, like GNU, so
 `count`/`skip` mean the same thing in existing scripts. `fsync` and
 `fdatasync` both call `FlushFileBuffers` once at the end. Size suffixes
 follow GNU (`c w b`, `K`/`KiB`=1024, `kB`=1000, `M MB G GB T`, `2x512`).

@@ -273,3 +273,25 @@ proc openProcessToken*(process: Handle; access: DWORD; token: ptr Handle): int32
 proc getTokenInformation*(token: Handle; infoClass: uint32; info: pointer;
                           infoLen: DWORD; returned: ptr DWORD): int32
   {.importc: "GetTokenInformation", stdcall, dynlib: "advapi32".}
+
+# ---- console control events (interrupt) ----
+
+type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}
+
+const
+  CTRL_C_EVENT* = 0'u32
+  CTRL_BREAK_EVENT* = 1'u32
+  CTRL_CLOSE_EVENT* = 2'u32
+  WAIT_OBJECT_0* = 0'u32
+  INFINITE* = 0xFFFFFFFF'u32
+
+proc setConsoleCtrlHandler*(handler: CtrlHandler; add: int32): int32
+  {.importc: "SetConsoleCtrlHandler", stdcall.}
+
+proc createEventW*(attrs: pointer; manualReset, initialState: int32; name: pointer): Handle
+  {.importc: "CreateEventW", stdcall.}
+
+proc setEvent*(h: Handle): int32 {.importc: "SetEvent", stdcall.}
+
+proc waitForSingleObject*(h: Handle; ms: DWORD): DWORD
+  {.importc: "WaitForSingleObject", stdcall.}

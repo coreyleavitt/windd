@@ -9,6 +9,7 @@
 ## helpers return a value and the test body checks it.
 
 import std/[os, osproc, re, streams, strutils, unittest]
+import conpty
 
 let exe = getEnv("WINDD_EXE")
 
@@ -149,116 +150,6 @@ suite "status=progress, redirected":
   removeFile(sp)
 
 # ---- the console path, through a ConPTY pseudo console ----
-
-type
-  StartupInfoEx {.pure.} = object
-    cb: uint32
-    reserved, desktop, title: pointer
-    x, y, xSize, ySize, xCount, yCount, fill: uint32
-    flags: uint32
-    showWindow, cbReserved2: uint16
-    reserved2: pointer
-    hStdInput, hStdOutput, hStdError: pointer
-    attrList: pointer
-  ProcessInfo {.pure.} = object
-    hProcess, hThread: pointer
-    pid, tid: uint32
-
-{.push stdcall, dynlib: "kernel32.dll".}
-proc CreatePipe(r, w: ptr pointer; sa: pointer; size: uint32): int32 {.importc.}
-proc CreatePseudoConsole(size: uint32; hIn, hOut: pointer; flags: uint32;
-                         hPC: ptr pointer): int32 {.importc.}
-proc ClosePseudoConsole(hPC: pointer) {.importc.}
-proc InitializeProcThreadAttributeList(l: pointer; count, flags: uint32;
-                                       size: ptr csize_t): int32 {.importc.}
-proc UpdateProcThreadAttribute(l: pointer; flags: uint32; attr: uint; value: pointer;
-                               size: csize_t; prev, retSize: pointer): int32 {.importc.}
-proc CreateProcessW(app, cmd: pointer; pa, ta: pointer; inherit: int32; flags: uint32;
-                    env, dir: pointer; si: ptr StartupInfoEx; pi: ptr ProcessInfo): int32 {.importc.}
-proc WaitForSingleObject(h: pointer; ms: uint32): uint32 {.importc.}
-proc GetExitCodeProcess(h: pointer; code: ptr uint32): int32 {.importc.}
-proc PeekNamedPipe(h: pointer; buf: pointer; size: uint32; read, avail, left: ptr uint32): int32 {.importc.}
-proc ReadFile(h: pointer; buf: pointer; n: uint32; got: ptr uint32; ov: pointer): int32 {.importc.}
-proc CloseHandle(h: pointer): int32 {.importc.}
-proc TerminateProcess(h: pointer; code: uint32): int32 {.importc.}
-{.pop.}
-
-var
-  readerPipe: pointer
-  readerBuf: string
-
-type Pty = object
-  ok: bool
-  why: string
-  code: int
-  raw: string
-
-proc runInPty(cmdline: string; cols, rows: int): Pty =
-  var inR, inW, outR, outW, hPC: pointer
-  if CreatePipe(addr inR, addr inW, nil, 0) == 0 or
-     CreatePipe(addr outR, addr outW, nil, 0) == 0:
-    result.why = "CreatePipe failed"
-    return
-  let hr = CreatePseudoConsole(uint32(cols) or (uint32(rows) shl 16), inR, outW, 0, addr hPC)
-  if hr != 0:
-    result.why = "CreatePseudoConsole hr=0x" & toHex(int(hr), 8)
-    return
-  var size: csize_t
-  discard InitializeProcThreadAttributeList(nil, 1, 0, addr size)
-  var attrs = newSeq[byte](int(size))
-  if InitializeProcThreadAttributeList(addr attrs[0], 1, 0, addr size) == 0:
-    result.why = "InitializeProcThreadAttributeList failed"
-    return
-  if UpdateProcThreadAttribute(addr attrs[0], 0, 0x20016'u, hPC, csize_t(sizeof(pointer)),
-                               nil, nil) == 0:
-    result.why = "UpdateProcThreadAttribute failed"
-    return
-  var si: StartupInfoEx
-  si.cb = uint32(sizeof(StartupInfoEx))
-  si.attrList = addr attrs[0]
-  # Without this the child inherits this process's (redirected) standard handles
-  # instead of the pseudo console's.
-  si.flags = 0x100'u32            # STARTF_USESTDHANDLES
-  si.hStdInput = cast[pointer](-1)
-  si.hStdOutput = cast[pointer](-1)
-  si.hStdError = cast[pointer](-1)
-  var pi: ProcessInfo
-  var cmd = newSeq[uint16](cmdline.len + 1)
-  for i, c in cmdline: cmd[i] = uint16(ord(c))
-  if CreateProcessW(nil, addr cmd[0], nil, nil, 0, 0x80000'u32, nil, nil, addr si,
-                    addr pi) == 0:
-    result.why = "CreateProcessW failed"
-    return
-  discard CloseHandle(inR)               # the pseudo console holds its own copies
-  discard CloseHandle(outW)
-  # Documented ConPTY lifecycle: the output pipe is read continuously on its own
-  # thread (a child writing frames into an undrained pipe blocks, and its exit
-  # code would be read while it is still running); wait for the child; read its
-  # exit code; only then ClosePseudoConsole, which flushes the last frame and
-  # ends the pipe (older builds block in it until the pipe is drained, which the
-  # reader keeps doing); join the reader at EOF.
-  readerPipe = outR
-  readerBuf = ""
-  var reader: Thread[void]
-  createThread(reader, proc () {.thread.} =
-    {.cast(gcsafe).}:
-      var buf = newString(65536)
-      while true:
-        var got: uint32
-        if ReadFile(readerPipe, addr buf[0], 65536'u32, addr got, nil) == 0 or got == 0: break
-        readerBuf.add buf[0 ..< int(got)])
-  let w = WaitForSingleObject(pi.hProcess, 60000)
-  var code: uint32
-  discard GetExitCodeProcess(pi.hProcess, addr code)
-  if w != 0:
-    result.why = "child still running after 60 s (wait=" & $w & ", code=" & $code & ")"
-    discard TerminateProcess(pi.hProcess, 1)
-  result.code = int(code)
-  ClosePseudoConsole(hPC)
-  joinThread(reader)
-  result.raw = readerBuf
-  discard CloseHandle(pi.hProcess)
-  result.ok = w == 0
 
 proc frames(raw: string): seq[string] =
   ## ConPTY renders each \r redraw as a cursor-home (ESC [ H) followed by the

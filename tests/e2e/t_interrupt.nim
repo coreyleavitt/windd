@@ -1,0 +1,194 @@
+## s18 gate: Ctrl+Break and Ctrl+C through the real exe.
+##
+## windd runs in a ConPTY pseudo console, created with CREATE_NEW_PROCESS_GROUP
+## (so it is its own group leader and the group id is its pid). The test
+## process detaches from any console it has, attaches to the child's pseudo
+## console with AttachConsole(pid), sends the event with GenerateConsoleCtrlEvent
+## and detaches again before the pseudo console is closed (a client attached to
+## it would block the teardown).
+##
+## CTRL_BREAK goes to the child's group id. CTRL_C can only be sent with group
+## id 0, to every process on the console; the test process ignores it for the
+## duration (SetConsoleCtrlHandler(nil, TRUE)). The child was started in a new
+## group, which sets "ignore Ctrl+C" on it, so CTRL_C reaches windd only because
+## windd re-enables it with SetConsoleCtrlHandler(nil, FALSE).
+##
+## There is no separate "a console exists" test: a test that kills a mid-copy child
+## destabilised the container volume (error 1167 on the next open), so the check
+## lives in the vectors, where a missing console fails `o.ok` red with the
+## AttachConsole error in the message.
+##
+## Every wait has a timeout and a clear message, and the child is killed in the
+## `finally` of each vector, so a failing test cannot hang the suite.
+##
+## Trap: unittest's `check` inside a helper proc does not fail the test, so
+## helpers return a value and the test body checks it.
+
+import std/[os, re, strutils, unittest]
+import conpty
+
+let exe = getEnv("WINDD_EXE")
+
+{.push stdcall, dynlib: "kernel32.dll".}
+proc AttachConsole(pid: uint32): int32 {.importc.}
+proc FreeConsole(): int32 {.importc.}
+proc GenerateConsoleCtrlEvent(event, group: uint32): int32 {.importc.}
+proc SetConsoleCtrlHandler(handler: pointer; add: int32): int32 {.importc.}
+proc GetLastError(): uint32 {.importc.}
+{.pop.}
+
+const
+  xfer = 4096
+  srcSize = 32 * 1024 * 1024
+  oldSize = srcSize + 1024 * 1024        # the pre-existing target is longer than any copy
+  dstOff = 2 * xfer                      # seek=2 at bs=4096
+  ctrlC = 0'u32
+  ctrlBreak = 1'u32
+  waitMs = 60000
+
+var counter = 0
+
+proc scratch(name: string): string =
+  inc counter
+  getTempDir() / ("windd_s18_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+
+proc sourceByte(i: int): byte = byte((i * 7 + i div 4093) mod 251)
+proc fillerByte(i: int): byte = 0xAA'u8
+
+proc writePattern(path: string; size: int; pattern: proc (i: int): byte) =
+  let f = open(path, fmWrite)
+  defer: f.close()
+  var chunk = newSeq[byte](1024 * 1024)
+  var at = 0
+  while at < size:
+    let n = min(chunk.len, size - at)
+    for i in 0 ..< n: chunk[i] = pattern(at + i)
+    discard f.writeBytes(chunk, 0, n)
+    at += n
+
+proc fileHas(path: string; off, size: int; pattern: proc (i: int): byte): bool =
+  ## file[off + k] == pattern(k) for every k in 0 ..< size.
+  let f = open(path, fmRead)
+  defer: f.close()
+  f.setFilePos(off)
+  var buf = newSeq[byte](1024 * 1024)
+  var k = 0
+  while k < size:
+    let n = min(buf.len, size - k)
+    if f.readBytes(buf, 0, n) != n: return false
+    for i in 0 ..< n:
+      if buf[i] != pattern(k + i): return false
+    k += n
+  true
+
+proc sendEvent(pid: uint32; event: uint32): string =
+  ## "" on success, else what failed. Detaches again before returning.
+  discard FreeConsole()
+  if AttachConsole(pid) == 0:
+    return "AttachConsole(" & $pid & ") failed, error " & $GetLastError() &
+           " (no console to send a ctrl event through)"
+  # The test process must not be killed by the CTRL_C it sends to group 0.
+  discard SetConsoleCtrlHandler(nil, 1)
+  let group = if event == ctrlC: 0'u32 else: pid
+  let sent = GenerateConsoleCtrlEvent(event, group)
+  let err = GetLastError()
+  discard FreeConsole()
+  # Ctrl+C stays ignored for the life of the test process: delivery to group 0 is
+  # asynchronous and re-enabling it here raced the event (the test died with
+  # STATUS_CONTROL_C_EXIT in about one run in four).
+  if sent == 0:
+    "GenerateConsoleCtrlEvent(" & $event & ", " & $group & ") failed, error " & $err
+  else: ""
+
+type Interrupted = object
+  ok: bool                # the vector ran to a clean teardown
+  why: string
+  code: int
+  n: int                  # N from the summary, -1 when absent
+  text: string            # the console text with escape sequences removed
+
+let progressSeen = re"[0-9]+ bytes \("
+let csi = re"\x1B\[[0-9;?]*[A-Za-z]"
+let osc = re"\x1B\][^\x07]*\x07"
+let summaryRe = re"([0-9]+)\+0 records in\r\n([0-9]+)\+0 records out\r\n([0-9]+) bytes \("
+
+proc waitProgress(s: PtySession): string =
+  ## Synchronise: the first progress line proves the copy is under way (and the
+  ## child is attached to its console). "" when seen, else what went wrong.
+  var waited = 0
+  while not ptyOutput().contains(progressSeen):
+    if ptyWait(s, 10): return "windd exited before the first progress line"
+    waited += 10
+    if waited > waitMs: return "no progress line within 60 s"
+
+proc interrupt(event: uint32; extra: string; sp, dp: string): Interrupted =
+  result.n = -1
+  putEnv("WINDD_PROGRESS_INTERVAL_MS", "1")
+  var s = ptyStart("\"" & exe & "\" if=" & sp & " of=" & dp & " bs=" & $xfer &
+                   " seek=2 --transfer-size=" & $xfer & " status=progress" & extra,
+                   80, 25, createNewProcessGroup)
+  delEnv("WINDD_PROGRESS_INTERVAL_MS")
+  if not s.ok:
+    result.why = s.why
+    return
+  try:
+    let started = waitProgress(s)
+    if started.len > 0:
+      result.why = started
+      return
+    let sent = sendEvent(s.pid, event)
+    if sent.len > 0:
+      result.why = sent
+      return
+    if not ptyWait(s, uint32(waitMs)):
+      result.why = "windd still running 60 s after the event (killed)"
+      return
+    result.code = ptyExitCode(s)
+  finally:
+    let r = ptyFinish(s)
+    if result.why.len == 0:
+      result.ok = r.ok
+      result.why = r.why
+    result.text = r.raw.replace(osc, "").replace(csi, "")
+    var m: array[3, string]
+    if result.text.find(summaryRe, m) >= 0 and m[0] == m[1]:
+      result.n = parseInt(m[0]) * xfer
+
+suite "interrupt":
+  let sp = scratch("src.bin")
+  writePattern(sp, srcSize, sourceByte)
+
+  for (name, event) in [("CTRL_BREAK", ctrlBreak), ("CTRL_C", ctrlC)]:
+    test name & " finishes the in-flight transfer and exits 4 with the confirmed prefix":
+      let dp = scratch("dst.bin")
+      writePattern(dp, oldSize, fillerByte)
+      let o = interrupt(event, "", sp, dp)
+      if not o.ok: echo name, " vector failed: ", o.why, "\n", o.text
+      check o.ok
+      check o.code == 4
+      check o.n > 0
+      check o.n mod xfer == 0
+      check o.n < srcSize
+      if o.n > 0 and o.n < srcSize:
+        check getFileSize(dp) == dstOff + o.n
+        check fileHas(dp, 0, dstOff, fillerByte)
+        check fileHas(dp, dstOff, o.n, sourceByte)
+      removeFile(dp)
+
+  test "conv=notrunc keeps the longer target and the bytes past the copy":
+    let dp = scratch("dst.bin")
+    writePattern(dp, oldSize, fillerByte)
+    let o = interrupt(ctrlBreak, " conv=notrunc", sp, dp)
+    if not o.ok: echo "notrunc vector failed: ", o.why, "\n", o.text
+    check o.ok
+    check o.code == 4
+    check o.n > 0
+    check o.n < srcSize
+    if o.n > 0 and o.n < srcSize:
+      check getFileSize(dp) == oldSize
+      check fileHas(dp, 0, dstOff, fillerByte)
+      check fileHas(dp, dstOff, o.n, sourceByte)
+      check fileHas(dp, dstOff + o.n, oldSize - dstOff - o.n, fillerByte)
+    removeFile(dp)
+
+  removeFile(sp)

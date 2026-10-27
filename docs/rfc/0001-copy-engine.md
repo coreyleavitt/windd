@@ -138,7 +138,7 @@ body  = "Like every host script it runs elevated, and demotes itself to the toke
 [[slice]]
 id    = "s18"
 title = "Interrupt: Ctrl+C and Ctrl+Break finish the in-flight transfer and edge fix-up, finalise EOF, print the summary, exit 4"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_interrupt.nim"
 body  = "SetConsoleCtrlHandler; windd also calls SetConsoleCtrlHandler(nil, FALSE) at startup so Ctrl+C works when started in a new process group. The handler sets an atomic stop flag and blocks until the main thread has finished (bounded for CTRL_CLOSE_EVENT). Harness spawns windd.exe with CREATE_NEW_PROCESS_GROUP via raw CreateProcessW, on a large source with a small transfer size, onto a pre-existing longer target; sends CTRL_BREAK and CTRL_C in two vectors; asserts exit 4, a summary, and a target that is exactly the confirmed prefix. Asserts a console exists and goes red, not skipped, if not."
 

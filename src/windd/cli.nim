@@ -2,7 +2,7 @@
 ## the entry point. The operand grammar itself is operands.nim's.
 
 import std/[monotimes, options, os, strutils, times]
-import engine, endpoint, help, inventory, memendpoint, operands, output, plan, probe, progress,
+import engine, endpoint, help, interrupt, inventory, memendpoint, operands, output, plan, probe, progress,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 
 proc progressInterval(): Duration =
@@ -169,7 +169,7 @@ proc runCli*(args: seq[string]): int =
     obs = proc (dstOff: int64; len: int) =
       seen += len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  let outcome = copy(p.get, src, dst, obs)
+  let outcome = copy(p.get, src, dst, obs, addr stopFlag)
   emit(sErr, prog.finish())
   var code = 0
   if outcome.error.isSome:
@@ -183,6 +183,9 @@ proc runCli*(args: seq[string]): int =
     if fl.isErr:
       complain(fl.error, rDst, a.dst)
       code = 3
+  # Interrupted: the engine has already finalised EOF by the final-length rule;
+  # a failure above (exit 3) wins over the interrupt.
+  if code == 0 and outcome.stopped: code = 4
   # GNU prints the statistics after a mid-copy error too, after the message.
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))
   code

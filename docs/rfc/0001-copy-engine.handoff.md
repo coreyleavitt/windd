@@ -79,6 +79,16 @@
   and push only if the new t_status passes with a hard timeout. If its new
   ConPTY teardown is the hang, that is the next thing to fix before s17.
 - Open forks: none.
+- 19:40: s17 green on CI (UNELEVATED-ERRORS: PASS, run 40432157931 at
+  893252e); mark it done in quipu and tick it once s18's agent releases
+  the tree. 16 of 20 done.
+- s15 is red on CI: under the demoted local user, `windd list` omits the
+  formatted fixture's volume E: silently (disks fine, C:/D: fine). Fix
+  briefed in the scratchpad (brief_s15fix.md): list unmapped volumes and
+  disks with the failing step instead of dropping them, find the root
+  cause (first suspect: the volume opened with a trailing backslash),
+  and make list_e2e fail on error rows. Runs after s18.
+- Remaining after that: s19 (nobuf fallback).
 
 ## Series
 - 0001 copy engine (ready); 0002 device writes, 0003 throughput, 0004
@@ -104,7 +114,7 @@
 - [ ] s15 windd list (host, de-elevated token)
 - [x] s16 errors, exit 2/3
 - [ ] s17 elevation hint (host, self-demoting)
-- [ ] s18 interrupt (exit 4)
+- [x] s18 interrupt (exit 4)
 - [ ] s19 no-buffering-refused fallback
 
 ## Open forks (awaiting Corey)

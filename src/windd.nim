@@ -1,6 +1,9 @@
 ## windd: a native Windows dd.
 
-import windd/[cli, wide]
+import windd/[cli, interrupt, wide]
 
 when isMainModule:
-  quit runCli(commandLineArgs())
+  installInterrupt()
+  let code = runCli(commandLineArgs())
+  interruptDone()
+  quit code

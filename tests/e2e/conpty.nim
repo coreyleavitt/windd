@@ -1,0 +1,173 @@
+## Shared test harness: run a command line inside a ConPTY pseudo console.
+##
+## Lifecycle (documented ConPTY contract, and the fix for s13's hang): the
+## output pipe is read continuously on its own thread; the child is waited for
+## with a timeout and killed if it overruns; only then ClosePseudoConsole, which
+## flushes the last frame and ends the pipe; the reader is joined at EOF. One
+## session at a time (the reader state is module-global).
+
+import std/[locks, strutils]
+
+type
+  StartupInfoEx {.pure.} = object
+    cb: uint32
+    reserved, desktop, title: pointer
+    x, y, xSize, ySize, xCount, yCount, fill: uint32
+    flags: uint32
+    showWindow, cbReserved2: uint16
+    reserved2: pointer
+    hStdInput, hStdOutput, hStdError: pointer
+    attrList: pointer
+  ProcessInfo {.pure.} = object
+    hProcess, hThread: pointer
+    pid, tid: uint32
+
+{.push stdcall, dynlib: "kernel32.dll".}
+proc CreatePipe(r, w: ptr pointer; sa: pointer; size: uint32): int32 {.importc.}
+proc CreatePseudoConsole(size: uint32; hIn, hOut: pointer; flags: uint32;
+                         hPC: ptr pointer): int32 {.importc.}
+proc ClosePseudoConsole(hPC: pointer) {.importc.}
+proc InitializeProcThreadAttributeList(l: pointer; count, flags: uint32;
+                                       size: ptr csize_t): int32 {.importc.}
+proc UpdateProcThreadAttribute(l: pointer; flags: uint32; attr: uint; value: pointer;
+                               size: csize_t; prev, retSize: pointer): int32 {.importc.}
+proc CreateProcessW(app, cmd: pointer; pa, ta: pointer; inherit: int32; flags: uint32;
+                    env, dir: pointer; si: ptr StartupInfoEx; pi: ptr ProcessInfo): int32 {.importc.}
+proc WaitForSingleObject(h: pointer; ms: uint32): uint32 {.importc.}
+proc GetExitCodeProcess(h: pointer; code: ptr uint32): int32 {.importc.}
+proc ReadFile(h: pointer; buf: pointer; n: uint32; got: ptr uint32; ov: pointer): int32 {.importc.}
+proc CloseHandle(h: pointer): int32 {.importc.}
+proc TerminateProcess(h: pointer; code: uint32): int32 {.importc.}
+proc GetLastError(): uint32 {.importc.}
+{.pop.}
+
+const
+  createNewProcessGroup* = 0x200'u32
+
+var
+  readerPipe: pointer
+  readerBuf: string
+  readerLock: Lock
+  reader: Thread[void]
+
+initLock(readerLock)
+
+type PtySession* = object
+  ok*: bool              ## the child was created
+  why*: string           ## why not, when it was not
+  pid*: uint32
+  hProcess, hPC: pointer
+  closed: bool
+
+type Pty* = object
+  ok*: bool              ## created, exited by itself within the timeout, closed cleanly
+  why*: string
+  code*: int
+  raw*: string
+
+proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0): PtySession =
+  ## `extraFlags` are added to the creation flags (EXTENDED_STARTUPINFO_PRESENT
+  ## is always set), for example `createNewProcessGroup`.
+  var inR, inW, outR, outW, hPC: pointer
+  if CreatePipe(addr inR, addr inW, nil, 0) == 0 or
+     CreatePipe(addr outR, addr outW, nil, 0) == 0:
+    result.why = "CreatePipe failed"
+    return
+  let hr = CreatePseudoConsole(uint32(cols) or (uint32(rows) shl 16), inR, outW, 0, addr hPC)
+  if hr != 0:
+    result.why = "CreatePseudoConsole hr=0x" & toHex(int(hr), 8)
+    return
+  var size: csize_t
+  discard InitializeProcThreadAttributeList(nil, 1, 0, addr size)
+  var attrs = newSeq[byte](int(size))
+  if InitializeProcThreadAttributeList(addr attrs[0], 1, 0, addr size) == 0:
+    result.why = "InitializeProcThreadAttributeList failed"
+    return
+  if UpdateProcThreadAttribute(addr attrs[0], 0, 0x20016'u, hPC, csize_t(sizeof(pointer)),
+                               nil, nil) == 0:
+    result.why = "UpdateProcThreadAttribute failed"
+    return
+  var si: StartupInfoEx
+  si.cb = uint32(sizeof(StartupInfoEx))
+  si.attrList = addr attrs[0]
+  # Without this the child inherits this process's (redirected) standard handles
+  # instead of the pseudo console's.
+  si.flags = 0x100'u32            # STARTF_USESTDHANDLES
+  si.hStdInput = cast[pointer](-1)
+  si.hStdOutput = cast[pointer](-1)
+  si.hStdError = cast[pointer](-1)
+  var pi: ProcessInfo
+  var cmd = newSeq[uint16](cmdline.len + 1)
+  for i, c in cmdline: cmd[i] = uint16(ord(c))
+  if CreateProcessW(nil, addr cmd[0], nil, nil, 0, 0x80000'u32 or extraFlags, nil, nil,
+                    addr si, addr pi) == 0:
+    result.why = "CreateProcessW failed, error " & $GetLastError()
+    return
+  discard CloseHandle(inR)               # the pseudo console holds its own copies
+  discard CloseHandle(outW)
+  discard CloseHandle(pi.hThread)
+  readerPipe = outR
+  withLock readerLock: readerBuf = ""
+  createThread(reader, proc () {.thread.} =
+    {.cast(gcsafe).}:
+      var buf = newString(65536)
+      while true:
+        var got: uint32
+        if ReadFile(readerPipe, addr buf[0], 65536'u32, addr got, nil) == 0 or got == 0: break
+        withLock readerLock: readerBuf.add buf[0 ..< int(got)])
+  result.ok = true
+  result.pid = pi.pid
+  result.hProcess = pi.hProcess
+  result.hPC = hPC
+
+proc ptyOutput*(): string =
+  ## Everything the child has written so far.
+  withLock readerLock: result = readerBuf
+
+proc ptyWait*(s: PtySession; ms: uint32): bool =
+  ## True when the child has exited.
+  WaitForSingleObject(s.hProcess, ms) == 0
+
+proc ptyKill*(s: PtySession) =
+  discard TerminateProcess(s.hProcess, 1)
+
+proc ptyFinish*(s: var PtySession): Pty =
+  ## Always call (in a `finally`): kills a child still running, closes the
+  ## pseudo console and joins the reader. Safe to call twice.
+  if s.closed: return
+  s.closed = true
+  var code: uint32
+  discard GetExitCodeProcess(s.hProcess, addr code)
+  if WaitForSingleObject(s.hProcess, 0) != 0:
+    result.why = "child still running at teardown (killed)"
+    discard TerminateProcess(s.hProcess, 1)
+    discard WaitForSingleObject(s.hProcess, 10000)
+  else:
+    result.ok = true
+  result.code = int(code)
+  ClosePseudoConsole(s.hPC)
+  joinThread(reader)
+  result.raw = ptyOutput()
+  discard CloseHandle(s.hProcess)
+
+proc runInPty*(cmdline: string; cols, rows: int; timeoutMs: uint32 = 60000): Pty =
+  ## Start, wait for the child to exit by itself, tear down.
+  var s = ptyStart(cmdline, cols, rows)
+  if not s.ok:
+    result.why = s.why
+    return
+  let exited = ptyWait(s, timeoutMs)
+  var code: uint32
+  discard GetExitCodeProcess(s.hProcess, addr code)
+  result = ptyFinish(s)
+  if exited:
+    result.code = int(code)
+    result.ok = true
+  else:
+    result.ok = false
+    result.why = "child still running after " & $(timeoutMs div 1000) & " s (killed)"
+
+proc ptyExitCode*(s: PtySession): int =
+  var code: uint32
+  discard GetExitCodeProcess(s.hProcess, addr code)
+  int(code)

@@ -4,59 +4,20 @@
 
 import std/[options, strutils]
 import vendor/results
-import devdesc, endpoint, errors, wide, win32
+import devdesc, endpoint, errors, wide, win32, win32handle
 
 type
-  ObjectId* = object
-    info*: FileIdInfo
-    source*: IdSource
-
   Probed* = object
     kind*: ObjectKind
     deviceType*: uint32          ## FileFsDeviceInformation; 0 for okAbsent
-    id*: Option[ObjectId]        ## okFile only; none when neither query answers
-
-proc ntOk(status: int32): bool =
-  ## Success, or the warning that a long name was truncated into the buffer.
-  status >= 0 or status == STATUS_BUFFER_OVERFLOW
+    id*: Option[FileIdentity]    ## probe() on okFile only; none when neither query
+                                 ## answers. reclassify leaves it none: the caller
+                                 ## has the handle's identity from queryHandleInfo.
 
 proc ntError(what: string; status: int32): WinddError =
   WinddError(op: opOpen, code: uint32(status),
              msg: what & " failed (NTSTATUS 0x" &
                   toHex(uint32(status)) & ")")
-
-proc fileId*(h: Handle): Option[ObjectId] =
-  ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle (FAT
-  ## and exFAT have no FileIdInfo), zero-extended into the 128-bit id.
-  var info: FileIdInfo
-  if getFileInformationByHandleEx(h, FileIdInfoClass, addr info, DWORD(sizeof info)) != 0:
-    return some(ObjectId(info: info, source: idFileId))
-  var bh: ByHandleFileInformation
-  if getFileInformationByHandle(h, addr bh) == 0:
-    return none(ObjectId)
-  info.volumeSerialNumber = uint64(bh.volumeSerialNumber)
-  for i in 0 ..< 4:
-    info.fileId[i] = uint8(bh.fileIndexLow shr (8 * i))
-    info.fileId[4 + i] = uint8(bh.fileIndexHigh shr (8 * i))
-  some(ObjectId(info: info, source: idIndex))
-
-proc streamName*(h: Handle): string =
-  ## The alternate data stream a handle was opened on, lowercase; empty for
-  ## the default stream. FileNameInformation spells it `\dir\f:s:$DATA`, and
-  ## no filesystem path component can contain a colon.
-  var iosb: IoStatusBlock
-  var buf: array[2052, byte]
-  if not ntOk(ntQueryInformationFile(h, addr iosb, addr buf[0], uint32(buf.len),
-                                     FileNameInformationClass)):
-    return ""
-  let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
-  if chars <= 0: return ""
-  let name = fromWide(cast[ptr UncheckedArray[uint16]](addr buf[4]).toOpenArray(0, chars - 1))
-  let colon = name.find(':')
-  if colon < 0: return ""
-  result = name[colon + 1 .. ^1]
-  if result.endsWith(":$DATA"): result.setLen(result.len - 6)
-  result = result.toLowerAscii
 
 proc filesystemObject(h: Handle; useFsAttr: bool): Option[bool] =
   ## Step 2: some(isDirectory) when the handle names a filesystem object, none
@@ -79,7 +40,7 @@ proc filesystemObject(h: Handle; useFsAttr: bool): Option[bool] =
     return none(bool)
   some(std.directory != 0)
 
-proc classifyHandle(h: Handle; path: string; useFsAttr: bool): Result[Probed, WinddError] =
+proc classifyHandle(h: Handle; useFsAttr: bool): Result[Probed, WinddError] =
   var iosb: IoStatusBlock
   var dev: FileFsDeviceInfo
   let s = ntQueryVolumeInformationFile(h, addr iosb, addr dev, uint32(sizeof dev),
@@ -95,13 +56,13 @@ proc classifyHandle(h: Handle; path: string; useFsAttr: bool): Result[Probed, Wi
   let fs = filesystemObject(h, useFsAttr)
   if fs.isNone: return ok(Probed(kind: okStorageDevice, deviceType: t))
   if fs.get: return ok(Probed(kind: okDirectory, deviceType: t))
-  ok(Probed(kind: okFile, deviceType: t, id: fileId(h)))
+  ok(Probed(kind: okFile, deviceType: t))
 
-proc reclassify*(h: Handle; path = ""): Result[Probed, WinddError] =
+proc reclassify*(h: Handle): Result[Probed, WinddError] =
   ## Step 2 on a handle that is already open, for a write handle about to be
   ## trusted. A write open of a volume is a filesystem DASD open, so the
   ## attribute query may now succeed; the name and standard queries still fail.
-  classifyHandle(h, path, useFsAttr = false)
+  classifyHandle(h, useFsAttr = false)
 
 proc probe*(path: string; role: Role): Result[Probed, WinddError] =
   ## Zero access, OPEN_EXISTING, backup semantics (so directories open), shared
@@ -116,9 +77,12 @@ proc probe*(path: string; role: Role): Result[Probed, WinddError] =
       return ok(Probed(kind: okAbsent))
     return err(WinddError(op: opOpen, role: role, code: code, msg: messageFor(code)))
   defer: discard closeHandle(h)
-  var r = classifyHandle(h, path, useFsAttr = true)
+  var r = classifyHandle(h, useFsAttr = true)
   if r.isErr:
     var e = r.error
     e.role = role
     return err(e)
-  r
+  var p = r.get
+  if p.kind == okFile:
+    p.id = queryIdentity(h)    # the one identity query of the probe handle
+  ok(p)

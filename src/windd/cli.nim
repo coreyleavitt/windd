@@ -4,7 +4,7 @@
 ## errors.exitCode's.
 
 import std/[monotimes, options, os, strutils, times]
-import errors, win32io
+import errors, win32error
 import admit, alignedbuf, engine, endpoint, help, interrupt, inventory, memendpoint, nobuf, operands, output, plan, probe, progress,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 

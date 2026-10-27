@@ -467,12 +467,14 @@ proc compose(t: Transfer; window, stage: ptr UncheckedArray[byte])
 # the engine issues t.targetReads and the source read and does no merge arithmetic
 proc finalEof(p: CopyPlan; confirmed: int64): int64
 
-# engine.nim  synchronous executor: start; finish; per transfer
+# outcome.nim   leaf: what a copy did, so summary.nim does not import the executor
 type
   Outcome = object
     bytesIn, bytesOut: int64       # bytesOut = confirmed payload prefix
     stopped: bool                  # exit 4
     error: Option[WinddError]      # exit 3; takes precedence over stopped
+# engine.nim  synchronous executor: start; finish; per transfer (re-exports Outcome)
+type
   Observer = proc (dstOff: int64; len: int) {.closure.}
     # blockDone: once per transfer, in plan order
 proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
@@ -495,6 +497,16 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 #               driver did not return as absent (Option), never 0; an absent
 #               transfer limit is unknown, as for a failed query (the DWORD
 #               bound). deviceTypeClass: pipe, null, cdrom, storage, char.
+# win32error.nim  Win32 code -> WinddError (win32Error), processIsElevated, and
+#               openFailure (the open error plus the elevation hint decision)
+# win32handle.nim  what the kernel says about an open handle, asked once per
+#               handle for both adapters: queryHandleInfo(h, role, spelling,
+#               kind) -> mode (FileModeInformation), attrs, size (files),
+#               identity (files; idNotApplicable for a device); queryIdentity
+#               (FileIdInfo else the by-handle index, plus the stream). The
+#               decoding that can be pure is identity.nim's (streamOf,
+#               indexIdentity). probe.nim classifies with them; it holds no
+#               identity helpers.
 # devquery.nim  I/O: ioctl (Result[int, uint32]: the bytes returned, or the
 #               code at the call), sectorSize, adapterMaxTransfer. Shared by
 #               win32device, win32inventory.
@@ -617,8 +629,23 @@ handles issue `FSCTL_ALLOW_EXTENDED_DASD_IO` so the trailing sectors are
 readable. Imaging a mounted volume gives a crash-consistent-at-best snapshot.
 That is stated in `--help`; VSS snapshots are out of scope.
 
-**Files.** The unit comes from `FileFsSectorSizeInformation` on the opened
-handle, not from a root path, so mount points and UNC paths work. Identity is
+**Files.** The unit comes from `FILE_STORAGE_INFO.LogicalBytesPerSector`
+(`FileStorageInfo`) on the opened handle, not from a root path, so mount points
+and UNC paths work. It is validated like a device's unit (a power of two from
+512 to 64 KiB). A filesystem that rejects the query or reports no usable unit
+has given no unit for unbuffered I/O: that is a refusal of the unbuffered path
+and takes the same fallback (s19) or, under `iflag=direct` / `oflag=direct`,
+the same exit 2 (s22). A buffered handle has no alignment requirement, so it
+does not depend on the query: where the query failed it uses unit 512, the
+smallest logical sector any device reports, which keeps `bs=` multiples and
+the planner's arithmetic the same whichever path a filesystem took. The size
+and basic-information queries do not depend on buffering, so their failure is
+an ordinary open failure and never a fallback. Each handle is asked its
+mode, attributes, size and identity once (`queryHandleInfo`), and the
+target-changed check compares the full identity with `sameFile`: the probe
+and the write handle are two opens of one path, and `sameFile` is exact for
+ids of one source and compares only what both sources can say across
+sources, stream included. Identity is
 `FileIdInfo` (volume serial and 128-bit id), falling back to
 `GetFileInformationByHandle` on filesystems without it (FAT, exFAT), plus the
 stream name, so `f` and `f:backup` are different files.
@@ -735,7 +762,11 @@ example "conv=noerror is not supported yet (planned: RFC-0005, rescue reads)".
 
 `windd list` uses zero-access handles, so it needs no elevation. Size comes
 from `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.DiskSize`, because `GET_LENGTH_INFO`
-needs read access. Properties come from `IOCTL_STORAGE_QUERY_PROPERTY`
+needs read access. A copy of a disk reads its length with
+`GET_LENGTH_INFO` instead (it holds a read handle), so the two sources differ
+by access, not by intent; they agree for disks (`DiskSize` is the disk's
+whole length; the host list gate asserts the fixture's exact byte size, the
+size the device copy gates image). Properties come from `IOCTL_STORAGE_QUERY_PROPERTY`
 (device, alignment, adapter). Volumes are enumerated with `FindFirstVolumeW`,
 mapped to disks with the two-call `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`
 pattern (spanned volumes have several extents), and named by all their mount

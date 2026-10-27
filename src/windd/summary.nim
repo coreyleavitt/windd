@@ -7,7 +7,7 @@
 ## human_SI | human_B; the IEC form adds human_base_1024).
 
 import std/times
-import engine, operands
+import operands, outcome
 
 proc snprintf(buf: cstring; n: csize_t; fmt: cstring): cint
   {.importc: "snprintf", header: "<stdio.h>", varargs.}

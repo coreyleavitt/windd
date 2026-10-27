@@ -2,6 +2,8 @@
 ## "Same file and overlap"). Pure: the probe supplies the values, the planner
 ## decides on them.
 
+import std/strutils
+
 type
   IdSource* = enum
     idFileId  ## FileIdInfo: 64-bit volume serial and 128-bit id
@@ -27,6 +29,25 @@ type
     case kind*: IdKind
     of idNotApplicable, idUnverifiable: discard
     of idKnown: file*: FileIdentity
+
+proc streamOf*(finalName: string): string =
+  ## The alternate data stream a name selects, lowercase; empty for the default
+  ## stream. FileNameInformation spells it `\dir\f:s:$DATA`, and no filesystem
+  ## path component can contain a colon.
+  let colon = finalName.find(':')
+  if colon < 0: return ""
+  result = finalName[colon + 1 .. ^1]
+  if result.endsWith(":$DATA"): result.setLen(result.len - 6)
+  result = result.toLowerAscii
+
+proc indexIdentity*(volumeSerial, indexLow, indexHigh: uint32;
+                    stream: string): FileIdentity =
+  ## The 32-bit serial and 64-bit index of GetFileInformationByHandle (FAT and
+  ## exFAT have no FileIdInfo), zero-extended into the 128-bit id.
+  result = FileIdentity(volume: uint64(volumeSerial), stream: stream, source: idIndex)
+  for i in 0 ..< 4:
+    result.fileId[i] = uint8(indexLow shr (8 * i))
+    result.fileId[4 + i] = uint8(indexHigh shr (8 * i))
 
 proc known*(f: FileIdentity): Identity = Identity(kind: idKnown, file: f)
 

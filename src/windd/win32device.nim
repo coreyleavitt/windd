@@ -5,8 +5,8 @@
 ## Length, sector size and the per-call transfer cap are all asked of the
 ## device. A device is never opened for write here (RFC-0002).
 
-import std/[options, strutils]
-import devdesc, devquery, endpoint, spelling, wide, win32, win32io
+import std/options
+import devdesc, devquery, endpoint, spelling, wide, win32, win32error, win32handle, win32io
 
 type
   DeviceKind* = enum
@@ -85,12 +85,8 @@ proc openDevice*(path, spelling: string; hint = hkPath;
   let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
                       nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING, nil)
   if h == invalidHandleValue:
-    let code = getLastError()
-    var e = win32Error(opOpen, rSrc, 0, code, spelling)
     # openDevice is only ever reached for device endpoints.
-    if wantsElevationHint(code, true, processIsElevated):
-      e.hint = elevationHint
-    return err(e)
+    return err(openFailure(rSrc, spelling, getLastError(), deviceEndpoint = true))
   let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
 
   var length: int64
@@ -124,22 +120,13 @@ proc openDevice*(path, spelling: string; hint = hkPath;
   # The adapter's limits; where it does not answer, only the DWORD bound.
   let maxXfer = adapterMaxTransfer(h, unit)
 
-  var iosb: IoStatusBlock
-  var mode: uint32
-  let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
-                                      FileModeInformationClass)
-  if status < 0:
-    return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling, code: uint32(status),
-                          msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
-                               toHex(uint32(status)) & ")"))
-  var basic: FileBasicInfo
-  if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
-                                  DWORD(sizeof basic)) != 0:
-    d.attrs = basic.fileAttributes
+  let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject)
+  if info.isErr: return err(info.error)
 
   d.geo = Geometry(length: some(length), unit: unit, maxTransfer: maxXfer)
   d.caps = {cRead}
-  d.mode = mode
+  d.mode = info.get.mode
+  d.attrs = info.get.attrs
   ok(d)
 
 method newIo*(e: Win32Device; kind: IoKind; off: int64; len: int;

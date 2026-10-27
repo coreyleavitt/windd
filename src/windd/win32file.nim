@@ -1,8 +1,11 @@
 ## The Win32 file endpoint: unbuffered, sector-aligned, positional I/O.
 ## The I/O itself is win32io's.
 
-import std/[options, strutils]
-import alignedbuf, endpoint, nobuf, probe, trace, wide, win32, win32io
+import std/options
+when defined(winddNobufSeam):
+  import std/strutils
+import alignedbuf, devdesc, endpoint, nobuf, probe, trace, wide, win32, win32error,
+       win32handle, win32io
 
 type
   TargetDisposition* = enum
@@ -24,10 +27,45 @@ when defined(winddNobufSeam):
   # way a redirector does, with ERROR_INVALID_PARAMETER: ".nobuf." refuses the
   # open, ".probefail." the probe, ".ioref." (s23) every I/O on an unbuffered
   # handle after a successful open, ".midfail." a transfer past offset 0,
-  # ".flushfail." (s27) the final flush of a target.
+  # ".flushfail." (s27) the final flush of a target, ".unitfail." the
+  # FileStorageInfo query (a redirector rejecting the class: 87), ".unitzero."
+  # a reported logical sector size of 0.
   proc marked(spelling, marker: string): bool = marker in spelling
 
-proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
+const bufferedUnit = 512
+  ## The unit of a buffered handle whose filesystem gave no usable one. A
+  ## buffered handle has no alignment requirement (RFC-0001 Endpoints, "Files":
+  ## the unit is the handle's logical sector size, which only unbuffered I/O
+  ## makes load-bearing), so the value is a convention, and 512 is the one that
+  ## keeps bs= / --transfer-size= multiples, the merge arithmetic and the
+  ## `unit=` trace field the same as for every other endpoint: the smallest
+  ## logical sector any device reports, and a power of two.
+
+proc fileUnit(h: Handle; role: Role; spelling: string): Result[int, WinddError] =
+  ## FileStorageInfo.LogicalBytesPerSector, validated like a device's unit
+  ## (`isUnit`: a power of two from 512 to 64 KiB). A filesystem that rejects
+  ## the query class, or reports a size no I/O could be aligned to, has given
+  ## no usable unit; the error carries a code `fallsBack` accepts, since that
+  ## is a refusal of the unbuffered path and not a windd bug.
+  var storage: FileStorageInfo
+  var code = 0'u32
+  when defined(winddNobufSeam):
+    if marked(spelling, ".unitfail."): code = errorInvalidParameter
+  if code == 0 and getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
+                                                DWORD(sizeof storage)) == 0:
+    code = getLastError()
+  if code != 0:
+    return err(win32Error(opOpen, role, 0, code, spelling, "querying the sector size"))
+  when defined(winddNobufSeam):
+    if marked(spelling, ".unitzero."): storage.logicalBytesPerSector = 0
+  if not isUnit(storage.logicalBytesPerSector):
+    return err(WinddError(op: opOpen, role: role, endpoint: spelling,
+                          code: errorInvalidParameter,
+                          msg: "the file system reported an unusable sector size (" &
+                               $storage.logicalBytesPerSector & ")"))
+  ok(int(storage.logicalBytesPerSector))
+
+proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity];
               disposition: TargetDisposition; writeThrough, buffered: bool;
               phase: var OpenPhase): Result[Win32File, WinddError] =
   ## `path` is the spelling layer's output. A target is opened with `disposition`
@@ -64,39 +102,48 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
       if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
         return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: code,
                               msg: "the file is read-only"))
-    var e = win32Error(opOpen, role, 0, code, spelling)
-    # A file endpoint never gets the elevation hint; the decision says so.
-    if wantsElevationHint(code, false, processIsElevated):
-      e.hint = elevationHint
-    return err(e)
+    return err(openFailure(role, spelling, code, deviceEndpoint = false))
   let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role, buffered: buffered)
 
   if role == rDst:
-    let now = reclassify(h, spelling)
+    let now = reclassify(h)
     if now.isErr:
       var e = now.error
       e.role = role
       return err(e)
-    var changed = now.get.kind != okFile
-    if not changed and probedId.isSome:
-      let id = now.get.id
-      changed = id.isNone or id.get.info.volumeSerialNumber != probedId.get.info.volumeSerialNumber or
-                id.get.info.fileId != probedId.get.info.fileId
-    if changed:
+    if now.get.kind != okFile:
       return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role))
 
-  var storage: FileStorageInfo
-  if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
-                                  DWORD(sizeof storage)) == 0:
-    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
-  var size: int64
-  if getFileSizeEx(h, addr size) == 0:
-    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
-  var basic: FileBasicInfo
-  if getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
-                                  DWORD(sizeof basic)) == 0:
-    return err(win32Error(opOpen, role, 0, getLastError(), spelling))
-  let unit = int(storage.logicalBytesPerSector)
+  # Size, attributes, mode and identity: each asked once. These do not depend
+  # on how the handle buffers, so a failure here is a plain open failure the
+  # buffered reopen would meet again; phase stays phTransfer (not absorbed).
+  let info = queryHandleInfo(h, role, spelling, hkFileObject)
+  if info.isErr: return err(info.error)
+  let hi = info.get
+  if role == rDst and probedId.isSome:
+    # "The very file the probe saw": sameFile, not exact equality. The probe
+    # and this handle are two opens of one path, but a provider may answer the
+    # identity query differently for them (FileIdInfo for one, the 64-bit
+    # index for the other); sameFile is exact for ids of one source and
+    # compares only what both sources can say across sources, and it includes
+    # the stream.
+    if hi.identity.kind != idKnown or not sameFile(hi.identity.file, probedId.get):
+      return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role))
+  let size = hi.size.get
+
+  let unitQuery = fileUnit(h, role, spelling)
+  var unit = bufferedUnit
+  if unitQuery.isOk:
+    unit = unitQuery.get
+  elif not buffered:
+    # No usable unit means the unbuffered path cannot be established on this
+    # filesystem: the same class of refusal as a failed open or probe, so the
+    # buffered reopen may absorb it (the file exists now; phProbe reopens it
+    # as it is).
+    phase = phProbe
+    return err(unitQuery.error)
+  # else: the buffered handle needs no alignment, so it does not depend on the
+  # query that failed; bufferedUnit stands.
   if not buffered and (size > 0 or role == rDst):
     # The probe: one unit, aligned, at offset 0. Alignment is right by
     # construction here, so a failure is the filesystem's refusal and not a
@@ -137,32 +184,18 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
                                     DWORD(sizeof info)) == 0:
         return err(win32Error(opOpen, role, 0, getLastError(), spelling,
                               "could not restore the empty target after the write probe"))
-  var iosb: IoStatusBlock
-  var mode: uint32
-  let status = ntQueryInformationFile(h, addr iosb, addr mode, uint32(sizeof mode),
-                                      FileModeInformationClass)
-  if status < 0:
-    return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: uint32(status),
-                          msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
-                               toHex(uint32(status)) & ")"))
-
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   f.geo = Geometry(length: some(size), unit: unit,
                    maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit)
-  let id = fileId(h)
-  f.identity = if id.isSome:
-                 known(FileIdentity(volume: id.get.info.volumeSerialNumber,
-                                    fileId: id.get.info.fileId,
-                                    stream: streamName(h), source: id.get.source))
-               else: unverifiable()
+  f.identity = hi.identity
   f.caps = if role == rSrc: {cRead} else: {cRead, cWrite, cResize}
-  f.mode = mode
-  f.attrs = basic.fileAttributes
+  f.mode = hi.mode
+  f.attrs = hi.attrs
   ok(f)
 
 proc openFile*(path, spelling: string; role: Role;
-               probedId = none(ObjectId);
+               probedId = none(FileIdentity);
                disposition = tdAlways; writeThrough = false;
                allowFallback = true): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,

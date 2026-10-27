@@ -108,3 +108,25 @@ suite "the planner decides every identity refusal":
     check sourceName(known(ident(idIndex, narrowSerial, 1))) == "index"
     check sourceName(unverifiable()) == "none"
     check sourceName(Identity()) == "none"
+
+suite "streamOf (the stream a FileNameInformation name selects)":
+  test "the default stream is empty":
+    check streamOf(r"\dir\f.txt") == ""
+    check streamOf(r"\dir\f.txt::$DATA") == ""
+
+  test "a named stream is lowercase, without the type suffix":
+    check streamOf(r"\dir\f.txt:Backup:$DATA") == "backup"
+    check streamOf(r"\dir\f.txt:Backup") == "backup"
+
+suite "indexIdentity (the BY_HANDLE query, zero-extended)":
+  test "serial and index are zero-extended into the 128-bit id":
+    let i = indexIdentity(0x55667788'u32, 0x89ABCDEF'u32, 0x01234567'u32, "s")
+    check i.source == idIndex
+    check i.volume == 0x55667788'u64
+    check i.stream == "s"
+    check i.fileId[0 ..< 8] == @[0xEF'u8, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01]
+    for k in 8 ..< 16: check i.fileId[k] == 0
+
+  test "it matches the same file reached through FileIdInfo":
+    let narrow = indexIdentity(0x55667788'u32, 0x89ABCDEF'u32, 0x01234567'u32, "")
+    check sameFile(narrow, ident(idFileId, wideSerial, 0x0123456789ABCDEF'u64))

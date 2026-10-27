@@ -6,7 +6,8 @@ import endpoint
 type
   OpenPhase* = enum
     phOpen       ## CreateFileW with FILE_FLAG_NO_BUFFERING
-    phProbe      ## the one-unit aligned read right after a successful open
+    phProbe      ## establishing the unbuffered path after a successful open: the
+                 ## unit query and the one-unit aligned probe
     phTransfer   ## any read or write of the copy itself
 
 const

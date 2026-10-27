@@ -1,13 +1,8 @@
 ## The synchronous executor: runs a plan, owns no policy.
 
 import std/[atomics, options]
-import alignedbuf, endpoint, plan, wide
-
-type
-  Outcome* = object
-    bytesIn*, bytesOut*: int64    # bytesOut = the confirmed payload prefix
-    stopped*: bool                # the stop flag ended the copy early
-    error*: Option[WinddError]    # takes precedence over stopped
+import alignedbuf, endpoint, outcome, plan, wide
+export outcome
 
 type
   Observer* = proc (dstOff: int64; len: int) {.closure.}

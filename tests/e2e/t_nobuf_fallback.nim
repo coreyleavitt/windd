@@ -431,3 +431,103 @@ suite "a target shorter than one unit is probed too (s23)":
     r.checkBuffered("dst", false)
     removeFile(src)
     removeFile(dst)
+
+suite "the file unit query is part of establishing the unbuffered path (F5)":
+  # ".unitfail." makes FileStorageInfo fail with 87 as a redirector that
+  # rejects the class does; ".unitzero." makes it report a logical sector size
+  # of 0. Both mean "no usable unit for unbuffered I/O": the unbuffered path
+  # cannot be established, so the endpoint falls back (unless direct) and the
+  # buffered handle, which needs no alignment, uses the 512 convention.
+  const failReason = "querying the sector size: " & reason
+  const zeroReason = "the file system reported an unusable sector size (0)"
+
+  proc noticeWith(role, spelling, why: string): string =
+    "windd: " & role & " " & spelling & " was opened buffered (the filesystem " &
+      "refused unbuffered I/O: " & why & ")"
+
+  for (marker, why) in [(".unitfail.", failReason), (".unitzero.", zeroReason)]:
+    test marker & " source falls back and copies byte-exact":
+      let src = scratch("s" & marker & "bin")
+      let dst = scratch("d.out")
+      let data = pattern(size)
+      writeFile(src, data)
+      let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines == @[noticeWith("source", src, why)]
+      check r.summaryAfterNotice
+      r.checkBuffered("src", true)
+      r.checkBuffered("dst", false)
+      check field(r.openLine("src"), "unit") == "512"
+      removeFile(src)
+      removeFile(dst)
+
+    test marker & " target falls back and copies byte-exact":
+      let src = scratch("s.bin")
+      let dst = scratch("d" & marker & "out")
+      let data = pattern(100 * K + 17, 5)
+      writeFile(src, data)
+      let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines == @[noticeWith("target", dst, why)]
+      r.checkBuffered("src", false)
+      r.checkBuffered("dst", true)
+      check field(r.openLine("dst"), "unit") == "512"
+      removeFile(src)
+      removeFile(dst)
+
+    test marker & " existing target under conv=nocreat falls back":
+      let src = scratch("s.bin")
+      let dst = scratch("d" & marker & "out")
+      let data = pattern(3 * K, 2)
+      writeFile(src, data)
+      writeFile(dst, "")
+      let r = run(seamExe, ["if=" & src, "of=" & dst, "conv=nocreat"])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines == @[noticeWith("target", dst, why)]
+      removeFile(src)
+      removeFile(dst)
+
+    test marker & " source with iflag=direct is exit 2, clean message":
+      let src = scratch("s" & marker & "bin")
+      let dst = scratch("d.out")
+      writeFile(src, pattern(size))
+      let r = run(seamExe, ["if=" & src, "of=" & dst, "iflag=direct"])
+      check r.code == 2
+      check "opening source " & src in r.output
+      check "iflag=direct" in r.output
+      check why in r.output
+      check r.noticeLines.len == 0
+      removeFile(src)
+      if fileExists(dst): removeFile(dst)
+
+    test marker & " target with oflag=direct is exit 2 and untouched":
+      let src = scratch("s.bin")
+      let dst = scratch("d" & marker & "out")
+      let old = pattern(size, 5)
+      writeFile(src, pattern(size))
+      writeFile(dst, old)
+      let r = run(seamExe, ["if=" & src, "of=" & dst, "oflag=direct"])
+      check r.code == 2
+      check "opening target " & dst in r.output
+      check "oflag=direct" in r.output
+      check why in r.output
+      check readFile(dst) == old
+      removeFile(src)
+      removeFile(dst)
+
+  test "the release exe ignores the unit markers":
+    for marker in [".unitfail.", ".unitzero."]:
+      let src = scratch("s" & marker & "bin")
+      let dst = scratch("d.out")
+      let data = pattern(size)
+      writeFile(src, data)
+      let r = run(exe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines.len == 0
+      r.checkBuffered("src", false)
+      removeFile(src)
+      removeFile(dst)

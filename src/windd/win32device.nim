@@ -99,12 +99,23 @@ proc adapterMaxTransfer*(h: Handle; unit: int): int =
   else:
     deviceMaxTransfer(0, 0, pageSize(), unit)
 
-proc isWholeDisk(h: Handle; length: int64): bool =
-  ## A whole disk's partition-zero info starts at offset 0 and spans the disk.
-  var p: array[256, byte]
-  if not ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len):
-    return false
-  i64At(p, 8) == 0 and i64At(p, 16) == length
+proc deviceKind*(hint: DeviceKind; isCdrom, extentsAnswered: bool): DeviceKind =
+  ## What a device is: the spelling's hint wins; else a CD-ROM; else a handle
+  ## the volume stack answers (IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS) is a
+  ## volume, and one that refuses it is a disk.
+  if hint != dkUnknown: hint
+  elif isCdrom: dkCdrom
+  elif extentsAnswered: dkVolume
+  else: dkDisk
+
+proc volumeExtentsAnswered(h: Handle): bool =
+  ## The volume stack answers the extents ioctl; a disk refuses it
+  ## (ERROR_INVALID_FUNCTION). A spanned volume has more extents than the
+  ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume.
+  var buf: array[8 + 24, byte]
+  if ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len):
+    return true
+  getLastError() == ERROR_MORE_DATA
 
 proc openDevice*(path, spelling: string; hint = dkUnknown;
                  deviceType = 0'u32): Result[Win32Device, WinddError] =
@@ -128,11 +139,9 @@ proc openDevice*(path, spelling: string; hint = dkUnknown;
     return err(win32Error(opOpen, rSrc, 0, getLastError(), spelling,
                           "reading the device length"))
 
-  d.kind =
-    if hint != dkUnknown: hint
-    elif isCdromType(deviceType): dkCdrom
-    elif isWholeDisk(h, length): dkDisk
-    else: dkVolume
+  d.kind = deviceKind(hint, isCdromType(deviceType),
+                      hint == dkUnknown and not isCdromType(deviceType) and
+                        volumeExtentsAnswered(h))
 
   if d.kind == dkVolume:
     # Without this, reads stop at the file system's idea of the volume's end

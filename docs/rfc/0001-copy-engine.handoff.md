@@ -1,7 +1,8 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3 tdd (in progress)   •   **Round:** architect rounds 1 and 2 done; state `ready`
-- **Resume:** `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented`
+- **Stage:** 3 tdd complete (20 of 20 slices, all green on CI); next is 3.5 wiring audit   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Resume:** `/wiring-audit docs/rfc/0001-copy-engine.md`
+- **Open forks:** none. Corey to review the s15 RFC §Listing amendment (6bbaee4).
 
 ## Environment probe (ran 2026-10-26, before s0)
 - Windows engine: Docker Desktop 29.2.1 exposes it at

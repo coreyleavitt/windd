@@ -21,6 +21,8 @@ proc queryDosDeviceW(name, buf: pointer; ch: uint32): uint32
   {.importc: "QueryDosDeviceW", stdcall, dynlib: "kernel32".}
 proc getVolumeNameForVolumeMountPointW(mountPoint, buf: pointer; ch: uint32): int32
   {.importc: "GetVolumeNameForVolumeMountPointW", stdcall, dynlib: "kernel32".}
+proc createMailslotW(name: pointer; maxMessage, readTimeout: uint32; sec: pointer): Handle
+  {.importc: "CreateMailslotW", stdcall, dynlib: "kernel32".}
 proc createNamedPipeW(name: pointer; openMode, pipeMode, maxInstances, outBuf,
                       inBuf, timeout: uint32; sec: pointer): Handle
   {.importc: "CreateNamedPipeW", stdcall, dynlib: "kernel32".}
@@ -231,6 +233,30 @@ suite "other refusals":
     discard closeHandle(pipe)
     removeFile(src)
 
+  test "a character device is refused as source and as target, naming RFC-0006 (F26)":
+    # A mailslot is a character device (FILE_DEVICE_MAIL_SLOT) the container
+    # can create; nul, the one character device windd accepts, is its own kind.
+    let name = "\\\\.\\mailslot\\windd-test-" & $getCurrentProcessId()
+    let w = toWide(name)
+    let slot = createMailslotW(addr w[0], 0, 0, nil)
+    require slot != invalidHandleValue
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    let asDst = run(@["if=" & src, "of=" & name])
+    check asDst.code == 1
+    check "pipes and character devices are not supported" in asDst.output
+    check "RFC-0006" in asDst.output
+    check name in asDst.output
+    check asDst.probeKind("dst") == "char"
+    check asDst.neverOpenedDst()
+    let asSrc = run(@["if=" & name, "of=" & scratch("d.bin")])
+    check asSrc.code == 1
+    check "RFC-0006" in asSrc.output
+    check asSrc.probeKind("src") == "char"
+    check asSrc.linesOf("open role=src").len == 0
+    discard closeHandle(slot)
+    removeFile(src)
+
   test "a nul source is refused":
     let r = run(@["if=nul", "of=" & scratch("d.bin")])
     check r.code == 1
@@ -317,3 +343,67 @@ suite "regular targets":
     removeFile(link)
     removeFile(src)
     removeFile(real)
+
+proc extended(p: string): string =
+  ## The \\?\ form of an absolute path: the only form in which the test itself
+  ## can reach a file named like a device or deeper than MAX_PATH.
+  "\\\\?\\" & p
+
+proc makeDirs(p: string) =
+  ## Create `p` and its parents through the \\?\ form (no MAX_PATH limit).
+  var at = ""
+  for part in p.split('\\'):
+    at = if at.len == 0: part else: at & "\\" & part
+    if at.len > 3 and not dirExists(extended(at)):
+      createDir(extended(at))
+
+suite "reserved device names and long paths (F26)":
+  ## RFC-0001 Endpoints: paths are made absolute with GetFullPathNameW and
+  ## always given the \\?\ prefix, so behaviour does not depend on path length
+  ## and con.img or com1 are ordinary files.
+  test "con.img, com1 and friends are ordinary files, relative or absolute":
+    let dir = getTempDir() / ("windd_s6_names_" & $getCurrentProcessId())
+    makeDirs(dir)
+    let srcPath = dir / "src.bin"
+    let data = pattern(3 * 64 * K + 100)
+    writeFile(extended(srcPath), data)
+    for name in ["con.img", "com1", "con", "aux.txt", "lpt1", "prn"]:
+      # Relative: GetFullPathNameW is what resolves the name against the cwd.
+      let rel = runWindd(exe, ["if=src.bin", "of=" & name], workingDir = dir, merge = true)
+      if rel.code != 0: echo "name ", name, " -> code ", rel.code, ": ", rel.output.strip   # the failing name
+      check rel.code == 0
+      check fileExists(extended(dir / name))
+      if fileExists(extended(dir / name)):
+        check readFile(extended(dir / name)) == data
+        removeFile(extended(dir / name))
+      # Absolute, as a source too.
+      writeFile(extended(dir / name), data)
+      let abs = runWindd(exe, ["if=" & dir / name, "of=" & dir / "out.bin"], merge = true)
+      check abs.code == 0
+      check readFile(extended(dir / "out.bin")) == data
+      removeFile(extended(dir / name))
+      removeFile(extended(dir / "out.bin"))
+    removeFile(extended(srcPath))
+    removeDir(extended(dir))
+
+  test "paths longer than MAX_PATH copy, as source and as target":
+    let root = getTempDir() / ("windd_s6_long_" & $getCurrentProcessId())
+    var dir = root
+    for i in 1 .. 6: dir = dir / ("segment" & $i & "_" & 'x'.repeat(40))
+    check dir.len > 260
+    makeDirs(dir)
+    let srcPath = dir / "source.bin"
+    let dstPath = dir / "target.bin"
+    check srcPath.len > 260
+    let data = pattern(3 * 64 * K + 100)
+    writeFile(extended(srcPath), data)
+    # The plain absolute spelling, not the \\?\ one: windd must add the prefix.
+    let r = runWindd(exe, ["if=" & srcPath, "of=" & dstPath], merge = true)
+    check r.code == 0
+    check readFile(extended(dstPath)) == data
+    # And the \\?\ spelling is taken as written.
+    let r2 = runWindd(exe, ["if=" & extended(srcPath), "of=" & extended(dir / "again.bin")],
+                      merge = true)
+    check r2.code == 0
+    check readFile(extended(dir / "again.bin")) == data
+    removeDir(extended(root))

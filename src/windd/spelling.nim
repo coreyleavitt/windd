@@ -75,7 +75,14 @@ proc classify*(spelling: string): Result[EndpointSpec, Refusal] =
 
   # Everything else is a path for the probe. GetFullPathNameW maps nul, NUL,
   # nul.txt and C:\nul to \\.\nul, and leaves \\.\ and \\?\ paths alone.
-  let full = fullPath(spelling)
+  var full = fullPath(spelling)
+  # A bare legacy device name (com1, con, lpt1, prn, aux) comes back from
+  # GetFullPathNameW as \\.\NAME, the device. The RFC makes it an ordinary
+  # file: the explicit current-directory form is not mapped. nul stays the
+  # null device, and a spelling that itself says \\.\ or // is taken as typed.
+  if full.ok and spelling.len > 0 and spelling[0] notin {'\\', '/'} and
+     full.path.startsWith("\\\\.\\") and full.path.toLowerAscii != "\\\\.\\nul":
+    full = fullPath(".\\" & spelling)
   if not full.ok:
     return refuse(spelling & ": not a valid path (error " & $full.code & ")")
   let p = full.path

@@ -50,6 +50,7 @@ proc LockFileEx(h: pointer; flags, reserved, lenLow, lenHigh: uint32;
 proc SetFilePointerEx(h: pointer; dist: int64; newPos: ptr int64; whence: uint32): int32 {.importc.}
 proc SetEndOfFile(h: pointer): int32 {.importc.}
 proc WriteFile(h: pointer; buf: pointer; n: uint32; written: ptr uint32; ov: pointer): int32 {.importc.}
+proc GetLastError(): uint32 {.importc.}
 {.pop.}
 
 let exe = getEnv("WINDD_EXE")
@@ -310,6 +311,76 @@ suite "elevation hint (s17): the container is elevated, so none appears":
       let r = run(@[spell, "of=nul", "count=1"])
       echo spell, " in the container: exit ", r.code, " stderr: ", r.err.strip
       check hintText notin r.err
+
+suite "share modes (F26)":
+  ## RFC-0001 Opening: a file source opens with FILE_SHARE_READ | WRITE |
+  ## DELETE, a file target with FILE_SHARE_READ only, so no other writer can
+  ## interleave with the copy.
+  ##
+  ## The copy is held mid-flight the way the shrinking-source test holds it:
+  ## the stderr drain parks after the first progress line, windd blocks in its
+  ## own progress write, and both of its handles are open for as long as the
+  ## test needs. No sleep, no race.
+  const T = 4096
+  const total = 8 * 1024 * K
+
+  proc fillSource(path: string) =
+    let f = open(path, fmWrite)
+    var at = 0
+    while at < total:
+      f.write pattern(1024 * K, first = at)
+      at += 1024 * K
+    f.close()
+
+  test "while windd holds the target, a second writer is refused and a reader is not":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    fillSource(sp)
+    let c = spawn(exe, ["if=" & sp, "of=" & dp, "--transfer-size=" & $T, "status=progress"],
+                  env = {"WINDD_PROGRESS_INTERVAL_MS": "1"}, holdErrLines = 1)
+    let parked = c.waitParked(60000)
+    check parked
+    if parked:
+      check c.errText.contains(" copied, ")   # a confirmed transfer: both files are open
+      # A second writer, whatever it shares, conflicts with windd's share mode.
+      for share in [FILE_SHARE_READ, FILE_SHARE_READ or FILE_SHARE_WRITE]:
+        let w = openHandle(dp, GENERIC_WRITE, share, OPEN_EXISTING)
+        let code = GetLastError()
+        check w == invalidHandle
+        check code == uint32(ERROR_SHARING_VIOLATION)
+        if w != invalidHandle: discard CloseHandle(w)
+      # A reader is allowed: the target is share-read.
+      let rd = openHandle(dp, GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+      check rd != invalidHandle
+      if rd != invalidHandle: discard CloseHandle(rd)
+      # The source is not exclusive: a writer may open it (dd never blocks others).
+      let sw = openHandle(sp, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+      check sw != invalidHandle
+      if sw != invalidHandle: discard CloseHandle(sw)
+    c.kill()
+    c.release()
+    discard c.finishOk()
+    removeFile(sp)
+    removeFile(dp)
+
+  test "a target already open for writing by another process: exit 2, untouched":
+    # The other direction: windd asks for write access with share-read only, so
+    # an existing writer (even one that shares write) is a sharing violation.
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(4 * K))
+    let held = pattern(3 * K, seed = 3)
+    writeBytes(dp, held)
+    let h = openHandle(dp, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+    check h != invalidHandle
+    let r = run(@["if=" & sp, "of=" & dp])
+    discard CloseHandle(h)
+    check r.code == 2
+    check r.err.errLines == @["windd: opening target " & dp & ": " & sharingText &
+                              " (error " & $ERROR_SHARING_VIOLATION & ")"]
+    check readFile(dp) == held
+    removeFile(sp)
+    removeFile(dp)
 
 suite "a source shorter than planned":
   ## The planner clamps a count past the end to the source (GNU), so the only

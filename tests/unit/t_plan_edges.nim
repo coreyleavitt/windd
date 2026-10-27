@@ -351,6 +351,70 @@ suite "failure and stop":
     check r.dst.writeLog.len == 0
     check r.dst.contents == old[0 ..< 1000]
 
+suite "interrupt at an unaligned edge (F26)":
+  ## The stop flag goes up while a transfer that keeps existing target bytes is
+  ## under way, between its first read and its write, which is where a Ctrl+C
+  ## lands in practice. The engine starts nothing more, but the transfer in
+  ## flight, merge included, is written and confirmed. Deterministic because
+  ## MemEndpoint raises the flag from inside the chosen read; the e2e interrupt
+  ## test cannot choose an edge (ConPTY delivery is nondeterministic).
+  proc edgeRun(su, du: int; nt: bool; raiseOn: Role; readNo: int): tuple[r: Run, ts: seq[Transfer], old, src: seq[byte]] =
+    let u = max(su, du)
+    result.src = pattern(30 * u)
+    result.old = pattern(14 * u + 99, 7)
+    let (s, d, l) = (17, u + 5, 9 * u + 33)
+    var flag: Atomic[bool]
+    flag.store(false)
+    let srcEp = newMemEndpoint(result.src, su, role = rSrc)
+    let dstEp = newMemEndpoint(result.old, du, role = rDst)
+    let p = plan(PlanRequest(srcOff: int64(s), dstOff: int64(d), count: some(int64(l)),
+                             transferSize: 2 * u, notrunc: nt), srcEp.info, dstEp.info).get
+    let trip = proc (e: MemEndpoint; reads: int) =
+      if reads == readNo: flag.store(true)
+    (if raiseOn == rSrc: srcEp else: dstEp).onRead = trip
+    result.ts = all(p)
+    result.r = Run(outcome: copy(p, srcEp, dstEp, nil, addr flag), src: srcEp, dst: dstEp, p: p)
+
+  test "a stop during the head merge read: the head transfer is written whole, then the copy stops":
+    for (su, du) in combos:
+      for nt in [false, true]:
+        let (r, ts, old, src) = edgeRun(su, du, nt, rDst, 1)
+        let u = max(su, du)
+        check ts.len >= 4
+        check ts[0].headMerge > 0                 # the first dst read is the head merge
+        let done = prefix(ts, 1)
+        check r.outcome.stopped
+        check r.outcome.error.isNone
+        check r.dst.writeLog.len == 1
+        check r.outcome.bytesOut == done
+        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
+
+  test "a stop during a middle transfer's source read: that transfer completes, none later starts":
+    for (su, du) in combos:
+      for nt in [false, true]:
+        let (r, ts, old, src) = edgeRun(su, du, nt, rSrc, 2)
+        let u = max(su, du)
+        let done = prefix(ts, 2)
+        check r.outcome.stopped
+        check r.dst.writeLog.len == 2
+        check r.outcome.bytesOut == done
+        check r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
+
+  test "a stop during the tail merge read: the tail transfer completes and keeps the target bytes past the end":
+    for (su, du) in combos:
+      let u = max(su, du)
+      let probe = edgeRun(su, du, true, rDst, 0)      # no read is number 0: the plan alone
+      let ts = probe.ts
+      check ts[^1].tailMerge > 0
+      var targetReads = 0
+      for t in ts: targetReads += t.targetReads.len
+      let (r, _, old, src) = edgeRun(su, du, true, rDst, targetReads)   # the last dst read
+      check r.outcome.error.isNone
+      check r.outcome.bytesOut == prefix(ts, ts.len)
+      check r.dst.writeLog.len == ts.len
+      check r.dst.contents == oracle(old, src, 17, u + 5, 9 * u + 33, true)
+
 suite "short reads at the edges":
   test "a source shorter than planned at an unaligned tail is the source-shorter error":
     for (su, du) in combos:

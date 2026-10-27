@@ -113,7 +113,7 @@
 - [x] s14 inventory model + render (pure)
 - [ ] s15 windd list (host, de-elevated token)
 - [x] s16 errors, exit 2/3
-- [ ] s17 elevation hint (host, self-demoting)
+- [x] s17 elevation hint (host, self-demoting; UNELEVATED-ERRORS: PASS, run 40432157931 at 893252e)
 - [x] s18 interrupt (exit 4)
 - [ ] s19 no-buffering-refused fallback
 

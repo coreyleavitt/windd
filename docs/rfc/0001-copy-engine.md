@@ -131,7 +131,7 @@ body  = "Exit 3 producer: the test opens the source with FILE_SHARE_READ|FILE_SH
 [[slice]]
 id    = "s17"
 title = "Elevation hint: ERROR_ACCESS_DENIED opening a device under a non-elevated token says to run elevated"
-state = "pending"
+state = "done"
 gate  = "tests/host/unelevated_errors.ps1"
 body  = "Like every host script it runs elevated, and demotes itself to the token s9's probe selected to run windd against \\\\.\\PhysicalDriveN; asserts exit 2 and the hint. TokenElevation decides whether the hint is added."
 

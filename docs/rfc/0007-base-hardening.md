@@ -152,10 +152,10 @@ body  = "`TraceEvent` (evProbe | evOpen | evXfer | evFlush) in a pure module wit
 
 [[slice]]
 id    = "s21"
-title = "ExitClass values are the exit codes; help's exit table is generated; named op sets beside IoOp"
+title = "exitCode stays the one class-to-code mapping; help's exit table is generated from exitDoc; named op sets beside IoOp"
 state = "pending"
 gate  = "tests/unit/t_errors_render.nim"
-body  = "ExitClass stays a plain enum (contiguous ordinals, so it indexes arrays) and `exitCode` stays the single exhaustive `case` from class to code; `exitDoc: array[ExitClass, string]` with help printing `exitCode(c)` beside `exitDoc[c]`, so the exit table in help is generated and a new class (0004's verify) fails to compile until it has a code and a line; e2e tests keep literal ints as the oracle. setupOps and offsetOps named beside IoOp in endpoint.nim. Modules: errors.nim, help.nim, endpoint.nim. Help text byte-identical. Probe first: fact (j)."
+body  = "ExitClass stays a plain enum (contiguous ordinals, so it indexes arrays) and `exitCode` stays the single exhaustive `case` from class to code; `exitDoc: array[ExitClass, string]` with help printing `exitCode(c)` beside `exitDoc[c]`, so the exit table in help is generated and a new class (0004's verify) fails to compile until it has a code and a line; e2e tests keep literal ints as the oracle. setupOps and offsetOps named beside IoOp in endpoint.nim. Modules: errors.nim, help.nim, endpoint.nim. Help text byte-identical."
 
 [[slice]]
 id    = "s22"

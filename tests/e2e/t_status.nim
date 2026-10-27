@@ -55,6 +55,24 @@ proc progressBytes(l: string): int =
   var m: array[3, string]
   if l.match(progressRe, m): parseInt(m[0]) else: -1
 
+proc elapsedMs(summary: string): float =
+  ## The elapsed time the final summary line reports ("..., 0.0123 s, ..."), in
+  ## milliseconds; -1 when the line has no such field.
+  var m: array[1, string]
+  if summary.find(re"copied, ([0-9.eE+-]+) s,", m) >= 0: parseFloat(m[0]) * 1000.0
+  else: -1.0
+
+proc maxProgressLines(r: Run; intervalMs: int): int =
+  ## Timing-independent bound: progress is at most one line per interval (RFC-0001
+  ## / progress.nim), so a copy that took E ms prints at most floor(E / I) of
+  ## them, however slow the machine. The epsilon absorbs the summary's "%g"
+  ## rounding of the elapsed seconds. -1 when the summary cannot be read.
+  let l = r.err.errLines
+  if l.len < 3: return -1
+  let e = l[l.len - 1].elapsedMs
+  if e < 0: return -1
+  int(e / float(intervalMs) + 1e-3)
+
 suite "status=progress, redirected":
   let sp = scratch("src.bin")
   writeFile(sp, bytesOf(total))
@@ -85,13 +103,15 @@ suite "status=progress, redirected":
     check readFile(dp) == readFile(sp)
     removeFile(dp)
 
-  test "a long interval prints no progress line on a fast copy":
+  test "a long interval prints at most one progress line per interval":
     let dp = scratch("dst.bin")
     putEnv("WINDD_PROGRESS_INTERVAL_MS", "600000")
     let r = run(args & @["of=" & dp])
     delEnv("WINDD_PROGRESS_INTERVAL_MS")
     check r.code == 0
-    check r.err.errLines.len == 3
+    let bound = r.maxProgressLines(600000)
+    check bound >= 0
+    check r.err.errLines.len - 3 <= bound   # 0 unless the copy took ten minutes
     removeFile(dp)
 
   test "default status and noxfer print no progress with the variable set":
@@ -109,12 +129,21 @@ suite "status=progress, redirected":
     removeFile(dp)
 
   test "a bad interval falls back to the default":
+    # A small copy, so the bound is usually 0; the assertion is the bound, not 0:
+    # a slow machine that lets the copy cross a second still passes, while an
+    # interval that fell back to something tiny still fails.
     let dp = scratch("dst.bin")
+    let small = scratch("small.bin")
+    writeFile(small, bytesOf(16 * xfer))
     putEnv("WINDD_PROGRESS_INTERVAL_MS", "soon")
-    let r = run(args & @["of=" & dp])
+    let r = run(@["if=" & small, "bs=" & $xfer, "--transfer-size=" & $xfer,
+                  "status=progress", "of=" & dp])
     delEnv("WINDD_PROGRESS_INTERVAL_MS")
     check r.code == 0
-    check r.err.errLines.len == 3
+    let bound = r.maxProgressLines(1000)
+    check bound >= 0
+    check r.err.errLines.len - 3 <= bound
+    removeFile(small)
     removeFile(dp)
 
   removeFile(sp)
@@ -151,9 +180,12 @@ proc GetExitCodeProcess(h: pointer; code: ptr uint32): int32 {.importc.}
 proc PeekNamedPipe(h: pointer; buf: pointer; size: uint32; read, avail, left: ptr uint32): int32 {.importc.}
 proc ReadFile(h: pointer; buf: pointer; n: uint32; got: ptr uint32; ov: pointer): int32 {.importc.}
 proc CloseHandle(h: pointer): int32 {.importc.}
+proc TerminateProcess(h: pointer; code: uint32): int32 {.importc.}
 {.pop.}
 
-var closing: pointer
+var
+  readerPipe: pointer
+  readerBuf: string
 
 type Pty = object
   ok: bool
@@ -199,24 +231,34 @@ proc runInPty(cmdline: string; cols, rows: int): Pty =
     return
   discard CloseHandle(inR)               # the pseudo console holds its own copies
   discard CloseHandle(outW)
-  discard WaitForSingleObject(pi.hProcess, 60000)
+  # Documented ConPTY lifecycle: the output pipe is read continuously on its own
+  # thread (a child writing frames into an undrained pipe blocks, and its exit
+  # code would be read while it is still running); wait for the child; read its
+  # exit code; only then ClosePseudoConsole, which flushes the last frame and
+  # ends the pipe (older builds block in it until the pipe is drained, which the
+  # reader keeps doing); join the reader at EOF.
+  readerPipe = outR
+  readerBuf = ""
+  var reader: Thread[void]
+  createThread(reader, proc () {.thread.} =
+    {.cast(gcsafe).}:
+      var buf = newString(65536)
+      while true:
+        var got: uint32
+        if ReadFile(readerPipe, addr buf[0], 65536'u32, addr got, nil) == 0 or got == 0: break
+        readerBuf.add buf[0 ..< int(got)])
+  let w = WaitForSingleObject(pi.hProcess, 60000)
   var code: uint32
   discard GetExitCodeProcess(pi.hProcess, addr code)
+  if w != 0:
+    result.why = "child still running after 60 s (wait=" & $w & ", code=" & $code & ")"
+    discard TerminateProcess(pi.hProcess, 1)
   result.code = int(code)
-  # Closing the pseudo console flushes the final frame and ends the output
-  # pipe. Before Windows 11 24H2 it can block until the pipe is drained, so
-  # it runs on its own thread while this one reads to the end.
-  closing = hPC
-  var th: Thread[void]
-  createThread(th, proc () {.thread.} = ClosePseudoConsole(closing))
-  var buf = newString(65536)
-  while true:
-    var got: uint32
-    if ReadFile(outR, addr buf[0], 65536'u32, addr got, nil) == 0 or got == 0: break
-    result.raw.add buf[0 ..< int(got)]
-  joinThread(th)
+  ClosePseudoConsole(hPC)
+  joinThread(reader)
+  result.raw = readerBuf
   discard CloseHandle(pi.hProcess)
-  result.ok = true
+  result.ok = w == 0
 
 proc frames(raw: string): seq[string] =
   ## ConPTY renders each \r redraw as a cursor-home (ESC [ H) followed by the
@@ -262,7 +304,9 @@ suite "status=progress, console (ConPTY)":
       check clipped
       check widest >= cols - 3                       # and it was long enough to need it
       # The unfinished line is ended once, then the three summary lines.
-      let tail = r.raw[r.raw.rfind("\x1B[H") .. ^1]
+      # The whole stream is now drained to EOF, so the renderer's own mode
+      # sequences (cursor show, etc.) can sit between the lines; drop them.
+      let tail = r.raw[r.raw.rfind("\x1B[H") .. ^1].replace(re"\x1B\[[0-9;?]*[A-Za-z]", "")
       check re"\r\n512\+0 records in\r\n512\+0 records out\r\n[0-9]+ bytes" in tail
       check readFile(dp) == readFile(sp)
       removeFile(dp)

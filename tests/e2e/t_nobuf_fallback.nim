@@ -97,7 +97,7 @@ suite "fallback, release exe":
     check seamExe.len > 0 and fileExists(seamExe)
 
   test "the release exe ignores every marker: unbuffered, nothing named":
-    for marker in [".nobuf.", ".probefail.", ".midfail."]:
+    for marker in [".nobuf.", ".probefail.", ".midfail.", ".ioref."]:
       let src = scratch("a" & marker & "bin")
       let dst = scratch("b" & marker & "bin")
       let data = pattern(size)
@@ -321,3 +321,113 @@ suite "iflag=direct / oflag=direct forbid the fallback (s22)":
     check "require unbuffered I/O on the target (fail rather than fall back)" in r.output
     check "accepted, no effect (I/O is always unbuffered)" notin r.output
     check "usage error or refusal; nothing was written" in r.output
+
+suite "a target shorter than one unit is probed too (s23)":
+  # ".ioref." models a redirector that accepts the unbuffered open and then
+  # refuses every unbuffered I/O with 87. Before s23 a new or short target was
+  # never probed, so the refusal surfaced at the first write as exit 3.
+  test "an absent target falls back, byte-exact":
+    let src = scratch("s.bin")
+    let dst = scratch("d.ioref.out")
+    let data = pattern(100 * K + 17, 2)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("target", dst)]
+    check r.summaryAfterNotice
+    r.checkBuffered("src", false)
+    r.checkBuffered("dst", true)
+    removeFile(src)
+    removeFile(dst)
+
+  test "an existing empty target falls back, byte-exact":
+    let src = scratch("s.bin")
+    let dst = scratch("d.ioref.out")
+    let data = pattern(3 * K, 4)
+    writeFile(src, data)
+    writeFile(dst, "")
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("target", dst)]
+    r.checkBuffered("dst", true)
+    removeFile(src)
+    removeFile(dst)
+
+  test "a 100-byte target under conv=notrunc keeps its bytes":
+    let src = scratch("s.bin")
+    let dst = scratch("d.ioref.out")
+    let old = pattern(100, 6)
+    let data = pattern(1000, 8)
+    writeFile(src, data)
+    writeFile(dst, old)
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "conv=notrunc", "seek=1",
+                          "--transfer-size=64K"])
+    check r.code == 0
+    check readFile(dst) == old & newString(512 - 100) & data
+    check r.noticeLines == @[notice("target", dst)]
+    r.checkBuffered("dst", true)
+    removeFile(src)
+    removeFile(dst)
+
+  test "a refused short source also falls back":
+    let src = scratch("s.ioref.bin")
+    let dst = scratch("d.out")
+    let data = pattern(100, 1)
+    writeFile(src, data)
+    let r = run(seamExe, ["if=" & src, "of=" & dst])
+    check r.code == 0
+    check readFile(dst) == data
+    check r.noticeLines == @[notice("source", src)]
+    removeFile(src)
+    removeFile(dst)
+
+  test "a mid-copy 87 on a new target is still exit 3":
+    let src = scratch("s.bin")
+    let dst = scratch("d.midfail.out")
+    writeFile(src, pattern(size))
+    let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+    check r.code == 3
+    check r.noticeLines.len == 0
+    removeFile(src)
+    removeFile(dst)
+
+  test "release exe: a fresh target stays unbuffered and ends exactly the payload":
+    for n in [0, 1, 100, 511, 512, 4096, 100 * K + 17]:
+      let src = scratch("s.bin")
+      let dst = scratch("d.ioref.out")
+      let data = pattern(n, 3)
+      writeFile(src, data)
+      let r = run(exe, ["if=" & src, "of=" & dst, "--transfer-size=64K"])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines.len == 0
+      r.checkBuffered("dst", false)
+      removeFile(src)
+      removeFile(dst)
+
+  test "release exe: count=0 into a new target leaves it empty":
+    let src = scratch("s.bin")
+    let dst = scratch("d.out")
+    writeFile(src, pattern(4 * K))
+    let r = run(exe, ["if=" & src, "of=" & dst, "count=0"])
+    check r.code == 0
+    check fileExists(dst)
+    check getFileSize(dst) == 0
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)
+
+  test "release exe: a short existing target is not modified by the probe":
+    let src = scratch("s.bin")
+    let dst = scratch("d.out")
+    let old = pattern(100, 6)
+    writeFile(src, pattern(10, 1))
+    writeFile(dst, old)
+    let r = run(exe, ["if=" & src, "of=" & dst, "conv=notrunc", "count=0"])
+    check r.code == 0
+    check readFile(dst) == old
+    r.checkBuffered("dst", false)
+    removeFile(src)
+    removeFile(dst)

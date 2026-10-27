@@ -99,10 +99,12 @@ run of tests/host/*.ps1.
   worktree (24 test files), host run 40441610540 green (LIST-E2E and every
   HOST-GATE PASS).
 - s19 notes: the seam build `bin\windd-nobufseam.exe` (`-d:winddNobufSeam`,
-  markers `.nobuf.`, `.probefail.`, `.midfail.`) is the producer; the
-  release exe is asserted to ignore the markers. The notice line is
-  suppressed only under `status=none`; a target shorter than one unit is
-  not probed (a refusal surfaces at its first write, exit 3).
+  markers `.nobuf.`, `.probefail.`, `.midfail.`, and `.ioref.` from s23) is
+  the producer; the release exe is asserted to ignore the markers. The
+  notice line is suppressed only under `status=none`. Since s23 every
+  unbuffered endpoint with data is probed by a one-unit read (a short read
+  at EOF is fine), and an empty target by a one-unit zero write followed by
+  setEof(0); an empty source is not probed.
 - s18 notes: conv=fsync still flushes on an interrupted copy; an interrupt
   before the engine starts exits 4 with 0 bytes.
 - s15 root cause (diag run 40440012984 on the deleted branch diag-s15):
@@ -155,7 +157,7 @@ run of tests/host/*.ps1.
 - [x] s20 W1 elevation hint on a denied device probe (host, UNELEVATED-ERRORS: PASS, run 40459686780 at f6c4429; RED run 40458781674: three demoted volume hint vectors FAIL)
 - [x] s21 W2 device gate: target mode, independent cap oracle, DASD mutation measured (host: DEVICE-E2E: PASS, run 40458899629 at the same script, before the docs-only squash (d536c9b); DASD mutation red, run 40458888728: the five volume vectors fail with exit 3 short read, disk vectors stay ok; dst-assertion RED run 40458883199)
 - [x] s22 W3 direct flags forbid the fallback (container: t_nobuf_fallback green; ignoring srcDirect in cli turns the iflag=direct vectors red)
-- [ ] s23 W4 short and empty targets probed
+- [x] s23 W4 short and empty targets probed (container: t_nobuf_fallback green; restoring the size >= unit condition turns the .ioref. absent-target vector red, exit 3)
 - [ ] s24 W5 volume vs disk by the extents ioctl
 - [ ] s25 W6 skip warning, flush trace and exit-3 flush, source open line
 - [ ] s26 W7 caps enforced, pure exitCode, list descriptor failure, Modules sketch

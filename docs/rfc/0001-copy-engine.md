@@ -173,7 +173,7 @@ body  = "Wiring audit W3 (kind 7 + 5). help.nim and the RFC grammar say direct h
 [[slice]]
 id    = "s23"
 title = "Wiring W4: a target shorter than one unit is probed too, so the fallback serves new targets"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_nobuf_fallback.nim"
 body  = "Wiring audit W4 (kind 6). openOnce probes only when size >= unit (src/windd/win32file.nim#L97), so a new or empty target, the common case, never reaches the fallback; a filesystem that refuses unbuffered I/O at the first transfer gives exit 3. Probe a target with 0 < size < unit by the same aligned one-unit read (a short read at EOF is the answer), and an empty target by an aligned one-unit write of zeros at offset 0 followed by setEof(0), which leaves it exactly as found. Extend the seam with a marker that refuses the first unbuffered write (and read) at offset 0 with 87; vectors: absent target, empty target, 100-byte target under conv=notrunc (bytes preserved) all fall back, exit 0, notice and buffered=1."
 
@@ -559,6 +559,9 @@ looks like, and absorbing it would hide the bug. The summary and the trace
 name the buffered endpoint (s19). `iflag=direct` and `oflag=direct` forbid the
 fallback for their endpoint, as GNU fails an O_DIRECT open the filesystem
 refuses: the refusal is an open failure (exit 2) and nothing is written (s22).
+The probe is a one-unit read for any endpoint holding data (a short read at
+EOF is the answer), and for an empty or new target a one-unit write of zeros
+followed by `setEof(0)`, which leaves it exactly as found (s23).
 NTFS still routes compressed and EFS files
 through the cache with the flag set, and `FileModeInformation` cannot show
 that, so the trace also reports `FILE_ATTRIBUTE_COMPRESSED` and

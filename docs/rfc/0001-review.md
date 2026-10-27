@@ -56,7 +56,10 @@ into main before the next starts):
    refusals.
 7. R1g: F11, F24 — fault decorator in place of seam conditionals; seam exe
    out of `bin\`; release-ignores-markers covers `.flushfail.`.
-8. R1h: F2 — overlapped-capable `Io` and a real out-of-order test.
+8. R1h: F2 — overlapped-capable `Io` and a real out-of-order test. Held
+   (2026-10-27, Corey asked for a Nim-idiom architecture pass before 0002):
+   the pass's dispatch, buffer-ownership and concurrency lens feeds this
+   brief.
 9. R1i: F16, F20, F21, F22, F26 — container harness and missing tests.
 Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 

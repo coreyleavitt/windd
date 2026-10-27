@@ -263,3 +263,73 @@ suite "interrupt reaches a blocked read":
       removeFile(sp)
       removeFile(dp)
       removeFile(tp)
+
+proc traceHas(path, needle: string): bool =
+  try: needle in readFile(path)
+  except IOError: false
+
+suite "interrupt before the copy":
+  ## R3a (F75): a press during the pre-copy phase that lands between blocked
+  ## calls cancels nothing; it is seen where the cancellable region closes, so
+  ## the target is not truncated and the first byte does not move. The seam
+  ## exe's ".stall." target waits 3 s before its open, with no call to cancel.
+  ## Synchronised on the target's probe trace line.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+  const oldLen = 1024 * 1024
+  const srcLen = 16 * 1024
+
+  proc pressDuringStall(dp: string; event: uint32): tuple[why: string, code: int, text: string] =
+    let sp = scratch("early.src.bin")
+    let tp = scratch("early.trace.txt")
+    writeFile(sp, newString(srcLen))
+    putEnv("WINDD_TRACE", tp)
+    var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 80, 25,
+                     createNewProcessGroup)
+    delEnv("WINDD_TRACE")
+    result.code = -1
+    if not s.ok:
+      result.why = s.why
+      return
+    try:
+      var waited = 0
+      while not traceHas(tp, "probe role=dst"):
+        if ptyWait(s, 20):
+          result.why = "windd exited before the target was probed"
+          return
+        waited += 20
+        if waited > waitMs:
+          result.why = "no target probe trace line within 60 s"
+          return
+      result.why = sendEvent(s.pid, event)
+      if result.why.len == 0:
+        if ptyWait(s, 15000): result.code = ptyExitCode(s)
+        else: result.why = "windd still running 15 s after the event (killed)"
+    finally:
+      let r = ptyFinish(s)
+      result.text = r.raw.replace(osc, "").replace(csi, "")
+      removeFile(sp)
+      removeFile(tp)
+
+  test "a press before the region closes leaves an existing target untouched and exits 4":
+    let dp = scratch("early.stall.dst.bin")
+    writeFile(dp, 'A'.repeat(oldLen))
+    let o = pressDuringStall(dp, ctrlC)
+    if o.why.len > 0: echo "vector failed: ", o.why, "\n", o.text
+    check o.why.len == 0
+    check o.code == 4
+    check getFileSize(dp) == oldLen
+    let unchanged = readFile(dp) == 'A'.repeat(oldLen)   # a bool: a failure must not echo 1 MiB
+    check unchanged
+    check "interrupted before the copy started" in o.text
+    removeFile(dp)
+
+  test "a press before the region closes on an absent target says it was created, empty":
+    let dp = scratch("early.stall.new.bin")
+    removeFile(dp)
+    let o = pressDuringStall(dp, ctrlC)
+    if o.why.len > 0: echo "vector failed: ", o.why, "\n", o.text
+    check o.why.len == 0
+    check o.code == 4
+    check fileExists(dp) and getFileSize(dp) == 0
+    check "was created" in o.text
+    removeFile(dp)

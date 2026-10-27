@@ -49,7 +49,7 @@ proc usageFail(msg: string): int =
 
 proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role): Result[Probed, WinddError] =
   ## The one probe of an operand, with its trace line.
-  result = probe(spec.path, role)
+  result = probe(spec.path, role, stopSignal())
   if result.isOk: tr.traceProbe(role, result.get)
 
 proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
@@ -62,7 +62,8 @@ proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
     if d.isErr: return err(report(d.error, spec.spelling))
     ok(Endpoint(d.get))
   of srFile:
-    let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect, hooks = fileHooks())
+    let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect, hooks = fileHooks(),
+                  stop = stopSignal())
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(decorate(f.get))
 
@@ -75,9 +76,51 @@ proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: Policy
   of dsFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     let f = openFile(spec.path, spec.spelling, rDst, probed, disp, pol.writeThrough,
-                     allowFallback = not pol.dstDirect, hooks = fileHooks())
+                     allowFallback = not pol.dstDirect, hooks = fileHooks(),
+                     stop = stopSignal())
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(decorate(f.get))
+
+type Opened = object
+  src, dst: Endpoint
+  created: bool    ## the target did not exist and the open created it
+
+proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
+                  tr: Tracer): Result[Opened, int] =
+  ## The pre-copy phase: probe, admit and open both operands. Run as the
+  ## cancellable region (a stop aborts the blocked synchronous calls in it);
+  ## err carries the exit code, the failure already reported.
+  let early = spellingRefusal(a.dst, ds.hint)
+  if early.isSome:
+    # disk:N and vol:X are devices by their spelling. Still probe the object,
+    # with zero access, so the trace records what the target really is; a
+    # failed probe changes nothing, the refusal stands.
+    discard probeTraced(tr, ds, rDst)
+    return err(usageFail(early.get.msg))
+
+  # Probe and admit each side, before anything is opened for I/O.
+  let sp = probeTraced(tr, ss, rSrc)
+  if sp.isErr: return err(reportProbe(sp.error, ss))
+  let srcRoute = admitSource(a.src, sp.get.kind)
+  if srcRoute.isErr: return err(usageFail(srcRoute.error.msg))
+  let dp = probeTraced(tr, ds, rDst)
+  if dp.isErr: return err(reportProbe(dp.error, ds))
+  let dstRoute = admitTarget(a.dst, dp.get.kind)
+  if dstRoute.isErr: return err(usageFail(dstRoute.error.msg))
+
+  # Open. The source line is traced as soon as the source is open, so a target
+  # that fails to open keeps it.
+  let so = openSource(srcRoute.get, ss, sp.get, pol)
+  if so.isErr: return err(so.error)
+  let src = so.get
+  tr.traceOpen(src)
+  let to = openTarget(dstRoute.get, ds, dp.get, pol, src)
+  if to.isErr: return err(to.error)
+  # Traced before any refusal below, so a refused copy still shows where each
+  # side's identity came from.
+  let dst = to.get
+  tr.traceOpen(dst)
+  ok(Opened(src: src, dst: dst, created: dp.get.kind == okAbsent and dstRoute.get == dsFile))
 
 proc runCopy(a: Operands): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
@@ -91,36 +134,20 @@ proc runCopy(a: Operands): int =
   if ss.isErr: return usageFail(ss.error.msg)
   let ds = classify(a.dst)
   if ds.isErr: return usageFail(ds.error.msg)
-  let early = spellingRefusal(a.dst, ds.get.hint)
-  if early.isSome:
-    # disk:N and vol:X are devices by their spelling. Still probe the object,
-    # with zero access, so the trace records what the target really is; a
-    # failed probe changes nothing, the refusal stands.
-    discard probeTraced(tr, ds.get, rDst)
-    return usageFail(early.get.msg)
-
-  # Probe and admit each side, before anything is opened for I/O.
-  let sp = probeTraced(tr, ss.get, rSrc)
-  if sp.isErr: return reportProbe(sp.error, ss.get)
-  let srcRoute = admitSource(a.src, sp.get.kind)
-  if srcRoute.isErr: return usageFail(srcRoute.error.msg)
-  let dp = probeTraced(tr, ds.get, rDst)
-  if dp.isErr: return reportProbe(dp.error, ds.get)
-  let dstRoute = admitTarget(a.dst, dp.get.kind)
-  if dstRoute.isErr: return usageFail(dstRoute.error.msg)
-
-  # Open. The source line is traced as soon as the source is open, so a target
-  # that fails to open keeps it.
-  let so = openSource(srcRoute.get, ss.get, sp.get, pol)
-  if so.isErr: return so.error
-  let src = so.get
-  tr.traceOpen(src)
-  let to = openTarget(dstRoute.get, ds.get, dp.get, pol, src)
-  if to.isErr: return to.error
-  # Traced before any refusal below, so a refused copy still shows where each
-  # side's identity came from.
-  let dst = to.get
-  tr.traceOpen(dst)
+  # The pre-copy phase is the one place a Ctrl+C aborts a blocked call. The
+  # region closes before anything is planned, so a stop that landed between
+  # calls (and cancelled nothing) is seen here, before the target is
+  # truncated or the first byte moves.
+  let stopNow = stopSignal()
+  let opened = withCancellable(openOperands(a, ss.get, ds.get, pol, tr))
+  if opened.isErr: return opened.error
+  if stopNow.stopped:
+    emit(sErr, "windd: interrupted before the copy started; nothing was copied" &
+               (if opened.get.created: "; the empty target " & a.dst & " was created" else: "") &
+               "\n")
+    return exitCode(ecStopped)
+  let src = opened.get.src
+  let dst = opened.get.dst
   let notices = bufferedNotice(src.describe()) & bufferedNotice(dst.describe())
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
@@ -145,7 +172,6 @@ proc runCopy(a: Operands): int =
     obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  let stopNow = stopSignal()
   let outcome = copy(p.get, src, dst, obs, stopNow, allocatorFor(a.dst))
   emit(sErr, prog.finish())
 

@@ -910,15 +910,22 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 | 4 | interrupted; target is exactly the confirmed prefix |
 
 Ctrl+C and Ctrl+Break set an atomic stop flag and a manual-reset stop event
-(together one `StopSignal`), then call `CancelSynchronousIo` on the main
-thread, so a blocked open, probe, flush or set-end call is released as well as
-the engine's read wait and `devquery.ioctl`'s overlapped wait. The engine
-finishes the in-flight transfer and its edge fix-up, sets the final length,
-prints the summary and exits 4. An operation aborted
-(`ERROR_OPERATION_ABORTED`) while the flag is set is an interrupt wherever it
-happened, never an I/O error; with the flag clear it stays an error. Writes are
-never cancelled; a flush or set-end that the cancel cut short is reported as
-interrupted, and the target may then be incomplete or not fully flushed. The
+(together one `StopSignal`). Ctrl+C stops opening and reading: while the main
+thread is inside the cancellable region (the probes, opens and device queries
+before the copy; the write probe's unit write and restoring set-end are a
+shielded step inside it), the handler also calls `CancelSynchronousIo` on it,
+under a lock the main thread takes to leave the region, so a cancel can never
+land after the region closed. A blocked open, probe or query, the engine's read
+wait, `devquery.ioctl`'s wait and an Nt query's wait on an overlapped handle
+are released; a stop seen where the region closes ends the run before the
+target is truncated or the first byte moves (exit 4, "nothing was copied"; a
+target the open created is left empty and the message says so). An issued
+write, the final length fix and the flush complete, and the report is printed:
+none is ever cancelled. The engine finishes the in-flight transfer and its
+edge fix-up, sets the final length, prints the summary and exits 4. An
+operation aborted (`ERROR_OPERATION_ABORTED`) while the flag is set is an
+interrupt wherever it happened, never an I/O error; with the flag clear it
+stays an error. The
 handler runs on its own thread and blocks until the main thread is done, which
 for `CTRL_CLOSE_EVENT` is bounded by the system's roughly five-second limit. A
 second press while the first is still being handled returns FALSE at once, so

@@ -105,40 +105,100 @@ proc blockedMain(b: ptr Blocked) {.thread.} =
   b.returned.store(int(r) + 1)
   discard setEvent(b.done)
 
+type Scenario = enum
+  inRegion          ## the main thread is inside the cancellable region
+  outOfRegion       ## the main thread is in no region
+  inNonCancellable  ## inside the region, in a non-cancellable sub-step
+  afterLeave        ## the region was entered and has been left again
+
+proc enter(sc: Scenario) =
+  case sc
+  of inRegion: enterCancellable()
+  of outOfRegion: discard
+  of inNonCancellable:
+    enterCancellable()
+    enterNonCancellable()
+  of afterLeave:
+    enterCancellable()
+    leaveCancellable()
+
+proc leave(sc: Scenario) =
+  case sc
+  of inRegion: leaveCancellable()
+  of outOfRegion, afterLeave: discard
+  of inNonCancellable:
+    leaveNonCancellable()
+    leaveCancellable()
+
+proc pressedAgainstBlocked(sc: Scenario; attempts, waitMs: int;
+                           code: var uint32; returned: var int): bool =
+  ## A thread blocks in a synchronous ConnectNamedPipe; the main thread is in
+  ## scenario `sc` and the first press arrives. True when the thread was
+  ## released by the press (the call's last error in `code`). A cancel that
+  ## lands before the thread is inside the call is lost, so the press is
+  ## repeated, each time on a fresh state and a fresh duplicate of the
+  ## thread's handle, until the thread comes out or the attempts run out.
+  let name = toWide(r"\\.\pipe\windd-r3a-sync-" & $getCurrentProcessId() & "-" & $int(sc))
+  var b: Blocked
+  b.ready = createEventW(nil, 1, 0, nil)
+  b.done = createEventW(nil, 1, 0, nil)
+  b.pipe = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,   # not overlapped
+                            PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
+  doAssert b.pipe != invalidHandleValue
+  createThread(b.thread, blockedMain, addr b)
+  doAssert waitForSingleObject(b.ready, boundMs) == WAIT_OBJECT_0
+  sleep(100)                                    # let the thread reach the call
+  var released = false
+  for attempt in 1 .. attempts:
+    let me = getCurrentProcess()
+    var dup: Handle
+    doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
+    initInterrupt(dup)
+    enter(sc)
+    var p: Press
+    pressAsync(addr p, CTRL_C_EVENT)
+    released = waitForSingleObject(b.done, uint32(waitMs)) == WAIT_OBJECT_0
+    leave(sc)
+    release(addr p)
+    if released: break
+  if not released:
+    # Unblock the thread so it can be joined: connect a client.
+    let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
+    discard closeHandle(c)
+    discard waitForSingleObject(b.done, boundMs)
+  joinThread(b.thread)
+  code = b.code.load()
+  returned = b.returned.load()
+  for h in [b.ready, b.done, b.handle, b.pipe]: discard closeHandle(h)
+  released
+
 suite "CancelSynchronousIo":
-  test "the first press releases a thread blocked in a synchronous call with 995":
-    let name = toWide(r"\\.\pipe\windd-r2b-sync-" & $getCurrentProcessId())
-    var b: Blocked
-    b.ready = createEventW(nil, 1, 0, nil)
-    b.done = createEventW(nil, 1, 0, nil)
-    b.pipe = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,   # not overlapped
-                              PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
-    check b.pipe != invalidHandleValue
-    createThread(b.thread, blockedMain, addr b)
-    check waitForSingleObject(b.ready, boundMs) == WAIT_OBJECT_0
-    # A cancel that lands before the thread is inside the call is lost, and the
-    # thread then blocks for good. So the press is repeated, each time on a
-    # fresh state and a fresh duplicate of the thread's handle, until the
-    # thread comes out; with the cancel missing it never does, and the test
-    # fails after the last attempt instead of hanging.
-    var released = false
-    for attempt in 1 .. 20:
-      let me = getCurrentProcess()
-      var dup: Handle
-      doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
-      initInterrupt(dup)
-      var p: Press
-      pressAsync(addr p, CTRL_C_EVENT)
-      released = waitForSingleObject(b.done, 250) == WAIT_OBJECT_0
-      release(addr p)
-      if released: break
-    if not released:
-      # Unblock the thread so it can be joined: connect a client.
-      let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
-      discard closeHandle(c)
-      discard waitForSingleObject(b.done, boundMs)
-    joinThread(b.thread)
-    check released
-    check b.returned.load() == 1                  # ConnectNamedPipe returned FALSE
-    check b.code.load() == ERROR_OPERATION_ABORTED
-    for h in [b.ready, b.done, b.handle, b.pipe]: discard closeHandle(h)
+  test "inside the region the first press releases a blocked synchronous call with 995":
+    var code: uint32
+    var returned: int
+    check pressedAgainstBlocked(inRegion, 20, 250, code, returned)
+    check returned == 1                           # ConnectNamedPipe returned FALSE
+    check code == ERROR_OPERATION_ABORTED
+
+  test "outside the region the press cancels nothing":
+    var code: uint32
+    var returned: int
+    check not pressedAgainstBlocked(outOfRegion, 5, 300, code, returned)
+
+  test "after the region was left the press cancels nothing":
+    var code: uint32
+    var returned: int
+    check not pressedAgainstBlocked(afterLeave, 5, 300, code, returned)
+
+  test "inside the non-cancellable sub-step (the write probe's restore) the press cancels nothing":
+    var code: uint32
+    var returned: int
+    check not pressedAgainstBlocked(inNonCancellable, 5, 300, code, returned)
+
+  test "the press still sets the flag and the event outside the region":
+    initInterrupt(ownThreadHandle())
+    var p: Press
+    pressAsync(addr p, CTRL_C_EVENT)
+    check waitAny([stopSignal().waitable], boundMs) == 0
+    check stopSignal().stopped
+    release(addr p)

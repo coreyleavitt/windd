@@ -105,6 +105,13 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
   let dstIo = dstSlot.get
   let resizable = cResize in dst.caps
 
+  # A stop seen before the first byte moves leaves the target as it is: this
+  # is checked before the truncate (the caller also checks when the pre-copy
+  # region closes; this is the engine's own guarantee).
+  if stop.stopped:
+    result.stopped = true
+    return
+
   if resizable and p.truncateTo.isSome:
     let r = dst.setEof(p.truncateTo.get)
     if r.isErr:

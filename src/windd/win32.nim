@@ -77,6 +77,7 @@ const
   ERROR_ALREADY_EXISTS* = 183'u32
   FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32
   STATUS_BUFFER_OVERFLOW* = cast[int32](0x80000005'u32)
+  STATUS_CANCELLED* = cast[int32](0xC0000120'u32)
   STATUS_PENDING* = 0x103'i32
 
   # FS_INFORMATION_CLASS and FILE_INFORMATION_CLASS values for the Nt calls
@@ -387,6 +388,13 @@ proc cancelSynchronousIo*(thread: Handle): int32
   ## Cancels a synchronous (non-overlapped) call another thread is blocked in;
   ## that call fails with ERROR_OPERATION_ABORTED. The handle needs
   ## THREAD_TERMINATE access (a duplicate of the thread's own handle has it).
+
+type SrwLock* = object
+  word: pointer   # SRWLOCK is one pointer; zero is the initial state
+
+proc initializeSRWLock*(l: ptr SrwLock) {.importc: "InitializeSRWLock", stdcall.}
+proc acquireSRWLockExclusive*(l: ptr SrwLock) {.importc: "AcquireSRWLockExclusive", stdcall.}
+proc releaseSRWLockExclusive*(l: ptr SrwLock) {.importc: "ReleaseSRWLockExclusive", stdcall.}
 
 const
   MAXIMUM_WAIT_OBJECTS* = 64

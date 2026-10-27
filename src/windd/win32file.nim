@@ -2,7 +2,7 @@
 ## The I/O itself is win32io's.
 
 import std/options
-import alignedbuf, devdesc, endpoint, nobuf, probe, wide, win32, win32error,
+import alignedbuf, devdesc, endpoint, interrupt, nobuf, probe, stop, wide, win32, win32error,
        win32handle, win32io
 
 type
@@ -153,10 +153,10 @@ proc openHandle(path, spelling: string; role: Role; probed: Probed;
                                     code: code, msg: "the file is read-only"), phOpen))
   err(refusal(openFailure(role, spelling, code, deviceEndpoint = false), phOpen))
 
-proc verifyIsFile(h: Handle; role: Role): OpenStep[void] =
+proc verifyIsFile(h: Handle; role: Role; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified
   ## again, and must still be a file.
-  let now = reclassify(h)
+  let now = reclassify(h, stop)
   if now.isErr:
     var e = now.error
     e.role = role
@@ -165,11 +165,12 @@ proc verifyIsFile(h: Handle; role: Role): OpenStep[void] =
     return err(changed(role))
   ok()
 
-proc readInfo(h: Handle; role: Role; spelling: string): OpenStep[HandleInfo] =
+proc readInfo(h: Handle; role: Role; spelling: string;
+              stop: StopSignal): OpenStep[HandleInfo] =
   ## Step 3: size, attributes, mode and identity, each asked once. They do not
   ## depend on how the handle buffers, so a failure is a plain open failure the
   ## buffered reopen would meet again.
-  let info = queryHandleInfo(h, role, spelling, hkFileObject)
+  let info = queryHandleInfo(h, role, spelling, hkFileObject, stop)
   if info.isErr: return err(fatal(info.error))
   ok(info.get)
 
@@ -224,6 +225,12 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
                                 "allocating the probe buffer")))
   let pb = pbr.get
   let probeWrite = size == 0
+  # The unit of zeros and its restoring set-end are one step: a stop must not
+  # cut the restore short and leave the target non-empty (the cancel is held
+  # off for as long as this scope lasts).
+  if probeWrite: enterNonCancellable()
+  defer:
+    if probeWrite: leaveNonCancellable()
   let iop = newWin32Io(role, spelling)
   if iop.isErr: return err(fatal(iop.error))
   let io = iop.get
@@ -247,15 +254,15 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
 
 proc openOnce(path, spelling: string; role: Role; probed: Probed;
               disposition: TargetDisposition; writeThrough, buffered: bool;
-              hooks: OpenHooks): OpenStep[Win32File] =
+              hooks: OpenHooks; stop: StopSignal): OpenStep[Win32File] =
   ## The steps above, in order. The handle is owned by the endpoint from the
   ## moment it exists, so any step's failure closes it.
   let h = ?openHandle(path, spelling, role, probed, disposition, writeThrough,
                       buffered, hooks)
   let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role,
                     buffered: buffered)
-  if role == rDst: ? verifyIsFile(h, role)
-  let hi = ?readInfo(h, role, spelling)
+  if role == rDst: ? verifyIsFile(h, role, stop)
+  let hi = ?readInfo(h, role, spelling, stop)
   if role == rDst:
     if probed.kind == okAbsent:
       # Only a CREATE_NEW handle is this run's own; OPEN_EXISTING of a target
@@ -296,12 +303,13 @@ proc openFile*(path, spelling: string; role: Role;
                probed = Probed();
                disposition = tdAlways; writeThrough = false;
                allowFallback = true,
-               hooks = realHooks()): Result[Win32File, WinddError] =
+               hooks = realHooks();
+               stop = noStop()): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
   let first = openOnce(path, spelling, role, probed,disposition, writeThrough,
-                       false, hooks)
+                       false, hooks, stop)
   if first.isOk: return ok(first.get)
   let refused = first.error
   if not fallsBack(refused.err.code, refused.phase):
@@ -329,7 +337,7 @@ proc openFile*(path, spelling: string; role: Role;
         return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role,
                               msg: "the file's identity could not be read, so " &
                                    "it cannot be checked on the buffered reopen"))
-  let second = openOnce(path, spelling, role, pin, again, writeThrough, true, hooks)
+  let second = openOnce(path, spelling, role, pin, again, writeThrough, true, hooks, stop)
   if second.isErr: return err(second.error.err)
   let f = second.get
   f.bufferedWhy = refused.err.msg

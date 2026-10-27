@@ -115,7 +115,7 @@ proc openDevice*(path, spelling: string; hint = hkPath;
   let maxXfer = adapterMaxTransfer(h, unit, stop)
   bailOnStop()
 
-  let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject)
+  let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   if info.isErr: return err(info.error)
 
   d.geo = Geometry(length: some(length), unit: unit, maxTransfer: maxXfer)

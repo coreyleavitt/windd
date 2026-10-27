@@ -5,7 +5,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, wide, win32, win32error
+import endpoint, stop, wide, win32, win32error
 
 type
   HandleKind* = enum
@@ -22,33 +22,48 @@ proc ntOk*(status: int32): bool =
   ## Success, or the warning that a long name was truncated into the buffer.
   status >= 0 or status == STATUS_BUFFER_OVERFLOW
 
-proc settled(h: Handle; iosb: var IoStatusBlock; status: int32): int32 =
+proc ntCode*(status: int32): uint32 =
+  ## The code an error carries for a failed Nt query: the Win32 code for a
+  ## request the stop cancelled (so `abortedByStop` sees it), else the NTSTATUS.
+  if status == STATUS_CANCELLED: 995'u32 else: uint32(status)
+
+proc settled(h: Handle; iosb: var IoStatusBlock; status: int32;
+             stop: StopSignal): int32 =
   ## An Nt query on an overlapped handle may answer STATUS_PENDING: the
   ## request completes later and signals the file object. Wait for it, then
   ## read the status the kernel left in the IOSB. A synchronous handle never
-  ## answers pending, so this is the identity there.
+  ## answers pending, so this is the identity there. With a stop signal the
+  ## wait also wakes on the stop: the request is then cancelled (CancelIoEx)
+  ## and still waited for, because the IOSB must not be read, nor its owner
+  ## return, while the request is pending.
   if status != STATUS_PENDING: return status
-  discard waitForSingleObject(h, INFINITE)
+  if stop.hasWake:
+    var hs = [h, Handle(stop.waitable)]
+    if waitForMultipleObjects(2, addr hs[0], 0, INFINITE) == WAIT_OBJECT_0 + 1:
+      discard cancelIoEx(h, nil)
+      discard waitForSingleObject(h, INFINITE)
+  else:
+    discard waitForSingleObject(h, INFINITE)
   cast[int32](cast[uint](iosb.status) and 0xFFFFFFFF'u)
 
 proc ntQueryFile*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
-                  cls: int32): int32 =
+                  cls: int32; stop: StopSignal): int32 =
   ## NtQueryInformationFile that is safe on an overlapped handle.
-  settled(h, iosb, ntQueryInformationFile(h, addr iosb, info, length, cls))
+  settled(h, iosb, ntQueryInformationFile(h, addr iosb, info, length, cls), stop)
 
 proc ntQueryVolume*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
-                    cls: int32): int32 =
+                    cls: int32; stop: StopSignal): int32 =
   ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
-  settled(h, iosb, ntQueryVolumeInformationFile(h, addr iosb, info, length, cls))
+  settled(h, iosb, ntQueryVolumeInformationFile(h, addr iosb, info, length, cls), stop)
 
-proc queryIdentity*(h: Handle): Option[FileIdentity] =
+proc queryIdentity*(h: Handle; stop = noStop()): Option[FileIdentity] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
   ## the stream the handle was opened on; none when neither query answers.
   var stream = ""
   var iosb: IoStatusBlock
   var buf: array[2052, byte]
   if ntOk(ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
-                                 FileNameInformationClass)):
+                                 FileNameInformationClass, stop)):
     let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
     if chars > 0:
       stream = streamOf(fromWide(
@@ -63,15 +78,15 @@ proc queryIdentity*(h: Handle): Option[FileIdentity] =
   some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream))
 
 proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
-                      kind: HandleKind): Result[HandleInfo, WinddError] =
+                      kind: HandleKind; stop = noStop()): Result[HandleInfo, WinddError] =
   ## Everything an adapter wants from a fresh handle, each asked once. A
   ## failure is an open failure (exit 2).
   var r: HandleInfo
   var iosb: IoStatusBlock
   let status = ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
-                                      FileModeInformationClass)
+                                      FileModeInformationClass, stop)
   if status < 0:
-    return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: uint32(status),
+    return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: ntCode(status),
                           msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
   var basic: FileBasicInfo
@@ -89,6 +104,6 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
     if getFileSizeEx(h, addr size) == 0:
       return err(win32Error(opOpen, role, 0, getLastError(), spelling))
     r.size = some(size)
-    let id = queryIdentity(h)
+    let id = queryIdentity(h, stop)
     r.identity = if id.isSome: known(id.get) else: unverifiable()
   ok(r)

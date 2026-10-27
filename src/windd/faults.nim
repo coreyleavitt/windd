@@ -13,7 +13,7 @@
 ##    which wraps the opened endpoint;
 ##  - the buffer allocator is the engine's own injection point.
 
-import std/strutils
+import std/[os, strutils]
 import alignedbuf, endpoint, nobuf, win32, win32error, win32file, win32io
 
 type
@@ -26,6 +26,7 @@ type
     fAllocFail = ".allocfail."  ## the transfer buffers fail as under a commit limit (8)
     fUnitFail = ".unitfail."    ## the FileStorageInfo query is rejected (87)
     fUnitZero = ".unitzero."    ## FileStorageInfo reports a logical sector size of 0
+    fStall = ".stall."        ## the target's open waits (stallMs) first: a pre-copy phase a test can interrupt, with no blocked call to cancel
     fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
 
   FaultSpec* = set[Fault]
@@ -37,6 +38,7 @@ const
   markers* = allMarkers()
     ## Every marker, derived from the enum, for tests that must cover all.
   runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang}
+  stallMs = 3000
   errIoDevice = 1117'u32
   errNotEnoughMemory = 8'u32
 
@@ -126,7 +128,9 @@ proc faultHooks*(): OpenHooks =
   ## The real hooks, with the open-time faults of the spelling laid over them.
   let real = realHooks()
   OpenHooks(
-    beforeOpen: real.beforeOpen,
+    beforeOpen: proc (spelling: string; role: Role) =
+      real.beforeOpen(spelling, role)
+      if role == rDst and fStall in parseFaults(spelling): sleep(stallMs),
     refuseOpen: proc (spelling: string): uint32 =
       if fNoBuf in parseFaults(spelling): errorInvalidParameter else: real.refuseOpen(spelling),
     refuseProbe: proc (spelling: string): uint32 =

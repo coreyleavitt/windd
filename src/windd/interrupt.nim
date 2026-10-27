@@ -4,9 +4,14 @@
 ## (stop.nim); the engine, the CLI and devquery take it as a value.
 ##
 ## The first press sets the flag, sets the event (which ends the engine's wait
-## and devquery's ioctl wait) and calls CancelSynchronousIo on the main thread
-## (which ends a blocked open, probe, flush or set-end). It then waits for the
-## main thread, so the process exits 4 through the normal path. A second press
+## and devquery's ioctl wait) and, only while the main thread is inside the
+## cancellable region (`withCancellable`: the pre-copy probes, opens and
+## queries), calls CancelSynchronousIo on it. The flag and the event come
+## first so a thread the cancel releases already sees `stopped`. Outside the
+## region (the copy's finalisation, the write probe's restore, the report) a
+## press cancels nothing: the main thread sees the flag where the region
+## closes. The handler then waits for the main thread, so the process exits 4
+## through the normal path. A second press
 ## while the first is still being handled returns FALSE at once: the default
 ## handler terminates the process. A forced second press is the operator's
 ## explicit override of an orderly stop that is taking too long.
@@ -22,6 +27,10 @@ var handling: Atomic[bool]    # a press is being handled; the next one is the ov
 var stopEvent: Handle         # manual-reset, set by the handler beside stopFlag
 var finished: Handle          # manual-reset event, set when the main thread is done
 var mainThread: Handle        # a real handle to the thread to cancel, for CancelSynchronousIo
+var regionLock: SrwLock       # held by the handler across {check region, cancel}; taken by the
+                              # main thread to change either field below
+var cancellable: bool         # the main thread is inside the cancellable region
+var shielded: int             # nonCancellable scopes the main thread is inside
 
 const closeWaitMs = 4500'u32
   ## CTRL_CLOSE_EVENT: the system terminates the process about five seconds after
@@ -51,7 +60,16 @@ proc handleCtrl*(ctrlType: DWORD): bool =
       # watch the event: abort it. The main thread then runs its normal path
       # to exit 4; a call that has not started yet is not affected, and a
       # write in flight is overlapped, which this does not touch.
-      if mainThread != nil: discard cancelSynchronousIo(mainThread)
+      # Only while the main thread is inside the cancellable region and not in
+      # a shielded step, and the check and the cancel are one step under the
+      # region lock: leaving the region takes the same lock, so no cancel can
+      # land after the main thread has left (on the finalisation, the write
+      # probe's restore or the report). Outside, the flag and the event are
+      # all the press does; the main thread sees them at the region's close.
+      acquireSRWLockExclusive(addr regionLock)
+      if cancellable and shielded == 0 and mainThread != nil:
+        discard cancelSynchronousIo(mainThread)
+      releaseSRWLockExclusive(addr regionLock)
       if finished != nil:
         discard waitForSingleObject(finished,
                                     if ctrlType == CTRL_CLOSE_EVENT: closeWaitMs else: INFINITE)
@@ -72,6 +90,9 @@ proc initInterrupt*(target: Handle) =
   finished = createEventW(nil, 1, 0, nil)
   stopEvent = createEventW(nil, 1, 0, nil)
   mainThread = target
+  initializeSRWLock(addr regionLock)
+  cancellable = false
+  shielded = 0
 
 proc installInterrupt*() =
   ## Call on the main thread. A process started in a new process group has
@@ -93,3 +114,40 @@ proc interruptDone*() =
   if mainThread != nil:
     discard closeHandle(mainThread)
     mainThread = nil
+
+proc enterCancellable*() =
+  ## The main thread is about to make synchronous calls a stop may abort (the
+  ## pre-copy phase: probes, opens, device queries).
+  acquireSRWLockExclusive(addr regionLock)
+  cancellable = true
+  releaseSRWLockExclusive(addr regionLock)
+
+proc leaveCancellable*() =
+  ## Takes the region lock, so it returns only after a cancel the handler was
+  ## issuing has been issued, and no cancel can follow it.
+  acquireSRWLockExclusive(addr regionLock)
+  cancellable = false
+  releaseSRWLockExclusive(addr regionLock)
+
+proc enterNonCancellable*() =
+  acquireSRWLockExclusive(addr regionLock)
+  inc shielded
+  releaseSRWLockExclusive(addr regionLock)
+
+proc leaveNonCancellable*() =
+  acquireSRWLockExclusive(addr regionLock)
+  dec shielded
+  releaseSRWLockExclusive(addr regionLock)
+
+template withCancellable*(body: untyped): untyped =
+  ## Run `body` as the cancellable region; the region is closed on every exit.
+  enterCancellable()
+  try: body
+  finally: leaveCancellable()
+
+template nonCancellable*(body: untyped): untyped =
+  ## Run `body` shielded from the cancel even inside the region (the write
+  ## probe and its restoring set-end must not be cut short).
+  enterNonCancellable()
+  try: body
+  finally: leaveNonCancellable()

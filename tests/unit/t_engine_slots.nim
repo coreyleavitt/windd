@@ -137,3 +137,17 @@ suite "the observer's payload view":
     check seen == data[100 ..< 8100]
     check offs[0] == 512
     check dst.contents[700 ..< 8700] == data[100 ..< 8100]
+
+suite "a stop before the copy begins (R3a, F75)":
+  test "an existing target is neither truncated nor extended, and the copy is a stop":
+    let src = newMemEndpoint(newSeq[byte](4096), 512, role = rSrc)
+    let dst = newMemEndpoint(newSeq[byte](16384), 512, role = rDst)
+    let p = plan(PlanRequest(count: some(1024'i64)), src.info, dst.info).get
+    check p.truncateTo.isSome                     # without the stop this copy truncates
+    let ts = newTestStop()
+    ts.trigger()
+    let o = copy(p, src, dst, stop = ts.sig)
+    check o.stopped
+    check o.error.isNone
+    check o.bytesOut == 0
+    check dst.contents.len == 16384               # not truncated to the copy's end

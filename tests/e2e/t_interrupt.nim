@@ -25,6 +25,7 @@
 ## helpers return a value and the test body checks it.
 
 import std/[os, re, strutils, unittest]
+import ../support/bigfile
 import conpty
 
 let exe = getEnv("WINDD_EXE")
@@ -39,8 +40,10 @@ proc GetLastError(): uint32 {.importc.}
 
 const
   xfer = 4096
-  srcSize = 32 * 1024 * 1024
+  patLen = 32 * 1024 * 1024              # the part of source and target that holds a pattern
+  srcSize = 64 * 1024 * 1024 * 1024      # a sparse tail of zeros follows it (see below)
   oldSize = srcSize + 1024 * 1024        # the pre-existing target is longer than any copy
+  tailWindow = 4 * 1024 * 1024           # how much of the target past the copy is read back
   dstOff = 2 * xfer                      # seek=2 at bs=4096
   ctrlC = 0'u32
   ctrlBreak = 1'u32
@@ -52,8 +55,21 @@ proc scratch(name: string): string =
   inc counter
   getTempDir() / ("windd_s18_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
 
-proc sourceByte(i: int): byte = byte((i * 7 + i div 4093) mod 251)
-proc fillerByte(i: int): byte = 0xAA'u8
+proc sourceByte(i: int): byte =
+  if i < patLen: byte((i * 7 + i div 4093) mod 251) else: 0'u8
+proc fillerByte(i: int): byte = (if i < patLen: 0xAA'u8 else: 0'u8)
+
+proc writePattern(path: string; size: int; pattern: proc (i: int): byte)
+
+proc makeFile(path: string; size: int64; pattern: proc (i: int): byte) =
+  ## `pattern(i)` for every i in 0 ..< size, without writing size bytes: the
+  ## first patLen bytes are written, the rest is a sparse zero extension, which
+  ## is what `pattern` says there. The copy therefore outlasts the interrupt
+  ## by construction: 64 GiB in 4 KiB transfers is hours of copying, and the
+  ## event arrives milliseconds after the first progress line (F20; at 32 MiB
+  ## a fast disk could finish first).
+  writePattern(path, patLen, pattern)
+  extendSparse(path, size)
 
 proc writePattern(path: string; size: int; pattern: proc (i: int): byte) =
   let f = open(path, fmWrite)
@@ -156,12 +172,12 @@ proc interrupt(event: uint32; extra: string; sp, dp: string): Interrupted =
 
 suite "interrupt":
   let sp = scratch("src.bin")
-  writePattern(sp, srcSize, sourceByte)
+  makeFile(sp, srcSize, sourceByte)
 
   for (name, event) in [("CTRL_BREAK", ctrlBreak), ("CTRL_C", ctrlC)]:
     test name & " finishes the in-flight transfer and exits 4 with the confirmed prefix":
       let dp = scratch("dst.bin")
-      writePattern(dp, oldSize, fillerByte)
+      makeFile(dp, oldSize, fillerByte)
       let o = interrupt(event, "", sp, dp)
       if not o.ok: echo name, " vector failed: ", o.why, "\n", o.text
       check o.ok
@@ -177,7 +193,7 @@ suite "interrupt":
 
   test "conv=notrunc keeps the longer target and the bytes past the copy":
     let dp = scratch("dst.bin")
-    writePattern(dp, oldSize, fillerByte)
+    makeFile(dp, oldSize, fillerByte)
     let o = interrupt(ctrlBreak, " conv=notrunc", sp, dp)
     if not o.ok: echo "notrunc vector failed: ", o.why, "\n", o.text
     check o.ok
@@ -188,7 +204,8 @@ suite "interrupt":
       check getFileSize(dp) == oldSize
       check fileHas(dp, 0, dstOff, fillerByte)
       check fileHas(dp, dstOff, o.n, sourceByte)
-      check fileHas(dp, dstOff + o.n, oldSize - dstOff - o.n, fillerByte)
+      # The bytes just past the copy (a window; the rest is 64 GiB of sparse zeros).
+      check fileHas(dp, dstOff + o.n, min(oldSize - dstOff - o.n, tailWindow), fillerByte)
     removeFile(dp)
 
   removeFile(sp)

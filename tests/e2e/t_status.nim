@@ -5,17 +5,25 @@
 ## GetConsoleMode succeeds in the child and its progress goes through
 ## WriteConsoleW with the \r redraw.
 ##
+## How the interval vectors discriminate (F20). A copy that must outlast an
+## interval is made to by construction: the source is a sparse 256 GiB file
+## (tests/support/bigfile.nim) read in 4 KiB transfers into `nul`, a copy that
+## runs for hours, so at any moment the test looks it is mid-copy. The test
+## watches stderr for a bounded time and then kills it. With the default
+## interval (1000 ms) a line appears after one second, so:
+##   - a long interval is honoured only if nothing has appeared after 2.5 s;
+##   - a bad value (non-numeric, zero, negative) falls back to 1000 ms only if
+##     the first line appears no sooner than about a second after the start
+##     (a fallback to 1 ms, or to 0, prints at once) and does appear at all.
+##
 ## Trap: unittest's `check` inside a helper proc does not fail the test, so
 ## helpers return a value and the test body checks it.
 
-import std/[os, osproc, re, streams, strutils, unittest]
+import std/[os, re, strutils, unittest]
+import ../support/[bigfile, spawn]
 import conpty
 
 let exe = getEnv("WINDD_EXE")
-
-type Run = object
-  code: int
-  err, outp: string
 
 var counter = 0
 
@@ -23,20 +31,11 @@ proc scratch(name: string): string =
   inc counter
   getTempDir() / ("windd_s13_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
 
-proc drain(s: Stream): string =
-  ## Not readAll: on a process pipe it did not return while the child wrote many
-  ## small stderr lines (observed in the container).
-  while true:
-    let c = s.readStr(512)
-    if c.len == 0: break
-    result.add c
-
-proc run(args: openArray[string]): Run =
-  let p = startProcess(exe, args = @args, options = {})
-  result.err = p.errorStream.drain()
-  result.outp = p.outputStream.drain()
-  result.code = p.waitForExit()
-  p.close()
+proc run(args: openArray[string]; intervalMs = ""): ChildRun =
+  if intervalMs.len > 0:
+    runWindd(exe, args, env = {"WINDD_PROGRESS_INTERVAL_MS": intervalMs})
+  else:
+    runWindd(exe, args)
 
 proc bytesOf(n: int): string =
   result = newString(n)
@@ -44,7 +43,8 @@ proc bytesOf(n: int): string =
 
 const
   xfer = 4096
-  total = 2 * 1024 * 1024
+  total = 16 * 1024 * 1024
+  hugeSize = 256'i64 * 1024 * 1024 * 1024
   rate = r"(Infinity B/s|[0-9.]+ [kMGTPEZY]?B/s)"
 
 let progressRe = re(r"^([0-9]+) bytes( \([^)]*\))? copied, [0-9]+ s, " & rate & "$")
@@ -56,23 +56,22 @@ proc progressBytes(l: string): int =
   var m: array[3, string]
   if l.match(progressRe, m): parseInt(m[0]) else: -1
 
-proc elapsedMs(summary: string): float =
-  ## The elapsed time the final summary line reports ("..., 0.0123 s, ..."), in
-  ## milliseconds; -1 when the line has no such field.
-  var m: array[1, string]
-  if summary.find(re"copied, ([0-9.eE+-]+) s,", m) >= 0: parseFloat(m[0]) * 1000.0
-  else: -1.0
+var hugePath = ""
 
-proc maxProgressLines(r: Run; intervalMs: int): int =
-  ## Timing-independent bound: progress is at most one line per interval (RFC-0001
-  ## / progress.nim), so a copy that took E ms prints at most floor(E / I) of
-  ## them, however slow the machine. The epsilon absorbs the summary's "%g"
-  ## rounding of the elapsed seconds. -1 when the summary cannot be read.
-  let l = r.err.errLines
-  if l.len < 3: return -1
-  let e = l[l.len - 1].elapsedMs
-  if e < 0: return -1
-  int(e / float(intervalMs) + 1e-3)
+proc hugeSource(): string =
+  ## Created on first use; a failure to create it fails the test that needs it.
+  if hugePath.len == 0:
+    let p = scratch("huge.bin")
+    writeFile(p, "")
+    extendSparse(p, hugeSize)
+    hugePath = p
+  hugePath
+
+proc startLong(interval: string): Child =
+  ## windd copying the huge source to nul with status=progress, still running
+  ## when this returns and for hours after.
+  spawn(exe, ["if=" & hugeSource(), "of=nul", "bs=" & $xfer, "--transfer-size=" & $xfer,
+              "status=progress"], env = {"WINDD_PROGRESS_INTERVAL_MS": interval})
 
 suite "status=progress, redirected":
   let sp = scratch("src.bin")
@@ -81,15 +80,15 @@ suite "status=progress, redirected":
 
   test "whole GNU-pattern lines before the three summary lines, no carriage return":
     let dp = scratch("dst.bin")
-    putEnv("WINDD_PROGRESS_INTERVAL_MS", "1")
-    let r = run(args & @["of=" & dp])
-    delEnv("WINDD_PROGRESS_INTERVAL_MS")
+    let r = run(args & @["of=" & dp], intervalMs = "1")
     check r.code == 0
     check '\r' notin r.err
     check r.err.endsWith("\n")
     let l = r.err.errLines
-    check l.len >= 5
-    if l.len >= 5:
+    # At least one progress line: the copy is 4096 transfers, far longer than
+    # the 1 ms interval, and the loop below needs a line to look at.
+    check l.len >= 4
+    if l.len >= 4:
       let n = l.len - 3
       check l[n] == $(total div xfer) & "+0 records in"
       check l[n + 1] == $(total div xfer) & "+0 records out"
@@ -104,50 +103,43 @@ suite "status=progress, redirected":
     check readFile(dp) == readFile(sp)
     removeFile(dp)
 
-  test "a long interval prints at most one progress line per interval":
-    let dp = scratch("dst.bin")
-    putEnv("WINDD_PROGRESS_INTERVAL_MS", "600000")
-    let r = run(args & @["of=" & dp])
-    delEnv("WINDD_PROGRESS_INTERVAL_MS")
-    check r.code == 0
-    let bound = r.maxProgressLines(600000)
-    check bound >= 0
-    check r.err.errLines.len - 3 <= bound   # 0 unless the copy took ten minutes
-    removeFile(dp)
-
   test "default status and noxfer print no progress with the variable set":
     let dp = scratch("dst.bin")
-    putEnv("WINDD_PROGRESS_INTERVAL_MS", "1")
-    let d = run(@["if=" & sp, "of=" & dp, "bs=" & $xfer, "--transfer-size=" & $xfer])
-    let n = run(@["if=" & sp, "of=" & dp, "bs=" & $xfer, "--transfer-size=" & $xfer,
-                  "status=noxfer"])
-    let z = run(@["if=" & sp, "of=" & dp, "bs=" & $xfer, "--transfer-size=" & $xfer,
-                  "status=none"])
-    delEnv("WINDD_PROGRESS_INTERVAL_MS")
+    let base = @["if=" & sp, "of=" & dp, "bs=" & $xfer, "--transfer-size=" & $xfer]
+    let d = run(base, intervalMs = "1")
+    let n = run(base & @["status=noxfer"], intervalMs = "1")
+    let z = run(base & @["status=none"], intervalMs = "1")
     check d.err.errLines.len == 3
     check n.err.errLines.len == 2
     check z.err == ""
     removeFile(dp)
 
-  test "a bad interval falls back to the default":
-    # A small copy, so the bound is usually 0; the assertion is the bound, not 0:
-    # a slow machine that lets the copy cross a second still passes, while an
-    # interval that fell back to something tiny still fails.
-    let dp = scratch("dst.bin")
-    let small = scratch("small.bin")
-    writeFile(small, bytesOf(16 * xfer))
-    putEnv("WINDD_PROGRESS_INTERVAL_MS", "soon")
-    let r = run(@["if=" & small, "bs=" & $xfer, "--transfer-size=" & $xfer,
-                  "status=progress", "of=" & dp])
-    delEnv("WINDD_PROGRESS_INTERVAL_MS")
-    check r.code == 0
-    let bound = r.maxProgressLines(1000)
-    check bound >= 0
-    check r.err.errLines.len - 3 <= bound
-    removeFile(small)
-    removeFile(dp)
-
   removeFile(sp)
+
+suite "status=progress interval, on a copy that outlasts it":
+  test "a long interval prints no progress line while the copy runs":
+    let c = startLong("600000")
+    while c.running and c.elapsedMs < 2500: sleep(10)
+    let alive = c.running
+    let seen = c.errText
+    c.kill()
+    discard c.finish()
+    check alive                     # still copying, so the silence is the interval's
+    check seen == ""                # the default (1000 ms) would have printed twice
+
+  for bad in ["soon", "0", "-5", "1.5", "12x"]:
+    test "an interval of '" & bad & "' falls back to one second":
+      let c = startLong(bad)
+      let seen = c.waitErrContains(" copied, ", 30000)
+      let at = c.elapsedMs
+      let first = c.errText.errLines[0]
+      c.kill()
+      discard c.finish()
+      check seen
+      check at >= 900               # not 1 ms and not 0: nothing before about a second
+      check first.progressBytes >= 0
+
+  if hugePath.len > 0: removeFile(hugePath)
 
 # ---- the console path, through a ConPTY pseudo console ----
 
@@ -182,7 +174,11 @@ suite "status=progress, console (ConPTY)":
       if not r.ok: echo "ConPTY failed: ", r.why
       check r.code == 0
       let f = r.raw.frames
-      check f.len >= 3
+      # How many frames the renderer shows depends on its repaint cadence, so
+      # only that there is at least one (the copy ran for many 1 ms intervals).
+      # Every frame there is must obey the clip; each unclipped line is longer
+      # than the console, so the widest is held to the clip width.
+      check f.len >= 1
       var starts = true
       var widest = 0
       var clipped = true
@@ -197,8 +193,13 @@ suite "status=progress, console (ConPTY)":
       # The unfinished line is ended once, then the three summary lines.
       # The whole stream is now drained to EOF, so the renderer's own mode
       # sequences (cursor show, etc.) can sit between the lines; drop them.
-      let tail = r.raw[r.raw.rfind("\x1B[H") .. ^1].replace(re"\x1B\[[0-9;?]*[A-Za-z]", "")
-      check re"\r\n512\+0 records in\r\n512\+0 records out\r\n[0-9]+ bytes" in tail
+      let home = r.raw.rfind("\x1B[H")
+      check home >= 0
+      if home >= 0:
+        let tail = r.raw[home .. ^1].replace(re"\x1B\[[0-9;?]*[A-Za-z]", "")
+        let recs = $(total div xfer)
+        check tail.contains(re("\\r\\n" & recs & "\\+0 records in\\r\\n" & recs &
+                               "\\+0 records out\\r\\n[0-9]+ bytes"))
       check readFile(dp) == readFile(sp)
       removeFile(dp)
       removeFile(sp)

@@ -3,7 +3,8 @@
 ## trace: both handles must report FILE_NO_INTERMEDIATE_BUFFERING, so the
 ## edges never drop to buffered I/O.
 
-import std/[options, os, osproc, sequtils, streams, strtabs, strutils, unittest]
+import std/[options, os, sequtils, strutils, unittest]
+import ../support/spawn
 
 const
   fileNoIntermediateBuffering = 0x08
@@ -30,13 +31,9 @@ proc scratch(name: string): string =
 
 proc run(args: openArray[string]): Run =
   let traceFile = scratch("trace.txt")
-  var env = newStringTable(modeCaseInsensitive)
-  for k, v in envPairs(): env[k] = v
-  env["WINDD_TRACE"] = traceFile
-  let p = startProcess(exe, args = @args, env = env, options = {poStdErrToStdOut})
-  result.output = p.outputStream.readAll()
-  result.code = p.waitForExit()
-  p.close()
+  let c = runWindd(exe, args, env = {"WINDD_TRACE": traceFile}, merge = true)
+  result.output = c.output
+  result.code = c.code
   if fileExists(traceFile):
     result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
     removeFile(traceFile)

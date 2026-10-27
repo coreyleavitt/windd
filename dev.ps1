@@ -52,7 +52,43 @@ $rel = @(foreach ($p in $Paths) {
   $full.Substring($repo.Length).TrimStart('\', '/').Replace('/', '\')
 })
 
-& docker -H $engine run --rm -m 8g `
-  -v "${repo}:C:\app" -v 'windd-nimcache:C:\nc' `
-  $image powershell -NoProfile -File 'C:\app\tools\container.ps1' $Command @rel
-exit $LASTEXITCODE
+# The version is computed here, where git works in a checkout and in a
+# `git worktree` alike (a worktree's .git file names a host path the container
+# cannot see), and handed to the container.
+. (Join-Path $PSScriptRoot 'tools\version.ps1')
+try { $version = Get-WinddVersion $repo } catch { Fail $_.Exception.Message }
+
+# One run is bounded as a whole: a hung test fails the gate with a message
+# instead of holding it forever. WINDD_GATE_TIMEOUT_MIN overrides the default.
+$limitMin = 45
+if ($env:WINDD_GATE_TIMEOUT_MIN) {
+  if (-not [int]::TryParse($env:WINDD_GATE_TIMEOUT_MIN, [ref] $limitMin) -or $limitMin -lt 1) {
+    Fail "WINDD_GATE_TIMEOUT_MIN must be a positive integer, not '$($env:WINDD_GATE_TIMEOUT_MIN)'"
+  }
+}
+$name = "windd-run-$PID"
+$psi = [Diagnostics.ProcessStartInfo]::new('docker')
+$psi.UseShellExecute = $false
+foreach ($a in @('-H', $engine, 'run', '--rm', '--name', $name, '-m', '8g',
+                 '-e', "WINDD_VERSION_STR=$($version.Str)",
+                 '-e', "WINDD_VERSION_QUAD=$($version.Quad)",
+                 '-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
+                 $image, 'powershell', '-NoProfile', '-File', 'C:\app\tools\container.ps1',
+                 $Command) + $rel) { $psi.ArgumentList.Add($a) }
+$proc = [Diagnostics.Process]::Start($psi)
+if (-not $proc.WaitForExit($limitMin * 60 * 1000)) {
+  & docker -H $engine rm -f $name 2>&1 | Out-Null
+  try { $proc.Kill($true) } catch { }
+  Fail "the run exceeded $limitMin min and was stopped (container $name removed); a test is hung, or raise WINDD_GATE_TIMEOUT_MIN"
+}
+$code = $proc.ExitCode
+if ($code -ne 0) { exit $code }
+
+# The exe the run left in bin\ must name this checkout's HEAD: a build that lost
+# its version (the F16 worktree case) or a stale binary fails here. A dirty
+# build is allowed (this is the developer loop); the commit must still match.
+Import-Module (Join-Path $PSScriptRoot 'tests\host\WinddBuild.psm1') -Force
+$env:WINDD_ALLOW_DIRTY = '1'
+try { Assert-WinddBuild -Exe (Join-Path $repo 'bin\windd.exe') -Repo $repo | Out-Null }
+catch { Fail $_.Exception.Message }
+exit 0

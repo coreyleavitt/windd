@@ -4,8 +4,9 @@
 ## Trap: unittest's `check` inside a helper proc does not fail the test, so
 ## helpers return a bool or a value and the test body checks it.
 
-import std/[os, osproc, sequtils, streams, strtabs, strutils, unittest]
+import std/[os, osproc, sequtils, strutils, unittest]
 import windd/[help, operands]
+import ../support/spawn
 
 const
   fileWriteThrough = 0x2          # FILE_WRITE_THROUGH in FileModeInformation
@@ -34,17 +35,10 @@ proc scratch(name: string): string =
 
 proc run(args: openArray[string]; dir = ""; program = exe): Run =
   let traceFile = scratch("trace.txt")
-  var env = newStringTable(modeCaseInsensitive)
-  for k, v in envPairs(): env[k] = v
-  env["WINDD_TRACE"] = traceFile
-  let p = startProcess(program, workingDir = dir, args = @args, env = env,
-                       options = {poStdErrToStdOut})
-  while true:
-    let c = p.outputStream.readStr(512)    # not readAll: it can stop before later writes
-    if c.len == 0: break
-    result.output.add c
-  result.code = p.waitForExit()
-  p.close()
+  let c = runWindd(program, args, env = {"WINDD_TRACE": traceFile}, workingDir = dir,
+                   merge = true)
+  result.output = c.output
+  result.code = c.code
   if fileExists(traceFile):
     result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
     removeFile(traceFile)
@@ -113,6 +107,8 @@ proc createProcessW(app, cmd: pointer; pa, ta: pointer; inherit: int32; flags: u
   {.importc: "CreateProcessW", stdcall, dynlib: "kernel32".}
 proc waitForSingleObject(h: pointer; ms: uint32): uint32
   {.importc: "WaitForSingleObject", stdcall, dynlib: "kernel32".}
+proc terminateProcess(h: pointer; code: uint32): int32
+  {.importc: "TerminateProcess", stdcall, dynlib: "kernel32".}
 proc getExitCodeProcess(h: pointer; code: ptr uint32): int32
   {.importc: "GetExitCodeProcess", stdcall, dynlib: "kernel32".}
 proc closeHandle(h: pointer): int32 {.importc: "CloseHandle", stdcall, dynlib: "kernel32".}
@@ -162,7 +158,13 @@ proc runRaw(args: string): Run =
   var cmd = wide("\"" & exe & "\" " & args)
   doAssert createProcessW(nil, addr cmd[0], nil, nil, 1, 0, nil, nil, addr si, addr pi) != 0,
            "CreateProcessW failed"
-  discard waitForSingleObject(pi.hProcess, 60000)
+  if waitForSingleObject(pi.hProcess, 60000) != 0:
+    discard terminateProcess(pi.hProcess, 1)
+    discard closeHandle(pi.hProcess)
+    discard closeHandle(pi.hThread)
+    discard closeHandle(h)
+    delEnv("WINDD_TRACE")
+    raise newException(CatchableError, "windd did not exit within 60 s (killed): " & args)
   var code: uint32
   discard getExitCodeProcess(pi.hProcess, addr code)
   discard closeHandle(pi.hProcess)
@@ -511,11 +513,10 @@ suite "refusals":
 
 suite "--help":
   test "prints the full help on stdout, exit 0, nothing on stderr":
-    let p = startProcess(exe, args = ["--help"])
-    let o = p.outputStream.readAll()
-    let e = p.errorStream.readAll()
-    check p.waitForExit() == 0
-    p.close()
+    let h = runWindd(exe, ["--help"])
+    let o = h.outp
+    let e = h.err
+    check h.code == 0
     check e.len == 0
     check o.replace("\r\n", "\n") == helpText
     check "usage: windd" in o
@@ -619,24 +620,27 @@ suite "same file":
     createDir(dir)
     let sp = dir / "a_rather_long_file_name.bin"
     writeFile(sp, pattern(8 * K))
+    defer: removeDir(dir)
+    # A short name existing is the precondition of this vector, so its absence
+    # fails the test (F21): a skip would count as a pass.
     var short = shortPath(sp)
-    if (short.len == 0 or short.toLowerAscii == sp.toLowerAscii) and
-       sp.toLowerAscii.startsWith("c:\\scratch\\"):
+    if short.len == 0 or short.toLowerAscii == sp.toLowerAscii:
       # The container's scratch volume may have 8.3 generation off. Turn it on
       # there (never on a developer's host volume) and make a fresh file.
-      discard execCmdEx("fsutil 8dot3name set C: 0")
+      require sp.toLowerAscii.startsWith("c:\\scratch\\")
+      let (fo, frc) = execCmdEx("fsutil 8dot3name set C: 0")
+      if frc != 0: echo "fsutil 8dot3name set C: 0 exited ", frc, ": ", fo.strip
+      require frc == 0
       removeFile(sp)
       writeFile(sp, pattern(8 * K))
       short = shortPath(sp)
     if short.len == 0 or short.toLowerAscii == sp.toLowerAscii:
-      echo "SKIPPED 8.3 vector: this volume generates no short name for ", sp
-      skip()
-    else:
-      let r = run(@["if=" & sp, "of=" & short])
-      check r.code == 1
-      check sameFileMsg in r.output
-      check readFile(sp) == pattern(8 * K)
-    removeDir(dir)
+      echo "precondition failed: this volume generates no short name for ", sp
+    require short.len > 0 and short.toLowerAscii != sp.toLowerAscii
+    let r = run(@["if=" & sp, "of=" & short])
+    check r.code == 1
+    check sameFileMsg in r.output
+    check readFile(sp) == pattern(8 * K)
 
   test "f and f:stream are different files":
     let fp = scratch("host.bin")

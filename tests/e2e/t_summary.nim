@@ -4,13 +4,10 @@
 ## has no console, so every byte below went through the UTF-8 WriteFile path.
 ## The console path is exercised through a pseudo console in t_status.nim.
 
-import std/[os, osproc, re, streams, strutils, unittest]
+import std/[os, re, strutils, unittest]
+import ../support/spawn
 
 let exe = getEnv("WINDD_EXE")
-
-type Run = object
-  code: int
-  err, outp: string
 
 var counter = 0
 
@@ -18,18 +15,13 @@ proc scratch(name: string): string =
   inc counter
   getTempDir() / ("windd_s11_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
 
-proc run(args: openArray[string]): Run =
-  let p = startProcess(exe, args = @args, options = {})
-  result.err = p.errorStream.readAll()
-  result.outp = p.outputStream.readAll()
-  result.code = p.waitForExit()
-  p.close()
+proc run(args: openArray[string]): ChildRun = runWindd(exe, args)
 
 proc bytesOf(n: int): string =
   result = newString(n)
   for i in 0 ..< n: result[i] = char(i mod 251)
 
-proc errLines(r: Run): seq[string] =
+proc errLines(r: ChildRun): seq[string] =
   r.err.strip(leading = false, trailing = true, chars = {'\n', '\r'}).splitLines
 
 const timeAndRate = r"[0-9.e+-]+ s, (Infinity B/s|[0-9.]+ [kMGTPEZY]?B/s)"

@@ -27,6 +27,11 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 1: full surface at b4d3c91. Six sonnet reviewers (engine
   correctness, Win32 boundary, security, design, liveness, test harness),
   three adversarial verifiers over every High and the doubted Mediums.
+- Round 1 gate: container suite 34/34 at 21869a3 (from a worktree at that sha);
+  host.yml dispatched at 21869a3 (run 40578353607).
+- Round 2: re-review of the round-1 fix delta `2c864a9..21869a3` against the
+  surface; reviewers: engine and overlapped I/O, Win32 boundary, security,
+  design, liveness, test harness.
 
 Mandate (Corey, 2026-10-27): fix through Medium (F1-F26), Lows recorded and
 deferred. F2: reshape `Io` now (overlapped-capable open, an event per record,
@@ -107,7 +112,7 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F23 | fixed (r1x; host run 40555086207) | CONFIRMED | `samefile_fat.ps1` leaves the VHD mounted if the volume wait throws after `Mount-DiskImage` (`$attached` set too late); `Dismount-TestVhd` treats a failed query as detached. |
 | F24 | fixed (1f713e8) | CONFIRMED | Release-ignores-markers vector omits `.flushfail.` (`t_nobuf_fallback.nim:~100/509`). |
 | F25 | fixed (r1x; host run 40555086207) | CONFIRMED | `windd list` disk columns (BUS, REM, LOG, PHYS, MAXXFER) and the `diskExtents` success path are unasserted on the host (`list_e2e.ps1` asserts number, size and the fixture volume only); no s15 mutation row. |
-| F26 | open | CONFIRMED | RFC promises with no test: interrupt at an unaligned edge finishes the fix-up; `.midfail.` target leaves exactly the confirmed prefix (exit asserted, contents not); share modes (second writer blocked); `con`/`com1` names and paths over MAX_PATH; character-device refusal (`probe.nim:105`, only a pipe tested). |
+| F26 | fixed (21869a3; gate 21869a3 34/34) | CONFIRMED | RFC promises with no test: interrupt at an unaligned edge finishes the fix-up; `.midfail.` target leaves exactly the confirmed prefix (exit asserted, contents not); share modes (second writer blocked); `con`/`com1` names and paths over MAX_PATH; character-device refusal (`probe.nim:105`, only a pipe tested). |
 
 ## Low
 

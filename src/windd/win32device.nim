@@ -8,6 +8,8 @@
 import std/options
 import devdesc, devquery, endpoint, spelling, wide, win32, win32error, win32handle, win32io
 
+export endpoint.Evidence
+
 type
   DeviceKind* = enum
     ## What the device turned out to be. spelling.Hint is what the operand
@@ -15,32 +17,16 @@ type
     ## spelling's claim is never converted into a kind.
     dkDisk, dkVolume, dkCdrom
 
-  Evidence* = enum
-    ## The signal that decided a device's kind; the `evidence=` word on the
-    ## device open line (RFC-0001 Trace).
-    evHint = "hint"        ## the spelling said (disk:N, vol:X)
-    evCdrom = "cdrom"      ## the probe's device type
-    evExtents = "extents"  ## the volume stack answered the extents ioctl
-    evLayout = "layout"    ## partition-zero info spans the whole device
-    evNone = "none"        ## neither signal: a volume by default
-
   DeviceClass* = object
     kind*: DeviceKind
     evidence*: Evidence
 
   Win32Device* = ref object of Endpoint
     fh: OsHandle
-    spelling*: string
     kind*: DeviceKind    ## dkDisk, dkVolume or dkCdrom once opened
     evidence*: Evidence  ## what decided kind
     mode*: uint32        ## raw FileModeInformation, read back from the kernel
     attrs*: uint32       ## 0 where the device does not answer FileBasicInfo
-
-proc kindName*(k: DeviceKind): string =
-  case k
-  of dkDisk: "disk"
-  of dkVolume: "volume"
-  of dkCdrom: "cdrom"
 
 proc deviceKind*(hint: Hint; isCdrom, extentsAnswered,
                  wholeDiskLayout: bool): DeviceClass =
@@ -128,6 +114,15 @@ proc openDevice*(path, spelling: string; hint = hkPath;
   d.mode = info.get.mode
   d.attrs = info.get.attrs
   ok(d)
+
+method describe*(e: Win32Device): OpenInfo =
+  result = baseInfo(e, case e.kind
+                       of dkDisk: ekDisk
+                       of dkVolume: ekVolume
+                       of dkCdrom: ekCdrom)
+  result.mode = e.mode
+  result.attrs = e.attrs
+  result.evidence = some(e.evidence)
 
 method newIo*(e: Win32Device; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Io =

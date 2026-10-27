@@ -1,7 +1,7 @@
 ## In-memory and discarding endpoints. Both complete inside start.
 
 import std/options
-import endpoint, trace
+import endpoint
 
 type
   MemIo = ref object of Io
@@ -29,9 +29,9 @@ proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
     geo: Geometry(length: some(int64(data.len)), unit: unit, maxTransfer: maxTransfer),
     caps: {cRead, cWrite, cResize}, role: role, data: data)
 
-proc newNullEndpoint*(unit = 512): NullEndpoint =
+proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
   NullEndpoint(geo: Geometry(length: none(int64), unit: unit, maxTransfer: int.high),
-               caps: {cWrite}, role: rDst)
+               caps: {cWrite}, role: rDst, spelling: spelling)
 
 proc contents*(e: MemEndpoint): seq[byte] = e.data
 
@@ -100,7 +100,6 @@ method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
   ok()
 
 method flush*(e: MemEndpoint): Result[void, WinddError] =
-  trace(flushLine(e.role))
   ok()
 
 method start*(e: NullEndpoint; io: Io) =
@@ -110,5 +109,7 @@ method finish*(e: NullEndpoint; io: Io): Result[int, WinddError] =
   MemIo(io).res
 
 method flush*(e: NullEndpoint): Result[void, WinddError] =
-  trace(flushLine(e.role))
   ok()
+
+method describe*(e: NullEndpoint): OpenInfo =
+  baseInfo(e, ekNull)

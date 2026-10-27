@@ -4,7 +4,7 @@
 import std/options
 when defined(winddNobufSeam):
   import std/strutils
-import alignedbuf, devdesc, endpoint, nobuf, probe, trace, wide, win32, win32error,
+import alignedbuf, devdesc, endpoint, nobuf, probe, wide, win32, win32error,
        win32handle, win32io
 
 type
@@ -15,7 +15,6 @@ type
 
   Win32File* = ref object of Endpoint
     fh: OsHandle
-    spelling*: string    # the path as the caller gave it
     mode*: uint32        # raw FileModeInformation, read back from the kernel
     attrs*: uint32       # FileBasicInfo.FileAttributes
     buffered*: bool      # opened without FILE_FLAG_NO_BUFFERING (s19)
@@ -65,13 +64,28 @@ proc fileUnit(h: Handle; role: Role; spelling: string): Result[int, WinddError] 
                                $storage.logicalBytesPerSector & ")"))
   ok(int(storage.logicalBytesPerSector))
 
-proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity];
-              disposition: TargetDisposition; writeThrough, buffered: bool;
-              phase: var OpenPhase): Result[Win32File, WinddError] =
-  ## `path` is the spelling layer's output. A target is opened with `disposition`
-  ## (OPEN_ALWAYS by default) and never truncated, with write-through when
-  ## asked; before it is trusted with a write, the handle is
-  ## classified again, and must be the very file the probe saw.
+type
+  OpenFailure = object
+    ## A failed open step: the error, and the phase it happened in, which is
+    ## what `fallsBack` needs to tell a filesystem's refusal of unbuffered I/O
+    ## from a failure the buffered reopen would meet again.
+    err: WinddError
+    phase: OpenPhase
+
+  OpenStep[T] = Result[T, OpenFailure]
+
+proc refusal(e: WinddError; phase: OpenPhase): OpenFailure =
+  OpenFailure(err: e, phase: phase)
+
+proc fatal(e: WinddError): OpenFailure =
+  ## Not a refusal of unbuffered I/O: phTransfer is never absorbed.
+  OpenFailure(err: e, phase: phTransfer)
+
+proc openHandle(path, spelling: string; role: Role; disposition: TargetDisposition;
+                writeThrough, buffered: bool): OpenStep[Handle] =
+  ## Step 1: CreateFileW. A target is opened with `disposition` (OPEN_ALWAYS by
+  ## default) and never truncated, with write-through when asked. A failure is
+  ## phOpen: the only step whose failure the filesystem's refusal can be.
   let w = toWide(path)
   let (access, share, createDisp) =
     if role == rSrc:
@@ -82,7 +96,6 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity]
        of tdAlways: OPEN_ALWAYS
        of tdCreateNew: CREATE_NEW
        of tdExisting: OPEN_EXISTING)
-  phase = phTransfer     # until a step below says it is a refusal we may absorb
   let flags = FILE_ATTRIBUTE_NORMAL or
               (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
               (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
@@ -93,97 +106,118 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity]
       seamCode = errorInvalidParameter
   if seamCode == 0:
     h = createFileW(addr w[0], access, share, nil, createDisp, flags, nil)
-  if h == invalidHandleValue:
-    let code = if seamCode != 0: seamCode else: getLastError()
-    phase = phOpen
-    if role == rDst and code == ERROR_ACCESS_DENIED:
-      # Say what is wrong rather than "access denied", which suggests elevation.
-      let attrs = getFileAttributesW(addr w[0])
-      if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
-        return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: code,
-                              msg: "the file is read-only"))
-    return err(openFailure(role, spelling, code, deviceEndpoint = false))
-  let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role, buffered: buffered)
+  if h != invalidHandleValue:
+    return ok(h)
+  let code = if seamCode != 0: seamCode else: getLastError()
+  if role == rDst and code == ERROR_ACCESS_DENIED:
+    # Say what is wrong rather than "access denied", which suggests elevation.
+    let attrs = getFileAttributesW(addr w[0])
+    if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
+      return err(refusal(WinddError(op: opOpen, role: role, endpoint: spelling,
+                                    code: code, msg: "the file is read-only"), phOpen))
+  err(refusal(openFailure(role, spelling, code, deviceEndpoint = false), phOpen))
 
-  if role == rDst:
-    let now = reclassify(h)
-    if now.isErr:
-      var e = now.error
-      e.role = role
-      return err(e)
-    if now.get.kind != okFile:
-      return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role))
+proc verifyIsFile(h: Handle; role: Role): OpenStep[void] =
+  ## Step 2, targets: the handle about to be trusted with a write is classified
+  ## again, and must still be a file.
+  let now = reclassify(h)
+  if now.isErr:
+    var e = now.error
+    e.role = role
+    return err(fatal(e))
+  if now.get.kind != okFile:
+    return err(fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role)))
+  ok()
 
-  # Size, attributes, mode and identity: each asked once. These do not depend
-  # on how the handle buffers, so a failure here is a plain open failure the
-  # buffered reopen would meet again; phase stays phTransfer (not absorbed).
+proc readInfo(h: Handle; role: Role; spelling: string): OpenStep[HandleInfo] =
+  ## Step 3: size, attributes, mode and identity, each asked once. They do not
+  ## depend on how the handle buffers, so a failure is a plain open failure the
+  ## buffered reopen would meet again.
   let info = queryHandleInfo(h, role, spelling, hkFileObject)
-  if info.isErr: return err(info.error)
-  let hi = info.get
-  if role == rDst and probedId.isSome:
-    # "The very file the probe saw": sameFile, not exact equality. The probe
-    # and this handle are two opens of one path, but a provider may answer the
-    # identity query differently for them (FileIdInfo for one, the 64-bit
-    # index for the other); sameFile is exact for ids of one source and
-    # compares only what both sources can say across sources, and it includes
-    # the stream.
-    if hi.identity.kind != idKnown or not sameFile(hi.identity.file, probedId.get):
-      return err(WinddError(kind: ekTargetChanged, op: opOpen, role: role))
-  let size = hi.size.get
+  if info.isErr: return err(fatal(info.error))
+  ok(info.get)
 
-  let unitQuery = fileUnit(h, role, spelling)
-  var unit = bufferedUnit
-  if unitQuery.isOk:
-    unit = unitQuery.get
-  elif not buffered:
-    # No usable unit means the unbuffered path cannot be established on this
-    # filesystem: the same class of refusal as a failed open or probe, so the
-    # buffered reopen may absorb it (the file exists now; phProbe reopens it
-    # as it is).
-    phase = phProbe
-    return err(unitQuery.error)
-  # else: the buffered handle needs no alignment, so it does not depend on the
-  # query that failed; bufferedUnit stands.
+proc verifyProbedFile(hi: HandleInfo; role: Role;
+                      probedId: Option[FileIdentity]): OpenStep[void] =
+  ## Step 4, targets: "the very file the probe saw": sameFile, not exact
+  ## equality. The probe and the handle are two opens of one path, but a
+  ## provider may answer the identity query differently for them (FileIdInfo
+  ## for one, the 64-bit index for the other); sameFile is exact for ids of one
+  ## source and compares only what both sources can say across sources, and it
+  ## includes the stream.
+  if probedId.isSome and
+     (hi.identity.kind != idKnown or not sameFile(hi.identity.file, probedId.get)):
+    return err(fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role)))
+  ok()
+
+proc chooseUnit(h: Handle; role: Role; spelling: string;
+                buffered: bool): OpenStep[int] =
+  ## Step 5: the handle's unit. No usable one means the unbuffered path cannot
+  ## be established on this filesystem: the same class of refusal as a failed
+  ## open or probe, so the buffered reopen may absorb it (the file exists now;
+  ## phProbe reopens it as it is). A buffered handle needs no alignment, so it
+  ## does not depend on the query that failed, and bufferedUnit stands.
+  let q = fileUnit(h, role, spelling)
+  if q.isOk: return ok(q.get)
+  if buffered: return ok(bufferedUnit)
+  err(refusal(q.error, phProbe))
+
+proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
+                     unit: int): OpenStep[void] =
+  ## Step 6: one unit, aligned, at offset 0. Alignment is right by construction
+  ## here, so a failure is the filesystem's refusal and not a windd bug.
+  ##  - size > 0 (a source, or a target with data): read the unit back. A
+  ##    file shorter than a unit gives a short read at EOF, which is the
+  ##    answer, not a failure. Reading writes nothing.
+  ##  - size == 0, target only (new or empty; a source of size 0 is never
+  ##    read, so it needs no probe): write one unit of zeros at offset 0,
+  ##    then setEof(0) on the same handle. The target was empty and is empty
+  ##    again, and this happens before planning and before any truncate the
+  ##    plan asks for, so nothing the user wanted is lost (its modification
+  ##    time may change). If setEof(0) fails the target may be left non-empty,
+  ##    which is an open failure (exit 2) and never a silent success.
+  let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
+  if pbr.isErr:
+    return err(fatal(win32Error(opOpen, role, 0, pbr.error, spelling,
+                                "allocating the probe buffer")))
+  let pb = pbr.get
+  let probeWrite = size == 0
+  let io = newWin32Io(if probeWrite: ioWrite else: ioRead, 0, unit, pb.data)
+  var code = 0'u32
+  when defined(winddNobufSeam):
+    # Decided before any I/O, so a refused write probe leaves nothing behind.
+    if marked(spelling, ".probefail.") or marked(spelling, ".ioref."):
+      code = errorInvalidParameter
+  if code == 0:
+    startWin32Io(h, io)
+    let r = finishWin32Io(h, role, spelling, io)
+    if r.isErr: code = r.error.code
+  if code != 0:
+    return err(refusal(win32Error(if probeWrite: opWrite else: opRead, role, 0, code,
+                                  spelling), phProbe))
+  if probeWrite:
+    var eof = FileEndOfFileInfo(endOfFile: 0)
+    if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
+                                  DWORD(sizeof eof)) == 0:
+      return err(fatal(win32Error(opOpen, role, 0, getLastError(), spelling,
+                                  "could not restore the empty target after the write probe")))
+  ok()
+
+proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity];
+              disposition: TargetDisposition; writeThrough, buffered: bool):
+             OpenStep[Win32File] =
+  ## The steps above, in order. The handle is owned by the endpoint from the
+  ## moment it exists, so any step's failure closes it.
+  let h = ?openHandle(path, spelling, role, disposition, writeThrough, buffered)
+  let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role,
+                    buffered: buffered)
+  if role == rDst: ? verifyIsFile(h, role)
+  let hi = ?readInfo(h, role, spelling)
+  if role == rDst: ? verifyProbedFile(hi, role, probedId)
+  let size = hi.size.get
+  let unit = ?chooseUnit(h, role, spelling, buffered)
   if not buffered and (size > 0 or role == rDst):
-    # The probe: one unit, aligned, at offset 0. Alignment is right by
-    # construction here, so a failure is the filesystem's refusal and not a
-    # windd bug.
-    #  - size > 0 (a source, or a target with data): read the unit back. A
-    #    file shorter than a unit gives a short read at EOF, which is the
-    #    answer, not a failure. Reading writes nothing.
-    #  - size == 0, target only (new or empty; a source of size 0 is never
-    #    read, so it needs no probe): write one unit of zeros at offset 0,
-    #    then setEof(0) on the same handle. The target was empty and is empty
-    #    again, and this happens before planning and before any truncate the
-    #    plan asks for, so nothing the user wanted is lost. If setEof(0)
-    #    fails the target may be left non-empty, which is an open failure
-    #    (exit 2) and never a silent success.
-    let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
-    if pbr.isErr:
-      # phase stays phTransfer: not a refusal the buffered fallback may absorb.
-      return err(win32Error(opOpen, role, 0, pbr.error, spelling,
-                            "allocating the probe buffer"))
-    let pb = pbr.get
-    let probeWrite = size == 0
-    let io = newWin32Io(if probeWrite: ioWrite else: ioRead, 0, unit, pb.data)
-    var code = 0'u32
-    when defined(winddNobufSeam):
-      # Decided before any I/O, so a refused write probe leaves nothing behind.
-      if marked(spelling, ".probefail.") or marked(spelling, ".ioref."):
-        code = errorInvalidParameter
-    if code == 0:
-      startWin32Io(h, io)
-      let r = finishWin32Io(h, role, spelling, io)
-      if r.isErr: code = r.error.code
-    if code != 0:
-      phase = phProbe
-      return err(win32Error(if probeWrite: opWrite else: opRead, role, 0, code, spelling))
-    if probeWrite:
-      var info = FileEndOfFileInfo(endOfFile: 0)
-      if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr info,
-                                    DWORD(sizeof info)) == 0:
-        return err(win32Error(opOpen, role, 0, getLastError(), spelling,
-                              "could not restore the empty target after the write probe"))
+    ? probeUnbuffered(h, role, spelling, size, unit)
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   f.geo = Geometry(length: some(size), unit: unit,
@@ -201,27 +235,33 @@ proc openFile*(path, spelling: string; role: Role;
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
-  var phase: OpenPhase
-  let first = openOnce(path, spelling, role, probedId, disposition, writeThrough,
-                       false, phase)
-  if first.isOk or not fallsBack(first.error.code, phase):
-    return first
+  let first = openOnce(path, spelling, role, probedId, disposition, writeThrough, false)
+  if first.isOk: return ok(first.get)
+  let refused = first.error
+  if not fallsBack(refused.err.code, refused.phase):
+    return err(refused.err)
   if not allowFallback:
     # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
     # O_DIRECT open the filesystem refuses). Nothing was written.
-    var e = first.error
+    var e = refused.err
     e.op = opOpen
     e.endpoint = spelling
     e.msg = directRefusal(role, e.msg)
     return err(e)
   # The probe failed after the open created or found the file: reopen it as
   # it now is, whatever disposition asked for.
-  let again = if phase == phProbe: tdExisting else: disposition
-  let second = openOnce(path, spelling, role, probedId, again, writeThrough, true, phase)
-  if second.isErr: return second
+  let again = if refused.phase == phProbe: tdExisting else: disposition
+  let second = openOnce(path, spelling, role, probedId, again, writeThrough, true)
+  if second.isErr: return err(second.error.err)
   let f = second.get
-  f.bufferedWhy = first.error.msg
+  f.bufferedWhy = refused.err.msg
   ok(f)
+
+method describe*(e: Win32File): OpenInfo =
+  result = baseInfo(e, ekFile)
+  result.mode = e.mode
+  result.attrs = e.attrs
+  result.buffered = e.buffered
 
 method newIo*(e: Win32File; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Io =
@@ -254,10 +294,9 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
 method flush*(e: Win32File): Result[void, WinddError] =
   when defined(winddNobufSeam):
     # ".flushfail." (s27): FlushFileBuffers failing as it does on a device that
-    # cannot commit its cache, ERROR_IO_DEVICE (1117). Nothing is traced.
+    # cannot commit its cache, ERROR_IO_DEVICE (1117).
     if e.role == rDst and marked(e.spelling, ".flushfail."):
       return VoidResult.err(win32Error(opFlush, e.role, 0, 1117'u32, e.spelling))
   if flushFileBuffers(e.fh.h) == 0:
     return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError(), e.spelling))
-  trace(flushLine(e.role))     # only after FlushFileBuffers succeeded
   VoidResult.ok()

@@ -2,8 +2,6 @@
 ## The I/O itself is win32io's.
 
 import std/options
-when defined(winddNobufSeam):
-  import std/strutils
 import alignedbuf, devdesc, endpoint, nobuf, probe, wide, win32, win32error,
        win32handle, win32io
 
@@ -20,16 +18,31 @@ type
     buffered*: bool      # opened without FILE_FLAG_NO_BUFFERING (s19)
     bufferedWhy*: string # the refusal that caused it
 
-when defined(winddNobufSeam):
-  # Test-build seam (RFC-0001 s19): the release exe is not built with it. A
-  # marker in the spelling makes this filesystem "refuse" unbuffered I/O the
-  # way a redirector does, with ERROR_INVALID_PARAMETER: ".nobuf." refuses the
-  # open, ".probefail." the probe, ".ioref." (s23) every I/O on an unbuffered
-  # handle after a successful open, ".midfail." a transfer past offset 0,
-  # ".flushfail." (s27) the final flush of a target, ".unitfail." the
-  # FileStorageInfo query (a redirector rejecting the class: 87), ".unitzero."
-  # a reported logical sector size of 0.
-  proc marked(spelling, marker: string): bool = marker in spelling
+  OpenHooks* = object
+    ## The three places where the filesystem can answer an open in a way the
+    ## real calls cannot be made to in a test (a redirector that refuses
+    ## FILE_FLAG_NO_BUFFERING, one that rejects the sector-size class). Each
+    ## returns 0 to let the real call proceed, or the Win32 error code the
+    ## filesystem "gave". `realHooks` is the only production value; the test
+    ## build's faults.nim builds the others. Faults that happen after the open
+    ## are not here: they decorate the finished endpoint.
+    refuseOpen*: proc (spelling: string): uint32
+      ## Before an unbuffered CreateFileW (a buffered open is never refused).
+    refuseProbe*: proc (spelling: string): uint32
+      ## Before the unbuffered probe's I/O, which happens before the endpoint
+      ## exists and so cannot be a decorated I/O.
+    storage*: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32
+      ## The FileStorageInfo query and the size it reports.
+
+proc realHooks*(): OpenHooks =
+  OpenHooks(
+    refuseOpen: proc (spelling: string): uint32 = 0,
+    refuseProbe: proc (spelling: string): uint32 = 0,
+    storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+      if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
+                                      DWORD(sizeof storage)) == 0:
+        getLastError()
+      else: 0'u32)
 
 const bufferedUnit = 512
   ## The unit of a buffered handle whose filesystem gave no usable one. A
@@ -40,23 +53,17 @@ const bufferedUnit = 512
   ## `unit=` trace field the same as for every other endpoint: the smallest
   ## logical sector any device reports, and a power of two.
 
-proc fileUnit(h: Handle; role: Role; spelling: string): Result[int, WinddError] =
+proc fileUnit(h: Handle; role: Role; spelling: string;
+              hooks: OpenHooks): Result[int, WinddError] =
   ## FileStorageInfo.LogicalBytesPerSector, validated like a device's unit
   ## (`isUnit`: a power of two from 512 to 64 KiB). A filesystem that rejects
   ## the query class, or reports a size no I/O could be aligned to, has given
   ## no usable unit; the error carries a code `fallsBack` accepts, since that
   ## is a refusal of the unbuffered path and not a windd bug.
   var storage: FileStorageInfo
-  var code = 0'u32
-  when defined(winddNobufSeam):
-    if marked(spelling, ".unitfail."): code = errorInvalidParameter
-  if code == 0 and getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
-                                                DWORD(sizeof storage)) == 0:
-    code = getLastError()
+  let code = hooks.storage(spelling, h, storage)
   if code != 0:
     return err(win32Error(opOpen, role, 0, code, spelling, "querying the sector size"))
-  when defined(winddNobufSeam):
-    if marked(spelling, ".unitzero."): storage.logicalBytesPerSector = 0
   if not isUnit(storage.logicalBytesPerSector):
     return err(WinddError(op: opOpen, role: role, endpoint: spelling,
                           code: errorInvalidParameter,
@@ -82,7 +89,7 @@ proc fatal(e: WinddError): OpenFailure =
   OpenFailure(err: e, phase: phTransfer)
 
 proc openHandle(path, spelling: string; role: Role; disposition: TargetDisposition;
-                writeThrough, buffered: bool): OpenStep[Handle] =
+                writeThrough, buffered: bool; hooks: OpenHooks): OpenStep[Handle] =
   ## Step 1: CreateFileW. A target is opened with `disposition` (OPEN_ALWAYS by
   ## default) and never truncated, with write-through when asked. A failure is
   ## phOpen: the only step whose failure the filesystem's refusal can be.
@@ -100,15 +107,12 @@ proc openHandle(path, spelling: string; role: Role; disposition: TargetDispositi
               (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
               (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
   var h = invalidHandleValue
-  var seamCode = 0'u32
-  when defined(winddNobufSeam):
-    if not buffered and marked(spelling, ".nobuf."):
-      seamCode = errorInvalidParameter
-  if seamCode == 0:
+  let refused = if buffered: 0'u32 else: hooks.refuseOpen(spelling)
+  if refused == 0:
     h = createFileW(addr w[0], access, share, nil, createDisp, flags, nil)
   if h != invalidHandleValue:
     return ok(h)
-  let code = if seamCode != 0: seamCode else: getLastError()
+  let code = if refused != 0: refused else: getLastError()
   if role == rDst and code == ERROR_ACCESS_DENIED:
     # Say what is wrong rather than "access denied", which suggests elevation.
     let attrs = getFileAttributesW(addr w[0])
@@ -151,19 +155,19 @@ proc verifyProbedFile(hi: HandleInfo; role: Role;
   ok()
 
 proc chooseUnit(h: Handle; role: Role; spelling: string;
-                buffered: bool): OpenStep[int] =
+                buffered: bool; hooks: OpenHooks): OpenStep[int] =
   ## Step 5: the handle's unit. No usable one means the unbuffered path cannot
   ## be established on this filesystem: the same class of refusal as a failed
   ## open or probe, so the buffered reopen may absorb it (the file exists now;
   ## phProbe reopens it as it is). A buffered handle needs no alignment, so it
   ## does not depend on the query that failed, and bufferedUnit stands.
-  let q = fileUnit(h, role, spelling)
+  let q = fileUnit(h, role, spelling, hooks)
   if q.isOk: return ok(q.get)
   if buffered: return ok(bufferedUnit)
   err(refusal(q.error, phProbe))
 
 proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
-                     unit: int): OpenStep[void] =
+                     unit: int; hooks: OpenHooks): OpenStep[void] =
   ## Step 6: one unit, aligned, at offset 0. Alignment is right by construction
   ## here, so a failure is the filesystem's refusal and not a windd bug.
   ##  - size > 0 (a source, or a target with data): read the unit back. A
@@ -183,11 +187,8 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   let pb = pbr.get
   let probeWrite = size == 0
   let io = newWin32Io(if probeWrite: ioWrite else: ioRead, 0, unit, pb.data)
-  var code = 0'u32
-  when defined(winddNobufSeam):
-    # Decided before any I/O, so a refused write probe leaves nothing behind.
-    if marked(spelling, ".probefail.") or marked(spelling, ".ioref."):
-      code = errorInvalidParameter
+  # Decided before any I/O, so a refused write probe leaves nothing behind.
+  var code = hooks.refuseProbe(spelling)
   if code == 0:
     startWin32Io(h, io)
     let r = finishWin32Io(h, role, spelling, io)
@@ -204,20 +205,20 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ok()
 
 proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity];
-              disposition: TargetDisposition; writeThrough, buffered: bool):
-             OpenStep[Win32File] =
+              disposition: TargetDisposition; writeThrough, buffered: bool;
+              hooks: OpenHooks): OpenStep[Win32File] =
   ## The steps above, in order. The handle is owned by the endpoint from the
   ## moment it exists, so any step's failure closes it.
-  let h = ?openHandle(path, spelling, role, disposition, writeThrough, buffered)
+  let h = ?openHandle(path, spelling, role, disposition, writeThrough, buffered, hooks)
   let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role,
                     buffered: buffered)
   if role == rDst: ? verifyIsFile(h, role)
   let hi = ?readInfo(h, role, spelling)
   if role == rDst: ? verifyProbedFile(hi, role, probedId)
   let size = hi.size.get
-  let unit = ?chooseUnit(h, role, spelling, buffered)
+  let unit = ?chooseUnit(h, role, spelling, buffered, hooks)
   if not buffered and (size > 0 or role == rDst):
-    ? probeUnbuffered(h, role, spelling, size, unit)
+    ? probeUnbuffered(h, role, spelling, size, unit, hooks)
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   f.geo = Geometry(length: some(size), unit: unit,
@@ -231,11 +232,13 @@ proc openOnce(path, spelling: string; role: Role; probedId: Option[FileIdentity]
 proc openFile*(path, spelling: string; role: Role;
                probedId = none(FileIdentity);
                disposition = tdAlways; writeThrough = false;
-               allowFallback = true): Result[Win32File, WinddError] =
+               allowFallback = true,
+               hooks = realHooks()): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
-  let first = openOnce(path, spelling, role, probedId, disposition, writeThrough, false)
+  let first = openOnce(path, spelling, role, probedId, disposition, writeThrough,
+                       false, hooks)
   if first.isOk: return ok(first.get)
   let refused = first.error
   if not fallsBack(refused.err.code, refused.phase):
@@ -251,7 +254,7 @@ proc openFile*(path, spelling: string; role: Role;
   # The probe failed after the open created or found the file: reopen it as
   # it now is, whatever disposition asked for.
   let again = if refused.phase == phProbe: tdExisting else: disposition
-  let second = openOnce(path, spelling, role, probedId, again, writeThrough, true)
+  let second = openOnce(path, spelling, role, probedId, again, writeThrough, true, hooks)
   if second.isErr: return err(second.error.err)
   let f = second.get
   f.bufferedWhy = refused.err.msg
@@ -271,17 +274,6 @@ method start*(e: Win32File; io: Io) =
   startWin32Io(e.fh.h, io)
 
 method finish*(e: Win32File; io: Io): Result[int, WinddError] =
-  when defined(winddNobufSeam):
-    # A transfer (not the open or the probe) refused with 87 after the first
-    # one: the shape of an alignment bug, which must stay exit 3.
-    # A redirector that accepts the unbuffered open and refuses the I/O
-    # (s23): the probe and every transfer on an unbuffered handle give 87.
-    if not e.buffered and marked(e.spelling, ".ioref."):
-      return IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
-                                     e.role, io.off, errorInvalidParameter, e.spelling))
-    if io.off > 0 and marked(e.spelling, ".midfail."):
-      return IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
-                                     e.role, io.off, errorInvalidParameter, e.spelling))
   finishWin32Io(e.fh.h, e.role, e.spelling, io)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
@@ -292,11 +284,6 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
-  when defined(winddNobufSeam):
-    # ".flushfail." (s27): FlushFileBuffers failing as it does on a device that
-    # cannot commit its cache, ERROR_IO_DEVICE (1117).
-    if e.role == rDst and marked(e.spelling, ".flushfail."):
-      return VoidResult.err(win32Error(opFlush, e.role, 0, 1117'u32, e.spelling))
   if flushFileBuffers(e.fh.h) == 0:
     return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError(), e.spelling))
   VoidResult.ok()

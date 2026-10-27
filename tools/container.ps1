@@ -52,10 +52,12 @@ function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]]
 Build
 if ($Command -eq 'build') { exit 0 }
 
-# The s19 seam build: the same exe plus -d:winddNobufSeam, which lets a path
-# marker stand in for a filesystem that refuses FILE_FLAG_NO_BUFFERING. It is
-# a test fixture; the release exe above never contains it.
-$seamExe = 'C:\app\bin\windd-nobufseam.exe'
+# The seam build (bin\seam\windd.exe, apart from the release exe): the same exe
+# plus -d:winddNobufSeam, which compiles faults.nim in so a marker in an
+# operand can stand in for a filesystem that refuses FILE_FLAG_NO_BUFFERING. It
+# is a test fixture; the release exe above never contains it.
+$seamExe = 'C:\app\bin\seam\windd.exe'
+New-Item -ItemType Directory -Force (Split-Path $seamExe) | Out-Null
 Build $seamExe 'C:\nc\windd-seam' @('-d:winddNobufSeam')
 
 $tests = foreach ($p in $Paths) {

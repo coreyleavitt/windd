@@ -3,7 +3,8 @@
 
 import std/[atomics, options, unittest]
 import vendor/results
-import windd/[endpoint, errors, memendpoint, plan, engine]
+import windd/[endpoint, errors, nullendpoint, plan, engine]
+import ../support/memendpoint
 
 proc pattern(n: int; seed = 0): seq[byte] =
   ## Non-repeating bytes, never zero, so zeros in a result are always padding.

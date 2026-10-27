@@ -5,7 +5,7 @@
 
 import std/[monotimes, options, os, strutils, times]
 import errors, win32error
-import admit, alignedbuf, engine, endpoint, help, interrupt, inventory, memendpoint, nobuf, operands, output, plan, probe, progress,
+import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 
 proc progressInterval(): Duration =
@@ -52,7 +52,7 @@ proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role): Result[Probed, Win
   if result.isOk: tr.traceProbe(role, result.get)
 
 proc fileOpened(f: Win32File): Opened =
-  Opened(ep: f, notice: if f.buffered:
+  Opened(ep: decorate(f), notice: if f.buffered:
                           bufferedNotice(f.role, f.spelling, f.bufferedWhy) & "\n"
                         else: "")
 
@@ -65,7 +65,7 @@ proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
     if d.isErr: return err(report(d.error, spec.spelling))
     ok(Opened(ep: d.get))
   of rtFile:
-    let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect)
+    let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect, hooks = fileHooks())
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(fileOpened(f.get))
   of rtNull:
@@ -80,7 +80,7 @@ proc openTarget(route: Route; spec: EndpointSpec; probed: Probed; pol: PolicyBit
   of rtFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     let f = openFile(spec.path, spec.spelling, rDst, probed.id, disp, pol.writeThrough,
-                     allowFallback = not pol.dstDirect)
+                     allowFallback = not pol.dstDirect, hooks = fileHooks())
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(fileOpened(f.get))
   of rtDevice:
@@ -152,14 +152,7 @@ proc runCopy(a: Operands): int =
     obs = proc (dstOff: int64; len: int) =
       seen += len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  var alloc: BufAlloc = newAlignedBuf
-  when defined(winddNobufSeam):
-    # Test-build seam (with win32file's markers): ".allocfail." in the target
-    # spelling makes the transfer buffers fail as VirtualAlloc does under a
-    # commit limit, ERROR_NOT_ENOUGH_MEMORY (8).
-    if ".allocfail." in a.dst:
-      alloc = proc (size: int): AllocResult = AllocResult.err(8'u32)
-  let outcome = copy(p.get, src, dst, obs, addr stopFlag, alloc)
+  let outcome = copy(p.get, src, dst, obs, addr stopFlag, allocatorFor(a.dst))
   emit(sErr, prog.finish())
 
   # Report.

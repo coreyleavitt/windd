@@ -82,6 +82,46 @@ function Test-SrcOpen($run, [string] $kind) {
   (Get-Field $o[0] 'kind') -eq $kind -and ($mode -band 8) -eq 8 -and (Get-Field $o[0] 'buffered') -eq '0'
 }
 
+# True when the dst open line is a file opened unbuffered: kind=file, mode bit
+# 0x8 (FILE_NO_INTERMEDIATE_BUFFERING, read back from the kernel), buffered=0,
+# and no 'opened buffered' notice on stderr (RFC-0001 definition of done: the
+# bit on every handle).
+function Test-DstOpen($run) {
+  $o = Get-TraceLine $run 'open role=dst '
+  if ($o.Count -ne 1) { return $false }
+  $mode = [Convert]::ToUInt32((Get-Field $o[0] 'mode'), 16)
+  (Get-Field $o[0] 'kind') -eq 'file' -and ($mode -band 8) -eq 8 -and
+    (Get-Field $o[0] 'buffered') -eq '0' -and -not $run.Output.Contains('opened buffered')
+}
+
+# Independent adapter oracle: IOCTL_STORAGE_QUERY_PROPERTY with
+# StorageAdapterProperty on the physical drive, then the RFC s8 cap (min of
+# MaximumTransferLength and MaximumPhysicalPages * page size, 0 and 0xFFFFFFFF
+# unbounded, the DWORD bound, rounded down to a unit multiple). Shares no code
+# with windd.
+function Get-AdapterCap([int] $number, [int64] $unit) {
+  $path = '\\.\PhysicalDrive' + $number
+  $h = [WinddTest.Adapter]::CreateFileW($path, 0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+  if ($h -eq [IntPtr](-1)) { throw "oracle: cannot open $path" }
+  try {
+    $q = New-Object byte[] 12
+    $q[0] = 1   # PropertyId = StorageAdapterProperty; QueryType 0 = standard
+    $o = New-Object byte[] 64
+    [uint32] $ret = 0
+    if (-not [WinddTest.Adapter]::DeviceIoControl($h, 0x2D1400, $q, 12, $o, 64, [ref]$ret, [IntPtr]::Zero)) {
+      throw "oracle: IOCTL_STORAGE_QUERY_PROPERTY failed on $path"
+    }
+  } finally { [void][WinddTest.Adapter]::CloseHandle($h) }
+  $mtl = [BitConverter]::ToUInt32($o, 8)
+  $mpp = [BitConverter]::ToUInt32($o, 12)
+  $page = [int64][Environment]::SystemPageSize
+  Write-Host "oracle: PhysicalDrive$number MaximumTransferLength=$mtl MaximumPhysicalPages=$mpp page=$page"
+  [int64] $cap = 4294967295
+  if ($mtl -ne 0 -and $mtl -ne 4294967295) { $cap = [Math]::Min($cap, [int64]$mtl) }
+  if ($mpp -ne 0 -and $mpp -ne 4294967295) { $cap = [Math]::Min($cap, [int64]$mpp * $page) }
+  $cap - ($cap % $unit)
+}
+
 function Get-Hash([byte[]] $b) {
   [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
 }
@@ -99,8 +139,9 @@ function Test-Image([string] $name, [string[]] $WinddArgs, [byte[]] $want, [stri
   $got = if (Test-Path $out) { [IO.File]::ReadAllBytes($out) } else { [byte[]]@() }
   $same = $got.Length -eq $want.Length -and (Get-Hash $got) -eq (Get-Hash $want)
   $open = Test-SrcOpen $r $kind
-  Vector $name ($r.Code -eq 0 -and $same -and $open) `
-    "code=$($r.Code) bytes=$($got.Length)/$($want.Length) equal=$same srcOpenOk=$open output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  $dopen = Test-DstOpen $r
+  Vector $name ($r.Code -eq 0 -and $same -and $open -and $dopen) `
+    "code=$($r.Code) bytes=$($got.Length)/$($want.Length) equal=$same srcOpenOk=$open dstOpenOk=$dopen output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
   Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
   $r
 }
@@ -119,6 +160,15 @@ function Test-Refused([string] $name, [string] $target, [string] $srcFile) {
 Add-Type -Namespace WinddTest -Name Dos -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
 public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, uint max);
+'@
+
+Add-Type -Namespace WinddTest -Name Adapter -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+public static extern System.IntPtr CreateFileW(string name, uint access, uint share, System.IntPtr sa, uint disp, uint flags, System.IntPtr tmpl);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool DeviceIoControl(System.IntPtr h, uint code, byte[] inBuf, uint inSize, byte[] outBuf, uint outSize, ref uint returned, System.IntPtr ov);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern bool CloseHandle(System.IntPtr h);
 '@
 
 $rawVhd = Join-Path $tmp 'raw.vhd'
@@ -149,13 +199,18 @@ try {
   # --transfer-size=16M: the clamped size, from the same trace.
   $r = Test-Image 'disk --transfer-size=16M' @("if=disk:$n", '--transfer-size=16M') $payload 'disk'
   $x = Get-TraceLine $r 'xfer '
-  $want = [Math]::Min(16MB, $maxxfer)
+  $cap = Get-AdapterCap $n $unit
+  Write-Host "oracle: adapter cap=$cap windd maxxfer=$maxxfer"
+  Vector 'maxxfer equals the independent adapter cap' ($maxxfer -eq $cap) "maxxfer=$maxxfer oracle=$cap"
+  $want = [Math]::Min(16MB, $cap)
   $want = $want - ($want % $unit)
   $got = if ($x.Count -eq 1) { [int64](Get-Field $x[0] 'size') } else { -1 }
   Vector 'transfer-size=16M clamps to min(16M, maxxfer) rounded to the unit' ($got -eq $want) "xfer=$got want=$want maxxfer=$maxxfer"
 
   $r = Invoke-Windd 'disk to nul' @("if=disk:$n", 'of=nul')
-  Vector 'of=nul from disk exits 0' ($r.Code -eq 0 -and (Test-SrcOpen $r 'disk')) "code=$($r.Code) $($r.Output.Trim())"
+  $nulOpen = Get-TraceLine $r 'open role=dst '
+  $nulOk = $nulOpen.Count -eq 1 -and (Get-Field $nulOpen[0] 'kind') -eq 'null'
+  Vector 'of=nul from disk exits 0, dst is kind=null' ($r.Code -eq 0 -and (Test-SrcOpen $r 'disk') -and $nulOk) "code=$($r.Code) $($r.Output.Trim())"
 
   # ---------------- formatted fixture ----------------
   $fmt = New-FormattedVhd -Path $fmtVhd -SizeBytes 64MB
@@ -175,6 +230,12 @@ try {
   Write-Host "formatted fixture: partition offset $($fmt.PartitionOffset) size $($fmt.PartitionSize)"
 
   $r = Test-Image "$volSpell whole volume" @("if=$volSpell") $oracle 'volume'
+  # The adapter is the disk's: the volume handle must report the same cap.
+  $volSrc = (Get-TraceLine $r 'open role=src ')[0]
+  $volMax = [int64](Get-Field $volSrc 'maxxfer')
+  $volCap = Get-AdapterCap $mf.Number ([int64](Get-Field $volSrc 'unit'))
+  Write-Host "oracle: volume adapter cap=$volCap windd maxxfer=$volMax"
+  Vector 'volume maxxfer equals the independent adapter cap' ($volMax -eq $volCap) "maxxfer=$volMax oracle=$volCap"
   $r = Test-Image "$dotSpell whole volume" @("if=$dotSpell") $oracle 'volume'
 
   # The extended-DASD check: the file system ends before the partition does.

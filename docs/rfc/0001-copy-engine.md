@@ -159,7 +159,7 @@ body  = "Wiring audit W1 (kind 2). wantsElevationHint is consumed by openDevice 
 [[slice]]
 id    = "s21"
 title = "Wiring W2: the device gate proves the target handle unbuffered, takes the transfer cap from its own oracle, and measures the extended-DASD mutation"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_e2e.ps1"
 body  = "Wiring audit W2 (kind 2 on the load-bearing property; kind 7 on two mutation rows). device_e2e.ps1 decodes only `open role=src` (tests/host/device_e2e.ps1#L78-L83); the definition of done requires the mode bit on every handle. Add a dst assertion (kind=file, mode band 8, buffered=0, no 'opened buffered' notice) to every image vector. The --transfer-size=16M vector derives its expected size from windd's own maxxfer (device_e2e.ps1#L137): read the adapter limit independently (IOCTL_STORAGE_QUERY_PROPERTY StorageAdapterProperty via P/Invoke) and compare. Measure the extended-DASD mutation red once on a throwaway branch (remove the FSCTL at src/windd/win32device.nim#L141, run host.yml, record the run id, delete the branch)."
 

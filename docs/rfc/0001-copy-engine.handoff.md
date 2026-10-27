@@ -153,7 +153,7 @@ run of tests/host/*.ps1.
 - [x] s18 interrupt (exit 4)
 - [x] s19 no-buffering-refused fallback
 - [ ] s20 W1 elevation hint on a denied device probe
-- [ ] s21 W2 device gate: target mode, independent cap oracle, DASD mutation measured
+- [x] s21 W2 device gate: target mode, independent cap oracle, DASD mutation measured (host: DEVICE-E2E: PASS, run 40458899629 at the same script, before the docs-only squash (d536c9b); DASD mutation red, run 40458888728: the five volume vectors fail with exit 3 short read, disk vectors stay ok; dst-assertion RED run 40458883199)
 - [ ] s22 W3 direct flags forbid the fallback
 - [ ] s23 W4 short and empty targets probed
 - [ ] s24 W5 volume vs disk by the extents ioctl

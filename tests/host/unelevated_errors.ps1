@@ -19,6 +19,9 @@
 #     is never access denied); t_elevation_hint.nim's truth table catches it.
 #   * a decision that never hints: only the demoted vectors here catch it
 #     (and the truth table).
+#   * a decision that hints only in openDevice (not on the zero-access probe):
+#     caught only by the demoted volume vectors (vol:X, \\.\X:, \\?\Volume{GUID}),
+#     whose image-file DACL refuses the probe itself with error 5 (s20).
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -53,6 +56,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-unelev-' + [guid]::NewGuid()
 $outDir = Join-Path $tmp 'out'
 [IO.Directory]::CreateDirectory($outDir) | Out-Null
 $vhd = Join-Path $tmp 'raw.vhd'
+$fmtVhd = $null
 
 try {
   $payload = New-Object byte[] (4MB)
@@ -94,12 +98,72 @@ try {
     Vector "elevated if=$spell carries no hint (exit $code)" (-not $o.Contains($hint)) $o
     Vector "elevated if=$spell is not access denied" (-not $o.Contains('(error 5)')) $o
   }
+
+  # ---- volume spellings (s20): the zero-access probe is refused, not the open ----
+  # Mount-DiskImage attaches with no security descriptor, so the volume device
+  # takes the image file's DACL (SYSTEM, Administrators, the admin) and a
+  # demoted zero-access open of the volume is error 5 while the disk opens.
+  # Do not grant the demotion user access to this image.
+  $script:fmtVhd = Join-Path $tmp 'fmt.vhd'
+  $fmt = New-FormattedVhd -Path $fmtVhd -SizeBytes 64MB
+  $mf = Mount-TestVhd -Path $fmtVhd -WaitForVolume
+  $letter = $mf.Volume.DriveLetter
+  if (-not $letter) {
+    try {
+      Get-Partition -DiskNumber $mf.Number | Where-Object { $_.Type -ne 'Reserved' } |
+        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
+    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
+    $v = Get-Partition -DiskNumber $mf.Number | Get-Volume | Where-Object { $_.DriveLetter } | Select-Object -First 1
+    if ($v) { $letter = "$($v.DriveLetter):" }
+  }
+  $guid = [regex]::Match($mf.Volume.Path, '\{[0-9a-fA-F-]+\}').Value
+  $volSpellings = @("\\?\Volume$guid")
+  if ($letter) {
+    $L = $letter.TrimEnd(':').ToUpperInvariant()
+    $volSpellings = @("vol:$L", "\\.\${L}:") + $volSpellings
+  } else {
+    Write-Host 'note: no drive letter; only the Volume{GUID} spelling is exercised'
+  }
+  Write-Host "volume fixture: PhysicalDrive$($mf.Number), spellings: $($volSpellings -join ' ')"
+  $imgBytes = Read-VhdSlice -Path $fmtVhd -Offset $fmt.PartitionOffset -Length 1MB
+
+  foreach ($spell in $volSpellings) {
+    $tag = 'vol_' + ($spell -replace '[^A-Za-z0-9]', '_')
+    $of = Join-Path $outDir ("demoted$tag.bin")
+    $run = Invoke-Demoted -FilePath $exe -ArgumentList @("if=$spell", "of=$of", 'bs=1M', 'count=1')
+    [IO.File]::WriteAllText((Join-Path $results "unelevated_errors_demoted$tag.txt"),
+      "exit=$($run.ExitCode)`n--- stderr ---`n$($run.StdErr)")
+    $err = $run.StdErr.Trim()
+    Vector "demoted if=$spell exits 2" ($run.ExitCode -eq 2) "exit=$($run.ExitCode) stderr=$err"
+    Vector "demoted if=$spell names 'opening source' and the endpoint" `
+      ($err.Contains('opening source') -and $err.Contains($spell)) $err
+    Vector "demoted if=$spell carries (error 5)" ($err.Contains('(error 5)')) $err
+    Vector "demoted if=$spell carries the hint '$hint'" ($err.Contains($hint)) $err
+
+    $of2 = Join-Path $outDir ("elevated$tag.bin")
+    $o = & $exe "if=$spell" "of=$of2" 'bs=1M' 'count=1' 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    [IO.File]::WriteAllText((Join-Path $results "unelevated_errors_elevated$tag.txt"),
+      "exit=$code`n--- output ---`n$o")
+    Vector "elevated if=$spell exits 0" ($code -eq 0) "exit=$code $o"
+    Vector "elevated if=$spell carries no hint" (-not $o.Contains($hint)) $o
+    $same = $false
+    if ($code -eq 0 -and (Test-Path $of2) -and (Get-Item $of2).Length -ge 1MB) {
+      $got = [IO.File]::ReadAllBytes($of2)
+      $same = Test-BytesEqual $got 0 $imgBytes 0 1MB
+    }
+    Vector "elevated if=$spell copies the first MiB of the partition" $same
+  }
+
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace
   $failures++
 } finally {
   try { Remove-DemotionUser } catch { Write-Host "warning: Remove-DemotionUser: $($_.Exception.Message)" }
+  if ($fmtVhd) {
+    try { Dismount-TestVhd -Path $fmtVhd } catch { Write-Host "warning: could not detach ${fmtVhd}: $($_.Exception.Message)" }
+  }
   try { Dismount-TestVhd -Path $vhd } catch { Write-Host "warning: could not detach ${vhd}: $($_.Exception.Message)" }
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

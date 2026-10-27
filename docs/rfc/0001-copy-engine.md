@@ -716,7 +716,7 @@ mutation checks each turn a gate red:
 | replace the final length with `dstOff + bytesOut` under notrunc | s16 (notrunc lock vector: the longer target keeps its length) |
 | remove the zero-access device probe | s6 (`GLOBALROOT` and symlink spellings) |
 | remove the `maxTransfer` cap | s2, s8 (trace size) |
-| remove the extended-DASD FSCTL | s8 (last sectors of `vol:X`) |
+| remove the extended-DASD FSCTL | s8 (whole-volume copies and last sectors of `vol:X`; measured red in run 40458888728) |
 | accept any short read | s16 (source shorter than planned) |
 | remove the same-file check | s12 (hardlink vector) |
 | remove the flush | s12 (trace) |

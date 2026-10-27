@@ -23,7 +23,8 @@ when defined(winddNobufSeam):
   # marker in the spelling makes this filesystem "refuse" unbuffered I/O the
   # way a redirector does, with ERROR_INVALID_PARAMETER: ".nobuf." refuses the
   # open, ".probefail." the probe, ".ioref." (s23) every I/O on an unbuffered
-  # handle after a successful open, ".midfail." a transfer past offset 0.
+  # handle after a successful open, ".midfail." a transfer past offset 0,
+  # ".flushfail." (s27) the final flush of a target.
   proc marked(spelling, marker: string): bool = marker in spelling
 
 proc openOnce(path, spelling: string; role: Role; probedId: Option[ObjectId];
@@ -212,6 +213,11 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
+  when defined(winddNobufSeam):
+    # ".flushfail." (s27): FlushFileBuffers failing as it does on a device that
+    # cannot commit its cache, ERROR_IO_DEVICE (1117). Nothing is traced.
+    if e.role == rDst and marked(e.spelling, ".flushfail."):
+      return VoidResult.err(win32Error(opFlush, e.role, 0, 1117'u32, e.spelling))
   if flushFileBuffers(e.fh.h) == 0:
     return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError(), e.spelling))
   trace(flushLine(e.role))     # only after FlushFileBuffers succeeded

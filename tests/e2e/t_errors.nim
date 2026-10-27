@@ -282,6 +282,40 @@ suite "elevation hint (s17): the container is elevated, so none appears":
     removeFile(sp)
     removeFile(dp)
 
+  test "a file-path source whose zero-access probe is denied: exit 2, error 5, no hint (s27)":
+    # Denying read-attributes alone does not stop the probe (the container
+    # token passes it); denying SYNCHRONIZE does, because CreateFile adds that
+    # right to even a zero-access synchronous open. The probe line is absent
+    # from the trace, which proves the denial came from the probe and not from
+    # the later open.
+    # Measured limit: the container token is elevated, so wantsElevationHint is
+    # false here whatever isDeviceEndpoint says; passing `true` for it at
+    # cli.nim's source complainProbe leaves this vector green. It pins the
+    # probe-stage denial and the message; the hint's false side is killable
+    # only under a non-elevated token (tests/host/unelevated_errors.ps1).
+    let sp = scratch("probedenied.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(4 * K))
+    let (_, rc) = execCmdEx("icacls \"" & sp & "\" /deny *S-1-1-0:(S)")
+    require rc == 0
+    let traceFile = scratch("trace.txt")
+    let p = startProcess(exe, args = @["if=" & sp, "of=" & dp],
+                         env = childEnv({"WINDD_TRACE": traceFile}), options = {})
+    let err = p.errorStream.drain()
+    discard p.outputStream.drain()
+    let code = p.waitForExit()
+    p.close()
+    discard execCmdEx("icacls \"" & sp & "\" /remove:d *S-1-1-0")
+    check code == 2
+    check err.contains("(error 5)")
+    check err.contains("opening source")
+    check hintText notin err
+    let traced = if fileExists(traceFile): readFile(traceFile) else: ""
+    check "probe role=src" notin traced
+    check not fileExists(dp)
+    removeFile(traceFile)
+    removeFile(sp)
+
   test "a device endpoint that fails to open under the elevated token carries no hint":
     # Whatever the container does with a physical drive (it may open, or fail
     # with some code), an elevated process never gets the hint.

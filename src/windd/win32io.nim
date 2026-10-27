@@ -4,9 +4,14 @@
 ## Every data handle is opened FILE_FLAG_OVERLAPPED. Each transfer record owns
 ## a manual-reset event, set in its OVERLAPPED's hEvent: the event outlives the
 ## transfer so the record can be re-armed, it is manual-reset so a multi-wait
-## cannot consume it ahead of GetOverlappedResult, and an owner closes it when
-## the record goes. `start` never blocks on the handle; `finish` waits for the
-## completion and reads the byte count from GetOverlappedResult.
+## cannot consume it ahead of GetOverlappedResult, and the record closes it when
+## it goes. `start` re-arms the record and never blocks on the handle; `poll`
+## reads the kernel's status without blocking; `finish` waits for the
+## completion and reads the byte count from GetOverlappedResult; `cancel` is
+## CancelIoEx. The executor owns the wait: `waitAny` over the records' wakes.
+##
+## A record must not be destroyed while its transfer is pending: the kernel
+## holds pointers into it and into the caller's buffer until the completion.
 
 import endpoint, win32, win32error
 
@@ -17,8 +22,6 @@ type
   Win32Io* = ref object of Io
     ov: Overlapped
     ev: OsHandle         # the record's own manual-reset event; ov.hEvent aliases it
-    startCode: DWORD     # 0, or the Win32 error ReadFile/WriteFile (or the
-                         # event's creation) failed with
 
 proc `=destroy`(f: OsHandle) =
   if f.h != nil and f.h != invalidHandleValue:
@@ -26,42 +29,83 @@ proc `=destroy`(f: OsHandle) =
 
 proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}
 
-proc newWin32Io*(kind: IoKind; off: int64; len: int;
-                 buf: ptr UncheckedArray[byte]): Io =
-  let w = Win32Io(off: off, len: len, buf: buf, kind: kind,
-                  ov: Overlapped(offset: uint32(off and 0xFFFFFFFF'i64),
-                                 offsetHigh: uint32(off shr 32)))
+proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
+  ## A record with its event. The event failing to exist is an allocation
+  ## failure (exit 2), before any I/O.
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil:
-    w.startCode = getLastError()     # reported by finish; nothing is issued
-  else:
-    w.ev = OsHandle(h: ev)
-    w.ov.hEvent = ev
-  w
+    return Result[Io, WinddError].err(
+      win32Error(opAlloc, role, 0, getLastError(), spelling, "creating the transfer event"))
+  let w = Win32Io(ev: OsHandle(h: ev))
+  w.ov.hEvent = ev
+  w.wake = Waitable(ev)
+  Result[Io, WinddError].ok(Io(w))
 
-proc startWin32Io*(h: Handle; io: Io) =
+proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind;
+                   off: int64; len: int; buf: ptr UncheckedArray[byte]): Started =
+  ## Re-arm the record (new offset, length, buffer and kind; the kernel's
+  ## status words cleared; the event kept) and issue the transfer.
   let w = Win32Io(io)
-  if w.startCode != 0: return
+  io.arm(kind, off, len, buf)
+  w.ov.internal = 0
+  w.ov.internalHigh = 0
+  w.ov.offset = uint32(off and 0xFFFFFFFF'i64)
+  w.ov.offsetHigh = uint32(off shr 32)
   let done =
-    if io.kind == ioRead:
-      readFile(h, io.buf, DWORD(io.len), nil, addr w.ov)
-    else:
-      writeFile(h, io.buf, DWORD(io.len), nil, addr w.ov)
-  if done == 0:
-    let code = getLastError()
-    if code != ERROR_IO_PENDING:
-      w.startCode = code
+    if kind == ioRead: readFile(h, buf, DWORD(len), nil, addr w.ov)
+    else: writeFile(h, buf, DWORD(len), nil, addr w.ov)
+  if done != 0:
+    return stDone                    # completed at issue; finish reads the count
+  let code = getLastError()
+  if code == ERROR_IO_PENDING:
+    return stPending
+  # Refused at issue: settled now, so finish has nothing to wait for.
+  if code == ERROR_HANDLE_EOF:
+    io.settle(IoResult.ok(0))
+  else:
+    io.settle(IoResult.err(win32Error(if kind == ioRead: opRead else: opWrite,
+                                      role, off, code, spelling)))
+  stDone
+
+proc pollWin32Io*(io: Io): bool =
+  ## The kernel marks the status word before it signals the event.
+  io.state != ioPending or Win32Io(io).ov.internal != uint(STATUS_PENDING)
 
 proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int, WinddError] =
+  if io.state == ioSettled: return io.res
   let w = Win32Io(io)
-  var code = w.startCode
   var n: DWORD
-  if code == 0:
-    if getOverlappedResult(h, addr w.ov, addr n, 1) == 0:
-      code = getLastError()
+  var code = 0'u32
+  if getOverlappedResult(h, addr w.ov, addr n, 1) == 0:
+    code = getLastError()
   if code == ERROR_HANDLE_EOF:
-    return IoResult.ok(0)
+    return io.settle(IoResult.ok(0))
   if code != 0:
-    let op = if io.kind == ioRead: opRead else: opWrite
-    return IoResult.err(win32Error(op, role, io.off, code, spelling))
-  IoResult.ok(int(n))
+    return io.settle(IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
+                                             role, io.off, code, spelling)))
+  io.settle(IoResult.ok(int(n)))
+
+proc cancelWin32Io*(h: Handle; io: Io) =
+  ## Ask the kernel to abandon the transfer; the record still needs its finish
+  ## (which then reports ERROR_OPERATION_ABORTED, unless it had already
+  ## completed). Nothing in flight (ERROR_NOT_FOUND: it completed first) is not
+  ## an error; any other failure is a programming error (a bad handle).
+  if io.state != ioPending: return
+  let w = Win32Io(io)
+  if cancelIoEx(h, addr w.ov) == 0:
+    doAssert getLastError() == ERROR_NOT_FOUND, "CancelIoEx failed"
+
+proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
+  ## Block until one of the records' events is signalled or `ms` elapses
+  ## (INFINITE waits forever). Returns the lowest signalled index, or -1 on
+  ## timeout. At most MAXIMUM_WAIT_OBJECTS (64) wakes; a failed wait is a
+  ## programming error (a closed or nil handle).
+  doAssert wakes.len <= MAXIMUM_WAIT_OBJECTS, "waitAny: more than 64 wakes"
+  if wakes.len == 0:
+    return -1
+  let r = waitForMultipleObjects(DWORD(wakes.len), cast[ptr Handle](unsafeAddr wakes[0]),
+                                 0, ms)
+  if r == WAIT_TIMEOUT:
+    return -1
+  doAssert r < DWORD(wakes.len), "waitAny: the wait failed"
+  int(r - WAIT_OBJECT_0)

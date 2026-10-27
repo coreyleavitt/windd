@@ -1,4 +1,23 @@
 ## The one interface every endpoint implements.
+##
+## Transfers are split-phase so an executor can keep several in flight on one
+## handle. An endpoint makes a transfer record once (`newIo`), and the executor
+## re-arms it for every transfer: `start` issues (and never blocks on an
+## overlapped handle), `poll` asks without blocking, `finish` waits and settles,
+## `cancel` asks the kernel to abandon it. A cancelled record still needs its
+## `finish`, which is the point at which the kernel has let go of the buffer.
+##
+## Rules of the interface:
+##  - `wake` is consulted only when `start` returned stPending. A transfer that
+##    settled inside `start` (Mem, Null, an error at issue, end of file) returns
+##    stDone, and its `wake` is not meaningful.
+##  - `finish` is idempotent once the record is settled: it returns the same
+##    result until the record is started again.
+##  - A decorator never subclasses Io. It returns `inner.newIo()` and keeps any
+##    per-record state of its own beside it (faults.nim), so the record's
+##    kernel-visible fields stay in one place.
+##  - Every base method is `raises: []` and `gcsafe`: no override raises, so
+##    an executor's single exit path cannot be skipped by an exception.
 
 import std/options
 import vendor/results
@@ -33,11 +52,29 @@ type
 
   IoKind* = enum ioRead, ioWrite
 
+  Waitable* = distinct pointer
+    ## What an executor waits on for one pending transfer: a Win32 event handle
+    ## (win32io.waitAny), nil when the record settles inside start.
+
+  Started* = enum
+    stDone      ## settled inside start: poll is true, finish returns at once
+    stPending   ## issued; `wake` signals when it completes
+
+  IoState* = enum
+    ioIdle      ## made by newIo, never started
+    ioPending   ## started; finish has not yet consumed the completion
+    ioSettled   ## finish (or start, on an immediate outcome) holds the result
+
   Io* = ref object of RootObj
+    ## One transfer record, re-armed by every start. The caller owns `buf` and
+    ## must keep the record, its buffer and its endpoint alive until finish.
     off*: int64
     len*: int
     buf*: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
     kind*: IoKind
+    state*: IoState
+    wake*: Waitable                  # set by newIo; consulted only after stPending
+    res*: Result[int, WinddError]    # valid once state == ioSettled
 
   Endpoint* = ref object of RootObj
     geo*: Geometry
@@ -77,7 +114,7 @@ proc info*(e: Endpoint): EndpointInfo =
 
 # The interface is total. Nim cannot make a method's override mandatory at
 # compile time, so no base method crashes: each default is an ordinary value
-# (a plain Io, a no-op start, a typed "not implemented" error), and an
+# (a plain Io, a start that settles with a typed "not implemented" error), and an
 # endpoint that forgets an override fails that operation as a reported error
 # in words. Capabilities are checked by the planner before any I/O; the engine
 # calls setEof only for cResize.
@@ -89,26 +126,54 @@ proc baseInfo*(e: Endpoint; kind: EndpointKind): OpenInfo =
 
 const notImplemented = "this endpoint does not implement it"
 
-method newIo*(e: Endpoint; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io {.base.} =
-  Io(off: off, len: len, buf: buf, kind: kind)
+proc arm*(io: Io; kind: IoKind; off: int64; len: int;
+          buf: ptr UncheckedArray[byte]) {.raises: [], gcsafe.} =
+  ## What every start does first: the record describes the new transfer and is
+  ## pending until something settles it.
+  io.kind = kind
+  io.off = off
+  io.len = len
+  io.buf = buf
+  io.state = ioPending
 
-method start*(e: Endpoint; io: Io) {.base.} =
+proc settle*(io: Io; r: IoResult): IoResult {.raises: [], gcsafe, discardable.} =
+  ## Record the outcome; later finishes return it unchanged.
+  io.res = r
+  io.state = ioSettled
+  r
+
+method newIo*(e: Endpoint): Result[Io, WinddError] {.base, raises: [], gcsafe.} =
+  ## One reusable transfer record. Failing to make one (an event could not be
+  ## created) is an allocation failure, reported before any I/O.
+  Result[Io, WinddError].ok(Io())
+
+method start*(e: Endpoint; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started {.base, raises: [], gcsafe.} =
+  io.arm(kind, off, len, buf)
+  io.settle(IoResult.err(WinddError(op: (if kind == ioRead: opRead else: opWrite),
+                                    role: e.role, offset: off,
+                                    msg: "transfers: " & notImplemented)))
+  stDone
+
+method poll*(e: Endpoint; io: Io): bool {.base, raises: [], gcsafe.} =
+  ## Has the transfer completed? Never blocks; true for a record that is
+  ## settled or was never started.
+  true
+
+method finish*(e: Endpoint; io: Io): Result[int, WinddError] {.base, raises: [], gcsafe.} =
+  io.res
+
+method cancel*(e: Endpoint; io: Io) {.base, raises: [], gcsafe.} =
   discard
 
-method finish*(e: Endpoint; io: Io): Result[int, WinddError] {.base.} =
-  IoResult.err(WinddError(op: (if io.kind == ioRead: opRead else: opWrite),
-                          role: e.role, offset: io.off,
-                          msg: "transfers: " & notImplemented))
-
-method setEof*(e: Endpoint; n: int64): Result[void, WinddError] {.base.} =
+method setEof*(e: Endpoint; n: int64): Result[void, WinddError] {.base, raises: [], gcsafe.} =
   VoidResult.err(WinddError(op: opSetEof, role: e.role, offset: n,
                             msg: "setting the end: " & notImplemented))
 
-method flush*(e: Endpoint): Result[void, WinddError] {.base.} =
+method flush*(e: Endpoint): Result[void, WinddError] {.base, raises: [], gcsafe.} =
   VoidResult.err(WinddError(op: opFlush, role: e.role,
                             msg: "flushing: " & notImplemented))
 
-method describe*(e: Endpoint): OpenInfo {.base.} =
+method describe*(e: Endpoint): OpenInfo {.base, raises: [], gcsafe.} =
   ## How this endpoint reports itself in the `open` trace line.
   baseInfo(e, ekFile)

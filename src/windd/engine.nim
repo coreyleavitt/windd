@@ -16,9 +16,10 @@ proc readInto(e: Endpoint; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Result[int, WinddError] =
   ## One read of [off, off + len); the planner keeps it within the endpoint's
   ## maximum transfer. Returns the bytes read; fewer than len means the end.
-  let io = e.newIo(ioRead, off, len, buf)
-  e.start(io)
-  e.finish(io)
+  let io = e.newIo()
+  if io.isErr: return IoResult.err(io.error)
+  discard e.start(io.get, ioRead, off, len, buf)
+  e.finish(io.get)
 
 proc allocFailure(size: int; code: uint32): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
@@ -92,9 +93,12 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
     compose(t, w, stage.data)
 
     # 4. Write it whole.
-    let wr = dst.newIo(ioWrite, t.dstOff, t.len, w)
-    dst.start(wr)
-    let put = dst.finish(wr)
+    let wr = dst.newIo()
+    if wr.isErr:
+      result.error = some(wr.error)
+      break
+    discard dst.start(wr.get, ioWrite, t.dstOff, t.len, w)
+    let put = dst.finish(wr.get)
     if put.isErr:
       result.error = some(put.error)
       break

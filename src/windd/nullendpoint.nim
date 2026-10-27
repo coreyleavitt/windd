@@ -1,14 +1,12 @@
 ## The discarding endpoint (`of=nul`): accepts every aligned write, keeps none.
-## It completes inside start. MemEndpoint, its in-memory sibling, is a test
+## It completes inside start (the base interface's newIo, poll, finish and
+## cancel serve a record that never pends). MemEndpoint, its in-memory sibling, is a test
 ## fixture and lives in tests/support.
 
 import std/options
 import endpoint
 
 type
-  NullIo = ref object of Io
-    res: Result[int, WinddError]
-
   NullEndpoint* = ref object of Endpoint
 
 const errInvalidParameter = 87'u32
@@ -33,15 +31,11 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
     return badParam(e, io, "buffer address not a multiple of the sector size")
   ok(io.len)
 
-method newIo*(e: NullEndpoint; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io =
-  NullIo(off: off, len: len, buf: buf, kind: kind)
-
-method start*(e: NullEndpoint; io: Io) =
-  NullIo(io).res = checkRules(e, io)
-
-method finish*(e: NullEndpoint; io: Io): Result[int, WinddError] =
-  NullIo(io).res
+method start*(e: NullEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started =
+  io.arm(kind, off, len, buf)
+  io.settle(checkRules(e, io))
+  stDone
 
 method flush*(e: NullEndpoint): Result[void, WinddError] =
   ok()

@@ -103,6 +103,9 @@ const
 
   ERROR_HANDLE_EOF* = 38'u32
   ERROR_IO_PENDING* = 997'u32
+  ERROR_IO_INCOMPLETE* = 996'u32
+  ERROR_OPERATION_ABORTED* = 995'u32   # a cancelled transfer's completion
+  ERROR_NOT_FOUND* = 1168'u32          # CancelIoEx: nothing was in flight
 
   FileBasicInfoClass* = 0'i32
   FileEndOfFileInfoClass* = 6'i32
@@ -147,6 +150,9 @@ proc writeFile*(h: Handle; buf: pointer; toWrite: DWORD; written: ptr DWORD;
 proc getOverlappedResult*(h: Handle; ov: ptr Overlapped; transferred: ptr DWORD;
                           wait: int32): int32
   {.importc: "GetOverlappedResult", stdcall.}
+
+proc cancelIoEx*(h: Handle; ov: ptr Overlapped): int32
+  {.importc: "CancelIoEx", stdcall.}
 
 proc getFullPathNameW*(name: pointer; bufLen: DWORD; buf: pointer;
                        filePart: pointer): DWORD
@@ -349,5 +355,16 @@ proc createEventW*(attrs: pointer; manualReset, initialState: int32; name: point
 
 proc setEvent*(h: Handle): int32 {.importc: "SetEvent", stdcall.}
 
+proc resetEvent*(h: Handle): int32 {.importc: "ResetEvent", stdcall.}
+
 proc waitForSingleObject*(h: Handle; ms: DWORD): DWORD
   {.importc: "WaitForSingleObject", stdcall.}
+
+const
+  MAXIMUM_WAIT_OBJECTS* = 64
+  WAIT_TIMEOUT* = 0x102'u32
+  WAIT_FAILED* = 0xFFFFFFFF'u32
+
+proc waitForMultipleObjects*(count: DWORD; handles: ptr Handle; waitAll: int32;
+                             ms: DWORD): DWORD
+  {.importc: "WaitForMultipleObjects", stdcall.}

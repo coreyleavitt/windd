@@ -57,12 +57,18 @@ proc withFaults*(ep: Endpoint): Endpoint =
                 geo: ep.geo, caps: ep.caps, identity: ep.identity, role: ep.role,
                 spelling: ep.spelling)
 
-method newIo*(e: FaultEndpoint; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io =
-  e.inner.newIo(kind, off, len, buf)
+method newIo*(e: FaultEndpoint): Result[Io, WinddError] =
+  e.inner.newIo()                  # a decorator never subclasses Io
 
-method start*(e: FaultEndpoint; io: Io) =
-  e.inner.start(io)
+method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started =
+  e.inner.start(io, kind, off, len, buf)
+
+method poll*(e: FaultEndpoint; io: Io): bool =
+  e.inner.poll(io)
+
+method cancel*(e: FaultEndpoint; io: Io) =
+  e.inner.cancel(io)
 
 method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   # The transfer completes first so its resources are released; its outcome is

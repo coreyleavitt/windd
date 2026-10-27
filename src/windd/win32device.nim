@@ -125,12 +125,18 @@ method describe*(e: Win32Device): OpenInfo =
   result.attrs = e.attrs
   result.evidence = some(e.evidence)
 
-method newIo*(e: Win32Device; kind: IoKind; off: int64; len: int;
-              buf: ptr UncheckedArray[byte]): Io =
-  newWin32Io(kind, off, len, buf)
+method newIo*(e: Win32Device): Result[Io, WinddError] =
+  newWin32Io(e.role, e.spelling)
 
-method start*(e: Win32Device; io: Io) =
-  startWin32Io(e.fh.h, io)
+method start*(e: Win32Device; io: Io; kind: IoKind; off: int64; len: int;
+              buf: ptr UncheckedArray[byte]): Started =
+  startWin32Io(e.fh.h, e.role, e.spelling, io, kind, off, len, buf)
+
+method poll*(e: Win32Device; io: Io): bool =
+  pollWin32Io(io)
 
 method finish*(e: Win32Device; io: Io): Result[int, WinddError] =
   finishWin32Io(e.fh.h, e.role, e.spelling, io)
+
+method cancel*(e: Win32Device; io: Io) =
+  cancelWin32Io(e.fh.h, io)

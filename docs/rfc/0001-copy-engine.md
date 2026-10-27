@@ -388,11 +388,17 @@ type
     geo: Geometry
     caps: set[Cap]
     identity: Identity
-  Io = ref object of RootObj             # adapters add OVERLAPPED and event
-    off: int64
+  Waitable = distinct pointer            # what an executor waits on: an event handle
+  Started = enum stDone, stPending       # stDone: settled inside start
+  IoState = enum ioIdle, ioPending, ioSettled
+  Io = ref object of RootObj             # a reusable record; adapters add OVERLAPPED and event
+    off: int64                           # set by every start
     len: int
     buf: ptr UncheckedArray[byte]  # into an AlignedBuf the caller owns
     kind: IoKind
+    state: IoState
+    wake: Waitable                       # consulted only when start returned stPending
+    res: Result[int, WinddError]         # valid once settled
   Endpoint = ref object of RootObj
     geo: Geometry
     caps: set[Cap]
@@ -410,16 +416,22 @@ type
     evidence: Option[Evidence]           # devices only
 proc info(e: Endpoint): EndpointInfo
 # The interface is total: Nim cannot force an override at compile time, so no
-# base method crashes. newIo returns a plain Io, start is a no-op, and finish,
-# setEof and flush return a typed "not implemented" WinddError; a forgotten
-# override is a reported error, and the planner's cap check refuses first.
-method newIo(e: Endpoint; kind: IoKind; off: int64; len: int;
-             buf: ptr UncheckedArray[byte]): Io {.base.}
-method start(e: Endpoint; io: Io) {.base.}              # may complete at once
-method finish(e: Endpoint; io: Io): Result[int, WinddError] {.base.}
+# base method crashes. newIo returns a plain Io, start settles the record with
+# a typed "not implemented" WinddError, and setEof and flush return one; a
+# forgotten override is a reported error, and the planner's cap check refuses
+# first. Every base method is {.base, raises: [], gcsafe.} (an override that
+# raises is a compile error), and a decorator never subclasses Io: it returns
+# inner.newIo() and keeps its own per-record state beside it.
+method newIo(e: Endpoint): Result[Io, WinddError] {.base.}   # a record, made once; failing (the event) is opAlloc, exit 2
+method start(e: Endpoint; io: Io; kind: IoKind; off: int64; len: int;
+             buf: ptr UncheckedArray[byte]): Started {.base.}  # re-arms io and issues; never blocks
+method poll(e: Endpoint; io: Io): bool {.base.}         # completed? never blocks; true for stDone
+method finish(e: Endpoint; io: Io): Result[int, WinddError] {.base.}  # waits, settles; idempotent once settled
+method cancel(e: Endpoint; io: Io) {.base.}             # abandon; the record still needs its finish (995)
 method setEof(e: Endpoint; n: int64): Result[void, WinddError] {.base.}
 method flush(e: Endpoint): Result[void, WinddError] {.base.}
 method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line's source
+# win32io.nim   waitAny(wakes: openArray[Waitable]; ms): int   WaitForMultipleObjects, at most 64
 # trace.nim: pure line formatters (openLine formats an OpenInfo) and a Tracer,
 # made once per run by cli, which reads WINDD_TRACE once and owns every trace
 # line: probe, open (from describe), xfer and flush. Endpoints never trace.
@@ -549,10 +561,16 @@ proc copyClass(error: Option[WinddError]; stopped, flushFailed: bool): ExitClass
 # cli.nim       the only module that prints or exits
 ```
 
-`Win32File.finish` is `GetOverlappedResult(bWait = TRUE)`, which also works
-on handles opened without `FILE_FLAG_OVERLAPPED`, so one adapter serves both
-this RFC's synchronous engine and RFC-0003's overlapped executor. Mem and
-Null complete inside `start`.
+Every data handle is opened `FILE_FLAG_OVERLAPPED`, and each `Io` record owns
+a manual-reset event (auto-reset would be consumed by a multi-wait and hang
+`GetOverlappedResult`). `Win32File.start` re-arms the record and issues
+`ReadFile`/`WriteFile` with its `OVERLAPPED` (`stPending` on
+`ERROR_IO_PENDING`, `stDone` otherwise), `poll` reads the status word,
+`finish` is `GetOverlappedResult(bWait = TRUE)`, and `cancel` is `CancelIoEx`.
+This RFC's engine runs one transfer at a time, `start` then `finish`;
+RFC-0003's executor keeps N records in flight and waits with `waitAny` on
+their `wake` handles, over the same adapter. Mem and Null complete inside
+`start` (`stDone`, `wake` nil).
 
 Why this shape serves the series without reshaping:
 

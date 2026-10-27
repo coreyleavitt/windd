@@ -19,14 +19,14 @@ jobs:
 
       # Every container gate; also builds bin\windd.exe for the host scripts.
       - name: Container gates
-        run: pwsh dev.ps1 build
+        run: pwsh dev.ps1 test tests
 
       # The runner is an administrator, so the host scripts run elevated.
       - name: Host gates
         run: |
           $failed = @()
           $scripts = Get-ChildItem tests/host -Filter *.ps1 |
-            Where-Object { $_.Name -eq 'unelevated_errors.ps1' } | Sort-Object Name
+            Where-Object { $_.Name -notlike 'New-*' } | Sort-Object Name
           foreach ($s in $scripts) {
             $name = $s.BaseName
             # Per-script 10 minute limit; -NoNewWindow keeps the child's

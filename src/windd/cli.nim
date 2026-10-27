@@ -2,6 +2,7 @@
 ## the entry point. The operand grammar itself is operands.nim's.
 
 import std/[monotimes, options, os, strutils, times]
+import errors, win32io
 import engine, endpoint, help, interrupt, inventory, memendpoint, nobuf, operands, output, plan, probe, progress,
        spelling, summary, trace, version, win32device, win32file, win32inventory
 
@@ -21,6 +22,15 @@ proc complain(e: WinddError; role: Role; spelling: string) =
   v.role = role
   if v.endpoint.len == 0: v.endpoint = spelling
   say(sErr, "windd: " & $v)
+
+proc complainProbe(e: WinddError; role: Role; spec: EndpointSpec) =
+  ## A failed zero-access probe: there is no handle to ask what the endpoint
+  ## is, so the spelling decides whether access denied carries the elevation
+  ## hint (a Mount-DiskImage volume refuses the probe itself).
+  var v = e
+  if wantsElevationHint(v.code, isDeviceEndpoint(spec), processIsElevated):
+    v.hint = elevationHint
+  complain(v, role, spec.spelling)
 
 proc fail(msg: string): int =
   say(sErr, "windd: " & msg)
@@ -74,7 +84,7 @@ proc runCli*(args: seq[string]): int =
   # Classify what each path opens as, before anything is opened for I/O.
   let sp = probe(ss.get.path, rSrc)
   if sp.isErr:
-    complain(sp.error, rSrc, a.src)
+    complainProbe(sp.error, rSrc, ss.get)
     return 2
   trace(probeLine(rSrc, sp.get))
   case sp.get.kind
@@ -90,7 +100,7 @@ proc runCli*(args: seq[string]): int =
 
   let dp = probe(ds.get.path, rDst)
   if dp.isErr:
-    complain(dp.error, rDst, a.dst)
+    complainProbe(dp.error, rDst, ds.get)
     return 2
   trace(probeLine(rDst, dp.get))
   case dp.get.kind

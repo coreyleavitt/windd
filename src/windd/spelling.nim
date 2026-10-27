@@ -28,6 +28,24 @@ proc isGuid(s: string): bool =
 proc refuse(msg: string): Result[EndpointSpec, Refusal] =
   err(Refusal(msg: msg))
 
+proc isDeviceEndpoint*(spec: EndpointSpec): bool =
+  ## Whether the spelling names a device rather than a file, decided from the
+  ## text alone: used where an open failed and there is no handle to ask.
+  ## disk:N and vol:X are devices; of the raw paths, everything in the device
+  ## namespace is, except `\\?\C:\...` (a file) and `\\?\UNC\...` (a share).
+  if spec.hint != hkPath: return true
+  let p = spec.path
+  if p.len < 4 or p[0 .. 1] != "\\\\" or p[3] != '\\': return false
+  case p[2]
+  of '.': true
+  of '?':
+    let rest = p[4 .. ^1]
+    let drive = rest.len >= 2 and rest[0] in Letters and rest[1] == ':'
+    let unc = rest.len >= 3 and rest[0 .. 2].toLowerAscii == "unc" and
+              (rest.len == 3 or rest[3] == '\\')
+    not (drive or unc)
+  else: false
+
 proc classify*(spelling: string): Result[EndpointSpec, Refusal] =
   if spelling == "-":
     return refuse("'-' (standard streams) is not supported yet (planned: RFC-0006, streams)")

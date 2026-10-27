@@ -19,8 +19,9 @@
 ##
 ## Stopping. After a stop (the flag, or the stop event waking a wait) the
 ## engine starts nothing more: an issued write completes, an in-flight read is
-## cancelled and finished, and the cancellation (ERROR_OPERATION_ABORTED) is a
-## stop, not an error.
+## cancelled and finished, and whatever it settles as is a stop, not an error:
+## the engine cancelled it, so the engine knows. A read that fails on its own
+## (even with ERROR_OPERATION_ABORTED) is an ordinary error.
 
 import std/options
 import alignedbuf, endpoint, outcome, plan, stop, wide, win32, win32io
@@ -36,7 +37,6 @@ type
 
 const
   targetShorterMsg = "target shorter than planned (changed during the copy?)"
-  errCancelled = 995'u32      # ERROR_OPERATION_ABORTED
 
 proc allocFailure(size: int; code: uint32): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
@@ -71,8 +71,8 @@ proc awaitRead(e: Endpoint; io: Io; st: Started; stop: StopSignal): Awaited =
       return (e.finish(io), true)
   (e.finish(io), false)
 
-proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
-           stop: StopSignal = noStop(); alloc: BufAlloc = newAlignedBuf): Outcome =
+proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
+           alloc: BufAlloc = newAlignedBuf): Outcome =
   ## `alloc` makes the window and the stage buffer; a test passes one that
   ## fails where a real machine would have to be out of commit. `stop` is the
   ## interrupt: its flag is polled before every transfer and the read wait
@@ -140,11 +140,11 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       for r in t.targetReads:
         let st = dst.start(dstIo, ioRead, t.dstOff + r.at, r.len, w.at(r.at))
         let got = awaitRead(dst, dstIo, st, stop)
-        if got.res.isErr and not (got.interrupted and got.res.error.code == errCancelled):
-          result.error = some(got.res.error)
+        if got.interrupted:
+          result.stopped = true      # the stop won the wait and the engine cancelled the read
           leave = true
-        elif got.interrupted:
-          result.stopped = true
+        elif got.res.isErr:
+          result.error = some(got.res.error)
           leave = true
         elif got.res.get < r.need:
           result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
@@ -157,14 +157,11 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer = nil;
       if not staged:
         srcStarted = src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
       let read = awaitRead(src, srcIo, srcStarted, stop)
-      if read.res.isErr:
-        if not (read.interrupted and read.res.error.code == errCancelled):
-          result.error = some(read.res.error)
-        else:
-          result.stopped = true
-        break
       if read.interrupted:
-        result.stopped = true
+        result.stopped = true        # the engine cancelled this read: whatever it settled as
+        break
+      if read.res.isErr:
+        result.error = some(read.res.error)
         break
       if read.res.get < t.srcSkip + t.payload:
         result.error = some(WinddError(op: opRead, role: rSrc, offset: t.srcOff,

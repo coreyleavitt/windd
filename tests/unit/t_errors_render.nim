@@ -60,21 +60,23 @@ suite "exitCode":
   ## or a failed final flush is 3; otherwise a stop is 4; otherwise 0. 3 beats 4.
   test "the truth table":
     let e = some(WinddError(op: opRead, role: rSrc))
-    check exitCode(copyClass(none(WinddError), stopped = false, flushFailed = false)) == 0
-    check exitCode(copyClass(none(WinddError), stopped = true, flushFailed = false)) == 4
-    check exitCode(copyClass(none(WinddError), stopped = false, flushFailed = true)) == 3
-    check exitCode(copyClass(none(WinddError), stopped = true, flushFailed = true)) == 3
-    check exitCode(copyClass(e, stopped = false, flushFailed = false)) == 3
-    check exitCode(copyClass(e, stopped = true, flushFailed = false)) == 3
-    check exitCode(copyClass(e, stopped = false, flushFailed = true)) == 3
-    check exitCode(copyClass(e, stopped = true, flushFailed = true)) == 3
+    let fl = some(WinddError(op: opFlush, role: rDst))
+    let nothing = none(WinddError)
+    check exitCode(copyClass(nothing, nothing, false)) == 0
+    check exitCode(copyClass(nothing, nothing, true)) == 4
+    check exitCode(copyClass(nothing, fl, false)) == 3
+    check exitCode(copyClass(nothing, fl, true)) == 3
+    check exitCode(copyClass(e, nothing, false)) == 3
+    check exitCode(copyClass(e, nothing, true)) == 3
+    check exitCode(copyClass(e, fl, false)) == 3
+    check exitCode(copyClass(e, fl, true)) == 3
 
   test "an error before any I/O (an open, or the buffers) is 2, not 3":
     let open = some(WinddError(op: opOpen, role: rDst))
     let alloc = some(WinddError(op: opAlloc, code: 8))
     for e in [open, alloc]:
-      check exitCode(copyClass(e, stopped = false, flushFailed = false)) == 2
-      check exitCode(copyClass(e, stopped = true, flushFailed = false)) == 2
+      check exitCode(copyClass(e, none(WinddError), false)) == 2
+      check exitCode(copyClass(e, none(WinddError), true)) == 2
 
 suite "exit classes":
   test "the numbers are the RFC table, and appear nowhere else":
@@ -93,7 +95,7 @@ suite "exit classes":
   test "a changed target is a refusal (1), by kind and not by its words":
     let e = WinddError(kind: ekTargetChanged, op: opOpen, role: rDst)
     check failureClass(e) == ecUsage
-    check copyClass(some(e), stopped = false, flushFailed = false) == ecUsage
+    check copyClass(some(e), none(WinddError), false) == ecUsage
     check $e == "target changed while opening"
     var named = e
     named.endpoint = "out.img"
@@ -102,9 +104,10 @@ suite "exit classes":
     check failureClass(WinddError(op: opOpen, msg: "target changed while opening")) == ecOpen
 
   test "copyClass: 3 beats 4, a flush failure is 3":
-    check copyClass(none(WinddError), true, true) == ecCopy
-    check copyClass(none(WinddError), true, false) == ecStopped
-    check copyClass(none(WinddError), false, false) == ecOk
+    let fl = some(WinddError(op: opFlush, role: rDst))
+    check copyClass(none(WinddError), fl, true) == ecCopy
+    check copyClass(none(WinddError), none(WinddError), true) == ecStopped
+    check copyClass(none(WinddError), none(WinddError), false) == ecOk
 
 suite "rendering the transfer buffers":
   test "an allocation names neither endpoint nor an offset":

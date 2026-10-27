@@ -8,7 +8,7 @@
 
 import std/[os, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, win32, win32file, win32io]
+import windd/[alignedbuf, endpoint, stop, win32, win32file, win32io]
 
 const
   MiB = 1 shl 20
@@ -42,7 +42,7 @@ type Rig = object
   bufs: seq[AlignedBuf]
 
 proc rig(path: string): Rig =
-  result.src = openFile(path, path, rSrc).get
+  result.src = openFile(path, path, rSrc, stop = noStop()).get
   for i in 0 ..< nRec:
     result.ios.add result.src.newIo().get
     result.bufs.add newAlignedBuf(MiB).get

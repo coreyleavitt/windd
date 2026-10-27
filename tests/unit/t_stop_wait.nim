@@ -8,7 +8,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[devquery, endpoint, stop, wide, win32]
+import windd/[devquery, endpoint, errors, stop, wide, win32]
 import ../support/teststop
 
 const cancelled = ERROR_OPERATION_ABORTED
@@ -47,9 +47,23 @@ suite "awaitOverlapped":
     ts.trigger()
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
     check r.isErr
-    if r.isErr: check r.error == cancelled
+    if r.isErr:
+      check r.error.kind == ekStopped        # recorded where the wait cancelled it
+      check r.error.op == opOpen
     discard getOverlappedResult(p.server, addr p.ov, addr p.got, 0)
     check getLastError() == cancelled      # settled as aborted, not still pending
+    p.close()
+
+  test "a 995 nobody asked for is an ordinary error, not a stop":
+    var p: Pending
+    check p.open(r"\\.\pipe\windd-r3b-stopwait-5")
+    discard cancelIoEx(p.server, addr p.ov)            # cancelled by someone else
+    let ts = newTestStop()                             # a stop exists but is not set
+    let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
+    check r.isErr
+    if r.isErr:
+      check r.error.kind == ekIo
+      check r.error.code == cancelled
     p.close()
 
   test "a completion beats a stop that is also signalled":

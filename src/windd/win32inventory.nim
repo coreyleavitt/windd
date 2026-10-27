@@ -35,11 +35,15 @@
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, inventory, wide, win32, win32io
+import devdesc, devquery, inventory, stop, wide, win32, win32io
 
 const
   fileDeviceDisk = 7'u32
   maxExtents = 4096
+
+let listStop = noStop()
+  ## `windd list` is not interruptible: it queries with no stop signal, so no
+  ## query can come back stopped (the `.get` on a device question relies on it).
 
 proc openZero(path: string): OsHandle =
   ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS.
@@ -74,9 +78,9 @@ proc describeDisk(n: int): DiskInfo =
     return d
 
   var geo: array[256, byte]
-  let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len)
+  let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len, listStop)
   if geoQuery.isErr:
-    d.problem = problemText("reading disk geometry", geoQuery.error)
+    d.problem = problemText("reading disk geometry", geoQuery.error.code)
     return d
   let size = parseGeometryEx(geo, geoQuery.get).diskSize
   if size.isNone:
@@ -85,7 +89,7 @@ proc describeDisk(n: int): DiskInfo =
   d.size = size.get
 
   var desc: array[2048, byte]
-  let descQuery = queryProperty(h, StorageDeviceProperty, desc)
+  let descQuery = queryProperty(h, StorageDeviceProperty, desc, listStop)
   let parsed = if descQuery.isOk: parseDeviceDescriptor(desc, descQuery.get)
                else: none(DeviceDescriptor)
   if parsed.isSome:
@@ -101,17 +105,17 @@ proc describeDisk(n: int): DiskInfo =
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
     # legitimately lack them; the descriptor is the one every disk answers.
-    d.problem = problemText("reading device properties", descQuery.error)
+    d.problem = problemText("reading device properties", descQuery.error.code)
 
-  let logical = sectorSize(h)
+  let logical = sectorSize(h, listStop).get
   d.logicalSector = logical.get(0)
   d.physicalSector = d.logicalSector
   var al: array[64, byte]
-  let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al)
+  let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al, listStop)
   if alQuery.isOk:
     let p = parseAccessAlignment(al, alQuery.get).physicalSector
     if p.isSome and isUnit(p.get): d.physicalSector = int(p.get)
-  d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512))
+  d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512), listStop).get
   d
 
 proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =
@@ -155,10 +159,10 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
       bad.add Unreadable(name: path, problem: problemText("opening", getLastError()))
       continue
     var sdn: array[12, byte]
-    let sdnQuery = ioctl(oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
+    let sdnQuery = ioctl(oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len, listStop)
     if sdnQuery.isErr:
       bad.add Unreadable(name: path,
-                         problem: problemText("reading the device number", sdnQuery.error))
+                         problem: problemText("reading the device number", sdnQuery.error.code))
       continue
     let dn = parseDeviceNumber(sdn, sdnQuery.get)
     if dn.isNone:
@@ -179,7 +183,7 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
   const step = "reading extents"
   var buf = newSeq[byte](8 + 24)
   for attempt in 0 .. 2:
-    let q = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len)
+    let q = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, listStop)
     if q.isOk:
       let ex = parseDiskExtents(buf, q.get)
       if ex.isNone:
@@ -187,7 +191,7 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
       else:
         result.extents = ex.get.extents
       return
-    let e = q.error
+    let e = q.error.code
     if e != ERROR_MORE_DATA:
       if e != ERROR_INVALID_FUNCTION:
         result.problem = problemText(step, e)
@@ -264,11 +268,11 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
     var buf = newSeq[byte](48 + 144 * 128)
     var returned = -1
     for attempt in 0 .. 2:
-      let q = ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
+      let q = ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len, listStop)
       if q.isOk:
         returned = q.get
         break
-      let e = q.error
+      let e = q.error.code
       if e != ERROR_INSUFFICIENT_BUFFER and e != ERROR_MORE_DATA: break
       buf = newSeq[byte](buf.len * 2)
     if returned < 0: continue

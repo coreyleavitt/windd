@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, probe, win32file]
+import windd/[endpoint, errors, probe, stop, win32file]
 
 proc fresh(name: string): string =
   ## A scratch directory for one test, emptied first.
@@ -24,9 +24,9 @@ proc raceHooks(onOpen: proc ()): OpenHooks =
 
 proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, WinddError] =
-  let p = probe(path, rDst)
+  let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  openFile(path, path, rDst, p.get, disposition, hooks = hooks)
+  openFile(path, path, rDst, p.get, disposition, hooks = hooks, stop = noStop())
 
 proc isChanged(r: Result[Win32File, WinddError]): bool =
   r.isErr and r.error.kind == ekTargetChanged
@@ -87,7 +87,7 @@ suite "a probed file is opened as it is, never recreated (F54)":
   test "a probed file with no identity is refused, and the message says why":
     let path = fresh("noid") / "t.bin"
     writeFile(path, "DATA")
-    let r = openFile(path, path, rDst, Probed(kind: okFile))
+    let r = openFile(path, path, rDst, Probed(kind: okFile), stop = noStop())
     check r.isChanged
     check "identity" in $r.error
     check readFile(path) == "DATA"

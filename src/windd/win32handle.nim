@@ -5,7 +5,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, stop, wide, win32, win32error
+import endpoint, errors, stop, wide, win32, win32error
 
 type
   HandleKind* = enum
@@ -24,7 +24,7 @@ proc ntOk*(status: int32): bool =
 
 proc ntCode*(status: int32): uint32 =
   ## The code an error carries for a failed Nt query: the Win32 code for a
-  ## request the stop cancelled (so `abortedByStop` sees it), else the NTSTATUS.
+  ## cancelled request (so `cancelledByStop` can see it), else the NTSTATUS.
   if status == STATUS_CANCELLED: 995'u32 else: uint32(status)
 
 proc settled(h: Handle; iosb: var IoStatusBlock; status: int32;
@@ -56,36 +56,43 @@ proc ntQueryVolume*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: u
   ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
   settled(h, iosb, ntQueryVolumeInformationFile(h, addr iosb, info, length, cls), stop)
 
-proc queryIdentity*(h: Handle; stop = noStop()): Option[FileIdentity] =
+proc queryIdentity*(h: Handle; role: Role; stop: StopSignal
+                   ): Result[Option[FileIdentity], WinddError] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
-  ## the stream the handle was opened on; none when neither query answers.
+  ## the stream the handle was opened on; none when neither query answers. A
+  ## query the stop aborted is the stop, not "none".
+  type R = Result[Option[FileIdentity], WinddError]
   var stream = ""
   var iosb: IoStatusBlock
   var buf: array[2052, byte]
-  if ntOk(ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
-                                 FileNameInformationClass, stop)):
+  let nameStatus = ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
+                               FileNameInformationClass, stop)
+  if stop.cancelledByStop(ntCode(nameStatus)): return R.err(stoppedAt(opOpen, role))
+  if ntOk(nameStatus):
     let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
     if chars > 0:
       stream = streamOf(fromWide(
         cast[ptr UncheckedArray[uint16]](addr buf[4]).toOpenArray(0, chars - 1)))
   var info: FileIdInfo
   if getFileInformationByHandleEx(h, FileIdInfoClass, addr info, DWORD(sizeof info)) != 0:
-    return some(FileIdentity(volume: info.volumeSerialNumber, fileId: info.fileId,
-                             stream: stream, source: idFileId))
+    return R.ok(some(FileIdentity(volume: info.volumeSerialNumber, fileId: info.fileId,
+                                  stream: stream, source: idFileId)))
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
-    return none(FileIdentity)
-  some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream))
+    if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(opOpen, role))
+    return R.ok(none(FileIdentity))
+  R.ok(some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream)))
 
 proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
-                      kind: HandleKind; stop = noStop()): Result[HandleInfo, WinddError] =
+                      kind: HandleKind; stop: StopSignal): Result[HandleInfo, WinddError] =
   ## Everything an adapter wants from a fresh handle, each asked once. A
-  ## failure is an open failure (exit 2).
+  ## failure is an open failure (exit 2); a query the stop aborted is the stop.
   var r: HandleInfo
   var iosb: IoStatusBlock
   let status = ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
                                       FileModeInformationClass, stop)
   if status < 0:
+    if stop.cancelledByStop(ntCode(status)): return err(stoppedAt(opOpen, role, spelling))
     return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: ntCode(status),
                           msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
@@ -94,6 +101,8 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
                                              DWORD(sizeof basic)) != 0
   if basicOk:
     r.attrs = basic.fileAttributes
+  elif stop.cancelledByStop(getLastError()):
+    return err(stoppedAt(opOpen, role, spelling))
   case kind
   of hkDeviceObject:
     discard
@@ -104,6 +113,7 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
     if getFileSizeEx(h, addr size) == 0:
       return err(win32Error(opOpen, role, 0, getLastError(), spelling))
     r.size = some(size)
-    let id = queryIdentity(h, stop)
-    r.identity = if id.isSome: known(id.get) else: unverifiable()
+    let id = queryIdentity(h, role, stop)
+    if id.isErr: return err(id.error)
+    r.identity = if id.get.isSome: known(id.get.get) else: unverifiable()
   ok(r)

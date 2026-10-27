@@ -2,7 +2,7 @@
 
 import std/[os, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, faults, nobuf, win32file]
+import windd/[alignedbuf, endpoint, faults, nobuf, stop, win32file]
 
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
@@ -42,7 +42,7 @@ suite "the endpoint describes its own buffered fallback (F59)":
     writeFile(path, newString(4096))
     var hooks = realHooks()
     hooks.refuseOpen = proc (s: string): uint32 = 87'u32
-    openFile(path, path, rSrc, hooks = hooks).get
+    openFile(path, path, rSrc, hooks = hooks, stop = noStop()).get
 
   test "OpenInfo carries the fact and the reason, and the notice is built from it":
     let f = bufferedFile("plain.bin")
@@ -68,7 +68,7 @@ suite "an injected transfer error settles the record (F61)":
     createDir(dir)
     let path = dir / "mid.midfail.bin"
     writeFile(path, newString(4096 * 4))
-    let f = openFile(path, path, rSrc).get
+    let f = openFile(path, path, rSrc, stop = noStop()).get
     let d = withFaults(f)
     check d != Endpoint(f)
     let unit = f.geo.unit
@@ -90,7 +90,7 @@ suite "a decorator carries every Endpoint field (F61)":
     createDir(dir)
     let path = dir / "carry.midfail.bin"
     writeFile(path, newString(4096 * 2))
-    let f = openFile(path, path, rSrc).get
+    let f = openFile(path, path, rSrc, stop = noStop()).get
     let d = withFaults(f)
     check d != Endpoint(f)
     var n = 0

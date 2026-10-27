@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, engine]
+import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, engine, stop]
 import ../support/memendpoint
 
 proc pattern(n: int): seq[byte] =
@@ -128,7 +128,7 @@ proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
   let src = newMemEndpoint(srcData, srcUnit, srcMax, rSrc)
   let dst = newMemEndpoint(dstData, dstUnit, dstMax, rDst)
   let p = plan(req, src.info, dst.info).get
-  (copy(p, src, dst), src, dst)
+  (copy(p, src, dst, nil, noStop()), src, dst)
 
 suite "engine":
   test "a 4 KiB-unit source copies byte for byte":
@@ -188,7 +188,7 @@ suite "engine":
     src.geo.length = some(int64(128 * 1024))
     let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
     let p = plan(PlanRequest(dstOff: 8192, transferSize: 32768), src.info, dst.info).get
-    let o = copy(p, src, dst)
+    let o = copy(p, src, dst, nil, noStop())
     check o.error.isSome
     check o.error.get.op == opRead
     check o.error.get.role == rSrc
@@ -205,7 +205,7 @@ suite "engine":
     let src = newMemEndpoint(data, 512, role = rSrc)
     let dst = newNullEndpoint()
     let p = plan(PlanRequest(), src.info, dst.info).get
-    let o = copy(p, src, dst)
+    let o = copy(p, src, dst, nil, noStop())
     check o.error.isNone
     check o.bytesOut == data.len
     check o.bytesIn == data.len
@@ -230,7 +230,7 @@ suite "engine write count":
     let base = newMemEndpoint(@[], 4096, role = rDst)
     let dst = ShortWriter(geo: base.geo, caps: base.caps, role: rDst)
     let p = plan(PlanRequest(dstOff: 4096, transferSize: 8192), src.info, dst.info).get
-    let o = copy(p, src, dst)
+    let o = copy(p, src, dst, nil, noStop())
     check o.error.isSome
     check o.error.get.op == opWrite
     check o.error.get.role == rDst
@@ -279,7 +279,7 @@ suite "planner capability refusals (F7)":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newNullEndpoint(512)
     let p = plan(PlanRequest(), src.info, dst.info).get
-    let o = copy(p, src, dst)
+    let o = copy(p, src, dst, nil, noStop())
     check o.error.isNone
     check o.bytesOut == 4096
 
@@ -302,7 +302,7 @@ suite "engine allocation (F1)":
     let p = plan(PlanRequest(transferSize: 32768), src.info, dst.info).get
     var sizes: ref seq[int]
     new sizes
-    (copy(p, src, dst, alloc = failing(onCall, code, sizes)), dst, sizes)
+    (copy(p, src, dst, nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)
 
   test "a window that cannot be allocated is an opAlloc error, nothing written":
     let r = attempt(1, 8)
@@ -332,7 +332,7 @@ suite "engine allocation (F1)":
     check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
     check "(error 8)" in text
     check "smaller bs=" in text
-    check exitCode(copyClass(r.o.error, r.o.stopped, flushFailed = false)) == 2
+    check exitCode(copyClass(r.o.error, none(WinddError), r.o.stopped)) == 2
 
 type BareDst = ref object of Endpoint
   ## An endpoint that overrides nothing.
@@ -359,14 +359,14 @@ suite "endpoint interface is total (F14)":
     # Resizable: the engine's first call, setEof, reports it.
     let resizable = BareDst(role: rDst, caps: {cWrite, cResize}, geo: geo)
     let p = plan(PlanRequest(), src.info, resizable.info).get
-    let o = copy(p, src, resizable)
+    let o = copy(p, src, resizable, nil, noStop())
     check o.error.isSome
     check o.error.get.op == opSetEof
     check o.error.get.role == rDst
     check o.bytesOut == 0
     # Not resizable: the first write reports it.
     let fixed = BareDst(role: rDst, caps: {cWrite}, geo: geo)
-    let o2 = copy(p, src, fixed)
+    let o2 = copy(p, src, fixed, nil, noStop())
     check o2.error.isSome
     check o2.error.get.op == opWrite
     check o2.bytesOut == 0

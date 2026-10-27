@@ -3,7 +3,7 @@
 
 import std/[options, unittest]
 import vendor/results
-import windd/[endpoint, engine, plan]
+import windd/[endpoint, engine, errors, plan, stop]
 import ../support/[manualendpoint, memendpoint, teststop]
 
 const
@@ -32,7 +32,7 @@ suite "the engine's single exit":
     let r = rig()
     r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead: e.completeErr(io, lockViolation)
-    let o = copy(r.p, r.src, r.dst)
+    let o = copy(r.p, r.src, r.dst, nil, noStop())
     check o.error.isSome
     check o.error.get.code == lockViolation
     check r.src.log == @["start", "cancel", "finish"]
@@ -44,7 +44,7 @@ suite "the engine's single exit":
       if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
     var raised = false
     try:
-      discard copy(r.p, r.src, r.dst)
+      discard copy(r.p, r.src, r.dst, nil, noStop())
     except AssertionDefect:
       raised = true
     check raised
@@ -60,12 +60,28 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()                 # the operator presses Ctrl+C mid-read
-    let o = copy(p, src, dst, stop = ts.sig)
+    let o = copy(p, src, dst, nil, ts.sig)
     check o.error.isNone
     check o.stopped
     check o.bytesOut == 0
     check src.log == @["start", "poll", "cancel", "finish"]
     check dst.log.len == 0
+
+  test "a 995 read with no stop is an ordinary error, not a stop (F76)":
+    let src = newManualEndpoint(512, rSrc)
+    let dst = newManualEndpoint(512, rDst)
+    dst.geo.length = some(4096'i64)
+    src.geo.length = some(4096'i64)
+    let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
+                 src.info, dst.info).get
+    src.onStart = proc (e: ManualEndpoint; io: Io) =
+      e.completeErr(io, cancelled)                    # an independent abort of the read
+    let ts = newTestStop()                            # a stop exists, never set
+    let o = copy(p, src, dst, nil, ts.sig)
+    check o.error.isSome
+    check o.error.get.kind == ekIo
+    check o.error.get.code == cancelled
+    check not o.stopped
 
   test "a cancel that fails still leaves both records finished (F51)":
     let r = rig()
@@ -75,7 +91,7 @@ suite "the engine's single exit":
       if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
     var raised = false
     try:
-      discard copy(r.p, r.src, r.dst)
+      discard copy(r.p, r.src, r.dst, nil, noStop())
     except AssertionDefect:
       raised = true
     check raised
@@ -93,7 +109,7 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()
-    let o = copy(p, src, dst, stop = ts.sig)
+    let o = copy(p, src, dst, nil, ts.sig)
     check o.error.isNone
     check o.stopped
     check src.log == @["start", "poll", "cancel", "finish"]
@@ -111,7 +127,7 @@ suite "the engine's single exit":
       {.cast(gcsafe).}: ts.trigger()                 # a stop is pending too: the finished read still counts
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
-    let o = copy(p, src, dst, stop = ts.sig)
+    let o = copy(p, src, dst, nil, ts.sig)
     check o.error.isNone
     check not o.stopped
     check o.bytesOut == 1024
@@ -132,7 +148,7 @@ suite "the observer's payload view":
       {.cast(gcsafe).}:      # test-level vars are globals; the test is single-threaded
         offs.add dstOff
         for b in payload: seen.add b
-    let o = copy(p, src, dst, obs)
+    let o = copy(p, src, dst, obs, noStop())
     check o.error.isNone
     check seen == data[100 ..< 8100]
     check offs[0] == 512
@@ -146,7 +162,7 @@ suite "a stop before the copy begins (R3a, F75)":
     check p.truncateTo.isSome                     # without the stop this copy truncates
     let ts = newTestStop()
     ts.trigger()
-    let o = copy(p, src, dst, stop = ts.sig)
+    let o = copy(p, src, dst, nil, ts.sig)
     check o.stopped
     check o.error.isNone
     check o.bytesOut == 0

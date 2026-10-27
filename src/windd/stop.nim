@@ -8,7 +8,9 @@
 ## handler, so tests build their own with `initStop` and drive it by hand.
 
 import std/atomics
-import endpoint
+import endpoint, errors
+
+const errOperationAborted = 995'u32   # ERROR_OPERATION_ABORTED
 
 type
   StopSignal* = object
@@ -32,3 +34,19 @@ proc waitable*(s: StopSignal): Waitable = s.wake
 
 proc hasWake*(s: StopSignal): bool = pointer(s.wake) != nil
   ## Whether a wait can be woken by a stop (false for `noStop`, or a flag alone).
+
+proc cancelledByStop*(s: StopSignal; code: uint32): bool =
+  ## A call inside the cancellable region came back cancelled (995, or the Win32
+  ## code of STATUS_CANCELLED) while the stop is set: the stop's own cancel
+  ## (CancelSynchronousIo, CancelIoEx) is the only thing that asks for one.
+  s.stopped and code == errOperationAborted
+
+proc observed*(s: StopSignal; e: WinddError): WinddError =
+  ## The one conversion for the pre-copy region's failures, applied where the
+  ## region's calls come back (probe, openFile, openDevice): an open-class
+  ## error cancelled while the stop is set is a stop. Writes and allocations
+  ## are never cancelled, so a 995 there stays an ordinary error.
+  if e.kind == ekIo and e.op == opOpen and s.cancelledByStop(e.code):
+    stoppedAt(opOpen, e.role, e.endpoint)
+  else:
+    e

@@ -343,14 +343,14 @@ suite "failure and stop":
         check int64(r.dst.contents.len) == finalEof(r.p, done)
         check r.dst.contents == oracle(old, src, s, d, done, nt)
 
-  test "a stop flag already set starts nothing but still finalises the length":
+  test "a stop flag already set starts nothing and leaves the target as it was (F75)":
     var flag: Atomic[bool]
     flag.store(true)
     let old = pattern(6 * 512, 3)
     let r = runCase(512, 512, pattern(8192), old, 0, 1000, 2048, 1024, stop = addr flag)
     check r.outcome.stopped
     check r.dst.writeLog.len == 0
-    check r.dst.contents == old[0 ..< 1000]
+    check r.dst.contents == old
 
 suite "interrupt at an unaligned edge (F26)":
   ## The stop flag goes up while a transfer that keeps existing target bytes is
@@ -429,7 +429,7 @@ suite "short reads at the edges":
       while int(ts[k].srcOff) + ts[k].srcSkip + ts[k].payload <= src.len: inc k
       let short = newMemEndpoint(src, su, role = rSrc)
       let dst = newMemEndpoint(@[], du, role = rDst)
-      let o = copy(probe.p, short, dst)
+      let o = copy(probe.p, short, dst, nil, noStop())
       check o.error.isSome
       let e = o.error.get
       check (e.op, e.role, e.code, e.msg) == (opRead, rSrc, 0'u32, sourceShorterMsg)
@@ -444,7 +444,7 @@ suite "short reads at the edges":
       let p = plan(PlanRequest(dstOff: int64(2 * u + 5), count: some(100'i64),
                                notrunc: true), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
-      let o = copy(p, src, dst, nil)
+      let o = copy(p, src, dst, nil, noStop())
       check o.error.isSome
       let e = o.error.get
       check (e.op, e.role, e.offset) == (opRead, rDst, int64(2 * u))
@@ -459,7 +459,7 @@ suite "short reads at the edges":
       let p = plan(PlanRequest(dstOff: 5, count: some(100'i64), notrunc: true),
                    src.info, dst.info).get
       check dst.setEof(50).isOk
-      let o = copy(p, src, dst, nil)
+      let o = copy(p, src, dst, nil, noStop())
       check o.error.isSome
       check (o.error.get.op, o.error.get.role) == (opRead, rDst)
       check o.error.get.msg == "target shorter than planned (changed during the copy?)"
@@ -528,7 +528,7 @@ suite "the source read stays inside the source":
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: none(int64)), src.info, dst.info).get
-    let o = copy(p, src, dst)
+    let o = copy(p, src, dst, nil, noStop())
     check o.error.isNone
     check o.bytesOut == int64(n)
     check dst.contents == srcData
@@ -539,6 +539,6 @@ suite "the source read stays inside the source":
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: some(int64(n))), src.info, dst.info).get
-    let o = copy(p, src, dst)
+    let o = copy(p, src, dst, nil, noStop())
     check o.error.isNone
     check dst.contents.len == n

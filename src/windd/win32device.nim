@@ -44,31 +44,36 @@ proc deviceKind*(hint: Hint; isCdrom, extentsAnswered,
   elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
   else: DeviceClass(kind: dkVolume, evidence: evNone)
 
-proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): bool =
+proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): Answer[bool] =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
-  ## spans the length.
+  ## spans the length. A refused query is "no"; a stopped one is the stop.
   var p: array[256, byte]
   let r = ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len, stop)
-  if r.isErr: return false
+  if r.isErr:
+    return if r.error.kind == ekStopped: Answer[bool].err(r.error) else: Answer[bool].ok(false)
   let span = parsePartitionInfo(p, r.get)
-  span.isSome and span.get.off == 0 and span.get.len == length
+  Answer[bool].ok(span.isSome and span.get.off == 0 and span.get.len == length)
 
-proc volumeExtentsAnswered(h: Handle; stop: StopSignal): bool =
+proc volumeExtentsAnswered(h: Handle; stop: StopSignal): Answer[bool] =
   ## The volume stack answers the extents ioctl; a disk refuses it
   ## (ERROR_INVALID_FUNCTION). A spanned volume has more extents than the
-  ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume.
+  ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume. A
+  ## stopped query is the stop.
   var buf: array[8 + 24, byte]
   let r = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
-  r.isOk or r.error == ERROR_MORE_DATA
+  if r.isErr and r.error.kind == ekStopped: return Answer[bool].err(r.error)
+  Answer[bool].ok(r.isOk or r.error.code == ERROR_MORE_DATA)
 
-proc openDevice*(path, spelling: string; hint = hkPath;
-                 deviceType = 0'u32;
-                 stop = noStop()): Result[Win32Device, WinddError] =
-  ## `path` is the spelling layer's output. `hint` is what the spelling said
-  ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
-  ## told apart by its handle. The queries are stop-aware; several swallow
-  ## their own failure (a refused query is an answer), so a stop is checked
-  ## after each group and reported as the aborted open it is.
+proc queryFailure(e: WinddError; spelling, context: string): WinddError =
+  ## A device query that failed during the open, as the open's error: the
+  ## spelling stamped on, and a stop kept a stop.
+  result = e
+  result.endpoint = spelling
+  if e.kind == ekIo and context.len > 0:
+    result.msg = if e.msg.len > 0: context & ": " & e.msg else: context
+
+proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
+               stop: StopSignal): Result[Win32Device, WinddError] =
   let w = toWide(path)
   let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
                       nil, OPEN_EXISTING,
@@ -77,43 +82,50 @@ proc openDevice*(path, spelling: string; hint = hkPath;
     # openDevice is only ever reached for device endpoints.
     return err(openFailure(rSrc, spelling, getLastError(), deviceEndpoint = true))
   let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
-  template bailOnStop() =
-    if stop.stopped:
-      return err(win32Error(opOpen, rSrc, 0, ERROR_OPERATION_ABORTED, spelling))
 
   var length: int64
   let lenQuery = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length, stop)
   if lenQuery.isErr:
-    return err(win32Error(opOpen, rSrc, 0, lenQuery.error, spelling,
-                          "reading the device length"))
+    return err(queryFailure(lenQuery.error, spelling, "reading the device length"))
   if lenQuery.get < sizeof length:
     return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
                           msg: "reading the device length: the reply was truncated"))
 
   let probing = hint == hkPath and not isCdromType(deviceType)
-  let answered = probing and volumeExtentsAnswered(h, stop)
-  let cls = deviceKind(hint, isCdromType(deviceType), answered,
-                       probing and not answered and isWholeDiskLayout(h, length, stop))
-  bailOnStop()
+  var answered = false
+  var wholeDisk = false
+  if probing:
+    let ext = volumeExtentsAnswered(h, stop)
+    if ext.isErr: return err(queryFailure(ext.error, spelling, ""))
+    answered = ext.get
+    if not answered:
+      let layout = isWholeDiskLayout(h, length, stop)
+      if layout.isErr: return err(queryFailure(layout.error, spelling, ""))
+      wholeDisk = layout.get
+  let cls = deviceKind(hint, isCdromType(deviceType), answered, wholeDisk)
   d.kind = cls.kind
   d.evidence = cls.evidence
 
   if d.kind == dkVolume:
     # Without this, reads stop at the file system's idea of the volume's end
     # and the trailing sectors are unreadable. Refusal is harmless: the
-    # length above already covers the partition.
-    discard ioctl(h, FSCTL_ALLOW_EXTENDED_DASD_IO, nil, 0, nil, 0, stop)
+    # length above already covers the partition (a stopped call is not a refusal).
+    let dasd = ioctl(h, FSCTL_ALLOW_EXTENDED_DASD_IO, nil, 0, nil, 0, stop)
+    if dasd.isErr and dasd.error.kind == ekStopped:
+      return err(queryFailure(dasd.error, spelling, ""))
 
-  let unitOpt = sectorSize(h, stop)
-  bailOnStop()
+  let unitQuery = sectorSize(h, stop)
+  if unitQuery.isErr: return err(queryFailure(unitQuery.error, spelling, ""))
+  let unitOpt = unitQuery.get
   if unitOpt.isNone:
     return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
                           msg: "cannot determine the sector size"))
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
-  let maxXfer = adapterMaxTransfer(h, unit, stop)
-  bailOnStop()
+  let maxQuery = adapterMaxTransfer(h, unit, stop)
+  if maxQuery.isErr: return err(queryFailure(maxQuery.error, spelling, ""))
+  let maxXfer = maxQuery.get
 
   let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   if info.isErr: return err(info.error)
@@ -123,6 +135,18 @@ proc openDevice*(path, spelling: string; hint = hkPath;
   d.mode = info.get.mode
   d.attrs = info.get.attrs
   ok(d)
+
+proc openDevice*(path, spelling: string; hint = hkPath; deviceType = 0'u32;
+                 stop: StopSignal): Result[Win32Device, WinddError] =
+  ## `path` is the spelling layer's output. `hint` is what the spelling said
+  ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
+  ## told apart by its handle. The queries are stop-aware: a stop that aborts
+  ## one comes back as an ekStopped error (a refused query is an answer, a
+  ## stopped one is not), and `observed` converts the open's own cancelled
+  ## calls on the way out.
+  let r = openSteps(path, spelling, hint, deviceType, stop)
+  if r.isOk: return r
+  err(stop.observed(r.error))
 
 method describe*(e: Win32Device): OpenInfo =
   result = baseInfo(e, case e.kind

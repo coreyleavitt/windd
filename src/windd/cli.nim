@@ -20,19 +20,15 @@ proc complain(e: WinddError; spelling: string) =
   ## The only place an error becomes text. The adapter that raised the error
   ## stamped the role (the one authority for it); the caller knows what the
   ## user typed for that side and supplies it when the adapter did not.
-  ## An operation the stop request aborted is not a failure: it says so.
+  ## A stop is not a failure: its error value renders as the interrupt.
   var v = e
   if v.endpoint.len == 0: v.endpoint = spelling
-  if abortedByStop(v, stopSignal().stopped):
-    say(sErr, "windd: " & interruptedText(v))
-  else:
-    say(sErr, "windd: " & $v)
+  say(sErr, "windd: " & $v)
 
 proc report(e: WinddError; spelling: string): int =
-  ## Print an error and return the exit code of its class (an abort the stop
-  ## request caused is exit 4, here and at the end of the copy alike).
+  ## Print an error and return the exit code of its class.
   complain(e, spelling)
-  exitCode(failureClass(e, stopSignal().stopped))
+  exitCode(failureClass(e))
 
 proc reportProbe(e: WinddError; spec: EndpointSpec): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
@@ -47,28 +43,28 @@ proc usageFail(msg: string): int =
   say(sErr, "windd: " & msg)
   exitCode(ecUsage)
 
-proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role): Result[Probed, WinddError] =
+proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role;
+                 stop: StopSignal): Result[Probed, WinddError] =
   ## The one probe of an operand, with its trace line.
-  result = probe(spec.path, role, stopSignal())
+  result = probe(spec.path, role, stop)
   if result.isOk: tr.traceProbe(role, result.get)
 
 proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
-                pol: PolicyBits): Result[Endpoint, int] =
+                pol: PolicyBits; stop: StopSignal): Result[Endpoint, int] =
   ## Ok, or the exit code of the failure, already reported.
   case route
   of srDevice:
-    let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType,
-                       stopSignal())
+    let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType, stop)
     if d.isErr: return err(report(d.error, spec.spelling))
     ok(Endpoint(d.get))
   of srFile:
     let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect, hooks = fileHooks(),
-                  stop = stopSignal())
+                  stop = stop)
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(decorate(f.get))
 
 proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: PolicyBits;
-                src: Endpoint): Result[Endpoint, int] =
+                src: Endpoint; stop: StopSignal): Result[Endpoint, int] =
   case route
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
@@ -77,7 +73,7 @@ proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: Policy
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     let f = openFile(spec.path, spec.spelling, rDst, probed, disp, pol.writeThrough,
                      allowFallback = not pol.dstDirect, hooks = fileHooks(),
-                     stop = stopSignal())
+                     stop = stop)
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(decorate(f.get))
 
@@ -86,7 +82,7 @@ type Opened = object
   created: bool    ## the target did not exist and the open created it
 
 proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
-                  tr: Tracer): Result[Opened, int] =
+                  tr: Tracer; stop: StopSignal): Result[Opened, int] =
   ## The pre-copy phase: probe, admit and open both operands. Run as the
   ## cancellable region (a stop aborts the blocked synchronous calls in it);
   ## err carries the exit code, the failure already reported.
@@ -95,26 +91,26 @@ proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
     # disk:N and vol:X are devices by their spelling. Still probe the object,
     # with zero access, so the trace records what the target really is; a
     # failed probe changes nothing, the refusal stands.
-    discard probeTraced(tr, ds, rDst)
+    discard probeTraced(tr, ds, rDst, stop)
     return err(usageFail(early.get.msg))
 
   # Probe and admit each side, before anything is opened for I/O.
-  let sp = probeTraced(tr, ss, rSrc)
+  let sp = probeTraced(tr, ss, rSrc, stop)
   if sp.isErr: return err(reportProbe(sp.error, ss))
   let srcRoute = admitSource(a.src, sp.get.kind)
   if srcRoute.isErr: return err(usageFail(srcRoute.error.msg))
-  let dp = probeTraced(tr, ds, rDst)
+  let dp = probeTraced(tr, ds, rDst, stop)
   if dp.isErr: return err(reportProbe(dp.error, ds))
   let dstRoute = admitTarget(a.dst, dp.get.kind)
   if dstRoute.isErr: return err(usageFail(dstRoute.error.msg))
 
   # Open. The source line is traced as soon as the source is open, so a target
   # that fails to open keeps it.
-  let so = openSource(srcRoute.get, ss, sp.get, pol)
+  let so = openSource(srcRoute.get, ss, sp.get, pol, stop)
   if so.isErr: return err(so.error)
   let src = so.get
   tr.traceOpen(src)
-  let to = openTarget(dstRoute.get, ds, dp.get, pol, src)
+  let to = openTarget(dstRoute.get, ds, dp.get, pol, src, stop)
   if to.isErr: return err(to.error)
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
@@ -138,10 +134,10 @@ proc runCopy(a: Operands): int =
   # region closes before anything is planned, so a stop that landed between
   # calls (and cancelled nothing) is seen here, before the target is
   # truncated or the first byte moves.
-  let stopNow = stopSignal()
-  let opened = withCancellable(openOperands(a, ss.get, ds.get, pol, tr))
+  let stop = stopSignal()       # the run's one stop signal
+  let opened = withCancellable(openOperands(a, ss.get, ds.get, pol, tr, stop))
   if opened.isErr: return opened.error
-  if stopNow.stopped:
+  if stop.stopped:
     emit(sErr, "windd: interrupted before the copy started; nothing was copied" &
                (if opened.get.created: "; the empty target " & a.dst & " was created" else: "") &
                "\n")
@@ -172,15 +168,14 @@ proc runCopy(a: Operands): int =
     obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  let outcome = copy(p.get, src, dst, obs, stopNow, allocatorFor(a.dst))
+  let outcome = copy(p.get, src, dst, obs, stop, allocatorFor(a.dst))
   emit(sErr, prog.finish())
 
   # Report.
   if outcome.error.isSome:
     let oe = outcome.error.get
     complain(oe, if oe.role == rSrc: a.src else: a.dst)
-  var flushFailed = false
-  var flushAborted = false      # the stop request aborted the flush: an interrupt
+  var flushErr = none(WinddError)    # outside Outcome: the flush is the CLI's step
   if pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
     # whatever the copy's status (GNU runs synchronize_output after dd_copy).
@@ -188,14 +183,12 @@ proc runCopy(a: Operands): int =
     let fl = dst.flush()
     if fl.isErr:
       complain(fl.error, a.dst)
-      flushAborted = abortedByStop(fl.error, stopNow.stopped)
-      flushFailed = not flushAborted
+      flushErr = some(fl.error)
     else:
       tr.traceFlush(rDst)
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.
-  let code = exitCode(copyClass(outcome.error, outcome.stopped or flushAborted,
-                                flushFailed, stopNow.stopped))
+  let code = exitCode(copyClass(outcome.error, flushErr, outcome.stopped))
   # GNU prints the statistics after a mid-copy error too, after the message.
   if a.status != stNone: emit(sErr, notices)
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))

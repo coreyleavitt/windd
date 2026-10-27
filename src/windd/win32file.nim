@@ -156,11 +156,8 @@ proc openHandle(path, spelling: string; role: Role; probed: Probed;
 proc verifyIsFile(h: Handle; role: Role; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified
   ## again, and must still be a file.
-  let now = reclassify(h, stop)
-  if now.isErr:
-    var e = now.error
-    e.role = role
-    return err(fatal(e))
+  let now = reclassify(h, role, stop)
+  if now.isErr: return err(fatal(now.error))
   if now.get.kind != okFile:
     return err(changed(role))
   ok()
@@ -299,12 +296,9 @@ proc openOnce(path, spelling: string; role: Role; probed: Probed;
   f.attrs = hi.attrs
   ok(f)
 
-proc openFile*(path, spelling: string; role: Role;
-               probed = Probed();
-               disposition = tdAlways; writeThrough = false;
-               allowFallback = true,
-               hooks = realHooks();
-               stop = noStop()): Result[Win32File, WinddError] =
+proc openSteps(path, spelling: string; role: Role; probed: Probed;
+               disposition: TargetDisposition; writeThrough, allowFallback: bool;
+               hooks: OpenHooks; stop: StopSignal): Result[Win32File, WinddError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
@@ -342,6 +336,19 @@ proc openFile*(path, spelling: string; role: Role;
   let f = second.get
   f.bufferedWhy = refused.err.msg
   ok(f)
+
+proc openFile*(path, spelling: string; role: Role;
+               probed = Probed();
+               disposition = tdAlways; writeThrough = false;
+               allowFallback = true,
+               hooks = realHooks();
+               stop: StopSignal): Result[Win32File, WinddError] =
+  ## The open steps, with a call the stop cancelled coming back as an
+  ## ekStopped error (`observed`, the pre-copy region's one conversion).
+  let r = openSteps(path, spelling, role, probed, disposition, writeThrough,
+                    allowFallback, hooks, stop)
+  if r.isOk: return r
+  err(stop.observed(r.error))
 
 method describe*(e: Win32File): OpenInfo =
   result = baseInfo(e, ekFile)

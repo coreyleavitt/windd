@@ -536,7 +536,7 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 # pointers into both until the completion is consumed. After a stop (the flag,
 # or the stop event waking the wait) nothing more is started: an issued write
 # completes, an in-flight read is cancelled and finished, and its
-# ERROR_OPERATION_ABORTED is a stop, not an error. A record that cannot be made
+# settlement is a stop, not an error (the engine cancelled it, so it knows). A record that cannot be made
 # is an opAlloc error before any I/O.
 # copy trusts its plan and checks no capability: plan() has refused a source
 # without cRead, a target without cWrite, and a target without cRead when a
@@ -576,11 +576,13 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 type ExitClass = enum ecOk, ecUsage, ecOpen, ecCopy, ecStopped
 proc exitCode(c: ExitClass): int          # the only place an exit number appears
 proc failureClass(e: WinddError): ExitClass
-#               ekTargetChanged -> ecUsage (1); opOpen or opAlloc -> ecOpen (2);
-#               any other -> ecCopy (3)
-proc copyClass(error: Option[WinddError]; stopped, flushFailed: bool): ExitClass
-#               the error's class; else failed final flush -> ecCopy; else
-#               stopped -> ecStopped (4); else ecOk
+#               ekStopped -> ecStopped (4); ekTargetChanged -> ecUsage (1);
+#               opOpen or opAlloc -> ecOpen (2); any other -> ecCopy (3).
+#               A function of the value: no stop flag is read.
+proc copyClass(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass
+#               the copy error's class; else the flush error's (a failed flush
+#               -> ecCopy beats an interrupt); else earlyEnd -> ecStopped (4);
+#               else ecOk
 # cli.nim       the only module that prints or exits
 ```
 
@@ -923,9 +925,13 @@ target the open created is left empty and the message says so). An issued
 write, the final length fix and the flush complete, and the report is printed:
 none is ever cancelled. The engine finishes the in-flight transfer and its
 edge fix-up, sets the final length, prints the summary and exits 4. An
-operation aborted (`ERROR_OPERATION_ABORTED`) while the flag is set is an
-interrupt wherever it happened, never an I/O error; with the flag clear it
-stays an error. The
+operation the stop aborted is recorded where the abort is observed: the
+engine's cancelled read, a probe, open or device query that came back cancelled
+while the flag is set, each an `ekStopped` error (or `Outcome.stopped` for the
+engine's read) that is an interrupt wherever it happened. A write, an
+allocation, the final length fix and the flush are never cancelled, so an
+`ERROR_OPERATION_ABORTED` there, with or without a stop pressed, is an ordinary
+I/O error (exit 3). The
 handler runs on its own thread and blocks until the main thread is done, which
 for `CTRL_CLOSE_EVENT` is bounded by the system's roughly five-second limit. A
 second press while the first is still being handled returns FALSE at once, so

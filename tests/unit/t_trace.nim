@@ -11,10 +11,10 @@ proc fileId(source: IdSource): Identity =
 suite "open line from OpenInfo":
   test "a file line carries id, buffered and no evidence":
     let i = OpenInfo(role: rSrc, endpoint: "a.bin", kind: ekFile, unit: 512,
-                     maxTransfer: 4294966784'i64.int, mode: 0x28, attrs: 0x20,
+                     maxTransfer: 4294966784'i64.int, mode: 0x08, attrs: 0x20,
                      identity: fileId(idFileId))
     check openLine(i) == "open role=src endpoint=a.bin kind=file unit=512 " &
-      "maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid"
+      "maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid"
   test "a buffered index-sourced target":
     let i = OpenInfo(role: rDst, endpoint: "b", kind: ekFile, unit: 512,
                      maxTransfer: 512, buffered: true, identity: fileId(idIndex))

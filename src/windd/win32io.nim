@@ -1,9 +1,12 @@
-## Positional I/O on a synchronous Win32 handle, shared by the file and device
+## Positional I/O on an overlapped Win32 handle, shared by the file and device
 ## endpoints.
 ##
-## Handles are synchronous; the OVERLAPPED passed to ReadFile/WriteFile only
-## carries the offset. It lives in Win32Io so the same adapter can serve an
-## overlapped executor later.
+## Every data handle is opened FILE_FLAG_OVERLAPPED. Each transfer record owns
+## a manual-reset event, set in its OVERLAPPED's hEvent: the event outlives the
+## transfer so the record can be re-armed, it is manual-reset so a multi-wait
+## cannot consume it ahead of GetOverlappedResult, and an owner closes it when
+## the record goes. `start` never blocks on the handle; `finish` waits for the
+## completion and reads the byte count from GetOverlappedResult.
 
 import endpoint, win32, win32error
 
@@ -13,7 +16,9 @@ type
 
   Win32Io* = ref object of Io
     ov: Overlapped
-    startCode: DWORD     # 0, or the Win32 error ReadFile/WriteFile failed with
+    ev: OsHandle         # the record's own manual-reset event; ov.hEvent aliases it
+    startCode: DWORD     # 0, or the Win32 error ReadFile/WriteFile (or the
+                         # event's creation) failed with
 
 proc `=destroy`(f: OsHandle) =
   if f.h != nil and f.h != invalidHandleValue:
@@ -23,12 +28,20 @@ proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}
 
 proc newWin32Io*(kind: IoKind; off: int64; len: int;
                  buf: ptr UncheckedArray[byte]): Io =
-  Win32Io(off: off, len: len, buf: buf, kind: kind,
-          ov: Overlapped(offset: uint32(off and 0xFFFFFFFF'i64),
-                         offsetHigh: uint32(off shr 32)))
+  let w = Win32Io(off: off, len: len, buf: buf, kind: kind,
+                  ov: Overlapped(offset: uint32(off and 0xFFFFFFFF'i64),
+                                 offsetHigh: uint32(off shr 32)))
+  let ev = createEventW(nil, 1, 0, nil)
+  if ev == nil:
+    w.startCode = getLastError()     # reported by finish; nothing is issued
+  else:
+    w.ev = OsHandle(h: ev)
+    w.ov.hEvent = ev
+  w
 
 proc startWin32Io*(h: Handle; io: Io) =
   let w = Win32Io(io)
+  if w.startCode != 0: return
   let done =
     if io.kind == ioRead:
       readFile(h, io.buf, DWORD(io.len), nil, addr w.ov)

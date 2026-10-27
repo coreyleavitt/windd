@@ -103,7 +103,7 @@ proc openHandle(path, spelling: string; role: Role; disposition: TargetDispositi
        of tdAlways: OPEN_ALWAYS
        of tdCreateNew: CREATE_NEW
        of tdExisting: OPEN_EXISTING)
-  let flags = FILE_ATTRIBUTE_NORMAL or
+  let flags = FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or
               (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
               (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
   var h = invalidHandleValue

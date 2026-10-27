@@ -69,7 +69,8 @@ proc openDevice*(path, spelling: string; hint = hkPath;
   ## told apart by its handle.
   let w = toWide(path)
   let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
-                      nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_NO_BUFFERING, nil)
+                      nil, OPEN_EXISTING,
+                      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING, nil)
   if h == invalidHandleValue:
     # openDevice is only ever reached for device endpoints.
     return err(openFailure(rSrc, spelling, getLastError(), deviceEndpoint = true))

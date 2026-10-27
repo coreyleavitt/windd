@@ -9,7 +9,11 @@ on:
 jobs:
   host:
     runs-on: windows-2025
-    timeout-minutes: 45
+    # Budget: container gates ~11 min (run 40478175416), host scripts 2 min in
+    # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
+    # step limits below (20 + 40 min) plus checkout and upload, so every step
+    # timeout can fire before the job's does and the upload still runs.
+    timeout-minutes: 70
     defaults:
       run:
         shell: pwsh
@@ -20,34 +24,87 @@ jobs:
 
       # Every container gate; also builds bin\windd.exe for the host scripts.
       - name: Container gates
+        timeout-minutes: 20
         run: pwsh dev.ps1 test tests
 
       # The runner is an administrator, so the host scripts run elevated.
+      #
+      # The script set is asserted EXACTLY, not as a minimum: a missing script
+      # is a gate silently dropped, and an unlisted one is a gate with no
+      # defined success marker, so adding or removing a host script means
+      # editing this table (a minimum would let a deleted script pass).
+      # Each script must exit 0 AND print its marker; a zero exit without the
+      # marker (a script that ended early, or an `exit 0` added in error) fails.
+      # 7 scripts x 300 s (4x the slowest recorded run) = 35 min <= the 40 min
+      # step limit. Output is captured to testresults\transcripts (uploaded
+      # even on failure, timeout or cancel) and echoed into this log.
       - name: Host gates
+        timeout-minutes: 40
         run: |
+          $expected = [ordered]@{
+            ci_probe            = 'CI-PROBE token='
+            device_e2e          = 'DEVICE-E2E: PASS'
+            fixture_selftest    = 'FIXTURE-SELFTEST: PASS'
+            list_e2e            = 'LIST-E2E: PASS'
+            samefile_fat        = 'SAMEFILE-FAT: PASS'
+            unelevated_errors   = 'UNELEVATED-ERRORS: PASS'
+            vhd_footer_selftest = 'VHD-FOOTER-SELFTEST: PASS'
+          }
+          $perScriptSeconds = 300
+          $transcripts = Join-Path (Get-Location) 'testresults/transcripts'
+          New-Item -ItemType Directory -Force $transcripts | Out-Null
+
           $failed = @()
-          $scripts = Get-ChildItem tests/host -Filter *.ps1 |
-            Where-Object { $_.Name -notlike 'New-*' } | Sort-Object Name
+          $scripts = @(Get-ChildItem tests/host -Filter *.ps1 |
+            Where-Object { $_.Name -notlike 'New-*' } | Sort-Object Name)
+          $found = @($scripts | ForEach-Object BaseName)
+          $missing = @($expected.Keys | Where-Object { $_ -notin $found })
+          $extra = @($found | Where-Object { -not $expected.Contains($_) })
+          if ($missing.Count -gt 0) {
+            Write-Host "HOST-GATE set: FAIL (missing: $($missing -join ', '))"
+            $failed += 'set(missing)'
+          }
+          if ($extra.Count -gt 0) {
+            Write-Host "HOST-GATE set: FAIL (not registered in host.yml: $($extra -join ', '))"
+            $failed += 'set(unregistered)'
+          }
+          Write-Host "HOST-GATE set: $($found.Count) found, $($expected.Count) expected"
+
           foreach ($s in $scripts) {
             $name = $s.BaseName
-            # Per-script 10 minute limit; -NoNewWindow keeps the child's
-            # output streaming into this log.
+            if (-not $expected.Contains($name)) { continue }
+            $marker = $expected[$name]
+            $outFile = Join-Path $transcripts "$name.out.txt"
+            $errFile = Join-Path $transcripts "$name.err.txt"
             $p = Start-Process -FilePath (Get-Command pwsh).Source -NoNewWindow -PassThru `
+              -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
               -ArgumentList @('-NoProfile', '-File', $s.FullName)
             $null = $p.Handle   # cache the handle so ExitCode is readable after exit
-            if (-not $p.WaitForExit(600000)) {
+            $timedOut = -not $p.WaitForExit($perScriptSeconds * 1000)
+            if ($timedOut) {
               & taskkill.exe /T /F /PID $p.Id | Out-Host
               $p.WaitForExit(30000) | Out-Null
-              Write-Host "HOST-GATE ${name}: FAIL (timeout)"
+            }
+            Write-Host "::group::$name transcript"
+            foreach ($f in @($outFile, $errFile)) {
+              if (Test-Path $f) { Get-Content -LiteralPath $f | Write-Host }
+            }
+            Write-Host '::endgroup::'
+            $stdout = if (Test-Path $outFile) { Get-Content -LiteralPath $outFile -Raw } else { '' }
+            if ($timedOut) {
+              Write-Host "HOST-GATE ${name}: FAIL (timeout after ${perScriptSeconds}s)"
               $failed += $name
               continue
             }
             $code = $p.ExitCode
-            if ($code -eq 0) {
-              Write-Host "HOST-GATE ${name}: PASS"
-            } else {
+            if ($code -ne 0) {
               Write-Host "HOST-GATE ${name}: FAIL (exit $code)"
               $failed += $name
+            } elseif (-not ($stdout -and $stdout.Contains($marker))) {
+              Write-Host "HOST-GATE ${name}: FAIL (exit 0 without the marker '$marker')"
+              $failed += $name
+            } else {
+              Write-Host "HOST-GATE ${name}: PASS"
             }
           }
           if ($failed.Count -gt 0) {
@@ -55,8 +112,10 @@ jobs:
             exit 1
           }
 
+      # Always: a failed, timed-out or cancelled run is exactly when the
+      # per-script transcripts and traces are needed.
       - name: Upload test results
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: testresults

@@ -265,6 +265,18 @@ suite "trace on a failed open (s25)":
 suite "elevation hint (s17): the container is elevated, so none appears":
   ## ContainerAdministrator is elevated; the hint exists only for a
   ## non-elevated token, which tests/host/unelevated_errors.ps1 covers.
+  ##
+  ## What these vectors do and do not prove. Every `hintText notin err` check
+  ## here is satisfied by ANY implementation, because under an elevated token
+  ## wantsElevationHint is false whatever the endpoint kind or spelling: a
+  ## decision that hints on every device, or on every file, still passes them.
+  ## They are NOT mutation killers for the hint. They prove only the other
+  ## facts asserted beside it: the exit code (2), `(error 5)`, the message
+  ## names the failing step (`opening source`), and, for the probe vector, that
+  ## the denial came from the zero-access probe (no `probe role=src` line) and
+  ## no target was created. The hint's true and false sides are killed by the
+  ## demoted vectors in tests/host/unelevated_errors.ps1 (and the truth table in
+  ## t_elevation_hint.nim), per the RFC-0001 mutation table.
   const hintText = "run from an elevated prompt"
 
   test "an access-denied file open: exit 2, error 5, no hint":
@@ -288,11 +300,12 @@ suite "elevation hint (s17): the container is elevated, so none appears":
     # right to even a zero-access synchronous open. The probe line is absent
     # from the trace, which proves the denial came from the probe and not from
     # the later open.
-    # Measured limit: the container token is elevated, so wantsElevationHint is
-    # false here whatever isDeviceEndpoint says; passing `true` for it at
-    # cli.nim's source complainProbe leaves this vector green. It pins the
-    # probe-stage denial and the message; the hint's false side is killable
-    # only under a non-elevated token (tests/host/unelevated_errors.ps1).
+    # Limit (by construction: the token here is elevated, so
+    # wantsElevationHint is false whatever isDeviceEndpoint says): passing
+    # `true` for it at cli.nim's source complainProbe leaves this vector green.
+    # It proves the probe-stage denial (exit 2, error 5, no probe line) and the
+    # message, and NOT the absence of the hint, which is killable only under a
+    # non-elevated token (tests/host/unelevated_errors.ps1, S-denied vector).
     let sp = scratch("probedenied.bin")
     let dp = scratch("dst.bin")
     writeBytes(sp, pattern(4 * K))

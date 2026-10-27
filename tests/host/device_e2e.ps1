@@ -42,10 +42,10 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
-if (-not (Test-Path $exe)) {
-  [Console]::Error.WriteLine("device_e2e: $exe not found; build it with dev.ps1 build")
-  exit 1
-}
+Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+# The adapter-cap oracle (raw IOCTL, shares no code with windd) lives in DiskOracle.
+Import-Module "$PSScriptRoot\DiskOracle.psm1" -Force
+Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 
@@ -114,34 +114,6 @@ function Test-DstOpen($run) {
     (Get-Field $o[0] 'buffered') -eq '0' -and -not $run.Output.Contains('opened buffered')
 }
 
-# Independent adapter oracle: IOCTL_STORAGE_QUERY_PROPERTY with
-# StorageAdapterProperty on the physical drive, then the RFC s8 cap (min of
-# MaximumTransferLength and MaximumPhysicalPages * page size, 0 and 0xFFFFFFFF
-# unbounded, the DWORD bound, rounded down to a unit multiple). Shares no code
-# with windd.
-function Get-AdapterCap([int] $number, [int64] $unit) {
-  $path = '\\.\PhysicalDrive' + $number
-  $h = [WinddTest.Adapter]::CreateFileW($path, 0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
-  if ($h -eq [IntPtr](-1)) { throw "oracle: cannot open $path" }
-  try {
-    $q = New-Object byte[] 12
-    $q[0] = 1   # PropertyId = StorageAdapterProperty; QueryType 0 = standard
-    $o = New-Object byte[] 64
-    [uint32] $ret = 0
-    if (-not [WinddTest.Adapter]::DeviceIoControl($h, 0x2D1400, $q, 12, $o, 64, [ref]$ret, [IntPtr]::Zero)) {
-      throw "oracle: IOCTL_STORAGE_QUERY_PROPERTY failed on $path"
-    }
-  } finally { [void][WinddTest.Adapter]::CloseHandle($h) }
-  $mtl = [BitConverter]::ToUInt32($o, 8)
-  $mpp = [BitConverter]::ToUInt32($o, 12)
-  $page = [int64][Environment]::SystemPageSize
-  Write-Host "oracle: PhysicalDrive$number MaximumTransferLength=$mtl MaximumPhysicalPages=$mpp page=$page"
-  [int64] $cap = 4294967295
-  if ($mtl -ne 0 -and $mtl -ne 4294967295) { $cap = [Math]::Min($cap, [int64]$mtl) }
-  if ($mpp -ne 0 -and $mpp -ne 4294967295) { $cap = [Math]::Min($cap, [int64]$mpp * $page) }
-  $cap - ($cap % $unit)
-}
-
 function Get-Hash([byte[]] $b) {
   [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
 }
@@ -190,15 +162,6 @@ Add-Type -Namespace WinddTest -Name Dos -MemberDefinition @'
 public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, uint max);
 '@
 
-Add-Type -Namespace WinddTest -Name Adapter -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
-public static extern System.IntPtr CreateFileW(string name, uint access, uint share, System.IntPtr sa, uint disp, uint flags, System.IntPtr tmpl);
-[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-public static extern bool DeviceIoControl(System.IntPtr h, uint code, byte[] inBuf, uint inSize, byte[] outBuf, uint outSize, ref uint returned, System.IntPtr ov);
-[System.Runtime.InteropServices.DllImport("kernel32.dll")]
-public static extern bool CloseHandle(System.IntPtr h);
-'@
-
 $rawVhd = Join-Path $tmp 'raw.vhd'
 $fmtVhd = Join-Path $tmp 'fmt.vhd'
 try {
@@ -227,7 +190,7 @@ try {
   # --transfer-size=16M: the clamped size, from the same trace.
   $r = Test-Image 'disk --transfer-size=16M' @("if=disk:$n", '--transfer-size=16M') $payload 'disk'
   $x = Get-TraceLine $r 'xfer '
-  $cap = Get-AdapterCap $n $unit
+  $cap = Get-AdapterCap -Number $n -Unit $unit
   Write-Host "oracle: adapter cap=$cap windd maxxfer=$maxxfer"
   Vector 'maxxfer equals the independent adapter cap' ($maxxfer -eq $cap) "maxxfer=$maxxfer oracle=$cap"
   $want = [Math]::Min(16MB, $cap)
@@ -261,7 +224,7 @@ try {
   # The adapter is the disk's: the volume handle must report the same cap.
   $volSrc = (Get-TraceLine $r 'open role=src ')[0]
   $volMax = [int64](Get-Field $volSrc 'maxxfer')
-  $volCap = Get-AdapterCap $mf.Number ([int64](Get-Field $volSrc 'unit'))
+  $volCap = Get-AdapterCap -Number $mf.Number -Unit ([int64](Get-Field $volSrc 'unit'))
   Write-Host "oracle: volume adapter cap=$volCap windd maxxfer=$volMax"
   Vector 'volume maxxfer equals the independent adapter cap' ($volMax -eq $volCap) "maxxfer=$volMax oracle=$volCap"
   $r = Test-Image "$dotSpell whole volume" @("if=$dotSpell") $oracle 'volume'

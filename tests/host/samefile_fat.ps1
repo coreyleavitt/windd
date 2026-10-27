@@ -26,10 +26,8 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
-if (-not (Test-Path $exe)) {
-  [Console]::Error.WriteLine("samefile_fat: $exe not found; build it with dev.ps1 build")
-  exit 1
-}
+Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 
@@ -90,11 +88,9 @@ function Get-Sha([string] $path) {
 
 function Test-FileSystem([string] $fs) {
   $vhd = Join-Path $tmp "$fs.vhd"
-  $attached = $false
   try {
     New-FormattedVhd -Path $vhd -SizeBytes (100MB) -FileSystem $fs | Out-Null
     $m = Mount-TestVhd -Path $vhd -ReadWrite -WaitForVolume
-    $attached = $true
     $letter = $m.Volume.DriveLetter
     if (-not $letter) {
       $part = Get-Partition -DiskNumber $m.Number | Where-Object { $_.Type -ne 'Reserved' } | Select-Object -First 1
@@ -135,7 +131,9 @@ function Test-FileSystem([string] $fs) {
     Vector "$fs different file on the same volume: byte-exact, exit 0" $ok `
       "(exit $($r.Code), output: $($r.Output.Trim()))"
   } finally {
-    if ($attached) { Dismount-TestVhd -Path $vhd }
+    # Unconditional: Mount-TestVhd attaches before its waits, so it can throw
+    # with the image mounted. Dismount-TestVhd is a no-op when not attached.
+    Dismount-TestVhd -Path $vhd
   }
 }
 

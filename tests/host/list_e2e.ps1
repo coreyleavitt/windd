@@ -12,6 +12,18 @@
 # its exact size in bytes, and the formatted fixture's vol:X with its extent
 # offset and length under that disk. The spellings it printed are then pasted
 # into real copies. One line per vector; ends with LIST-E2E: PASS.
+#
+# Each fixture disk's BUS, REM, LOG, PHYS and MAXXFER columns are checked
+# against independent oracles (Get-Disk; DiskOracle.psm1's raw IOCTLs), and an
+# elevated listing must put vol:C under the disk Get-Partition names.
+#
+# Mutation record (host only; nothing in the container sees a real disk):
+#   * a wrong or dropped BUS/REM/LOG/PHYS/MAXXFER cell in win32inventory.nim
+#     or the renderer (for example logical and physical sector swapped, bus
+#     not mapped, maxTransfer left 0): the matching column vector goes red.
+#   * diskExtents returning no extents or the wrong disk: the vol:C and
+#     fixture-volume placement vectors go red (the volume lands in the
+#     "not mapped" section or under another disk).
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -21,13 +33,12 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 . "$PSScriptRoot\New-FixedVhd.ps1"
 Import-Module "$PSScriptRoot\Demote.psm1" -Force
+Import-Module "$PSScriptRoot\DiskOracle.psm1" -Force
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
-if (-not (Test-Path $exe)) {
-  [Console]::Error.WriteLine("list_e2e: $exe not found; build it with dev.ps1 build")
-  exit 1
-}
+Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 
@@ -62,6 +73,31 @@ function Get-ListRows([string] $text) {
     }
   }
   , $rows.ToArray()
+}
+
+# The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER then the
+# free text. SIZE and MAXXFER are IEC text ("64 MiB", "512 B"; MAXXFER "-" when
+# unknown). $null when the row does not have the shape.
+function Get-DiskColumns([string] $line) {
+  $iec = '\d+(?:\.\d+)? [A-Za-z]+'
+  if ($line -notmatch ('^disk:(?<n>\d+)\s+(?<size>' + $iec + ')\s+(?<bytes>\d+)\s+(?<bus>\S+)\s+(?<rem>yes|no)\s+(?<log>\d+)\s+(?<phys>\d+)\s+(?<max>-|' + $iec + ')(\s|$)')) { return $null }
+  [pscustomobject]@{
+    Number = [int] $Matches.n; Size = $Matches.size; Bytes = [uint64] $Matches.bytes
+    Bus = $Matches.bus; Rem = $Matches.rem; Log = [int] $Matches.log
+    Phys = [int] $Matches.phys; MaxXfer = $Matches.max
+  }
+}
+
+# True when an IEC display ("1.0 MiB", "256 KiB", "512 B") can stand for the
+# exact byte count: same unit, and within the rounding of the digits shown
+# (one decimal when the text has one, else whole units).
+function Test-IecMatches([string] $text, [int64] $bytes) {
+  if ($text -notmatch '^(?<v>\d+(?:\.\d+)?) (?<u>[A-Za-z]+)$') { return $false }
+  $mult = switch ($Matches.u) {
+    'B' { 1L } 'KiB' { 1KB } 'MiB' { 1MB } 'GiB' { 1GB } 'TiB' { 1TB } 'PiB' { 1PB } default { return $false }
+  }
+  $tol = if ($Matches.v.Contains('.')) { $mult / 10.0 } else { [double] $mult }
+  [Math]::Abs(([double] $Matches.v) * $mult - $bytes) -le $tol
 }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-list-' + [guid]::NewGuid().ToString('N'))
@@ -154,6 +190,30 @@ try {
       ($mine.Count -eq 1 -and $mine[0].Line.Contains($letter.TrimEnd(':') + ':\')) ($mine | ForEach-Object Line)
   }
 
+  # The fixture disk's columns against independent oracles (s15): Get-Disk
+  # (the storage CIM provider) for bus, sector sizes; raw IOCTLs
+  # (DiskOracle) for removability and the adapter transfer cap. Literal
+  # expectations are the file-backed fixture's: FileVirt, 512 and 512.
+  foreach ($fx in @(@{ Tag = 'raw'; N = $rawN; Row = $rawRow }, @{ Tag = 'formatted'; N = $fmtN; Row = $fmtRow })) {
+    $n = $fx.N
+    $c = if ($fx.Row.Count -eq 1) { Get-DiskColumns $fx.Row[0].Line } else { $null }
+    Vector "$($fx.Tag) fixture: disk:$n row has the column shape" ($null -ne $c) ($fx.Row | ForEach-Object Line)
+    if ($null -eq $c) { continue }
+    $gd = Get-Disk -Number $n
+    Vector "$($fx.Tag) fixture: Get-Disk agrees the bus is file-backed virtual" ("$($gd.BusType)" -eq 'File Backed Virtual') "BusType=$($gd.BusType)"
+    Vector "$($fx.Tag) fixture: disk:$n BUS is FileVirt" ($c.Bus -eq 'FileVirt') "BUS=$($c.Bus)"
+    $remWant = if (Get-DeviceRemovable -Number $n) { 'yes' } else { 'no' }
+    Vector "$($fx.Tag) fixture: disk:$n REM is $remWant (RemovableMedia oracle)" ($c.Rem -eq $remWant) "REM=$($c.Rem)"
+    Vector "$($fx.Tag) fixture: disk:$n LOG is 512 and Get-Disk's $($gd.LogicalSectorSize)" `
+      ($c.Log -eq 512 -and $c.Log -eq $gd.LogicalSectorSize) "LOG=$($c.Log)"
+    Vector "$($fx.Tag) fixture: disk:$n PHYS is 512 and Get-Disk's $($gd.PhysicalSectorSize)" `
+      ($c.Phys -eq 512 -and $c.Phys -eq $gd.PhysicalSectorSize) "PHYS=$($c.Phys)"
+    $unit = [Math]::Max([int64] $c.Log, 512)
+    $cap = Get-AdapterCap -Number $n -Unit $unit
+    Vector "$($fx.Tag) fixture: disk:$n MAXXFER shows the adapter cap $cap" `
+      ($c.MaxXfer -ne '-' -and (Test-IecMatches $c.MaxXfer $cap)) "MAXXFER=$($c.MaxXfer)"
+  }
+
   # A reported failure is still a failure of this gate: nothing about either
   # fixture may be listed with an error, under its disk or in a trailing section.
   $errRows = @($rows | Where-Object { $_.Kind -eq 'err' -and ($_.Disk -eq $rawN -or $_.Disk -eq $fmtN) })
@@ -162,6 +222,22 @@ try {
   $trail = @($rows | Where-Object { $_.Kind -in 'vol', 'trailing' -and $null -eq $_.Disk -and
       ($_.Line.Contains($volSpell) -or ($volGuid -and $_.Line.Contains($volGuid)) -or $_.Line -match "PhysicalDrive($rawN|$fmtN)") })
   Vector 'neither fixture appears in a trailing (unmapped or unreadable) section' ($trail.Count -eq 0) ($trail | ForEach-Object Line)
+
+  # ---------------- diskExtents on a volume that opens ----------------
+  # The demoted token cannot open C: (or the fixture volume), so the mapping
+  # through volume extents is exercised by an ELEVATED listing: vol:C must sit
+  # under the disk Get-Partition says C: lives on.
+  $cDisk = (Get-Partition -DriveLetter C -ErrorAction Stop).DiskNumber
+  $elev = & $exe list 2>&1 | Out-String
+  [IO.File]::WriteAllText((Join-Path $results 'list_e2e_list_elevated.txt'), $elev)
+  $erows = Get-ListRows $elev
+  $cRows = @($erows | Where-Object { $_.Kind -eq 'vol' -and $_.Line -match '^  vol:C\s' })
+  Vector "elevated listing: vol:C is listed once" ($cRows.Count -eq 1) ($cRows | ForEach-Object Line)
+  Vector "elevated listing: vol:C is under disk:$cDisk (where Get-Partition says C: lives)" `
+    ($cRows.Count -eq 1 -and $cRows[0].Disk -eq $cDisk) "rows: $($cRows | ForEach-Object { "disk=$($_.Disk) $($_.Line)" })"
+  $ef = @($erows | Where-Object { $_.Kind -eq 'vol' -and $_.Disk -eq $fmtN -and $_.Line -match ('^  ' + [regex]::Escape($volSpell) + '\s') })
+  Vector "elevated listing: $volSpell is under disk:$fmtN with offset $off" `
+    ($ef.Count -eq 1 -and $ef[0].Line -match "\boff\s+$off\b") ($ef | ForEach-Object Line)
 
   # ---------------- the spellings are pasteable ----------------
   # Elevated, read-only: one block from each listed source into nul.

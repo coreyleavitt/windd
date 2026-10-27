@@ -44,13 +44,17 @@ proc usageFail(msg: string): int =
 
 type Opened = object
   ep: Endpoint
-  line: string      # the `open` trace line
   notice: string    # the buffered notice, one line, when the endpoint is buffered (s19)
 
-proc probeTraced(spec: EndpointSpec; role: Role): Result[Probed, WinddError] =
+proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role): Result[Probed, WinddError] =
   ## The one probe of an operand, with its trace line.
   result = probe(spec.path, role)
-  if result.isOk: trace(probeLine(role, result.get))
+  if result.isOk: tr.traceProbe(role, result.get)
+
+proc fileOpened(f: Win32File): Opened =
+  Opened(ep: f, notice: if f.buffered:
+                          bufferedNotice(f.role, f.spelling, f.bufferedWhy) & "\n"
+                        else: "")
 
 proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
                 pol: PolicyBits): Result[Opened, int] =
@@ -59,20 +63,11 @@ proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
   of rtDevice:
     let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType)
     if d.isErr: return err(report(d.error, spec.spelling))
-    ok(Opened(ep: d.get,
-              line: openLine(rSrc, spec.spelling, kindName(d.get.kind), d.get.geo.unit,
-                             d.get.geo.maxTransfer, d.get.mode, d.get.attrs,
-                             evidence = $d.get.evidence)))
+    ok(Opened(ep: d.get))
   of rtFile:
     let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect)
     if f.isErr: return err(report(f.error, spec.spelling))
-    ok(Opened(ep: f.get,
-              line: openLine(rSrc, spec.spelling, "file", f.get.geo.unit,
-                             f.get.geo.maxTransfer, f.get.mode, f.get.attrs,
-                             f.get.identity, f.get.buffered),
-              notice: if f.get.buffered:
-                        bufferedNotice(rSrc, spec.spelling, f.get.bufferedWhy) & "\n"
-                      else: ""))
+    ok(fileOpened(f.get))
   of rtNull:
     raiseAssert "admit never routes a source to nul"
 
@@ -81,25 +76,19 @@ proc openTarget(route: Route; spec: EndpointSpec; probed: Probed; pol: PolicyBit
   case route
   of rtNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
-    let n = newNullEndpoint(max(src.geo.unit, 512))
-    ok(Opened(ep: n, line: openLine(rDst, spec.spelling, "null", n.geo.unit,
-                                    n.geo.maxTransfer, 0, 0)))
+    ok(Opened(ep: newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
   of rtFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     let f = openFile(spec.path, spec.spelling, rDst, probed.id, disp, pol.writeThrough,
                      allowFallback = not pol.dstDirect)
     if f.isErr: return err(report(f.error, spec.spelling))
-    ok(Opened(ep: f.get,
-              line: openLine(rDst, spec.spelling, "file", f.get.geo.unit,
-                             f.get.geo.maxTransfer, f.get.mode, f.get.attrs,
-                             f.get.identity, f.get.buffered),
-              notice: if f.get.buffered:
-                        bufferedNotice(rDst, spec.spelling, f.get.bufferedWhy) & "\n"
-                      else: ""))
+    ok(fileOpened(f.get))
   of rtDevice:
     raiseAssert "admit never routes a target to a device"
 
 proc runCopy(a: Operands): int =
+  let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
+  defer: tr.close()
   let pol = policy(a)
   let reqResult = toPlanRequest(a)
   if reqResult.isErr: return usageFail(reqResult.error.msg)
@@ -114,15 +103,15 @@ proc runCopy(a: Operands): int =
     # disk:N and vol:X are devices by their spelling. Still probe the object,
     # with zero access, so the trace records what the target really is; a
     # failed probe changes nothing, the refusal stands.
-    discard probeTraced(ds.get, rDst)
+    discard probeTraced(tr, ds.get, rDst)
     return usageFail(early.get.msg)
 
   # Probe and admit each side, before anything is opened for I/O.
-  let sp = probeTraced(ss.get, rSrc)
+  let sp = probeTraced(tr, ss.get, rSrc)
   if sp.isErr: return reportProbe(sp.error, ss.get)
   let srcRoute = admit(rSrc, a.src, ss.get.hint, sp.get.kind)
   if srcRoute.isErr: return usageFail(srcRoute.error.msg)
-  let dp = probeTraced(ds.get, rDst)
+  let dp = probeTraced(tr, ds.get, rDst)
   if dp.isErr: return reportProbe(dp.error, ds.get)
   let dstRoute = admit(rDst, a.dst, ds.get.hint, dp.get.kind)
   if dstRoute.isErr: return usageFail(dstRoute.error.msg)
@@ -131,14 +120,14 @@ proc runCopy(a: Operands): int =
   # that fails to open keeps it.
   let so = openSource(srcRoute.get, ss.get, sp.get, pol)
   if so.isErr: return so.error
-  trace(so.get.line)
   let src = so.get.ep
+  tr.traceOpen(src)
   let to = openTarget(dstRoute.get, ds.get, dp.get, pol, src)
   if to.isErr: return to.error
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
-  trace(to.get.line)
   let dst = to.get.ep
+  tr.traceOpen(dst)
   let notices = so.get.notice & to.get.notice
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
@@ -148,7 +137,7 @@ proc runCopy(a: Operands): int =
     let rf = p.error
     return usageFail(rf.msg & (if rf.role.isNone: ""
                                else: ": " & (if rf.role.get == rSrc: a.src else: a.dst)))
-  trace(xferLine(p.get.transfer))
+  tr.traceXfer(p.get.transfer)
   let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
                        a.status == stNone)
   if sw.isSome: emit(sErr, sw.get & "\n")
@@ -181,11 +170,13 @@ proc runCopy(a: Operands): int =
   if pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
     # whatever the copy's status (GNU runs synchronize_output after dd_copy).
-    # The endpoint traces the flush once it has succeeded.
+    # Traced here, and only once it has succeeded: the CLI owns every trace line.
     let fl = dst.flush()
     if fl.isErr:
       complain(fl.error, a.dst)
       flushFailed = true
+    else:
+      tr.traceFlush(rDst)
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.
   let code = exitCode(copyClass(outcome.error, outcome.stopped, flushFailed))

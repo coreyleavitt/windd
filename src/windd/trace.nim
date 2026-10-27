@@ -1,8 +1,38 @@
 ## WINDD_TRACE: one key=value line per event, appended to the named file.
 ## The keys and their order are a contract that tests parse (RFC-0001 Trace).
+##
+## The formatters are pure. A `Tracer` is the one place that writes: the CLI
+## makes one per run and every event, the endpoints' `open` lines and the final
+## flush included, goes through it.
 
-import std/[os, strutils]
+import std/[options, os, strutils]
 import endpoint, errors, probe
+
+type
+  Tracer* = ref object
+    ## `path` is read once, from the environment, when the run starts; the file
+    ## is opened on the first event and kept open, each line flushed so a run
+    ## that ends abruptly keeps what it traced. No path means a silent tracer.
+    path: string
+    file: File
+    isOpen: bool
+
+proc newTracer*(path: string): Tracer = Tracer(path: path)
+
+proc tracerFromEnv*(): Tracer = newTracer(getEnv("WINDD_TRACE"))
+
+proc emit*(t: Tracer; line: string) =
+  if t.path.len == 0: return
+  if not t.isOpen:
+    if not open(t.file, t.path, fmAppend): return
+    t.isOpen = true
+  t.file.writeLine line
+  t.file.flushFile()
+
+proc close*(t: Tracer) =
+  if t.isOpen:
+    t.file.close()
+    t.isOpen = false
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
@@ -21,28 +51,22 @@ proc probeLine*(role: Role; p: Probed): string =
   "probe role=" & roleName(role) & " kind=" & kind & " devtype=0x" &
     toHex(BiggestInt(p.deviceType), 2)
 
-proc openLine*(role: Role; endpoint, kind: string; unit, maxXfer: int;
-                  mode, attrs: uint32;
-                  identity = Identity(); buffered = false;
-                  evidence = ""): string =
+proc openLine*(i: OpenInfo): string =
   ## `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
   ## `id` names where the identity came from: fileid, index or none.
-  ## `evidence` (device endpoints only, empty otherwise) names the signal that
-  ## decided the device kind; it is the last key, absent on file and nul lines.
-  let idSource = sourceName(identity)
-  "open role=" & roleName(role) & " endpoint=" & endpoint &
-    " kind=" & kind & " unit=" & $unit & " maxxfer=" & $maxXfer & " mode=" & hex8(mode) & " attrs=" & hex8(attrs) &
-    " buffered=" & (if buffered: "1" else: "0") & " id=" & idSource &
-    (if evidence.len > 0: " evidence=" & evidence else: "")
+  ## `evidence` (device endpoints only) names the signal that decided the
+  ## device kind; it is the last key, absent on file and nul lines.
+  "open role=" & roleName(i.role) & " endpoint=" & i.endpoint &
+    " kind=" & $i.kind & " unit=" & $i.unit & " maxxfer=" & $i.maxTransfer &
+    " mode=" & hex8(i.mode) & " attrs=" & hex8(i.attrs) &
+    " buffered=" & (if i.buffered: "1" else: "0") & " id=" & sourceName(i.identity) &
+    (if i.evidence.isSome: " evidence=" & $i.evidence.get else: "")
 
 proc xferLine*(size: int): string = "xfer size=" & $size
 
-proc trace*(line: string) =
-  let path = getEnv("WINDD_TRACE")
-  if path.len == 0: return
-  var f: File
-  if open(f, path, fmAppend):
-    f.writeLine line
-    f.close()
-
 proc flushLine*(role: Role): string = "flush role=" & roleName(role)
+
+proc traceProbe*(t: Tracer; role: Role; p: Probed) = t.emit probeLine(role, p)
+proc traceOpen*(t: Tracer; e: Endpoint) = t.emit openLine(e.describe)
+proc traceXfer*(t: Tracer; size: int) = t.emit xferLine(size)
+proc traceFlush*(t: Tracer; role: Role) = t.emit flushLine(role)

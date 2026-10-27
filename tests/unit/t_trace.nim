@@ -1,0 +1,45 @@
+## The Trace contract (RFC-0001 Trace): the `open` line is formatted from an
+## endpoint's description of itself, keys in a fixed order, evidence last and
+## only on devices. Pure: no process, no files except the tracer's own.
+
+import std/[options, os, strutils, unittest]
+import windd/[endpoint, memendpoint, trace]
+
+proc fileId(source: IdSource): Identity =
+  known(FileIdentity(volume: 1, source: source))
+
+suite "open line from OpenInfo":
+  test "a file line carries id, buffered and no evidence":
+    let i = OpenInfo(role: rSrc, endpoint: "a.bin", kind: ekFile, unit: 512,
+                     maxTransfer: 4294966784'i64.int, mode: 0x28, attrs: 0x20,
+                     identity: fileId(idFileId))
+    check openLine(i) == "open role=src endpoint=a.bin kind=file unit=512 " &
+      "maxxfer=4294966784 mode=0x00000028 attrs=0x00000020 buffered=0 id=fileid"
+  test "a buffered index-sourced target":
+    let i = OpenInfo(role: rDst, endpoint: "b", kind: ekFile, unit: 512,
+                     maxTransfer: 512, buffered: true, identity: fileId(idIndex))
+    check "role=dst" in openLine(i)
+    check "buffered=1 id=index" in openLine(i)
+  test "a device line ends with evidence":
+    let i = OpenInfo(role: rSrc, endpoint: "vol:C", kind: ekVolume, unit: 4096,
+                     maxTransfer: 65536, evidence: some(evExtents))
+    check openLine(i).endsWith(" buffered=0 id=none evidence=extents")
+    check " kind=volume " in openLine(i)
+
+suite "endpoints describe themselves":
+  test "nul reports kind=null, its spelling and no identity":
+    let n = newNullEndpoint(4096, "nul")
+    check openLine(n.describe) == "open role=dst endpoint=nul kind=null unit=4096 " &
+      "maxxfer=" & $int.high & " mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
+
+suite "tracer":
+  test "no path is silent; a path is opened once and appended to":
+    emit(newTracer(""), "ignored")
+    let p = getTempDir() / ("windd_trace_unit_" & $getCurrentProcessId() & ".txt")
+    removeFile(p)
+    let t = newTracer(p)
+    t.traceFlush(rDst)
+    t.traceXfer(512)
+    t.close()
+    check readFile(p).splitLines == @["flush role=dst", "xfer size=512", ""]
+    removeFile(p)

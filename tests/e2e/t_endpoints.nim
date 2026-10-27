@@ -182,6 +182,22 @@ suite "other refusals":
       check r.trace.len == 0
     removeFile(src)
 
+  test "a refused same-file or overlapping copy leaves the target's bytes identical":
+    # RFC-0001 Opening: a refusal leaves the target's contents untouched.
+    let f = scratch("same.bin")
+    let content = pattern(64 * K, 7)
+    writeFile(f, content)
+    let same = run(@["if=" & f, "of=" & f])
+    check same.code == 1
+    check "same file" in same.output
+    check readFile(f) == content
+    # The target ahead of the source under notrunc: refused as an overlap.
+    let overlap = run(@["if=" & f, "of=" & f, "bs=512", "seek=1", "conv=notrunc"])
+    check overlap.code == 1
+    check "overlap" in overlap.output
+    check readFile(f) == content
+    removeFile(f)
+
   test "a directory target is refused as a directory":
     let src = scratch("src.bin")
     let dir = scratch("dir")

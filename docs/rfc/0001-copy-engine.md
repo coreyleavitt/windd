@@ -398,6 +398,16 @@ type
     caps: set[Cap]
     identity: Identity
     role: Role
+    spelling: string                     # the operand as typed; what `open` traces
+  OpenInfo = object                      # an endpoint's description of itself at open
+    role: Role
+    endpoint: string
+    kind: EndpointKind                   # ekFile, ekDisk, ekVolume, ekCdrom, ekNull
+    unit, maxTransfer: int
+    mode, attrs: uint32
+    buffered: bool
+    identity: Identity                   # its source names `id=`
+    evidence: Option[Evidence]           # devices only
 proc info(e: Endpoint): EndpointInfo
 # The interface is total: Nim cannot force an override at compile time, so no
 # base method crashes. newIo returns a plain Io, start is a no-op, and finish,
@@ -409,6 +419,14 @@ method start(e: Endpoint; io: Io) {.base.}              # may complete at once
 method finish(e: Endpoint; io: Io): Result[int, WinddError] {.base.}
 method setEof(e: Endpoint; n: int64): Result[void, WinddError] {.base.}
 method flush(e: Endpoint): Result[void, WinddError] {.base.}
+method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line's source
+# trace.nim: pure line formatters (openLine formats an OpenInfo) and a Tracer,
+# made once per run by cli, which reads WINDD_TRACE once and owns every trace
+# line: probe, open (from describe), xfer and flush. Endpoints never trace.
+# win32file.openOnce composes small steps (open the handle, verify it is a
+# file and the probed one, read handle info, choose the unit, probe unbuffered
+# I/O), each failing with a typed OpenFailure (error plus phase) that openFile
+# reads to decide the buffered fallback.
 # Win32File (in win32file.nim; carries buffered, bufferedWhy), Win32Device
 # (win32device.nim; cRead only in 0001), MemEndpoint, NullEndpoint ({cWrite})
 # (memendpoint.nim)
@@ -606,7 +624,12 @@ Paths are made absolute with `GetFullPathNameW` and always given the `\\?\`
 
 **Opening.** `open` never truncates. Truncation happens only after the plan
 succeeded (see "The plan"), so a refusal (same file, overlap, device target)
-leaves the target untouched. The source is opened before the target.
+leaves the target's contents untouched. The open itself still happens before
+the plan, as the plan needs the opened target's length and identity: a missing
+target is created empty (as GNU dd does before it fails), and the write probe
+of an empty target may update its modification time, never its
+contents. A device target is refused by its probe, before any write handle
+exists. The source is opened before the target.
 
 | Operand | Target disposition |
 |---|---|
@@ -838,8 +861,10 @@ verify mismatch.
 ### Trace
 
 `WINDD_TRACE=<path>` appends one `key=value` line per event to that file, so
-progress redraws cannot interleave with it. Tests parse it, so its keys are
-a contract:
+progress redraws cannot interleave with it. The variable is read once per run
+and the file opened once; the CLI writes every line, `flush` included, and an
+`open` line is formatted from the endpoint's own description of itself. Tests
+parse it, so its keys are a contract:
 
 ```
 probe role=src kind=file|directory|device|null|pipe|char|absent devtype=0x07
@@ -912,7 +937,7 @@ mutation checks each turn a gate red:
 | remove the extended-DASD FSCTL | s8 (whole-volume copies and last sectors of `vol:X`; measured red in run 40458888728) |
 | accept any short read | s16 (source shorter than planned) |
 | remove the same-file check | s12 (hardlink vector) |
-| remove the cli flush branch | s12 (no `flush role=dst` line, which Win32File.flush writes only after the flush returned) |
+| remove the cli flush branch | s12 (no `flush role=dst` line, which cli writes only after `flush()` returned) |
 | delete only the `FlushFileBuffers` call, keeping the trace | NOT caught (measured green: the trace is windd's own report, not proof the OS flushed). Caught: the error path, by s27's `.flushfail.` seam vector (exit 3, `flushing target`, `(error 1117)`, no `flush` line), which pins the exit-3 policy and the message, not the call |
 | elevation hint emitted only from `openDevice` (s20) | the demoted volume vectors in `tests/host/unelevated_errors.ps1` (measured red, run 40458781674) |
 | ignore `srcDirect`/`dstDirect` (s22) | the direct vectors in `t_nobuf_fallback.nim` (measured red) |

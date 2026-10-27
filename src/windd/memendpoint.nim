@@ -13,6 +13,7 @@ type
     data: seq[byte]
     # Test seams: behaviour of a test endpoint, never of a real one.
     failAt*: Option[int64]            # any I/O touching this offset fails with code 33
+    strictReads*: bool                # a read ending past the length rounded up to the unit fails (code 87), as a raw disk may
     writeLog*: seq[WriteRecord]       # every write, whole windows included
     onWrite*: proc (e: MemEndpoint; writes: int) {.closure.}  # after each completed write
 
@@ -70,6 +71,10 @@ method start*(e: MemEndpoint; io: Io) =
                            code: errLockViolation, msg: "lock violation"))
     return
   let size = int64(e.data.len)
+  if e.strictReads and io.kind == ioRead and
+     io.off + io.len > (size + e.geo.unit - 1) div e.geo.unit * e.geo.unit:
+    m.res = badParam(e, io, "read past the end of the device")
+    return
   case io.kind
   of ioRead:
     let n = if io.off >= size: 0 else: int(min(int64(io.len), size - io.off))

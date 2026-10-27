@@ -13,21 +13,35 @@ type
     transferSize*: int        # requested; 0 means the default (1 MiB)
     notrunc*: bool            # conv=notrunc: never shorten the target
 
+  TargetRead* = object
+    ## One read of existing target sectors that a window keeps part of.
+    at*: int                  # window offset of the read, a multiple of unit
+    len*: int                 # bytes to read: one unit
+    need*: int                # the least that must come back; fewer means the
+                              # target shrank under the copy
+
   Transfer* = object
     ## One target-aligned window and everything needed to execute it.
     dstOff*: int64            # window start in the target, a multiple of unit
     len*: int                 # window length, a multiple of unit
     srcOff*: int64            # aligned source window start
-    srcLen*: int              # source window length, <= len + unit
+    srcLen*: int              # source read length: covers srcSkip + payload, a
+                              # multiple of the source unit, never past the
+                              # source's own unit-rounded end
     srcSkip*: int             # payload starts at source window byte srcSkip
     dstSkip*: int             # payload starts at window byte dstSkip
     headMerge*, tailMerge*: int  # bytes kept from the target's existing sectors
     payload*: int             # bytes copied; the rest of the window is zero
+    targetReads*: seq[TargetRead]  # none, one, or two (one when head and tail
+                                   # share a unit), issued before compose
 
   CopyPlan* = object
     srcOff*, dstOff*, len*: int64
     oldLen*: int64            # the target's length at plan time
     unit*: int                # max(src.unit, dst.unit)
+    srcEnd*: int64            # the source's length rounded up to its own unit;
+                              # int64.high when it has no length
+    needsTargetRead*: bool    # some transfer keeps existing target bytes
     transfer*: int            # multiple of unit, <= both maxTransfers
     notrunc*: bool
     truncateTo*: Option[int64]  # applied before the first write
@@ -35,6 +49,9 @@ type
 proc roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
 proc floorTo(n: int64; unit: int): int64 = n - n mod unit
 proc ceilTo(n: int64; unit: int): int64 = floorTo(n + unit - 1, unit)
+
+proc at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
+  cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
 proc finalEof*(p: CopyPlan; confirmed: int64): int64 =
   ## The target's length once `confirmed` payload bytes are on disk.
@@ -69,18 +86,42 @@ iterator transfers*(p: CopyPlan): Transfer =
         if p.notrunc and wd + wl > endAt:
           int(clamp(p.oldLen - pe, 0'i64, wd + wl - pe))
         else: 0
-      yield Transfer(dstOff: wd, len: wl, srcOff: so,
-                     srcLen: roundUp(srcSkip + payload, p.unit), srcSkip: srcSkip,
-                     dstSkip: dstSkip, headMerge: head, tailMerge: tail,
-                     payload: payload)
+      # The head and tail sectors that keep bytes. A one-unit window whose
+      # head and tail share the sector is read once.
+      let tailAt = dstSkip + payload      # window offset of the payload end
+      var reads: seq[TargetRead]
+      if head > 0 and tail > 0 and wl == p.unit:
+        reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
+      else:
+        if head > 0: reads.add TargetRead(at: 0, len: p.unit, need: head)
+        if tail > 0:
+          let at = wl - p.unit
+          reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
+      # Rounded to the larger unit, but never past the source's own end.
+      let srcLen = int(min(int64(roundUp(srcSkip + payload, p.unit)), p.srcEnd - so))
+      yield Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
+                     srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
+                     tailMerge: tail, payload: payload, targetReads: reads)
       wd += wl
 
-proc needsTargetRead(p: CopyPlan): bool =
-  ## Whether any transfer keeps existing target bytes. A target with no
-  ## existing bytes (oldLen 0, e.g. nul) never merges.
-  if p.oldLen == 0: return false
-  for t in transfers(p):
-    if t.headMerge > 0 or t.tailMerge > 0: return true
+proc staged*(t: Transfer): bool =
+  ## Whether the source read goes through the stage buffer. Otherwise it
+  ## lands in the window itself: no skew, no kept bytes.
+  t.srcSkip != 0 or t.dstSkip != 0 or t.headMerge > 0 or t.tailMerge > 0
+
+proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
+  ## Builds the write window once the reads are in. `window` holds the
+  ## target merge reads at their offsets (or, for an unstaged transfer, the
+  ## source read itself); `stage` holds the source read. Kept bytes stay,
+  ## the payload lands at dstSkip, every other byte is zero, so nothing in
+  ## the window is stale and bytes the source read did not return are zero.
+  if not t.staged:
+    zeroMem(window.at(t.payload), t.len - t.payload)
+  else:
+    zeroMem(window.at(t.headMerge), t.dstSkip - t.headMerge)
+    copyMem(window.at(t.dstSkip), stage.at(t.srcSkip), t.payload)
+    let after = t.dstSkip + t.payload
+    zeroMem(window.at(after + t.tailMerge), t.len - after - t.tailMerge)
 
 proc refuse(role: Role; msg: string): Refusal =
   Refusal(msg: msg, role: some(role))
@@ -137,11 +178,18 @@ proc plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
                               "overlap with the target ahead of the source: a forward " &
                               "copy would overwrite bytes it has not read yet"))
 
-  let p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
+  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: dst.geo.length.get(0), unit: unit, transfer: transfer,
                    notrunc: r.notrunc,
+                   srcEnd: if src.geo.length.isSome:
+                             ceilTo(src.geo.length.get, src.geo.unit)
+                           else: int64.high,
                    truncateTo: if r.notrunc: none(int64) else: some(r.dstOff))
-  if cRead notin dst.caps and needsTargetRead(p):
+  for t in transfers(p):
+    if t.targetReads.len > 0:
+      p.needsTargetRead = true
+      break
+  if cRead notin dst.caps and p.needsTargetRead:
     return err(refuse(rDst, "the target does not support reading, which keeping " &
                             "its existing bytes needs"))
   ok(p)

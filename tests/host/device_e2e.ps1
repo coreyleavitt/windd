@@ -11,6 +11,20 @@
 # "\\.\X: last 64 KiB" (and the whole-volume vectors): the file system ends
 # one sector before the partition does, so without the FSCTL the trailing
 # sectors are unreadable and the copy fails or stops short.
+#
+# s24: an unhinted path is told volume from disk with a disk only on positive
+# evidence (a volume taken for a disk loses its trailing sectors; a disk taken
+# for a volume costs one harmless FSCTL): the volume-extents ioctl answered ->
+# volume; else a whole-disk partition layout -> disk; else volume. The vectors
+# "GLOBALROOT volume device" and "GLOBALROOT Partition0" prove a real volume
+# handle answers the ioctl and a real disk handle does not. The superfloppy
+# shape itself (a file system with no partition table, which the old partition-
+# offset heuristic called a disk) cannot be produced cheaply on the runner,
+# since Format-Volume needs a partition; the unit truth table for deviceKind
+# (tests/unit/t_devicecap.nim) carries that case. Mutation: the fixture
+# volume's partition does not start at 0, so extents-never-answered alone
+# still yields volume; making the layout test always true as well turns the
+# GLOBALROOT volume vector red (kind=disk, the FSCTL skipped).
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -244,6 +258,23 @@ try {
   $tail = Get-Slice $oracle $tailOff 64KB
   Test-Image "vol:X last 64 KiB" @("if=$volSpell", "skip=$tailOff", 'iflag=skip_bytes') $tail 'volume' | Out-Null
   Test-Image "\\.\X: last 64 KiB" @("if=$dotSpell", "skip=$tailOff", 'iflag=skip_bytes') $tail 'volume' | Out-Null
+
+  # ---------------- classification by handle, not by spelling (s24) ----------------
+  # Object-namespace spellings carry no hint, so openDevice must tell volume
+  # from disk by the volume-extents ioctl.
+  $volName = $mf.Volume.Path.TrimEnd('\').Substring('\\?\'.Length)
+  $sbv = New-Object Text.StringBuilder 1024
+  if ([WinddTest.Dos]::QueryDosDevice($volName, $sbv, 1024) -le 0) { throw "QueryDosDevice($volName) failed" }
+  $volDev = $sbv.ToString().Split("`0")[0]
+  Write-Host "formatted fixture: $volName is $volDev"
+  Test-Image 'GLOBALROOT volume device is kind=volume, whole volume' `
+    @("if=\\?\GLOBALROOT$volDev") $oracle 'volume' | Out-Null
+
+  $diskDev = "\Device\Harddisk$($mf.Number)\Partition0"
+  $headLen = 4MB
+  $head = Read-VhdSlice -Path $fmtVhd -Offset 0 -Length $headLen
+  Test-Image 'GLOBALROOT Partition0 is kind=disk, first 4 MiB' `
+    @("if=\\?\GLOBALROOT$diskDev", "count=$($headLen / 512)") $head 'disk' | Out-Null
 
   # ---------------- target refusals on real disks ----------------
   $srcFile = Join-Path $tmp 'small.bin'

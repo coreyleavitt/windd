@@ -161,7 +161,7 @@ run of tests/host/*.ps1.
 - [x] s22 W3 direct flags forbid the fallback (container: t_nobuf_fallback green; ignoring srcDirect in cli turns the iflag=direct vectors red)
 - [x] s23 W4 short and empty targets probed (container: t_nobuf_fallback green; restoring the size >= unit condition turns the .ioref. absent-target vector red, exit 3)
 - [x] s24 W5 volume vs disk by the extents ioctl (unit: deviceKind truth table; host: GLOBALROOT volume kind=volume and Partition0 kind=disk vectors; disk only on positive evidence, neither signal is a volume; extentsAnswered=false alone stays green, since the fixture partition is not at 0 (run 40468025864); extentsAnswered=false plus wholeDiskLayout=true turns the GLOBALROOT volume vector red, exit 3 source shorter than planned (run 40468031495); full host.yml green 40467857514)
-- [ ] s25 W6 skip warning, flush trace and exit-3 flush, source open line
+- [x] s25 W6 skip warning, flush trace and exit-3 flush, source open line
 - [ ] s26 W7 caps enforced, pure exitCode, list descriptor failure, Modules sketch
 
 ## Open forks (awaiting Corey)

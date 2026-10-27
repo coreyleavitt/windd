@@ -183,7 +183,7 @@ suite "windd interim argv and interlock":
                    "\\\\.\\physicaldrive0", "//?/globalroot/device/harddisk0/dr0"]:
       let r = run(@["if=" & src, "of=" & target])
       check r.code == 2
-      check r.linesOf("open").len == 0
+      check r.linesOf("open role=dst").len == 0   # the source line survives (s25)
     removeFile(src)
 
   test "an unknown operand exits 1 with a usage line":

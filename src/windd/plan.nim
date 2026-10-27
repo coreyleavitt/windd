@@ -113,3 +113,13 @@ iterator transfers*(p: CopyPlan): Transfer =
                      dstSkip: dstSkip, headMerge: head, tailMerge: tail,
                      payload: payload)
       wd += wl
+
+proc skipWarning*(skipOperand, srcSpelling: string; srcOff: int64;
+                  srcLen: Option[int64]; quiet: bool): Option[string] =
+  ## The warning for a skip that lands past the end of a source of known
+  ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip
+  ## lands past the end of a seekable input, not when it lands exactly at the
+  ## end, and not under status=none (`quiet`). The wording is windd's own.
+  if quiet or srcLen.isNone or srcOff <= srcLen.get: return none(string)
+  some("windd: " & skipOperand & " (" & $srcOff & " bytes) is past the end of the source " &
+       srcSpelling & " (" & $srcLen.get & " bytes); nothing was copied")

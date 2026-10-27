@@ -138,6 +138,8 @@ proc runCli*(args: seq[string]): int =
     srcOpen = openLine(rSrc, a.src, "file", f.get.geo.unit, f.get.geo.maxTransfer,
                        f.get.mode, f.get.attrs, f.get.geo.identity, f.get.buffered)
     if f.get.buffered: notices.add bufferedNotice(rSrc, a.src, f.get.bufferedWhy) & "\n"
+  # As soon as the source is open, so a target that fails to open keeps it.
+  trace(srcOpen)
   var dst: Endpoint
   var dstOpen: string
   if dp.get.kind == okNull:
@@ -160,7 +162,6 @@ proc runCli*(args: seq[string]): int =
 
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
-  trace(srcOpen)
   trace(dstOpen)
 
   # A file whose identity cannot be established cannot be checked against the
@@ -177,6 +178,9 @@ proc runCli*(args: seq[string]): int =
     return fail(p.error.msg)
 
   trace(xferLine(p.get.transfer))
+  let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
+                       a.status == stNone)
+  if sw.isSome: emit(sErr, sw.get & "\n")
 
   let started = getMonoTime()
   var prog = initProgress(progressInterval())
@@ -194,9 +198,10 @@ proc runCli*(args: seq[string]): int =
     let oe = outcome.error.get
     complain(oe, oe.role, if oe.role == rSrc: a.src else: a.dst)
     code = 3
-  elif pol.flush:
-    # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF.
-    trace(flushLine(rDst))
+  if pol.flush:
+    # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
+    # whatever the copy's status (GNU runs synchronize_output after dd_copy).
+    # The endpoint traces the flush once it has succeeded.
     let fl = dst.flush()
     if fl.isErr:
       complain(fl.error, rDst, a.dst)

@@ -8,14 +8,14 @@ wiring     = "unproven"
 review     = "unreviewed"
 size       = "m"
 value      = "med"
-blocked_by = ["0001"]
+blocked_by = ["0001", "0007"]
 
 [[slice]]
 id    = "s1"
 title = "Fault-injecting source seam + conv=noerror,sync: a failed block is retried sector by sector, unreadable sectors are zero-filled, output stays full size and offsets stay aligned"
 state = "pending"
 gate  = "tests/unit/t_rescue.nim"
-body  = "The seam is a test-only Source implementation that fails configured sector ranges with ERROR_CRC; compiled out of release builds. Real bad media is not available for CI."
+body  = "The seam is a test-only Source implementation that fails configured sector ranges with ERROR_CRC; compiled out of release builds. Real bad media is not available for CI. RFC-0007 deferred its fault site table here: parametric faults (a range, a code, a count) give `sites: array[Fault, set[Site]]` a consumer and a counting hook, so the table lands with this slice, with a unit test that every site has a consumer."
 
 [[slice]]
 id    = "s2"

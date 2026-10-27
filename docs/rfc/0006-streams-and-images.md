@@ -8,13 +8,14 @@ wiring     = "unproven"
 review     = "unreviewed"
 size       = "m"
 value      = "med"
-blocked_by = ["0001"]
+blocked_by = ["0001", "0007"]
 
 [[slice]]
 id    = "s1"
 title = "if=- / of=- : stdin and stdout endpoints in binary mode, unknown total length handled by progress and summary"
 state = "pending"
 gate  = "tests/e2e/t_stdio.nim"
+body  = "Takes over from RFC-0007 (moved out of its extent slice, which keeps only the producers that exist today): `Extent.exUnknown`, `AccessPattern` (random | sequential), plan() refusing skip/seek on a sequential endpoint, and progress and summary taking an optional total at their boundary."
 
 [[slice]]
 id    = "s2"

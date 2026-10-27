@@ -151,3 +151,62 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 - Severity adjustments by verifiers: D2 (exit literals) folded into F3;
   D5 (cap refusal) Medium-High -> Medium (F7); D3 is an RFC contradiction,
   not a current defect (F2 stays High as a wrong spec assumption).
+
+## Round 2 (delta `2c864a9..21869a3`)
+
+Six sonnet reviewers (engine and overlapped I/O, Win32 boundary, security,
+design, liveness, test harness). No Critical or High. Mandate unchanged:
+fix through Medium; Lows recorded and deferred.
+
+### Medium
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F51 | open | reviewer (design, security) | `cancelWin32Io` and `waitAny` `doAssert` on an unexpected failure (`win32io.nim`); raised inside the engine's `finally` drain it skips `drain(dst)`, so a pending write can outlive its buffer and record (use-after-free). Make `cancel` total (record the failure, let `finish` settle) and drain each slot independently. |
+| F52 | open | reviewer (liveness, Win32) | Ctrl+C is swallowed outside the engine's read wait: the handler blocks on `finished` (INFINITE) and returns 1, while probe/open, `devquery.ioctl` (`getOverlappedResult` wait), `setEof`, `flush` and a write `finish` never look at the stop flag; before the handler existed Ctrl+C killed the process. The duplicated main-thread handle meant for `CancelSynchronousIo` has no caller. |
+| F53 | open | reviewer (design) | Stop is carried as two parameters (`stop: ptr Atomic[bool]`, `stopWake`) that admit invalid combinations; one `StopSignal` value. |
+| F54 | open | reviewer (security) | An absent target is never pinned to the probe: `verifyProbedFile` runs only when `probedId.isSome`, and the write open is `OPEN_ALWAYS` following reparse points, so a leaf (or a probed file whose id query failed) swapped between probe and open is created or overwritten elsewhere with the elevated token. Open `CREATE_NEW` when the probe saw `okAbsent`; refuse when the probe saw a file with no id. (A swapped parent directory remains F37.) |
+| F55 | open | reviewer (liveness) | `Endpoint.poll` has no production caller (tests only). |
+| F56 | open | reviewer (liveness, harness) | No test fails if the stop event's wiring (`cli` passing `stopWaitable()`, the handler's `setEvent`) or the real `Win32File.cancel` is removed: `t_interrupt` stops on the loop-top flag, `t_overlapped`'s cancel check passes with a no-op cancel. |
+| F57 | open | reviewer (design) | `Route` is shared by both roles, so `cli.openSource`/`openTarget` regained `raiseAssert` arms for combinations `admit` makes unreachable (F14 regression in kind). |
+| F58 | open | reviewer (design) | The target's spelling refusal is decided twice (`cli.runCopy` early, then inside `admit`), the second unreachable. |
+| F59 | open | reviewer (design) | `cli` reads `Win32File.buffered`/`bufferedWhy` and composes the notice, past `OpenInfo`; a decorated endpoint hides it. |
+| F60 | open | reviewer (design) | The overlapped transfer methods are hand-forwarded in `win32file`, `win32device` and `faults`; one intermediate base. |
+| F61 | open | reviewer (design) | `faults.withFaults` copies Endpoint fields by hand (a new field is dropped in the seam build), and `FaultEndpoint.finish` returns a substituted error without re-settling `io.res` (breaks idempotent finish). |
+| F62 | open | reviewer (harness) | `dev.ps1` sets `WINDD_ALLOW_DIRTY=1` in the caller's process and never restores it; host scripts run later in the same shell accept a dirty exe. |
+
+### Low (deferred)
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F63 | open | reviewer | Stage buffer always allocated (`wmax + unit`) even when nothing stages. |
+| F64 | open | reviewer | `stopEvent` creation failure unchecked (falls back to loop-top stop). |
+| F65 | open | reviewer | `ERROR_IO_INCOMPLETE` unused. |
+| F66 | open | reviewer | `ekTargetChanged` has no e2e through the real entry. |
+| F67 | open | reviewer | Reserved-name reroute builds `.\C:\x\com1` on OS builds that map directory-qualified names; the `nul.txt` comment is stale and the null-device rule depends on `GetFullPathNameW`'s OS-specific mapping. |
+| F68 | open | reviewer | `tools/version.ps1` and the gate timeout have no self-test; `version.ps1` silently accepts non-matching tags. |
+| F69 | open | reviewer | Zero-write probe can clobber a file grown between `readInfo` and the probe. |
+| F70 | open | reviewer | `queryIdentity` drops a `:stream` suffix past ~1024 chars (false refusal only). |
+| F71 | open | reviewer | `win32handle.settled` ignores a failed wait and may read a pending IOSB. |
+| F72 | open | reviewer | `win32inventory.openZero` returns before the caller reads `GetLastError`. |
+| F73 | open | reviewer | `Io` protocol leaks (public state, `stDone` without settling); engine imports win32 for the wait; `endpoint.nim` mixes interface and vocabularies; `truncateTo` policy split between plan and engine; `needsTargetRead` walks the whole schedule; `openFile` positional bools; `windd list` error path. |
+| F74 | open | reviewer | Harness: `list_e2e` IEC tolerance a whole unit; `check` inside `t_manual_wait.fleet`; `t_status` interval tests unanchored; `dev.ps1` needs `#requires -Version 7`; `Mount-TestVhd` leaves the image attached on timeout; no per-test-file timeout; `StartsWith($repo)`; nimcache has no lock; `conpty`/`spawn` error-path leaks; `t_overlapped_handle` needs elevation. |
+
+Out of scope (recorded, not counted): NTSTATUS in `WinddError.code` (F31,
+RFC-0007 s11a1); unpaired surrogates in argv; `deviceTypeClass` default;
+`fsutil` without timeout in `bigfile.nim`; un-cancellable hung writes (by
+contract).
+
+### Round 2 fix plan
+
+Serial, one container agent at a time, each merged before the next:
+1. R2a: F51, F55, F56 (cancel part) — total cancel, independent drains,
+   engine polls before waiting, a real pending-read cancel test.
+2. R2b: F52, F53, F56 (stop part) — `StopSignal`, `CancelSynchronousIo` on
+   the duplicated main thread, stop-aware `ioctl` wait, a second Ctrl+C
+   escalates to the default handler, tests that pin the wiring.
+3. R2c: F54 — target pinned to the probe.
+4. R2d: F57, F58 — role-specific routes, one dst refusal.
+5. R2e: F60, F61 — overlapped base, decorator forwarding and re-settle.
+6. R2f: F59 — buffered notice through `OpenInfo`.
+7. R2g: F62 — dirty-build env not leaked (no container).

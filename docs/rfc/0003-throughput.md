@@ -49,13 +49,13 @@ lean     = "Two handles and a handful of buffers is far below the scale where IO
 id    = "io-model.A"
 of    = "io-model"
 title = "Single thread, OVERLAPPED + per-buffer events, WaitForMultipleObjects"
-cost  = "64-handle wait limit caps the ring (far above any useful depth)."
+cost  = "64-handle wait limit caps the ring (far above any useful depth). This is the base primitive: RFC-0001 already ships it (OVERLAPPED plus a manual-reset event per record, the executor owning the wait), so this RFC adds depth, not a new model."
 
 [[option]]
 id    = "io-model.B"
 of    = "io-model"
 title = "I/O completion port"
-cost  = "More machinery for two handles; completion order must be re-sequenced."
+cost  = "More machinery for two handles."
 
 [[option]]
 id    = "io-model.C"
@@ -116,6 +116,15 @@ asserted. Spike s0 runs before any engine code changes:
   queue depth 2, 4 and 8.
 - **Output:** a table in this RFC (device × bs × QD × MB/s) that fixes the
   default `bs`, ring depth, and `io-model`.
+
+Io model A (OVERLAPPED plus a manual-reset event per record, the executor
+owning the wait through `waitAny`) is the base primitive, shipped by RFC-0001.
+An I/O completion port stays a later executor choice behind the same
+`start`; it has no ordering advantage, because event completions need the same
+re-ordering of writes into source order. One input for s0: NTFS performs
+file-extending unbuffered writes synchronously, so a write past the current
+end of a target file does not overlap however deep the queue; the spike must
+measure extending and preallocated targets separately.
 
 The pipeline itself is the standard bounded producer/consumer ring. Each
 buffer is a state machine (free → reading → full → writing → free). Writes

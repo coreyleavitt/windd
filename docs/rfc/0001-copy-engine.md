@@ -511,10 +511,23 @@ type
     error: Option[WinddError]      # exit 3; takes precedence over stopped
 # engine.nim  synchronous executor: start; finish; per transfer (re-exports Outcome)
 type
-  Observer = proc (dstOff: int64; len: int) {.closure.}
-    # blockDone: once per transfer, in plan order
+  Observer = proc (dstOff: int64; payload: openArray[byte])
+                  {.closure, raises: [], gcsafe.}
+    # blockDone: once per transfer, in plan order, after the write is confirmed
+    # and before the slot is reused; payload is window[dstSkip ..< dstSkip +
+    # payload] as written, valid only during the call
 proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
-          stop: ptr Atomic[bool]): Outcome
+          stop: ptr Atomic[bool]; alloc: BufAlloc; stopWake: Waitable): Outcome
+# The drain rule: the engine makes its slots (window, stage, one record per
+# endpoint) once, before any I/O, and has one exit. The transfer loop runs in a
+# try/finally, so a normal end, an error, a stop and a Defect all pass through
+# it: every pending record is cancelled (reads) or finished (writes are never
+# cancelled) before any buffer or record is released, because the kernel holds
+# pointers into both until the completion is consumed. After a stop (the flag,
+# or the stop event waking the wait) nothing more is started: an issued write
+# completes, an in-flight read is cancelled and finished, and its
+# ERROR_OPERATION_ABORTED is a stop, not an error. A record that cannot be made
+# is an opAlloc error before any I/O.
 # copy trusts its plan and checks no capability: plan() has refused a source
 # without cRead, a target without cWrite, and a target without cRead when a
 # transfer merges (NullEndpoint's oldLen is 0, so nothing merges on it).
@@ -567,7 +580,8 @@ a manual-reset event (auto-reset would be consumed by a multi-wait and hang
 `ReadFile`/`WriteFile` with its `OVERLAPPED` (`stPending` on
 `ERROR_IO_PENDING`, `stDone` otherwise), `poll` reads the status word,
 `finish` is `GetOverlappedResult(bWait = TRUE)`, and `cancel` is `CancelIoEx`.
-This RFC's engine runs one transfer at a time, `start` then `finish`;
+This RFC's engine runs one transfer at a time (depth 1: one slot plus the
+stage; a staged source read overlaps the target's merge reads), `start` then `finish`;
 RFC-0003's executor keeps N records in flight and waits with `waitAny` on
 their `wake` handles, over the same adapter. Mem and Null complete inside
 `start` (`stDone`, `wake` nil).
@@ -583,9 +597,9 @@ Why this shape serves the series without reshaping:
   writes in plan order. A transfer with a merge is a barrier for its sector.
   s2's throwaway out-of-order test proves the interface carries this before
   it freezes.
-- **0004** widens `blockDone` to carry the payload view (exactly
-  `buf[srcSkip ..< srcSkip + payload]`: no discarded head, no merged or
-  zeroed bytes) when its hash is the first reader. Verify is a plan over the
+- **0004** reads the payload view `blockDone` already carries (exactly
+  `window[dstSkip ..< dstSkip + payload]`: no discarded head, no merged or
+  zeroed bytes) as its hash's first reader. Verify is a plan over the
   target into `NullEndpoint`, reading through the same `Win32File`.
 - **0005** wraps an `Endpoint`: `finish` that sees a read error re-issues
   the transfer as `len / unit` sector reads on the inner endpoint, at QD 1.

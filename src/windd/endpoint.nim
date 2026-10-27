@@ -106,6 +106,7 @@ type
     unit*, maxTransfer*: int
     mode*, attrs*: uint32    # raw FileModeInformation and FileAttributes; 0 where none
     buffered*: bool          # opened without FILE_FLAG_NO_BUFFERING (s19)
+    bufferedWhy*: string     # the refusal that caused it; empty unless buffered
     identity*: Identity      # its source names the `id=` word
     evidence*: Option[Evidence]   # devices only
 

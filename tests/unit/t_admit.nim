@@ -8,53 +8,54 @@ const
   devTarget = "device targets are not supported (planned: RFC-0002, safe device writes): X"
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams): X"
 
-proc routeOf(role: Role; hint: Hint; k: ObjectKind): Route =
-  let r = admit(role, "X", hint, k)
+proc srcRouteOf(k: ObjectKind): SrcRoute =
+  let r = admitSource("X", k)
   doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
   r.get
 
-proc refusalOf(role: Role; hint: Hint; k: ObjectKind): string =
-  let r = admit(role, "X", hint, k)
+proc dstRouteOf(k: ObjectKind): DstRoute =
+  let r = admitTarget("X", k)
+  doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
+  r.get
+
+proc srcRefusalOf(k: ObjectKind): string =
+  let r = admitSource("X", k)
+  doAssert r.isErr, "admitted as " & $r.get
+  r.error.msg
+
+proc dstRefusalOf(k: ObjectKind): string =
+  let r = admitTarget("X", k)
   doAssert r.isErr, "admitted as " & $r.get
   r.error.msg
 
 suite "source admission":
-  test "the hint does not change a source's route; the probe decides":
-    for hint in Hint:
-      check routeOf(rSrc, hint, okFile) == rtFile
-      check routeOf(rSrc, hint, okAbsent) == rtFile   # fails to open, exit 2
-      check routeOf(rSrc, hint, okStorageDevice) == rtDevice
-      check refusalOf(rSrc, hint, okNull) == "nul is not a source: X"
-      check refusalOf(rSrc, hint, okDirectory) == "source is a directory: X"
-      check refusalOf(rSrc, hint, okPipe) == streams
-      check refusalOf(rSrc, hint, okCharDevice) == streams
+  test "the probe decides a source's route":
+    check srcRouteOf(okFile) == srFile
+    check srcRouteOf(okAbsent) == srFile   # fails to open, exit 2
+    check srcRouteOf(okStorageDevice) == srDevice
+    check srcRefusalOf(okNull) == "nul is not a source: X"
+    check srcRefusalOf(okDirectory) == "source is a directory: X"
+    check srcRefusalOf(okPipe) == streams
+    check srcRefusalOf(okCharDevice) == streams
 
 suite "target admission":
-  test "a path target follows the probe":
-    check routeOf(rDst, hkPath, okFile) == rtFile
-    check routeOf(rDst, hkPath, okAbsent) == rtFile
-    check routeOf(rDst, hkPath, okNull) == rtNull
-    check refusalOf(rDst, hkPath, okStorageDevice) == devTarget
-    check refusalOf(rDst, hkPath, okDirectory) == "target is a directory: X"
-    check refusalOf(rDst, hkPath, okPipe) == streams
-    check refusalOf(rDst, hkPath, okCharDevice) == streams
+  test "a target follows the probe":
+    check dstRouteOf(okFile) == dsFile
+    check dstRouteOf(okAbsent) == dsFile
+    check dstRouteOf(okNull) == dsNull
+    check dstRefusalOf(okStorageDevice) == devTarget
+    check dstRefusalOf(okDirectory) == "target is a directory: X"
+    check dstRefusalOf(okPipe) == streams
+    check dstRefusalOf(okCharDevice) == streams
 
-  test "disk: and vol: targets are refused whatever the probe found":
+  test "the spelling alone refuses a disk: or vol: target":
     for hint in [hkDisk, hkVolume]:
-      for k in ObjectKind:
-        check refusalOf(rDst, hint, k) == devTarget
-
-  test "the spelling alone refuses a device target, and only a target":
-    for hint in [hkDisk, hkVolume]:
-      check spellingRefusal(rDst, "X", hint).get.msg == devTarget
-      check spellingRefusal(rSrc, "X", hint).isNone
-    check spellingRefusal(rDst, "X", hkPath).isNone
-    check spellingRefusal(rSrc, "X", hkPath).isNone
+      check spellingRefusal("X", hint).get.msg == devTarget
+    check spellingRefusal("X", hkPath).isNone
 
   test "the device-target text is one string for both refusals":
-    check refusalOf(rDst, hkPath, okStorageDevice) ==
-          spellingRefusal(rDst, "X", hkDisk).get.msg
+    check dstRefusalOf(okStorageDevice) == spellingRefusal("X", hkDisk).get.msg
 
   test "refusals name the spelling the caller gave":
-    let r = admit(rDst, "C:\\some dir", hkPath, okDirectory)
+    let r = admitTarget("C:\\some dir", okDirectory)
     check r.error.msg.endsWith(": C:\\some dir")

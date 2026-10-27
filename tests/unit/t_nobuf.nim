@@ -1,7 +1,8 @@
 ## s19: the pure fallback rule and the wording of its notice.
 
-import std/[strutils, unittest]
-import windd/[endpoint, nobuf]
+import std/[os, strutils, unittest]
+import vendor/results
+import windd/[endpoint, faults, nobuf, win32file]
 
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
@@ -32,3 +33,31 @@ suite "notice":
       "unbuffered I/O: The parameter is incorrect)"
     check bufferedNotice(rSrc, "s.bin", "The request is not supported").startsWith(
       "windd: source s.bin was opened buffered")
+
+suite "the endpoint describes its own buffered fallback (F59)":
+  proc bufferedFile(spelling: string): Win32File =
+    let dir = getTempDir() / "windd-f59"
+    createDir(dir)
+    let path = dir / spelling
+    writeFile(path, newString(4096))
+    var hooks = realHooks()
+    hooks.refuseOpen = proc (s: string): uint32 = 87'u32
+    openFile(path, path, rSrc, hooks = hooks).get
+
+  test "OpenInfo carries the fact and the reason, and the notice is built from it":
+    let f = bufferedFile("plain.bin")
+    let i = f.describe()
+    check i.buffered
+    check i.bufferedWhy.len > 0
+    check bufferedNotice(i) ==
+      bufferedNotice(rSrc, f.spelling, i.bufferedWhy) & "\n"
+
+  test "a decorated endpoint still yields the notice":
+    let f = bufferedFile("deco.ioref.bin")
+    let d = withFaults(f)
+    check d != Endpoint(f)          # it really is decorated
+    check bufferedNotice(d.describe()) == bufferedNotice(f.describe())
+    check bufferedNotice(d.describe()).len > 0
+
+  test "an unbuffered endpoint has no notice":
+    check bufferedNotice(OpenInfo(role: rDst, endpoint: "x")) == ""

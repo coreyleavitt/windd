@@ -47,50 +47,37 @@ proc usageFail(msg: string): int =
   say(sErr, "windd: " & msg)
   exitCode(ecUsage)
 
-type Opened = object
-  ep: Endpoint
-  notice: string    # the buffered notice, one line, when the endpoint is buffered (s19)
-
 proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role): Result[Probed, WinddError] =
   ## The one probe of an operand, with its trace line.
   result = probe(spec.path, role)
   if result.isOk: tr.traceProbe(role, result.get)
 
-proc fileOpened(f: Win32File): Opened =
-  Opened(ep: decorate(f), notice: if f.buffered:
-                          bufferedNotice(f.role, f.spelling, f.bufferedWhy) & "\n"
-                        else: "")
-
-proc openSource(route: Route; spec: EndpointSpec; probed: Probed;
-                pol: PolicyBits): Result[Opened, int] =
+proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
+                pol: PolicyBits): Result[Endpoint, int] =
   ## Ok, or the exit code of the failure, already reported.
   case route
-  of rtDevice:
+  of srDevice:
     let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType,
                        stopSignal())
     if d.isErr: return err(report(d.error, spec.spelling))
-    ok(Opened(ep: d.get))
-  of rtFile:
+    ok(Endpoint(d.get))
+  of srFile:
     let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect, hooks = fileHooks())
     if f.isErr: return err(report(f.error, spec.spelling))
-    ok(fileOpened(f.get))
-  of rtNull:
-    raiseAssert "admit never routes a source to nul"
+    ok(decorate(f.get))
 
-proc openTarget(route: Route; spec: EndpointSpec; probed: Probed; pol: PolicyBits;
-                src: Endpoint): Result[Opened, int] =
+proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: PolicyBits;
+                src: Endpoint): Result[Endpoint, int] =
   case route
-  of rtNull:
+  of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
-    ok(Opened(ep: newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
-  of rtFile:
+    ok(Endpoint(newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
+  of dsFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     let f = openFile(spec.path, spec.spelling, rDst, probed, disp, pol.writeThrough,
                      allowFallback = not pol.dstDirect, hooks = fileHooks())
     if f.isErr: return err(report(f.error, spec.spelling))
-    ok(fileOpened(f.get))
-  of rtDevice:
-    raiseAssert "admit never routes a target to a device"
+    ok(decorate(f.get))
 
 proc runCopy(a: Operands): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
@@ -104,7 +91,7 @@ proc runCopy(a: Operands): int =
   if ss.isErr: return usageFail(ss.error.msg)
   let ds = classify(a.dst)
   if ds.isErr: return usageFail(ds.error.msg)
-  let early = spellingRefusal(rDst, a.dst, ds.get.hint)
+  let early = spellingRefusal(a.dst, ds.get.hint)
   if early.isSome:
     # disk:N and vol:X are devices by their spelling. Still probe the object,
     # with zero access, so the trace records what the target really is; a
@@ -115,26 +102,26 @@ proc runCopy(a: Operands): int =
   # Probe and admit each side, before anything is opened for I/O.
   let sp = probeTraced(tr, ss.get, rSrc)
   if sp.isErr: return reportProbe(sp.error, ss.get)
-  let srcRoute = admit(rSrc, a.src, ss.get.hint, sp.get.kind)
+  let srcRoute = admitSource(a.src, sp.get.kind)
   if srcRoute.isErr: return usageFail(srcRoute.error.msg)
   let dp = probeTraced(tr, ds.get, rDst)
   if dp.isErr: return reportProbe(dp.error, ds.get)
-  let dstRoute = admit(rDst, a.dst, ds.get.hint, dp.get.kind)
+  let dstRoute = admitTarget(a.dst, dp.get.kind)
   if dstRoute.isErr: return usageFail(dstRoute.error.msg)
 
   # Open. The source line is traced as soon as the source is open, so a target
   # that fails to open keeps it.
   let so = openSource(srcRoute.get, ss.get, sp.get, pol)
   if so.isErr: return so.error
-  let src = so.get.ep
+  let src = so.get
   tr.traceOpen(src)
   let to = openTarget(dstRoute.get, ds.get, dp.get, pol, src)
   if to.isErr: return to.error
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
-  let dst = to.get.ep
+  let dst = to.get
   tr.traceOpen(dst)
-  let notices = so.get.notice & to.get.notice
+  let notices = bufferedNotice(src.describe()) & bufferedNotice(dst.describe())
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
   # same file and overlap.

@@ -341,6 +341,7 @@ method describe*(e: Win32File): OpenInfo =
   result.mode = e.mode
   result.attrs = e.attrs
   result.buffered = e.buffered
+  result.bufferedWhy = e.bufferedWhy
 
 method newIo*(e: Win32File): Result[Io, WinddError] =
   newWin32Io(e.role, e.spelling)

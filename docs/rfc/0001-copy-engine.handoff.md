@@ -63,32 +63,33 @@
   existence and s16's notrunc lock vector its value (b5d9b64); removing
   the final setEof is unobservable on the exit-3 path.
 
-## Current position (2026-10-26, 15 of 20 done)
-- s15 is pushed (1de5046) but its CI run 40418785185 went red in the
-  container step on two timing-fragile t_status.nim tests (s13), so
-  list_e2e has not run yet. A fix for t_status (elapsed-derived bounds,
-  ConPTY wait-then-drain teardown) is in progress; its push re-runs CI.
-  Mark s15 done only when `LIST-E2E: PASS` shows.
-- Local main is ahead of origin with s16 (c18f980) and b5d9b64; the
-  t_status fix push carries them.
-- Next: s17 (brief written: elevation hint, host gate
-  unelevated_errors.ps1), then s18 interrupt, s19 nobuf fallback.
-- Briefs live in the session scratchpad (brief_sN.md).
-- 19:00: the t_status fix agent's slow-variant container hung for over 30
-  minutes; it was told to stop it, drop its scratch t_slow_*.nim files,
-  and push only if the new t_status passes with a hard timeout. If its new
-  ConPTY teardown is the hang, that is the next thing to fix before s17.
+## Current position (2026-10-26 20:30, 19 of 20 done)
+- Done: s0-s14, s16-s19. s18 (e20f6e6) and s19 (bbf9c36) gated green in
+  the container at 72be29f (23 test files) and pushed; host run for
+  72be29f in progress.
+- s19 notes: the seam build `bin\windd-nobufseam.exe` (`-d:winddNobufSeam`,
+  markers `.nobuf.`, `.probefail.`, `.midfail.`) is the producer; the
+  release exe is asserted to ignore the markers. The notice line is
+  suppressed only under `status=none`; a target shorter than one unit is
+  not probed (a refusal surfaces at its first write, exit 3).
+- s18 notes: conv=fsync still flushes on an interrupted copy; an interrupt
+  before the engine starts exits 4 with 0 bytes.
+- s15 is the only open slice. `windd list` now lists every volume and disk
+  it enumerated, failures included (0aafa1a, 3350d8d). CI run 40436869670
+  pinned the defect: demoted, the admin-attached fixture's volume fails
+  `opening volume: Access is denied (error 5)` (zero-access open of
+  `\\?\Volume{GUID}`), while its disk opens and C:/D: map. Leading
+  hypothesis: AttachVirtualDisk with a NULL SD gives the disk the image
+  file's admin-only SD. A research-and-fix agent (brief_s15root.md in the
+  session scratchpad) is establishing the cause on a CI branch and will
+  either map volumes without opening them (device tree) or make the
+  fixture's SD representative; it pushes and marks s15 done on a green
+  LIST-E2E.
+- Then: stage 3.5 `/wiring-audit docs/rfc/0001-copy-engine.md`, stage 4
+  `/code-review`, stage 5 close-out. Corey owes one local elevated run of
+  `tests/host/*.ps1`. Host C: has ~7 GB free; below ~1 GB the container
+  fails opens with error 1167.
 - Open forks: none.
-- 19:40: s17 green on CI (UNELEVATED-ERRORS: PASS, run 40432157931 at
-  893252e); mark it done in quipu and tick it once s18's agent releases
-  the tree. 16 of 20 done.
-- s15 is red on CI: under the demoted local user, `windd list` omits the
-  formatted fixture's volume E: silently (disks fine, C:/D: fine). Fix
-  briefed in the scratchpad (brief_s15fix.md): list unmapped volumes and
-  disks with the failing step instead of dropping them, find the root
-  cause (first suspect: the volume opened with a trailing backslash),
-  and make list_e2e fail on error rows. Runs after s18.
-- Remaining after that: s19 (nobuf fallback).
 
 ## Series
 - 0001 copy engine (ready); 0002 device writes, 0003 throughput, 0004

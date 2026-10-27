@@ -173,7 +173,7 @@ fix through Medium; Lows recorded and deferred.
 | F59 | open | reviewer (design) | `cli` reads `Win32File.buffered`/`bufferedWhy` and composes the notice, past `OpenInfo`; a decorated endpoint hides it. |
 | F60 | open | reviewer (design) | The overlapped transfer methods are hand-forwarded in `win32file`, `win32device` and `faults`; one intermediate base. |
 | F61 | open | reviewer (design) | `faults.withFaults` copies Endpoint fields by hand (a new field is dropped in the seam build), and `FaultEndpoint.finish` returns a substituted error without re-settling `io.res` (breaks idempotent finish). |
-| F62 | open | reviewer (harness) | `dev.ps1` sets `WINDD_ALLOW_DIRTY=1` in the caller's process and never restores it; host scripts run later in the same shell accept a dirty exe. |
+| F62 | fixed (5330993; WinddBuild_selftest) | reviewer (harness) | `dev.ps1` sets `WINDD_ALLOW_DIRTY=1` in the caller's process and never restores it; host scripts run later in the same shell accept a dirty exe. |
 
 ### Low (deferred)
 

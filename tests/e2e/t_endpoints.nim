@@ -236,7 +236,14 @@ suite "other refusals":
       let o = r.linesOf("open role=src")
       check o.len == 1
       if o.len == 1:
-        check field(o[0], "kind") == "volume"
+        if source == "vol:C":
+          check field(o[0], "kind") == "volume"      # the spelling's hint
+        else:
+          # An unhinted path is told by the volume-extents ioctl (s24). Under
+          # process isolation (the CI runner) the container's layered C:
+          # refuses it, under Hyper-V isolation it answers: either is a
+          # device that fails its first read.
+          check field(o[0], "kind") in ["volume", "disk"]
         check (parseHexInt(field(o[0], "mode")) and 0x8) == 0x8
         check parseInt(field(o[0], "maxxfer")) > 0
         check field(o[0], "buffered") == "0"

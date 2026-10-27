@@ -180,7 +180,7 @@ body  = "Wiring audit W4 (kind 6). openOnce probes only when size >= unit (src/w
 [[slice]]
 id    = "s24"
 title = "Wiring W5: a device opened by path is told volume from disk by the volume-extents ioctl, not by its partition offset"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_e2e.ps1"
 body  = "Wiring audit W5 (kind 1). openDevice classifies an unhinted path with isWholeDisk (src/windd/win32device.nim#L102, #L134): partition info starting at 0 and spanning the length. A superfloppy volume (no partition table) spelled \\\\.\\X: satisfies it, is labelled disk and skips FSCTL_ALLOW_EXTENDED_DASD_IO, so its trailing sectors are unreadable. Decide by IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS (answered by the volume stack, refused by a disk) as a pure decision over (hint, cdrom, extentsAnswered) with a unit truth table; host vectors: the fixture volume via \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeN traces kind=volume, the fixture disk via \\\\?\\GLOBALROOT\\Device\\HarddiskN\\Partition0 traces kind=disk, both byte-exact."
 

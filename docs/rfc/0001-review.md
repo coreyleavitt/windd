@@ -257,3 +257,46 @@ Serial agents:
 3. R3c: F77, F78 (+ the `.hang.` sync from F77).
 4. R3d: F79, F80.
 5. R3e: F81, F82.
+
+Round 3 gate: container suite 42/42 at 1a3b3da (gate worktree); host.yml run 40610349586 at 1a3b3da.
+
+## Round 4 (delta `84c66fd..1a3b3da`)
+
+Five sonnet reviewers (engine/cancel/stop, Win32 and target open, security,
+design, liveness and tests). No Critical or High; no unintended-write path.
+F89-F94 are defects in the round-3 fixes (F75, F76, F79, F80); F95-F98 are
+design findings on the round-3 refactors. Round 4 is the checkpoint.
+
+### Medium
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F89 | open | reviewer (engine, security, liveness; from F75) | A press that lands between two pre-copy calls cancels nothing (one `CancelSynchronousIo` per press) and nothing checks the stop before the next call, so the target open still runs and creates the file, and a blocking next call (dead share, oplock) is not interrupted; the second press then kills the process, possibly inside the shielded write probe. |
+| F90 | open | reviewer (liveness, Win32, engine; from F75) | The source read probe in `probeUnbuffered` is an overlapped read waited in `GetOverlappedResult(bWait=TRUE)`: neither `CancelSynchronousIo` nor the stop reaches it, contrary to the region's stated coverage. |
+| F91 | open | reviewer (engine, security; from F75/F76) | A stop that aborts the target open after `CREATE_NEW` created the file leaves an empty target unreported ("interrupted while opening" only); the RFC says the message says so. |
+| F92 | open | reviewer (design, Win32, engine, security; from F79) | The dangling-link re-probe in `openHandle` swallows its error: a stop (or any probe error) during it is reported as "target changed" (exit 1) instead of exit 4 or the real error. |
+| F93 | open | reviewer (design, engine, security, liveness; from F75) | The cancellable region wraps all of `openOperands`, so `report`/`usageFail` and the trace writes run inside it and a press can cancel a diagnostic. |
+| F94 | open | reviewer (design, Win32; from F54/F80) | A target whose identity cannot be read is reported as `ekTargetChanged` ("target changed while opening") although nothing changed; and with `conv=excl` on an existing file the refusal pre-empts the RFC's exit 2. |
+| F95 | open | reviewer (design) | The stop-aware wait is implemented three times (`awaitRead`, `awaitOverlapped`, `settled`) and the stop-to-error conversion is scattered (`observed`, `ioctlFailure`, hand-written `cancelledByStop` blocks, a repeated "stopped propagates" ladder in the device queries, role hard-coded `rSrc`). |
+| F96 | open | reviewer (design) | `OpenPlan` is a configuration record (three redundant booleans) while the decision table (error code x leaf facts -> changed / refused / error) still lives in `openHandle`, untestable without I/O. |
+| F97 | open | reviewer (design, liveness) | The region and shield are process globals reached by `win32file` importing `interrupt`, while the stop is otherwise a passed value; the raw enter/leave procs are exported, the `nonCancellable` template is unused, and no test fails if the shield is removed from `probeUnbuffered`. |
+| F98 | open | reviewer (design, liveness) | `Endpoint.facts` is public and mutable (tests mutate it) and copied by value into the decorator; the decorator contract is pinned by text-scanning `endpoint.nim` for `{.base`, and the `fHang` forwarding branches are uncovered. |
+
+### Low (deferred)
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F99 | open | reviewer | `admitTarget(Option[ObjectKind])` guarded by `doAssert`; `targetPin`'s `raiseAssert`; cli's `Result[_, int]` "already reported"; defaulted parameters before a required `stop`. |
+| F100 | open | reviewer | Stopped has two encodings (`Outcome.stopped`, `ekStopped`); `interruptedText` arms and the stopped-flush `copyClass` arm have no producer but are pinned by tests. |
+| F101 | open | reviewer | `queryIdentity`'s `FileIdInfo` cancel falls through to the index identity; `settled` can hang if the cancel does not take and reads the IOSB on `WAIT_FAILED`; `conv=excl` racing a delete leaves an empty file. |
+| F102 | open | reviewer | `installInterrupt` failure is fatal also for `--help`/`--version`/`list` and possibly no-console runs; `windd list` swallows the first press and exits 0. |
+| F103 | open | reviewer | Tests: `observed` at probe/openDevice and the Nt call sites unpinned; no e2e for the dangling-link refusal; `t_stop_device` ioctl case may pass via the pre-issue check; temp files and links left; negative waits anchored by a 20-retry positive case; `.blockopen.`/`.stall.` timing margins; near-tautological facts test; order-pinning logs. |
+
+### Checkpoint trend
+
+| round | in-scope C/H/M | from the previous round's fixes |
+|-------|----------------|----------------------------------|
+| 1 | 26 | n/a |
+| 2 | 12 | about 7 |
+| 3 | 8 | 7 |
+| 4 | 10 (6 defects, 4 design) | 6 defects + the design findings on the round-3 refactors |

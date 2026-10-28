@@ -161,6 +161,18 @@ suite "device targets are refused by the probe":
       check r.linesOf("open").len == 0
     removeFile(src)
 
+  test "a device target is refused before a missing source is reported (F82)":
+    # Ordering contract: the target's device refusal (exit 1) is reported ahead
+    # of any source problem (a missing source is exit 2 at open), and the
+    # source is not even probed.
+    let missing = scratch("no-such-source.bin")
+    removeFile(missing)
+    for target in ["disk:0", "vol:C"]:
+      let r = run(@["if=" & missing, "of=" & target])
+      check r.code == 1
+      check "RFC-0002" in r.output
+      check r.linesOf("probe role=src").len == 0
+
 suite "other refusals":
   test "a bare drive letter is refused and suggests vol:X":
     let src = scratch("src.bin")

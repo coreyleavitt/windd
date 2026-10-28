@@ -34,7 +34,7 @@ proc bufferedNotice*(role: Role; spelling, reason: string): string =
 
 proc bufferedNotice*(i: OpenInfo): string =
   ## The notice for an endpoint, from what it says of itself: its line and
-  ## newline when it was opened buffered, else nothing. A decorator forwards
-  ## the description it decorates, so the notice survives the decoration.
-  if i.buffered: bufferedNotice(i.role, i.endpoint, i.bufferedWhy) & "\n"
+  ## newline when it was opened buffered, else nothing. A decorator shares the
+  ## facts it decorates, so the notice survives the decoration.
+  if i.buffered: bufferedNotice(i.role, i.spelling, i.bufferedWhy) & "\n"
   else: ""

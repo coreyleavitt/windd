@@ -56,8 +56,8 @@ proc openLine*(i: OpenInfo): string =
   ## `id` names where the identity came from: fileid, index or none.
   ## `evidence` (device endpoints only) names the signal that decided the
   ## device kind; it is the last key, absent on file and nul lines.
-  "open role=" & roleName(i.role) & " endpoint=" & i.endpoint &
-    " kind=" & $i.kind & " unit=" & $i.unit & " maxxfer=" & $i.maxTransfer &
+  "open role=" & roleName(i.role) & " endpoint=" & i.spelling &
+    " kind=" & $i.kind & " unit=" & $i.geo.unit & " maxxfer=" & $i.geo.maxTransfer &
     " mode=" & hex8(i.mode) & " attrs=" & hex8(i.attrs) &
     " buffered=" & (if i.buffered: "1" else: "0") & " id=" & sourceName(i.identity) &
     (if i.evidence.isSome: " evidence=" & $i.evidence.get else: "")
@@ -67,6 +67,6 @@ proc xferLine*(size: int): string = "xfer size=" & $size
 proc flushLine*(role: Role): string = "flush role=" & roleName(role)
 
 proc traceProbe*(t: Tracer; role: Role; p: Probed) = t.emit probeLine(role, p)
-proc traceOpen*(t: Tracer; e: Endpoint) = t.emit openLine(e.describe)
+proc traceOpen*(t: Tracer; e: Endpoint) = t.emit openLine(e.facts)
 proc traceXfer*(t: Tracer; size: int) = t.emit xferLine(size)
 proc traceFlush*(t: Tracer; role: Role) = t.emit flushLine(role)

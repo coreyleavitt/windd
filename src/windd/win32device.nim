@@ -22,10 +22,8 @@ type
     evidence*: Evidence
 
   Win32Device* = ref object of OverlappedEndpoint
-    kind*: DeviceKind    ## dkDisk, dkVolume or dkCdrom once opened
-    evidence*: Evidence  ## what decided kind
-    mode*: uint32        ## raw FileModeInformation, read back from the kernel
-    attrs*: uint32       ## 0 where the device does not answer FileBasicInfo
+    ## A device on an overlapped handle. Everything it is (kind, evidence,
+    ## mode, attrs) lives in `facts`.
 
 proc deviceKind*(hint: Hint; isCdrom, extentsAnswered,
                  wholeDiskLayout: bool): DeviceClass =
@@ -81,7 +79,7 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
   if h == invalidHandleValue:
     # openDevice is only ever reached for device endpoints.
     return err(openFailure(rSrc, spelling, getLastError(), deviceEndpoint = true))
-  let d = Win32Device(fh: OsHandle(h: h), spelling: spelling, role: rSrc)
+  var owned = OsHandle(h: h)   # closed by any failure below; the endpoint is made at the end
 
   var length: int64
   let lenQuery = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length, stop)
@@ -103,10 +101,8 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
       if layout.isErr: return err(queryFailure(layout.error, spelling, ""))
       wholeDisk = layout.get
   let cls = deviceKind(hint, isCdromType(deviceType), answered, wholeDisk)
-  d.kind = cls.kind
-  d.evidence = cls.evidence
 
-  if d.kind == dkVolume:
+  if cls.kind == dkVolume:
     # Without this, reads stop at the file system's idea of the volume's end
     # and the trailing sectors are unreadable. Refusal is harmless: the
     # length above already covers the partition (a stopped call is not a refusal).
@@ -130,11 +126,15 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
   let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   if info.isErr: return err(info.error)
 
-  d.geo = Geometry(length: some(length), unit: unit, maxTransfer: maxXfer)
-  d.caps = {cRead}
-  d.mode = info.get.mode
-  d.attrs = info.get.attrs
-  ok(d)
+  ok(Win32Device(fh: move owned, facts: OpenInfo(
+    role: rSrc, spelling: spelling,
+    kind: case cls.kind
+          of dkDisk: ekDisk
+          of dkVolume: ekVolume
+          of dkCdrom: ekCdrom,
+    geo: Geometry(length: some(length), unit: unit, maxTransfer: maxXfer),
+    caps: {cRead}, mode: info.get.mode, attrs: info.get.attrs,
+    evidence: some(cls.evidence))))
 
 proc openDevice*(path, spelling: string; hint = hkPath; deviceType = 0'u32;
                  stop: StopSignal): Result[Win32Device, WinddError] =
@@ -147,12 +147,3 @@ proc openDevice*(path, spelling: string; hint = hkPath; deviceType = 0'u32;
   let r = openSteps(path, spelling, hint, deviceType, stop)
   if r.isOk: return r
   err(stop.observed(r.error))
-
-method describe*(e: Win32Device): OpenInfo =
-  result = baseInfo(e, case e.kind
-                       of dkDisk: ekDisk
-                       of dkVolume: ekVolume
-                       of dkCdrom: ekCdrom)
-  result.mode = e.mode
-  result.attrs = e.attrs
-  result.evidence = some(e.evidence)

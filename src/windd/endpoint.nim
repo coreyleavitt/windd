@@ -76,13 +76,6 @@ type
     wake*: Waitable                  # set by newIo; consulted only after stPending
     res*: Result[int, WinddError]    # valid once state == ioSettled
 
-  Endpoint* = ref object of RootObj
-    geo*: Geometry
-    caps*: set[Cap]
-    identity*: Identity      # a file's; not applicable for a device or nul
-    role*: Role
-    spelling*: string        # the operand as the user gave it; what `open` traces
-
   EndpointKind* = enum
     ## What an endpoint is, for the `kind=` word of the `open` trace line.
     ekFile = "file", ekDisk = "disk", ekVolume = "volume", ekCdrom = "cdrom",
@@ -98,28 +91,33 @@ type
     evNone = "none"        ## neither signal: a volume by default
 
   OpenInfo* = object
-    ## An endpoint's description of itself at open: everything the `open`
-    ## trace line says, as values. The reporter formats it; no adapter does.
+    ## Everything an endpoint is, as one value decided when it opened and held
+    ## nowhere else: the planner's view (geo, caps, identity), the `open` trace
+    ## line (all of it) and the buffered notice. An adapter makes it once, at
+    ## the end of its open; the reporter formats it; a decorator shares it.
+    ## Adapter fields hold only operational state (a handle).
     role*: Role
-    endpoint*: string
+    spelling*: string        # the operand as the user gave it
     kind*: EndpointKind
-    unit*, maxTransfer*: int
+    geo*: Geometry
+    caps*: set[Cap]
+    identity*: Identity      # a file's; not applicable for a device or nul; its source names the `id=` word
     mode*, attrs*: uint32    # raw FileModeInformation and FileAttributes; 0 where none
     buffered*: bool          # opened without FILE_FLAG_NO_BUFFERING (s19)
     bufferedWhy*: string     # the refusal that caused it; empty unless buffered
-    identity*: Identity      # its source names the `id=` word
     evidence*: Option[Evidence]   # devices only
 
-proc copyFacts*(dst, src: Endpoint) =
-  ## Give `dst` every field of the Endpoint base that `src` has. A decorator
-  ## answers the same queries as what it wraps; this is its only copy, and it
-  ## walks the fields of the type, so a field added to Endpoint is carried
-  ## without anyone remembering to list it (t_nobuf.nim asserts it).
-  for d, s in fields(dst[], src[]):
-    d = s
+  Endpoint* = ref object of RootObj
+    facts*: OpenInfo         # set once by the adapter's open; read through the accessors below
+
+template role*(e: Endpoint): Role = e.facts.role
+template spelling*(e: Endpoint): string = e.facts.spelling
+template geo*(e: Endpoint): Geometry = e.facts.geo
+template caps*(e: Endpoint): set[Cap] = e.facts.caps
+template identity*(e: Endpoint): Identity = e.facts.identity
 
 proc info*(e: Endpoint): EndpointInfo =
-  EndpointInfo(geo: e.geo, caps: e.caps, identity: e.identity)
+  EndpointInfo(geo: e.facts.geo, caps: e.facts.caps, identity: e.facts.identity)
 
 # The interface is total. Nim cannot make a method's override mandatory at
 # compile time, so no base method crashes: each default is an ordinary value
@@ -128,10 +126,12 @@ proc info*(e: Endpoint): EndpointInfo =
 # in words. Capabilities are checked by the planner before any I/O; the engine
 # calls setEof only for cResize.
 
-proc baseInfo*(e: Endpoint; kind: EndpointKind): OpenInfo =
-  ## The facts every endpoint shares; an adapter adds its own.
-  OpenInfo(role: e.role, endpoint: e.spelling, kind: kind, unit: e.geo.unit,
-           maxTransfer: e.geo.maxTransfer, identity: e.identity)
+const baseMethods* = ["newIo", "start", "poll", "finish", "cancel", "setEof", "flush"]
+  ## Every base method declared below (t_faultmethods.nim counts the pragma
+  ## occurrences in this file against this list). A decorator (faults.nim) must override
+  ## each, or the seam build serves the not-implemented default for it.
+  ## ADDING A BASE METHOD: add its name here, override it in FaultEndpoint, and
+  ## call it in t_faultmethods.nim; that test fails until all three are done.
 
 const notImplemented = "this endpoint does not implement it"
 
@@ -182,7 +182,3 @@ method setEof*(e: Endpoint; n: int64): Result[void, WinddError] {.base, raises: 
 method flush*(e: Endpoint): Result[void, WinddError] {.base, raises: [], gcsafe.} =
   VoidResult.err(WinddError(op: opFlush, role: e.role,
                             msg: "flushing: " & notImplemented))
-
-method describe*(e: Endpoint): OpenInfo {.base, raises: [], gcsafe.} =
-  ## How this endpoint reports itself in the `open` trace line.
-  baseInfo(e, ekFile)

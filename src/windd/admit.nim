@@ -18,14 +18,12 @@ type
 proc deviceTarget(spelling: string): string =
   "device targets are not supported (planned: RFC-0002, safe device writes): " & spelling
 
-proc spellingRefusal*(spelling: string; hint: Hint): Option[Refusal] =
-  ## The target's decision the spelling alone settles: disk:N and vol:X are
-  ## devices, so as a target they are refused before the source is even
-  ## probed. The one place this is decided; admitTarget does not repeat it.
-  if hint != hkPath:
-    some(Refusal(msg: deviceTarget(spelling)))
-  else:
-    none(Refusal)
+proc refusedBySpelling*(hint: Hint): bool =
+  ## disk:N and vol:X are devices by their spelling, so as a target the
+  ## spelling alone refuses them: the caller need not wait for a probe (it
+  ## reports the refusal before it probes the source). admitTarget is where
+  ## that is decided; this only says whether the probe can matter.
+  hint != hkPath
 
 proc streamsRefusal(spelling: string): Refusal =
   Refusal(msg: "pipes and character devices are not supported " &
@@ -41,10 +39,17 @@ proc admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusa
   of okDirectory: err(Refusal(msg: "source is a directory: " & spelling))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))
 
-proc admitTarget*(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal] =
-  ## The probe's half of the target decision; `spellingRefusal` is the
-  ## spelling's half, taken first by the caller.
-  case probed
+proc admitTarget*(spelling: string; hint: Hint;
+                  probed: Option[ObjectKind]): Result[DstRoute, Refusal] =
+  ## The one decision on a target, and the only place a device target is
+  ## refused. `probed` is what the probe found, or none where no probe result
+  ## exists to consult: only for a spelling `refusedBySpelling` (a probe taken
+  ## for the trace may have failed, and cannot change the refusal). A path
+  ## spelling must come with its probe.
+  if refusedBySpelling(hint):
+    return err(Refusal(msg: deviceTarget(spelling)))
+  doAssert probed.isSome, "admitTarget: a path target is decided by its probe"
+  case probed.get
   of okFile, okAbsent: ok(dsFile)
   of okNull: ok(dsNull)
   of okStorageDevice: err(Refusal(msg: deviceTarget(spelling)))

@@ -75,16 +75,15 @@ proc parseFaults*(spelling: string): FaultSpec =
 type FaultEndpoint* = ref object of Endpoint
   inner: Endpoint
   faults: FaultSpec
-  buffered: bool
 
 proc withFaults*(ep: Endpoint): Endpoint =
   ## `ep` itself when its spelling carries no run-time fault; otherwise a
-  ## decorator that forwards everything and injects them.
+  ## decorator that shares its facts (one value, so none can be dropped),
+  ## forwards every I/O method and injects the faults. The methods it must
+  ## forward are `baseMethods` (endpoint.nim); t_faultmethods.nim pins them.
   let fs = parseFaults(ep.spelling) * runtimeFaults
   if fs == {}: return ep
-  let d = FaultEndpoint(inner: ep, faults: fs, buffered: ep.describe().buffered)
-  d.copyFacts(ep)
-  d
+  FaultEndpoint(inner: ep, faults: fs, facts: ep.facts)
 
 type HangIo = ref object of Io
   ## The record of a ".hang." source: a read that never completes by itself.
@@ -132,7 +131,7 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   # alignment bug, which must stay exit 3; ".ioref." refuses every transfer of
   # an unbuffered handle.
   let real = e.inner.finish(io)
-  if (fIoRef in e.faults and not e.buffered) or (fMidFail in e.faults and io.off > 0):
+  if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off > 0):
     # The injected error becomes the record's outcome, so a second finish
     # returns it too (the Io contract).
     return io.settle(IoResult.err(win32Error(if io.kind == ioRead: opRead else: opWrite,
@@ -147,9 +146,6 @@ method flush*(e: FaultEndpoint): Result[void, WinddError] =
   if fFlushFail in e.faults and e.role == rDst:
     return VoidResult.err(win32Error(opFlush, e.role, 0, errIoDevice, e.spelling))
   e.inner.flush()
-
-method describe*(e: FaultEndpoint): OpenInfo =
-  e.inner.describe()
 
 proc faultHooks*(): OpenHooks =
   ## The real hooks, with the open-time faults of the spelling laid over them.

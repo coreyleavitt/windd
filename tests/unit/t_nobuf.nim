@@ -44,9 +44,9 @@ suite "the endpoint describes its own buffered fallback (F59)":
     hooks.refuseOpen = proc (s: string): uint32 = 87'u32
     openSourceFile(path, path, hooks = hooks, stop = noStop()).get
 
-  test "OpenInfo carries the fact and the reason, and the notice is built from it":
+  test "the facts carry the fact and the reason, and the notice is built from it":
     let f = bufferedFile("plain.bin")
-    let i = f.describe()
+    let i = f.facts
     check i.buffered
     check i.bufferedWhy.len > 0
     check bufferedNotice(i) ==
@@ -56,11 +56,11 @@ suite "the endpoint describes its own buffered fallback (F59)":
     let f = bufferedFile("deco.ioref.bin")
     let d = withFaults(f)
     check d != Endpoint(f)          # it really is decorated
-    check bufferedNotice(d.describe()) == bufferedNotice(f.describe())
-    check bufferedNotice(d.describe()).len > 0
+    check bufferedNotice(d.facts) == bufferedNotice(f.facts)
+    check bufferedNotice(d.facts).len > 0
 
   test "an unbuffered endpoint has no notice":
-    check bufferedNotice(OpenInfo(role: rDst, endpoint: "x")) == ""
+    check bufferedNotice(OpenInfo(role: rDst, spelling: "x")) == ""
 
 suite "an injected transfer error settles the record (F61)":
   test "finish is idempotent: the injected error is the record's result":
@@ -84,8 +84,8 @@ suite "an injected transfer error settles the record (F61)":
     check second.isErr
     check second.error.code == 87'u32
 
-suite "a decorator carries every Endpoint field (F61)":
-  test "each base field of the wrapper equals the wrapped endpoint's":
+suite "a decorator shares the endpoint's one facts value (F61, F81)":
+  test "the wrapper's facts are the wrapped endpoint's, whatever they hold":
     let dir = getTempDir() / "windd-f61"
     createDir(dir)
     let path = dir / "carry.midfail.bin"
@@ -93,8 +93,6 @@ suite "a decorator carries every Endpoint field (F61)":
     let f = openSourceFile(path, path, stop = noStop()).get
     let d = withFaults(f)
     check d != Endpoint(f)
-    var n = 0
-    for a, b in fields(Endpoint(d)[], Endpoint(f)[]):
-      check $a == $b
-      inc n
-    check n == 5    # geo, caps, identity, role, spelling: a new field fails here, then is carried
+    check $d.facts == $f.facts      # the value, every field of it, with nothing listed here
+    check d.role == f.role and d.spelling == f.spelling
+    check d.geo == f.geo and d.caps == f.caps

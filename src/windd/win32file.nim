@@ -9,10 +9,8 @@ export openplan
 
 type
   Win32File* = ref object of OverlappedEndpoint
-    mode*: uint32        # raw FileModeInformation, read back from the kernel
-    attrs*: uint32       # FileBasicInfo.FileAttributes
-    buffered*: bool      # opened without FILE_FLAG_NO_BUFFERING (s19)
-    bufferedWhy*: string # the refusal that caused it
+    ## A file on an overlapped handle. Everything it is lives in `facts`
+    ## (mode, attrs and the buffered fallback included).
 
   OpenHooks* = object
     ## The three places where the filesystem can answer an open in a way the
@@ -235,13 +233,14 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ok()
 
 proc openOnce(path, spelling: string; plan: OpenPlan; writeThrough, buffered: bool;
-              hooks: OpenHooks; stop: StopSignal): OpenStep[Win32File] =
-  ## The steps above, in order. The handle is owned by the endpoint from the
-  ## moment it exists, so any step's failure closes it.
+              bufferedWhy: string; hooks: OpenHooks;
+              stop: StopSignal): OpenStep[Win32File] =
+  ## The steps above, in order. The handle is owned from the moment it exists,
+  ## so any step's failure closes it; the endpoint is made once, at the end,
+  ## with all its facts. `bufferedWhy` is the refusal behind a buffered reopen.
   let role = plan.role
   let h = ?openHandle(path, spelling, plan, writeThrough, buffered, hooks, stop)
-  let f = Win32File(fh: OsHandle(h: h), spelling: spelling, role: role,
-                    buffered: buffered)
+  var owned = OsHandle(h: h)
   if role == rDst: ? verifyIsFile(h, role, stop)
   let hi = ?readInfo(h, role, spelling, stop)
   # A handle at a leaf the probe saw absent, from an open that does not create:
@@ -267,13 +266,13 @@ proc openOnce(path, spelling: string; plan: OpenPlan; writeThrough, buffered: bo
       return err(e)
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
-  f.geo = Geometry(length: some(size), unit: unit,
-                   maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit)
-  f.identity = hi.identity
-  f.caps = if role == rSrc: {cRead} else: {cRead, cWrite, cResize}
-  f.mode = hi.mode
-  f.attrs = hi.attrs
-  ok(f)
+  ok(Win32File(fh: move owned, facts: OpenInfo(
+    role: role, spelling: spelling, kind: ekFile,
+    geo: Geometry(length: some(size), unit: unit,
+                  maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit),
+    caps: if role == rSrc: {cRead} else: {cRead, cWrite, cResize},
+    identity: hi.identity, mode: hi.mode, attrs: hi.attrs,
+    buffered: buffered, bufferedWhy: bufferedWhy)))
 
 proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallback: bool;
                hooks: OpenHooks; stop: StopSignal): Result[Win32File, WinddError] =
@@ -281,7 +280,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallba
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
   let role = plan.role
-  let first = openOnce(path, spelling, plan, writeThrough, false, hooks, stop)
+  let first = openOnce(path, spelling, plan, writeThrough, false, "", hooks, stop)
   if first.isOk: return ok(first.get)
   let refused = first.error
   if not fallsBack(refused.err.code, refused.phase):
@@ -306,11 +305,10 @@ proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallba
                             msg: "the file's identity could not be read, so " &
                                  "it cannot be checked on the buffered reopen"))
     again = targetPlan(tdExisting, TargetPin(present: true, id: refused.opened.get))
-  let second = openOnce(path, spelling, again, writeThrough, true, hooks, stop)
+  let second = openOnce(path, spelling, again, writeThrough, true, refused.err.msg,
+                        hooks, stop)
   if second.isErr: return err(second.error.err)
-  let f = second.get
-  f.bufferedWhy = refused.err.msg
-  ok(f)
+  ok(second.get)
 
 proc openPlanned(path, spelling: string; plan: OpenPlan; writeThrough, allowFallback: bool;
                  hooks: OpenHooks; stop: StopSignal): Result[Win32File, WinddError] =
@@ -332,14 +330,6 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin;
   ## is never opened as if nothing were known of it.
   openPlanned(path, spelling, targetPlan(disposition, pin), writeThrough,
               allowFallback, hooks, stop)
-
-method describe*(e: Win32File): OpenInfo =
-  result = baseInfo(e, ekFile)
-  result.mode = e.mode
-  result.attrs = e.attrs
-  result.buffered = e.buffered
-  result.bufferedWhy = e.bufferedWhy
-
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)

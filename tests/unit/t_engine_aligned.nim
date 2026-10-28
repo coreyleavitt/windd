@@ -228,7 +228,7 @@ suite "engine write count":
     let data = pattern(4 * 8192)
     let src = newMemEndpoint(data, 4096, role = rSrc)
     let base = newMemEndpoint(@[], 4096, role = rDst)
-    let dst = ShortWriter(geo: base.geo, caps: base.caps, role: rDst)
+    let dst = ShortWriter(facts: base.facts)
     let p = plan(PlanRequest(dstOff: 4096, transferSize: 8192), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.error.isSome
@@ -255,7 +255,7 @@ suite "planner capability refusals (F7)":
   test "a target without cWrite is refused for the target":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    dst.caps = {cRead, cResize}
+    dst.facts.caps = {cRead, cResize}
     let p = plan(PlanRequest(), src.info, dst.info)
     check p.isErr
     check p.error.role == some(rDst)
@@ -263,7 +263,7 @@ suite "planner capability refusals (F7)":
   test "a target that must be read for a merge needs cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst)
-    dst.caps = {cWrite, cResize}
+    dst.facts.caps = {cWrite, cResize}
     let p = plan(PlanRequest(dstOff: 100, count: some(1000'i64), notrunc: true),
                  src.info, dst.info)
     check p.isErr
@@ -272,7 +272,7 @@ suite "planner capability refusals (F7)":
   test "a target that is never merged needs no cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst)
-    dst.caps = {cWrite, cResize}
+    dst.facts.caps = {cWrite, cResize}
     check plan(PlanRequest(), src.info, dst.info).isOk     # aligned, truncating
 
   test "a write-only target needs no cRead when nothing merges":
@@ -339,7 +339,7 @@ type BareDst = ref object of Endpoint
 
 suite "endpoint interface is total (F14)":
   test "the defaults are typed errors, not crashes":
-    let e = BareDst(role: rDst, caps: {cWrite, cResize})
+    let e = BareDst(facts: OpenInfo(role: rDst, caps: {cWrite, cResize}))
     let s = e.setEof(10)
     check s.isErr
     check s.error.op == opSetEof
@@ -357,7 +357,7 @@ suite "endpoint interface is total (F14)":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let geo = Geometry(length: some(0'i64), unit: 512, maxTransfer: int.high)
     # Resizable: the engine's first call, setEof, reports it.
-    let resizable = BareDst(role: rDst, caps: {cWrite, cResize}, geo: geo)
+    let resizable = BareDst(facts: OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
     let p = plan(PlanRequest(), src.info, resizable.info).get
     let o = copy(p, src, resizable, nil, noStop())
     check o.error.isSome
@@ -365,7 +365,7 @@ suite "endpoint interface is total (F14)":
     check o.error.get.role == rDst
     check o.bytesOut == 0
     # Not resizable: the first write reports it.
-    let fixed = BareDst(role: rDst, caps: {cWrite}, geo: geo)
+    let fixed = BareDst(facts: OpenInfo(role: rDst, caps: {cWrite}, geo: geo))
     let o2 = copy(p, src, fixed, nil, noStop())
     check o2.error.isSome
     check o2.error.get.op == opWrite

@@ -36,10 +36,10 @@ suite "file handles are overlapped":
     writeFile(path, newString(8192))
     let src = openSourceFile(path, path, stop = noStop()).get
     let dst = openDst(scratchFile("b.bin"), "b.bin").get
-    check not src.buffered and not dst.buffered
+    check not src.facts.buffered and not dst.facts.buffered
     for f in [src, dst]:
-      check (f.mode and fileSynchronousIoNonalert) == 0
-      check (f.mode and fileNoIntermediateBuffering) != 0
+      check (f.facts.mode and fileSynchronousIoNonalert) == 0
+      check (f.facts.mode and fileNoIntermediateBuffering) != 0
 
   test "the buffered fallback handle is overlapped too":
     let path = scratchFile("c.bin")
@@ -47,9 +47,9 @@ suite "file handles are overlapped":
     var hooks = realHooks()
     hooks.refuseOpen = proc (spelling: string): uint32 = 87'u32
     let f = openSourceFile(path, path, hooks = hooks, stop = noStop()).get
-    check f.buffered
-    check (f.mode and fileSynchronousIoNonalert) == 0
-    check (f.mode and fileNoIntermediateBuffering) == 0
+    check f.facts.buffered
+    check (f.facts.mode and fileSynchronousIoNonalert) == 0
+    check (f.facts.mode and fileNoIntermediateBuffering) == 0
 
   test "transfer, setEof and flush work on an overlapped target":
     let dst = openDst(scratchFile("d.bin"), "d.bin").get
@@ -95,8 +95,8 @@ suite "queries on an overlapped handle":
     check d.isOk
     if d.isOk:
       let e = d.get
-      check (e.mode and fileSynchronousIoNonalert) == 0
-      check (e.mode and fileNoIntermediateBuffering) != 0
+      check (e.facts.mode and fileSynchronousIoNonalert) == 0
+      check (e.facts.mode and fileNoIntermediateBuffering) != 0
       check e.geo.length.isSome and e.geo.length.get > 0
       check e.geo.unit >= 512
       check e.geo.maxTransfer > 0

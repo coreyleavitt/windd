@@ -25,8 +25,10 @@ const
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
                      role: Role): MemEndpoint =
   MemEndpoint(
-    geo: Geometry(length: some(int64(data.len)), unit: unit, maxTransfer: maxTransfer),
-    caps: {cRead, cWrite, cResize}, role: role, data: data)
+    facts: OpenInfo(
+      geo: Geometry(length: some(int64(data.len)), unit: unit, maxTransfer: maxTransfer),
+      caps: {cRead, cWrite, cResize}, role: role),
+    data: data)
 
 proc contents*(e: MemEndpoint): seq[byte] = e.data
 

@@ -152,7 +152,7 @@ suite "the buffered reopen keeps the pin (F54)":
     hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
     let r = openPinned(path, hooks)
     check r.isOk
-    check r.get.buffered
+    check r.get.facts.buffered
     check fileExists(path)
 
   test "a swap between the two opens is still target changed":

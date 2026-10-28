@@ -78,7 +78,7 @@ suite "N overlapped records on one handle":
 
   test "eight records, distinct wakes, finished in reverse order":
     let r = rig(path)
-    check not r.src.buffered
+    check not r.src.facts.buffered
     for i in 0 ..< nRec:
       check pointer(r.ios[i].wake) != nil
       for j in 0 ..< i:

@@ -26,8 +26,8 @@ type
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
-  ManualEndpoint(geo: Geometry(unit: unit, maxTransfer: int.high),
-                 caps: {cRead, cWrite}, role: role)
+  ManualEndpoint(facts: OpenInfo(geo: Geometry(unit: unit, maxTransfer: int.high),
+                                 caps: {cRead, cWrite}, role: role))
 
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)
 

@@ -399,21 +399,20 @@ type
     state: IoState
     wake: Waitable                       # consulted only when start returned stPending
     res: Result[int, WinddError]         # valid once settled
-  Endpoint = ref object of RootObj
-    geo: Geometry
-    caps: set[Cap]
-    identity: Identity
+  OpenInfo = object                      # everything an endpoint is: ONE value, set once at open
     role: Role
     spelling: string                     # the operand as typed; what `open` traces
-  OpenInfo = object                      # an endpoint's description of itself at open
-    role: Role
-    endpoint: string
     kind: EndpointKind                   # ekFile, ekDisk, ekVolume, ekCdrom, ekNull
-    unit, maxTransfer: int
+    geo: Geometry
+    caps: set[Cap]
+    identity: Identity                   # its source names `id=`
     mode, attrs: uint32
     buffered: bool
-    identity: Identity                   # its source names `id=`
+    bufferedWhy: string
     evidence: Option[Evidence]           # devices only
+  Endpoint = ref object of RootObj
+    facts: OpenInfo                      # the only home of those facts; role, spelling, geo,
+                                         # caps, identity are accessor templates over it
 proc info(e: Endpoint): EndpointInfo
 # The interface is total: Nim cannot force an override at compile time, so no
 # base method crashes. newIo returns a plain Io, start settles the record with
@@ -430,19 +429,20 @@ method finish(e: Endpoint; io: Io): Result[int, WinddError] {.base.}  # waits, s
 method cancel(e: Endpoint; io: Io) {.base.}             # abandon; the record still needs its finish (995)
 method setEof(e: Endpoint; n: int64): Result[void, WinddError] {.base.}
 method flush(e: Endpoint): Result[void, WinddError] {.base.}
-method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line's source
+# baseMethods (endpoint.nim) lists the methods above; a decorator must override each
+# (t_faultmethods.nim pins it). There is no `describe`: the trace line is openLine(e.facts).
 # win32io.nim   waitAny(wakes: openArray[Waitable]; ms): int   WaitForMultipleObjects, at most 64
 # trace.nim: pure line formatters (openLine formats an OpenInfo) and a Tracer,
 # made once per run by cli, which reads WINDD_TRACE once and owns every trace
-# line: probe, open (from describe), xfer and flush. Endpoints never trace.
+# line: probe, open (from the endpoint's facts), xfer and flush. Endpoints never trace.
 # win32file.openOnce composes small steps (open the handle, verify it is a
 # file and the probed one, read handle info, choose the unit, probe unbuffered
 # I/O), each failing with a typed OpenFailure (error plus phase) that the open
 # reads to decide the buffered fallback.
 # OverlappedEndpoint (win32io.nim) owns the overlapped handle and implements
-# newIo/start/poll/finish/cancel once; Win32File (in win32file.nim; carries
-# buffered, bufferedWhy) and Win32Device (win32device.nim; cRead only in 0001)
-# inherit it and add only open, describe, and (file) setEof/flush.
+# newIo/start/poll/finish/cancel once; Win32File (in win32file.nim) and
+# Win32Device (win32device.nim; cRead only in 0001) inherit it and add only
+# open (which builds the endpoint once, with its facts) and (file) setEof/flush.
 # NullEndpoint ({cWrite})
 # (nullendpoint.nim). MemEndpoint is a test fixture (tests/support), not
 # linked into the exe.
@@ -451,17 +451,21 @@ method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line'
 # are parsed once into a FaultSpec; open-time faults go through win32file's
 # OpenHooks, run-time faults (mid-copy, flush, ioref) are a FaultEndpoint
 # decorator, and allocation failure is the engine's BufAlloc. The decorator
-# takes the base Endpoint fields with endpoint.copyFacts (a walk over the
-# type's fields, so none can be dropped) and settles an injected error into
-# the record, keeping finish idempotent.
+# shares the wrapped endpoint's one facts value (nothing to list, so nothing
+# can be dropped), overrides every base method, and settles an injected error
+# into the record, keeping finish idempotent.
 # spelling.nim  pure
 proc classify(spelling: string): Result[EndpointSpec, Refusal]
 # admit.nim     pure: which opener runs for an operand, or the one canonical refusal
 type SrcRoute = enum srFile, srDevice    # one route type per role: no impossible arm
 type DstRoute = enum dsFile, dsNull
 proc admitSource(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal]
-proc admitTarget(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal]
-proc spellingRefusal(spelling: string; hint: Hint): Option[Refusal]  # the one disk:/vol: target refusal, before any probe
+proc admitTarget(spelling: string; hint: Hint; probed: Option[ObjectKind]): Result[DstRoute, Refusal]
+proc refusedBySpelling(hint: Hint): bool  # disk:/vol: target: admitTarget refuses it whatever the probe (none) says
+# admitTarget is the only place a device target is refused. Ordering contract
+# (pinned by t_endpoints): a disk:/vol: target is refused before the source is
+# probed, so a device-target refusal (exit 1) precedes any source error; the
+# target is still probed with zero access for its `probe role=dst` trace line.
 # cli.nim probes each operand once, admits, then dispatches; there is no single open()
 # openplan.nim (pure) decides how a file is opened: sourcePlan(), and
 # targetPlan(disposition, pin) with pin a TargetPin = absent | present(id), built

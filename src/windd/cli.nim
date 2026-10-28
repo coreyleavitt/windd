@@ -89,13 +89,15 @@ proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
   ## The pre-copy phase: probe, admit and open both operands. Run as the
   ## cancellable region (a stop aborts the blocked synchronous calls in it);
   ## err carries the exit code, the failure already reported.
-  let early = spellingRefusal(a.dst, ds.hint)
-  if early.isSome:
-    # disk:N and vol:X are devices by their spelling. Still probe the object,
+  if refusedBySpelling(ds.hint):
+    # disk:N and vol:X are refused before the source is probed (a device
+    # target is reported ahead of any source problem). Still probe the object,
     # with zero access, so the trace records what the target really is; a
     # failed probe changes nothing, the refusal stands.
-    discard probeTraced(tr, ds, rDst, stop)
-    return err(usageFail(early.get.msg))
+    let dp = probeTraced(tr, ds, rDst, stop)
+    let refused = admitTarget(a.dst, ds.hint,
+                              if dp.isOk: some(dp.get.kind) else: none(ObjectKind))
+    return err(usageFail(refused.error.msg))
 
   # Probe and admit each side, before anything is opened for I/O.
   let sp = probeTraced(tr, ss, rSrc, stop)
@@ -104,7 +106,7 @@ proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
   if srcRoute.isErr: return err(usageFail(srcRoute.error.msg))
   let dp = probeTraced(tr, ds, rDst, stop)
   if dp.isErr: return err(reportProbe(dp.error, ds))
-  let dstRoute = admitTarget(a.dst, dp.get.kind)
+  let dstRoute = admitTarget(a.dst, ds.hint, some(dp.get.kind))
   if dstRoute.isErr: return err(usageFail(dstRoute.error.msg))
 
   # Open. The source line is traced as soon as the source is open, so a target
@@ -147,7 +149,7 @@ proc runCopy(a: Operands): int =
     return exitCode(ecStopped)
   let src = opened.get.src
   let dst = opened.get.dst
-  let notices = bufferedNotice(src.describe()) & bufferedNotice(dst.describe())
+  let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
   # same file and overlap.

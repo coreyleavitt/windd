@@ -12,8 +12,10 @@ type
 const errInvalidParameter = 87'u32
 
 proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
-  NullEndpoint(geo: Geometry(length: none(int64), unit: unit, maxTransfer: int.high),
-               caps: {cWrite}, role: rDst, spelling: spelling)
+  NullEndpoint(facts: OpenInfo(
+    role: rDst, spelling: spelling, kind: ekNull,
+    geo: Geometry(length: none(int64), unit: unit, maxTransfer: int.high),
+    caps: {cWrite}))
 
 proc badParam(e: Endpoint; io: Io; what: string): Result[int, WinddError] =
   err(WinddError(op: (if io.kind == ioRead: opRead else: opWrite), role: e.role,
@@ -39,6 +41,3 @@ method start*(e: NullEndpoint; io: Io; kind: IoKind; off: int64; len: int;
 
 method flush*(e: NullEndpoint): Result[void, WinddError] =
   ok()
-
-method describe*(e: NullEndpoint): OpenInfo =
-  baseInfo(e, ekNull)

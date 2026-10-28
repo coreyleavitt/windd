@@ -47,6 +47,10 @@ proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
   ## handle that answers ERROR_IO_PENDING is waited for here, stop-aware. The
   ## signal is a parameter, not read from the process: this module is shared
   ## with `windd list` and tests, and takes no dependency on the handler.
+  ## A stop already set is an ekStopped error before the call is issued.
+  # Nothing is started after a stop: a device open runs a series of queries,
+  # most of which complete at once and would never see the stop.
+  if stop.stopped: return IoctlResult.err(stoppedAt(opOpen, rSrc))
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil: return IoctlResult.err(ioctlFailure(stop, getLastError()))
   defer: discard closeHandle(ev)

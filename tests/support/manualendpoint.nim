@@ -22,6 +22,7 @@ type
   ManualEndpoint* = ref object of Endpoint
     onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
     cancelFails*: bool      # cancel is refused: the record completes with its data
+    cancelCode*: uint32     # the error a cancel settles the record with; 0 is ERROR_OPERATION_ABORTED
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
@@ -92,5 +93,6 @@ method cancel*(e: ManualEndpoint; io: Io) =
     discard setEvent(m.ev.h)
     return
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
-                                      code: ERROR_OPERATION_ABORTED))
+                                      code: if e.cancelCode != 0: e.cancelCode
+                                            else: ERROR_OPERATION_ABORTED))
   discard setEvent(m.ev.h)

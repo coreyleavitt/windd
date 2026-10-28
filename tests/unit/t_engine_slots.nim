@@ -83,6 +83,26 @@ suite "the engine's single exit":
     check o.error.get.code == cancelled
     check not o.stopped
 
+  test "a real error from the cancelled read is reported, not hidden by the stop (R3c)":
+    # The stop wins the wait, the engine cancels, and the read settles with a
+    # genuine failure (the device died first): that error is the outcome.
+    for onSource in [true, false]:
+      let r = rig()
+      r.dst.caps.excl cResize                 # no final setEof to add its own error
+      let ts = newTestStop()
+      let ep = if onSource: r.src else: r.dst
+      ep.cancelCode = lockViolation
+      ep.onStart = proc (e: ManualEndpoint; io: Io) =
+        if io.kind == ioRead: {.cast(gcsafe).}: ts.trigger()
+      if onSource:
+        r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
+          if io.kind == ioRead: complete(io, io.len)
+      let o = copy(r.p, r.src, r.dst, nil, ts.sig)
+      check o.error.isSome
+      if o.error.isSome:
+        check o.error.get.code == lockViolation
+      check not o.stopped
+
   test "a cancel that fails still leaves both records finished (F51)":
     let r = rig()
     r.src.cancelFails = true

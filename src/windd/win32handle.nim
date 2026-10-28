@@ -27,8 +27,8 @@ proc ntCode*(status: int32): uint32 =
   ## cancelled request (so `cancelledByStop` can see it), else the NTSTATUS.
   if status == STATUS_CANCELLED: 995'u32 else: uint32(status)
 
-proc settled(h: Handle; iosb: var IoStatusBlock; status: int32;
-             stop: StopSignal): int32 =
+proc settled*(h: Handle; iosb: var IoStatusBlock; status: int32;
+              stop: StopSignal): int32 =
   ## An Nt query on an overlapped handle may answer STATUS_PENDING: the
   ## request completes later and signals the file object. Wait for it, then
   ## read the status the kernel left in the IOSB. A synchronous handle never

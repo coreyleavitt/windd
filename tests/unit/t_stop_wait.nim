@@ -1,10 +1,10 @@
 ## R2b (F52): the overlapped wait behind devquery.ioctl is stop-aware.
 ## `awaitOverlapped` is the wait itself, extracted so it can be driven with an
 ## operation the test controls: a read on an overlapped named pipe stays
-## pending until the client writes. (A device ioctl that stays pending cannot
-## be constructed on demand; the wait is the same code for any overlapped
-## operation.) Everything is signalled before the wait, so nothing here depends
-## on timing.
+## pending until the client writes. The wait is the same code for any
+## overlapped operation; a real pending DeviceIoControl (an oplock request, via
+## `devquery.ioctl`) is driven in t_stop_device. Everything is signalled before
+## the wait, so nothing here depends on timing.
 
 import std/unittest
 import vendor/results

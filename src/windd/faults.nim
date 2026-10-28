@@ -14,7 +14,7 @@
 ##  - the buffer allocator is the engine's own injection point.
 
 import std/[os, strutils]
-import alignedbuf, endpoint, nobuf, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, nobuf, wide, win32, win32error, win32file, win32io
 
 type
   Fault* = enum
@@ -28,6 +28,7 @@ type
     fUnitZero = ".unitzero."    ## FileStorageInfo reports a logical sector size of 0
     fStall = ".stall."        ## the target's open waits (stallMs) first: a pre-copy phase a test can interrupt, with no blocked call to cancel
     fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
+    fBlockOpen = ".blockopen."  ## the target's open blocks in a synchronous Win32 call nothing completes; only CancelSynchronousIo ends it, and its error is the open's
 
   FaultSpec* = set[Fault]
 
@@ -41,6 +42,31 @@ const
   stallMs = 3000
   errIoDevice = 1117'u32
   errNotEnoughMemory = 8'u32
+
+proc faultTrace(line: string) {.raises: [].} =
+  ## A fault announcing that it is in effect, appended to WINDD_TRACE: the
+  ## positive signal an e2e test waits for instead of sleeping.
+  try:
+    let path = getEnv("WINDD_TRACE")
+    if path.len == 0: return
+    var f: File
+    if open(f, path, fmAppend):
+      f.writeLine line
+      f.close()
+  except IOError, OSError: discard
+
+proc blockInSyncCall(): uint32 =
+  ## ConnectNamedPipe, synchronous, on a private pipe no client ever opens:
+  ## the call returns only when something cancels it, and its error (995 when
+  ## CancelSynchronousIo did) is the result, as a refused open's code.
+  let name = toWide(r"\\.\pipe\windd-blockopen-" & $getCurrentProcessId())
+  let pipe = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
+                              PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
+  if pipe == invalidHandleValue: return getLastError()
+  defer: discard closeHandle(pipe)
+  faultTrace "fault blockopen pending"
+  if connectNamedPipe(pipe, nil) != 0: return errorInvalidParameter   # cannot happen: no client
+  getLastError()
 
 proc parseFaults*(spelling: string): FaultSpec =
   for f in Fault:
@@ -81,6 +107,7 @@ method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Started =
   if fHang in e.faults:
     io.arm(kind, off, len, buf)
+    faultTrace "fault hang pending"
     return stPending
   e.inner.start(io, kind, off, len, buf)
 
@@ -132,7 +159,10 @@ proc faultHooks*(): OpenHooks =
       real.beforeOpen(spelling, role)
       if role == rDst and fStall in parseFaults(spelling): sleep(stallMs),
     refuseOpen: proc (spelling: string): uint32 =
-      if fNoBuf in parseFaults(spelling): errorInvalidParameter else: real.refuseOpen(spelling),
+      let fs = parseFaults(spelling)
+      if fBlockOpen in fs: blockInSyncCall()
+      elif fNoBuf in fs: errorInvalidParameter
+      else: real.refuseOpen(spelling),
     refuseProbe: proc (spelling: string): uint32 =
       if {fProbeFail, fIoRef} * parseFaults(spelling) != {}: errorInvalidParameter
       else: real.refuseProbe(spelling),

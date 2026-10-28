@@ -202,3 +202,10 @@ suite "CancelSynchronousIo":
     check waitAny([stopSignal().waitable], boundMs) == 0
     check stopSignal().stopped
     release(addr p)
+
+suite "installing the handler (R3c, F77)":
+  test "a thread handle that cannot be duplicated is an install failure, reported by code":
+    # The success path is proved through windd.exe (t_interrupt): its cancel
+    # reaches the main thread only through the duplicate installInterrupt made.
+    check installInterruptFor(nil) == ERROR_INVALID_HANDLE
+    interruptDone()

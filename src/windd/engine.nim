@@ -19,9 +19,11 @@
 ##
 ## Stopping. After a stop (the flag, or the stop event waking a wait) the
 ## engine starts nothing more: an issued write completes, an in-flight read is
-## cancelled and finished, and whatever it settles as is a stop, not an error:
-## the engine cancelled it, so the engine knows. A read that fails on its own
-## (even with ERROR_OPERATION_ABORTED) is an ordinary error.
+## cancelled and finished; settling as cancelled (or completing despite the
+## cancel) is a stop, not an error: the engine cancelled it, so the engine
+## knows. A read that settles with any other error is that error, never hidden
+## by the stop; a read that fails on its own with ERROR_OPERATION_ABORTED, with
+## no stop, is an ordinary error.
 
 import std/options
 import alignedbuf, endpoint, outcome, plan, stop, wide, win32, win32io
@@ -60,7 +62,11 @@ type Awaited = tuple[res: IoResult, interrupted: bool]
 proc awaitRead(e: Endpoint; io: Io; st: Started; stop: StopSignal): Awaited =
   ## Wait for a started read, or for the stop event, whichever comes first.
   ## A stop cancels the read and finishes it, so the record is settled either
-  ## way; `interrupted` says the stop won.
+  ## way; `interrupted` says the stop won and the read settled as the cancel
+  ## intends (cancelled, or completed despite it). A read the cancel found
+  ## already failed on its own (a code other than ERROR_OPERATION_ABORTED) is
+  ## not interrupted: its error is the outcome, a genuine I/O error is never
+  ## hidden by a stop.
   ## A read that already polls complete is finished without waiting. A failed
   ## wait (waitFailed) falls through to `finish`, which waits on the record
   ## itself.
@@ -68,7 +74,9 @@ proc awaitRead(e: Endpoint; io: Io; st: Started; stop: StopSignal): Awaited =
     let wakes = [io.wake, stop.waitable]
     if waitAny(wakes, INFINITE) == 1:
       e.cancel(io)
-      return (e.finish(io), true)
+      let res = e.finish(io)
+      let ownFailure = res.isErr and not stop.cancelledByStop(res.error.code)
+      return (res, not ownFailure)
   (e.finish(io), false)
 
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;

@@ -80,31 +80,44 @@ proc handleCtrl*(ctrlType: DWORD): bool =
 proc handler(ctrlType: DWORD): int32 {.stdcall.} =
   if handleCtrl(ctrlType): 1 else: 0
 
-proc initInterrupt*(target: Handle) =
+proc initInterrupt*(target: Handle): uint32 {.discardable.} =
   ## Make the flag and the events, and adopt `target`: a real handle to the
   ## thread CancelSynchronousIo should reach (GetCurrentThread is only a
   ## pseudo-handle, valid on the calling thread alone; the caller duplicates
-  ## it). Owned from here and closed by interruptDone.
+  ## it). Owned from here and closed by interruptDone. Returns 0, or the Win32
+  ## error of the first event that could not be made: without both events the
+  ## stop cannot wake a wait, which is a failure to install.
   stopFlag.store(false)
   handling.store(false)
   finished = createEventW(nil, 1, 0, nil)
+  if finished == nil: result = getLastError()
   stopEvent = createEventW(nil, 1, 0, nil)
+  if stopEvent == nil and result == 0: result = getLastError()
   mainThread = target
   initializeSRWLock(addr regionLock)
   cancellable = false
   shielded = 0
 
-proc installInterrupt*() =
-  ## Call on the main thread. A process started in a new process group has
-  ## Ctrl+C disabled; clear that first, then register the handler.
+proc installInterruptFor*(thread: Handle): uint32 =
+  ## Install the handler for `thread`, the thread CancelSynchronousIo will
+  ## reach: duplicated here into a real handle. Returns 0, or the Win32 error
+  ## of the step that failed (the duplicate, an event, the registration); the
+  ## caller reports it, since a run that cannot be stopped must not start.
   var self: Handle
   let me = getCurrentProcess()
-  if duplicateHandle(me, getCurrentThread(), me, addr self, 0, 0,
-                     DUPLICATE_SAME_ACCESS) == 0:
-    self = nil
-  initInterrupt(self)
+  if duplicateHandle(me, thread, me, addr self, 0, 0, DUPLICATE_SAME_ACCESS) == 0:
+    return getLastError()
+  let made = initInterrupt(self)
+  if made != 0: return made
+  # A process started in a new process group has Ctrl+C disabled; clear that
+  # first, then register the handler.
   discard setConsoleCtrlHandler(nil, 0)
-  discard setConsoleCtrlHandler(handler, 1)
+  if setConsoleCtrlHandler(handler, 1) == 0: return getLastError()
+  0
+
+proc installInterrupt*(): uint32 =
+  ## Call on the main thread; see `installInterruptFor`.
+  installInterruptFor(getCurrentThread())
 
 proc interruptDone*() =
   ## The main thread has finished (summary printed, target finalised): release

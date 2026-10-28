@@ -210,8 +210,8 @@ suite "interrupt":
 
   removeFile(sp)
 
-proc traceHasXfer(path: string): bool =
-  try: "xfer size" in readFile(path)
+proc traceHas(path, needle: string): bool =
+  try: needle in readFile(path)
   except IOError: false
 
 suite "interrupt reaches a blocked read":
@@ -219,8 +219,9 @@ suite "interrupt reaches a blocked read":
   ## seam exe), so only the stop event can end the copy: the loop-top flag
   ## check never runs while the engine waits. Red if cli stops handing the
   ## process's stop signal to the engine, or the handler stops setting its
-  ## event. Synchronised on the trace's xfer line (written just before the
-  ## copy starts) rather than on output, since a hung read prints nothing.
+  ## event. Synchronised on the trace line the hung read itself writes when it
+  ## is pending (R3c, F77): the loop-top check has been passed by then, so the
+  ## press can only end the copy through the event.
   let seamExe = getEnv("WINDD_SEAM_EXE")
 
   test "the seam exe exists":
@@ -241,16 +242,15 @@ suite "interrupt reaches a blocked read":
       var code = -1
       try:
         var waited = 0
-        while not traceHasXfer(tp):
+        while not traceHas(tp, "fault hang pending"):
           if ptyWait(s, 20):
-            why = "windd exited before the copy began"
+            why = "windd exited before the read was pending"
             break
           waited += 20
           if waited > waitMs:
-            why = "no xfer trace line within 60 s"
+            why = "no pending-read trace line within 60 s"
             break
         if why.len == 0:
-          sleep(500)               # let the engine reach its wait
           why = sendEvent(s.pid, event)
         if why.len == 0:
           if ptyWait(s, 15000): code = ptyExitCode(s)
@@ -263,10 +263,6 @@ suite "interrupt reaches a blocked read":
       removeFile(sp)
       removeFile(dp)
       removeFile(tp)
-
-proc traceHas(path, needle: string): bool =
-  try: needle in readFile(path)
-  except IOError: false
 
 suite "interrupt before the copy":
   ## R3a (F75): a press during the pre-copy phase that lands between blocked
@@ -333,3 +329,62 @@ suite "interrupt before the copy":
     check fileExists(dp) and getFileSize(dp) == 0
     check "was created" in o.text
     removeFile(dp)
+
+suite "interrupt in a blocked synchronous call":
+  ## R3c (F77): the target's open blocks in a real synchronous Win32 call
+  ## (".blockopen.", seam exe: ConnectNamedPipe on a private pipe nothing
+  ## ever connects to) inside the pre-copy region. Nothing but the handler's
+  ## CancelSynchronousIo can release it, so the run ends only if the wiring
+  ## through windd.exe works: installInterrupt's duplicated thread handle, the
+  ## region, and the cancel. The cancelled call's 995 becomes the open's stop
+  ## (ekStopped), which cli reports as the interrupt and exits 4 on; had cli
+  ## mapped it to the I/O error path the exit would be 2 and the text a
+  ## failure. The open was refused before it reached the file, so an existing
+  ## target is untouched. Bounded: a removed cancel leaves windd blocked, and
+  ## the vector kills it after 15 s and fails.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+  const oldLen = 1024 * 1024
+
+  for (name, event) in [("CTRL_C", ctrlC), ("CTRL_BREAK", ctrlBreak)]:
+    test name & " releases a blocked open: exit 4, interrupted while opening, target untouched":
+      let sp = scratch("blocked.src.bin")
+      let dp = scratch("blocked.blockopen.dst.bin")
+      let tp = scratch("blocked.trace.txt")
+      writeFile(sp, newString(16 * 1024))
+      writeFile(dp, 'A'.repeat(oldLen))
+      putEnv("WINDD_TRACE", tp)
+      var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 80, 25,
+                       createNewProcessGroup)
+      delEnv("WINDD_TRACE")
+      check s.ok
+      var why = ""
+      var code = -1
+      var text = ""
+      try:
+        var waited = 0
+        while not traceHas(tp, "fault blockopen pending"):
+          if ptyWait(s, 20):
+            why = "windd exited before the open blocked"
+            break
+          waited += 20
+          if waited > waitMs:
+            why = "the open never blocked (60 s)"
+            break
+        if why.len == 0:
+          why = sendEvent(s.pid, event)
+        if why.len == 0:
+          if ptyWait(s, 15000): code = ptyExitCode(s)
+          else: why = "windd still blocked 15 s after the event (killed)"
+      finally:
+        let r = ptyFinish(s)
+        text = r.raw.replace(osc, "").replace(csi, "")
+      if why.len > 0: echo name, " vector failed: ", why, "\n", text
+      check why.len == 0
+      check code == 4
+      check "interrupted while opening" in text
+      check getFileSize(dp) == oldLen
+      let unchanged = readFile(dp) == 'A'.repeat(oldLen)
+      check unchanged
+      removeFile(sp)
+      removeFile(dp)
+      removeFile(tp)

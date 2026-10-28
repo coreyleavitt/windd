@@ -156,6 +156,9 @@ proc createNamedPipeW*(name: pointer; openMode, pipeMode, maxInstances, outBuf,
                        inBuf, defaultTimeout: DWORD; security: pointer): Handle
   {.importc: "CreateNamedPipeW", stdcall.}
 
+proc connectNamedPipe*(h: Handle; ov: ptr Overlapped): int32
+  {.importc: "ConnectNamedPipe", stdcall.}
+
 proc readFile*(h: Handle; buf: pointer; toRead: DWORD; read: ptr DWORD;
                ov: ptr Overlapped): int32 {.importc: "ReadFile", stdcall.}
 
@@ -220,6 +223,7 @@ const
   IOCTL_DISK_GET_LENGTH_INFO* = 0x0007405C'u32
   IOCTL_STORAGE_QUERY_PROPERTY* = 0x002D1400'u32
   FSCTL_ALLOW_EXTENDED_DASD_IO* = 0x00090083'u32
+  FSCTL_REQUEST_OPLOCK* = 0x00090240'u32 # pends on a granted oplock until another open breaks it
 
   StorageAdapterProperty* = 1'u32
   StorageAccessAlignmentProperty* = 6'u32

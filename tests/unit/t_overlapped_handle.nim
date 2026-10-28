@@ -20,7 +20,8 @@ proc scratchFile(name: string): string =
 
 proc openDst(path, spelling: string): Result[Win32File, WinddError] =
   ## A target is opened as its probe saw it.
-  openFile(path, spelling, rDst, probe(path, rDst, noStop()).get, stop = noStop())
+  openTargetFile(path, spelling, targetPin(probe(path, rDst, noStop()).get).get,
+                 stop = noStop())
 
 proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
   ## One transfer through the Io interface: -1 on failure.
@@ -33,7 +34,7 @@ suite "file handles are overlapped":
   test "unbuffered source and target: no synchronous bit, still unbuffered":
     let path = scratchFile("a.bin")
     writeFile(path, newString(8192))
-    let src = openFile(path, path, rSrc, stop = noStop()).get
+    let src = openSourceFile(path, path, stop = noStop()).get
     let dst = openDst(scratchFile("b.bin"), "b.bin").get
     check not src.buffered and not dst.buffered
     for f in [src, dst]:
@@ -45,7 +46,7 @@ suite "file handles are overlapped":
     writeFile(path, newString(8192))
     var hooks = realHooks()
     hooks.refuseOpen = proc (spelling: string): uint32 = 87'u32
-    let f = openFile(path, path, rSrc, hooks = hooks, stop = noStop()).get
+    let f = openSourceFile(path, path, hooks = hooks, stop = noStop()).get
     check f.buffered
     check (f.mode and fileSynchronousIoNonalert) == 0
     check (f.mode and fileNoIntermediateBuffering) == 0
@@ -65,7 +66,7 @@ suite "file handles are overlapped":
   test "a read at the end settles ok(0)":
     let path = scratchFile("e.bin")
     writeFile(path, newString(4096))
-    let src = openFile(path, path, rSrc, stop = noStop()).get
+    let src = openSourceFile(path, path, stop = noStop()).get
     let buf = newAlignedBuf(src.geo.unit).get
     check roundTrip(src, buf, ioRead, 4096) == 0
 

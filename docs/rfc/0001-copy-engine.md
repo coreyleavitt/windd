@@ -437,7 +437,7 @@ method describe(e: Endpoint): OpenInfo {.base.}         # the `open` trace line'
 # line: probe, open (from describe), xfer and flush. Endpoints never trace.
 # win32file.openOnce composes small steps (open the handle, verify it is a
 # file and the probed one, read handle info, choose the unit, probe unbuffered
-# I/O), each failing with a typed OpenFailure (error plus phase) that openFile
+# I/O), each failing with a typed OpenFailure (error plus phase) that the open
 # reads to decide the buffered fallback.
 # OverlappedEndpoint (win32io.nim) owns the overlapped handle and implements
 # newIo/start/poll/finish/cancel once; Win32File (in win32file.nim; carries
@@ -463,7 +463,11 @@ proc admitSource(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal
 proc admitTarget(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal]
 proc spellingRefusal(spelling: string; hint: Hint): Option[Refusal]  # the one disk:/vol: target refusal, before any probe
 # cli.nim probes each operand once, admits, then dispatches; there is no single open()
-proc openFile(path, spelling: string; role: Role; ...): Result[Win32File, WinddError]
+# openplan.nim (pure) decides how a file is opened: sourcePlan(), and
+# targetPlan(disposition, pin) with pin a TargetPin = absent | present(id), built
+# from the probe by targetPin (a probed file with no identity is refused there).
+proc openSourceFile(path, spelling: string; ...): Result[Win32File, WinddError]
+proc openTargetFile(path, spelling: string; pin: TargetPin; ...): Result[Win32File, WinddError]
 proc openDevice(path, spelling: string; ...): Result[Win32Device, WinddError]
 
 # plan.nim  the deep pure core
@@ -576,7 +580,8 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 type ExitClass = enum ecOk, ecUsage, ecOpen, ecCopy, ecStopped
 proc exitCode(c: ExitClass): int          # the only place an exit number appears
 proc failureClass(e: WinddError): ExitClass
-#               ekStopped -> ecStopped (4); ekTargetChanged -> ecUsage (1);
+#               ekStopped -> ecStopped (4); ekTargetChanged and
+#               ekTargetRefused -> ecUsage (1);
 #               opOpen or opAlloc -> ecOpen (2); any other -> ecCopy (3).
 #               A function of the value: no stop flag is read.
 proc copyClass(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass
@@ -692,12 +697,17 @@ is opened `CREATE_NEW` without following a reparse point at the leaf, so
 anything that has appeared since (a file, a junction, a symlink) is "target
 changed" (exit 1) and nothing is written through it. A target the probe found
 as a file is opened `OPEN_EXISTING` (a deletion since is "target changed", not
-a silent recreation), must be the very file the probe saw, and must not have
-become a reparse point; a probe that saw a file but could not read its
+a silent recreation) and must be the very file the probe saw (the identity
+compare also catches a symlink swapped in at the leaf); a probe that saw a file but could not read its
 identity pins nothing, so that target is refused as "target changed" with the
 reason. The buffered reopen of a target this run opened or created is pinned
 to the identity of the handle this run opened, so a swap between the two
-opens is still "target changed".
+opens is still "target changed". The decision is a pure function of the role,
+the conv= disposition and what the probe saw (`openPlan`), which the file
+endpoint executes. A symbolic link or junction at an `of=` leaf whose target
+does not exist is refused by design, not created through: the probe sees the
+target absent, and the message says the target is a link to nothing (exit 1,
+as for any refused target).
 
 Sharing: a file source opens with `FILE_SHARE_READ | FILE_SHARE_WRITE |
 FILE_SHARE_DELETE`, like dd, which never blocks other processes; a file

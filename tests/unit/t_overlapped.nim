@@ -42,7 +42,7 @@ type Rig = object
   bufs: seq[AlignedBuf]
 
 proc rig(path: string): Rig =
-  result.src = openFile(path, path, rSrc, stop = noStop()).get
+  result.src = openSourceFile(path, path, stop = noStop()).get
   for i in 0 ..< nRec:
     result.ios.add result.src.newIo().get
     result.bufs.add newAlignedBuf(MiB).get

@@ -95,6 +95,7 @@ suite "exit classes":
   test "a changed target is a refusal (1), by kind and not by its words":
     let e = WinddError(kind: ekTargetChanged, op: opOpen, role: rDst)
     check failureClass(e) == ecUsage
+    check failureClass(WinddError(kind: ekTargetRefused, op: opOpen, role: rDst)) == ecUsage
     check copyClass(some(e), none(WinddError), false) == ecUsage
     check $e == "target changed while opening"
     var named = e

@@ -1,0 +1,88 @@
+## The decision of how a file endpoint is opened, apart from opening it
+## (RFC-0001 Endpoints, "Opening"). Pure: no handle, no path, so the whole
+## matrix (role x conv= disposition x what the probe saw) is a table test.
+## win32file executes the plan.
+
+import std/options
+import vendor/results
+import endpoint, errors, probe, win32
+
+type
+  TargetDisposition* = enum
+    tdAlways      ## the default and conv=notrunc
+    tdCreateNew   ## conv=excl: an existing target fails
+    tdExisting    ## conv=nocreat: an absent target fails
+
+  TargetPin* = object
+    ## What the probe saw of a target, narrowed to what the open can use.
+    case present*: bool
+    of false: discard
+    of true:
+      id*: FileIdentity    ## the file the open must turn out to be
+
+  OpenPlan* = object
+    role*: Role
+    access*, share*: uint32
+    createDisposition*: uint32
+    flags*: uint32
+      ## The flags independent of buffering and write-through, which the open
+      ## adds. FILE_FLAG_OPEN_REPARSE_POINT is set for every creating target
+      ## open: CREATE_NEW through a dangling link would create the link's
+      ## target, so the name itself must collide instead.
+    expect*: Option[FileIdentity]
+      ## The identity the opened handle must have; none for a source and for a
+      ## target the probe saw absent.
+    absentMeansChanged*: bool
+      ## The open of a pinned file: a leaf that is not found has been removed.
+    existsMeansChanged*: bool
+      ## The creating open of a target the probe saw absent: a leaf that is
+      ## there now has appeared (a link at it is told apart by the opener).
+    openedMeansChanged*: bool
+      ## OPEN_EXISTING of a target the probe saw absent: a handle at all
+      ## means the leaf has appeared.
+
+const targetNoIdentity = "the probe could not read the file's identity, " &
+                         "so it cannot be checked to be the file the probe saw"
+
+proc targetPin*(p: Probed): Result[TargetPin, WinddError] =
+  ## The pin for a probed file target (kind okFile or okAbsent; admission has
+  ## refused every other kind). A file the probe could not identify pins
+  ## nothing, so it is refused here, before any handle exists.
+  case p.kind
+  of okAbsent: ok(TargetPin(present: false))
+  of okFile:
+    if p.id.isNone:
+      return err(WinddError(kind: ekTargetChanged, op: opOpen, role: rDst,
+                            msg: targetNoIdentity))
+    ok(TargetPin(present: true, id: p.id.get))
+  else:
+    raiseAssert "a file target is probed as a file or absent"
+
+const baseFlags = FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED
+
+proc sourcePlan*(): OpenPlan =
+  OpenPlan(role: rSrc, access: GENERIC_READ,
+           share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+           createDisposition: OPEN_EXISTING, flags: baseFlags)
+
+proc targetPlan*(disposition: TargetDisposition; pin: TargetPin): OpenPlan =
+  ## A target is never truncated and is opened as the probe saw it: absent
+  ## means created (CREATE_NEW, so anything that has appeared since is
+  ## refused, not adopted), a file means opened as it is (OPEN_EXISTING, so a
+  ## deletion since is refused, not undone, and the handle must be that very
+  ## file). `disposition` only adds conv=excl and conv=nocreat to that.
+  let create = case disposition
+    of tdAlways: not pin.present
+    of tdCreateNew: true
+    of tdExisting: false
+  result = OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
+                    share: FILE_SHARE_READ,
+                    createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
+                    flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT
+                                         else: 0'u32))
+  if pin.present:
+    result.expect = some(pin.id)
+    result.absentMeansChanged = not create
+  else:
+    result.existsMeansChanged = create
+    result.openedMeansChanged = not create

@@ -26,10 +26,14 @@ proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, WinddError] =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  openFile(path, path, rDst, p.get, disposition, hooks = hooks, stop = noStop())
+  openTargetFile(path, path, targetPin(p.get).get, disposition, hooks = hooks,
+                 stop = noStop())
 
 proc isChanged(r: Result[Win32File, WinddError]): bool =
   r.isErr and r.error.kind == ekTargetChanged
+
+proc isRefusedLink(r: Result[Win32File, WinddError]): bool =
+  r.isErr and r.error.kind == ekTargetRefused and failureClass(r.error) == ecUsage
 
 suite "an absent target is created, never adopted (F54)":
   test "absent at the probe, created before the open: target changed, the file untouched":
@@ -53,10 +57,22 @@ suite "an absent target is created, never adopted (F54)":
     let dir = fresh("symlink")
     let path = dir / "t.bin"
     let victim = dir / "victim.bin"
+    writeFile(victim, "VICTIM")
     let r = openPinned(path, raceHooks(proc () =
       let (o, c) = execCmdEx("cmd /c mklink \"" & path & "\" \"" & victim & "\"")
       doAssert c == 0, "mklink failed (privilege?): " & o))
     check r.isChanged
+    check readFile(victim) == "VICTIM"
+
+  test "a dangling symlink at the leaf (F79): refused as a link, not as a race; nothing created":
+    let dir = fresh("dangling")
+    let path = dir / "t.bin"
+    let victim = dir / "victim.bin"
+    let (o, c) = execCmdEx("cmd /c mklink \"" & path & "\" \"" & victim & "\"")
+    doAssert c == 0, "mklink failed (privilege?): " & o
+    let r = openPinned(path, realHooks())
+    check r.isRefusedLink
+    check "symbolic link or junction whose target does not exist" in $r.error
     check not fileExists(victim)
 
   test "absent at the probe, a fresh target: created empty":
@@ -73,6 +89,35 @@ suite "a probed file is opened as it is, never recreated (F54)":
     check r.isChanged
     check not fileExists(path)
 
+  test "swapped for a symlink to another file: target changed, both untouched":
+    let dir = fresh("swaplink")
+    let path = dir / "t.bin"
+    writeFile(path, "OLD")
+    writeFile(dir / "other.bin", "OTHER")
+    let r = openPinned(path, raceHooks(proc () =
+      moveFile(path, dir / "old.bin")
+      let (o, c) = execCmdEx("cmd /c mklink \"" & path & "\" \"" & (dir / "other.bin") & "\"")
+      doAssert c == 0, "mklink failed (privilege?): " & o))
+    check r.isChanged
+    check readFile(dir / "other.bin") == "OTHER"
+    check readFile(dir / "old.bin") == "OLD"
+
+  test "swapped for a junction (a directory): the file open itself refuses, nothing written":
+    # A junction can only name a directory, which a file open cannot reach, so
+    # the identity compare never sees it; the open's own refusal is the guard.
+    let dir = fresh("swapjunction")
+    let path = dir / "t.bin"
+    let victim = dir / "victim"
+    writeFile(path, "OLD")
+    createDir(victim)
+    let r = openPinned(path, raceHooks(proc () =
+      moveFile(path, dir / "old.bin")
+      let (o, c) = execCmdEx("cmd /c mklink /J \"" & path & "\" \"" & victim & "\"")
+      doAssert c == 0, "mklink /J failed: " & o))
+    check r.isErr
+    check toSeq(walkDir(victim)).len == 0
+    check readFile(dir / "old.bin") == "OLD"
+
   test "swapped for another file: target changed, both untouched":
     let dir = fresh("swapped")
     let path = dir / "t.bin"
@@ -87,8 +132,9 @@ suite "a probed file is opened as it is, never recreated (F54)":
   test "a probed file with no identity is refused, and the message says why":
     let path = fresh("noid") / "t.bin"
     writeFile(path, "DATA")
-    let r = openFile(path, path, rDst, Probed(kind: okFile), stop = noStop())
-    check r.isChanged
+    let r = targetPin(Probed(kind: okFile))
+    check r.isErr
+    check r.error.kind == ekTargetChanged
     check "identity" in $r.error
     check readFile(path) == "DATA"
 

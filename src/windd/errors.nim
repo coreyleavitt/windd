@@ -9,6 +9,7 @@ type
   ErrorKind* = enum
     ekIo              ## an operation failed; op, code and msg say how
     ekTargetChanged   ## the target was not the object the probe saw: a refusal, not an I/O failure
+    ekTargetRefused   ## the target is something windd refuses to write (a dangling link): msg says what; nothing was written
     ekStopped         ## the stop request aborted `op`: an interrupt, not a failure
 
   WinddError* = object
@@ -55,11 +56,11 @@ proc stoppedAt*(op: IoOp; role: Role; endpoint = ""): WinddError =
 
 proc failureClass*(e: WinddError): ExitClass =
   ## The class of an error value, a function of the value alone. A stop is an
-  ## interrupt; a target that changed under the open is a refusal (nothing was
-  ## written); an error before the first byte moved (an open, or the transfer
+  ## interrupt; a target that changed under the open, or one windd refuses, is a
+  ## refusal (nothing was written); an error before the first byte moved (an open, or the transfer
   ## buffers) is a set-up failure; any other is an I/O failure mid-copy.
   if e.kind == ekStopped: ecStopped
-  elif e.kind == ekTargetChanged: ecUsage
+  elif e.kind in {ekTargetChanged, ekTargetRefused}: ecUsage
   elif e.op in {opOpen, opAlloc}: ecOpen
   else: ecCopy
 

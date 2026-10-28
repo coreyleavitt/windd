@@ -58,8 +58,8 @@ proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
     if d.isErr: return err(report(d.error, spec.spelling))
     ok(Endpoint(d.get))
   of srFile:
-    let f = openFile(spec.path, spec.spelling, rSrc, allowFallback = not pol.srcDirect, hooks = fileHooks(),
-                  stop = stop)
+    let f = openSourceFile(spec.path, spec.spelling, allowFallback = not pol.srcDirect,
+                           hooks = fileHooks(), stop = stop)
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(decorate(f.get))
 
@@ -71,9 +71,12 @@ proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: Policy
     ok(Endpoint(newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
   of dsFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
-    let f = openFile(spec.path, spec.spelling, rDst, probed, disp, pol.writeThrough,
-                     allowFallback = not pol.dstDirect, hooks = fileHooks(),
-                     stop = stop)
+    # A probed file with no identity is refused here, before any open.
+    let pin = targetPin(probed)
+    if pin.isErr: return err(report(pin.error, spec.spelling))
+    let f = openTargetFile(spec.path, spec.spelling, pin.get, disp, pol.writeThrough,
+                           allowFallback = not pol.dstDirect, hooks = fileHooks(),
+                           stop = stop)
     if f.isErr: return err(report(f.error, spec.spelling))
     ok(decorate(f.get))
 

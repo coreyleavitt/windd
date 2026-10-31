@@ -313,6 +313,16 @@ owner = "corey"
 date = 2026-10-31
 reason = "Five rounds. No open Critical, High or Medium. F95-F98 design findings deferred to RFC-0007 by Corey at the round 4 checkpoint; Lows deferred. Round 5 verify-only clean; container 44/44 and host run 41176011838 at b0ff1a7."
 ledger = "0001-review"
+
+[[audit]]
+id = "review-3"
+closes = "review"
+verdict = "floor"
+at = "1c19fd01c6ec35a33351828cc5ba030200a273d0"
+owner = "corey"
+date = 2026-10-31
+reason = "Six rounds. No finding open: 105 fixed, F31 and F95-F98 deferred to RFC-0007, F49 to RFC-0005, 3 refuted, F37 and F84 wontfix. Container 53/53 and host run 41232301636 at 1c19fd0."
+ledger = "0001-review"
 +++
 
 # RFC-0001 — windd base: the unbuffered copy engine and device reads

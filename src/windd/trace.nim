@@ -6,7 +6,7 @@
 ## flush included, goes through it.
 
 import std/[options, os, strutils]
-import endpoint, errors, probe
+import endpoint, errors, probe, spelling
 
 type
   Tracer* = ref object
@@ -17,7 +17,18 @@ type
     file: File
     isOpen: bool
 
-proc newTracer*(path: string): Tracer = Tracer(path: path)
+proc traceTargetRefused*(path: string): bool =
+  ## WINDD_TRACE names a file the user chose, and windd may run elevated: a
+  ## spelling in the device namespace (`\\.\PhysicalDrive1`, `\\?\Volume{...}`)
+  ## would make the append write text into a disk or volume. Refused from the
+  ## spelling, by the same rule the copy's own operands use. A link at a file
+  ## path is followed as for any file the user names; only the spelling is
+  ## constrained.
+  path.len > 0 and isDeviceEndpoint(EndpointSpec(spelling: path, path: path, hint: hkPath))
+
+proc newTracer*(path: string): Tracer =
+  ## A refused target (`traceTargetRefused`) gives a silent tracer, as no path does.
+  Tracer(path: if traceTargetRefused(path): "" else: path)
 
 proc tracerFromEnv*(): Tracer = newTracer(getEnv("WINDD_TRACE"))
 

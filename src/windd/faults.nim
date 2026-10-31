@@ -14,7 +14,7 @@
 ##  - the buffer allocator is the engine's own injection point.
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, nobuf, wide, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, nobuf, trace, wide, win32, win32error, win32file, win32io
 
 type
   Fault* = enum
@@ -51,7 +51,7 @@ proc faultTrace(line: string) {.raises: [].} =
   ## positive signal an e2e test waits for instead of sleeping.
   try:
     let path = getEnv("WINDD_TRACE")
-    if path.len == 0: return
+    if path.len == 0 or traceTargetRefused(path): return
     var f: File
     if open(f, path, fmAppend):
       f.writeLine line
@@ -103,22 +103,14 @@ proc withFaults*(ep: Endpoint): Endpoint =
   if fs == {}: return ep
   FaultEndpoint(inner: ep, faults: fs, facts: ep.facts)
 
-type HangIo = ref object of Io
-  ## The record of a ".hang." source: a read that never completes by itself.
-  ## `ev` is its wake; only cancel signals it, and finish then reports the
-  ## abort the way CancelIoEx does.
-  ev: OsHandle
-
 method newIo*(e: FaultEndpoint): Result[Io, WinddError] =
+  ## A ".hang." source's record is an ordinary transfer record whose event
+  ## (`wake`) no transfer is ever issued against: a read that never completes
+  ## by itself. Only cancel signals the event, and finish then reports the
+  ## abort the way CancelIoEx does.
   if fHang notin e.faults:
     return e.inner.newIo()         # a decorator never subclasses Io
-  let ev = createEventW(nil, 1, 0, nil)
-  if ev == nil:
-    return Result[Io, WinddError].err(
-      win32Error(opAlloc, e.role, 0, getLastError(), e.spelling, "creating the transfer event"))
-  let h = HangIo(ev: OsHandle(h: ev))
-  h.wake = Waitable(ev)
-  Result[Io, WinddError].ok(Io(h))
+  newWin32Io(e.role, e.spelling)
 
 method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Started =
@@ -134,14 +126,14 @@ method poll*(e: FaultEndpoint; io: Io): bool =
 
 method cancel*(e: FaultEndpoint; io: Io) =
   if fHang in e.faults:
-    if io.state == ioPending: discard setEvent(HangIo(io).ev.h)
+    if io.state == ioPending: discard setEvent(Handle(io.wake))
     return
   e.inner.cancel(io)
 
 method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   if fHang in e.faults:
     if io.state == ioSettled: return io.res
-    discard waitForSingleObject(HangIo(io).ev.h, INFINITE)
+    discard waitForSingleObject(Handle(io.wake), INFINITE)
     return io.settle(IoResult.err(win32Error(opRead, e.role, io.off, ERROR_OPERATION_ABORTED,
                                              e.spelling)))
   # The transfer completes first so its resources are released; its outcome is

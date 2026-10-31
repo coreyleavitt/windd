@@ -45,3 +45,21 @@ suite "tracer":
     t.close()
     check readFile(p).splitLines == @["flush role=dst", "xfer size=512", ""]
     removeFile(p)
+
+  test "a target in the device namespace is refused, not appended to (L4, F38)":
+    # `\\.\C:\...` names the same file as `C:\...` but through the device
+    # namespace, the spelling that reaches `\\.\PhysicalDrive1` too. Elevated,
+    # an append there would write into the disk; the tracer stays silent.
+    let p = getTempDir() / ("windd_trace_dev_" & $getCurrentProcessId() & ".txt")
+    removeFile(p)
+    let dev = r"\\.\" & p
+    check traceTargetRefused(dev)
+    check traceTargetRefused(r"\\.\PhysicalDrive1")
+    check traceTargetRefused(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x")
+    check not traceTargetRefused(p)
+    check not traceTargetRefused(r"\\?\C:\x\trace.txt")   # a file through the long-path prefix
+    check not traceTargetRefused("")
+    let t = newTracer(dev)
+    t.traceFlush(rDst)
+    t.close()
+    check not fileExists(p)

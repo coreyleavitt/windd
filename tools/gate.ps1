@@ -1,0 +1,39 @@
+# The bound on one dev.ps1 run (F68). Dot-sourced by dev.ps1 and by
+# tests/host/Tools_selftest.ps1, so the timeout is a function of its arguments
+# and can be exercised with a stand-in process.
+#
+#   Get-GateTimeoutMinutes <raw> [-Default 45]   -> int minutes, or throws
+#   Wait-GateProcess <process> <limitMs> [-OnTimeout {scriptblock}]
+#       -> $true when the process exited within the limit; otherwise runs
+#          OnTimeout, kills the process and everything it started, and
+#          returns $false.
+
+#   Enter-GateLock [-Name n]   -> the held mutex, or $null when another run holds
+#       it. One container build at a time on this machine (the shared nimcache
+#       volume and the image tag are not safe under two). The OS releases the
+#       mutex when the process ends, however it ends; the caller keeps the
+#       returned object referenced for its lifetime.
+
+function Enter-GateLock([string] $Name = 'Global\windd-dev-container') {
+  $m = [Threading.Mutex]::new($false, $Name)
+  try { if ($m.WaitOne(0)) { return $m } }
+  catch [Threading.AbandonedMutexException] { return $m }   # a killed run held it: now ours
+  $m.Dispose()
+  $null
+}
+
+function Get-GateTimeoutMinutes([string] $Raw, [int] $Default = 45) {
+  if ([string]::IsNullOrEmpty($Raw)) { return $Default }
+  $n = 0
+  if (-not [int]::TryParse($Raw, [ref] $n) -or $n -lt 1) {
+    throw "WINDD_GATE_TIMEOUT_MIN must be a positive integer, not '$Raw'"
+  }
+  $n
+}
+
+function Wait-GateProcess([Diagnostics.Process] $Process, [int] $LimitMs, [scriptblock] $OnTimeout = $null) {
+  if ($Process.WaitForExit($LimitMs)) { return $true }
+  if ($OnTimeout) { & $OnTimeout | Out-Null }
+  try { $Process.Kill($true) } catch { }
+  $false
+}

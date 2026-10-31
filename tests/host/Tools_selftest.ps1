@@ -1,0 +1,88 @@
+# Tools_selftest.ps1 - unelevated check of tools/version.ps1 (F68) and
+# tools/gate.ps1 (the run bound and the one-build-at-a-time lock). No container
+# and no device: version cases use throwaway git repositories, the timeout uses
+# a sleeping pwsh as the stand-in for a hung container run.
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $repo 'tools\version.ps1')
+. (Join-Path $repo 'tools\gate.ps1')
+$pwsh = (Get-Command pwsh).Source
+
+$failures = 0
+function Check([string] $what, $got, $want) {
+  if ("$got" -ne "$want") { Write-Host "FAIL $what : got $got, want $want"; $script:failures++ }
+  else { Write-Host "ok   $what" }
+}
+function Outcome([scriptblock] $b) { try { & $b } catch { 'threw' } }
+
+# ---- Get-WinddVersion -------------------------------------------------------
+function New-Repo([string] $Root, [string] $Tag) {
+  New-Item -ItemType Directory -Force $Root | Out-Null
+  & git -C $Root init -q 2>&1 | Out-Null
+  & git -C $Root -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m one 2>&1 | Out-Null
+  if ($Tag) { & git -C $Root -c user.name=t -c user.email=t@t -c tag.gpgsign=false tag -a $Tag -m $Tag 2>&1 | Out-Null }
+  $Root
+}
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-tools-' + [guid]::NewGuid().ToString('N'))
+try {
+  $r = New-Repo (Join-Path $tmp 'untagged') $null
+  $v = Get-WinddVersion $r
+  Check 'no tag: 0.0.0-<count>-g<sha>' ($v.Str -match '^0\.0\.0-1-g[0-9a-f]{7,40}$') True
+  Check 'no tag: quad' $v.Quad '0,0,0,1'
+
+  $r = New-Repo (Join-Path $tmp 'tagged') 'v1.2.3'
+  $v = Get-WinddVersion $r
+  Check 'v1.2.3 on HEAD: 1.2.3-0-g<sha>' ($v.Str -match '^1\.2\.3-0-g[0-9a-f]{7,40}$') True
+  Check 'v1.2.3 on HEAD: quad' $v.Quad '1,2,3,0'
+  Set-Content -LiteralPath (Join-Path $r 'f.txt') -Value x
+  Check 'untracked file: -dirty' ((Get-WinddVersion $r).Str -match '-dirty$') True
+
+  foreach ($bad in 'v1.2', 'v2-beta', 'v1.2.3-rc1', 'v1.70000.0', 'vNext') {
+    $r = New-Repo (Join-Path $tmp ('bad' + [guid]::NewGuid().ToString('N'))) $bad
+    Check "tag '$bad' is refused, not read as 0.0.0" (Outcome { Get-WinddVersion $r }) 'threw'
+  }
+  $e = try { Get-WinddVersion $r } catch { $_.Exception.Message }
+  Check 'the refusal names the tag text' ($e -like "*not vX.Y.Z-N-g<sha>*") True
+
+  Check 'ConvertFrom-WinddDescribe accepts v3.4.5-6-gabcdef0' (ConvertFrom-WinddDescribe 'v3.4.5-6-gabcdef0' '').Str '3.4.5-6-gabcdef0'
+  Check 'ConvertFrom-WinddDescribe caps the commit count at 65535 in the quad' (ConvertFrom-WinddDescribe 'v0.0.1-99999-gabcdef0' '').Quad '0,0,1,65535'
+  Check 'shape check accepts a good pair' (Outcome { Assert-WinddVersionShape '1.2.3-4-gabcdef0' '1,2,3,4'; 'ok' }) 'ok'
+  Check 'shape check refuses a string without a commit' (Outcome { Assert-WinddVersionShape '1.2.3' '1,2,3,0' }) 'threw'
+} finally {
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
+# ---- Get-GateTimeoutMinutes ---------------------------------------------------
+Check 'timeout: unset gives the default' (Get-GateTimeoutMinutes '') 45
+Check 'timeout: 7' (Get-GateTimeoutMinutes '7') 7
+foreach ($bad in '0', '-3', 'abc', '1.5') {
+  Check "timeout: '$bad' is refused" (Outcome { Get-GateTimeoutMinutes $bad }) 'threw'
+}
+
+# ---- Wait-GateProcess ---------------------------------------------------------
+$hung = Start-Process $pwsh -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -PassThru -WindowStyle Hidden
+$null = $hung.Handle
+$script:hook = 0
+$ok = Wait-GateProcess $hung 1500 { $script:hook++ }
+Check 'a process past the limit reports false' $ok False
+Check 'the OnTimeout hook ran once' $script:hook 1
+$hung.WaitForExit(10000) | Out-Null
+Check 'a process past the limit was killed' $hung.HasExited True
+
+$quick = Start-Process $pwsh -ArgumentList '-NoProfile', '-Command', 'exit 0' -PassThru -WindowStyle Hidden
+$null = $quick.Handle
+$script:hook = 0
+Check 'a process inside the limit reports true' (Wait-GateProcess $quick 60000 { $script:hook++ }) True
+Check 'the OnTimeout hook did not run' $script:hook 0
+
+# ---- Enter-GateLock -----------------------------------------------------------
+$lockName = 'Local\windd-selftest-' + [guid]::NewGuid().ToString('N')
+$probe = "`$ErrorActionPreference='Stop'; . '$repo\tools\gate.ps1'; if (Enter-GateLock '$lockName') { 'FREE' } else { 'BUSY' }"
+$held = Enter-GateLock $lockName
+Check 'the first run takes the lock' ([bool]$held) True
+Check 'a second run, from another process, is refused' ((& $pwsh -NoProfile -Command $probe) -join '') 'BUSY'
+$held.ReleaseMutex(); $held.Dispose()
+Check 'after release the lock is free' ((& $pwsh -NoProfile -Command $probe) -join '') 'FREE'
+
+if ($failures -gt 0) { Write-Host "TOOLS-SELFTEST: FAIL ($failures)"; exit 1 }
+Write-Host 'TOOLS-SELFTEST: PASS'

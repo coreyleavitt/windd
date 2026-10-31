@@ -77,12 +77,40 @@ $env:WINDD_EXE = $exe
 $env:WINDD_SEAM_EXE = $seamExe
 $env:TEMP = "$scratch\tmp"
 $env:TMP = "$scratch\tmp"
+
+# Each test executable is bounded on its own (the compile is not: it is bounded
+# by dev.ps1's whole-run limit). When the bound expires the test's process tree
+# is killed (taskkill /T /F: the test exe and everything it spawned, such as the
+# windd.exe children and conpty hosts) and the file is reported as FAILED with
+# the timeout named. Bound: WINDD_TEST_TIMEOUT_SEC, default 300.
+$testLimitSec = 300
+if ($env:WINDD_TEST_TIMEOUT_SEC) {
+  if (-not [int]::TryParse($env:WINDD_TEST_TIMEOUT_SEC, [ref] $testLimitSec) -or $testLimitSec -lt 1) {
+    Write-Host "WINDD_TEST_TIMEOUT_SEC must be a positive integer, not '$($env:WINDD_TEST_TIMEOUT_SEC)'"
+    exit 1
+  }
+}
 $failed = @()
 foreach ($t in $tests) {
-  $name = [IO.Path]::GetFileNameWithoutExtension($t)
+  # The cache and the exe are keyed by the whole relative path: tests/unit and
+  # tests/e2e both have a t_operands.nim and must not share either.
+  $full = (Resolve-Path -LiteralPath $t).ProviderPath
+  $key = ($full.Substring('C:\app\'.Length) -replace '\.nim$', '') -replace '[\\/. ]', '_'
   Write-Host "== $t"
-  & nim c --hints:off $versionDef -r "--nimcache:C:\nc\t\$name" "-o:$scratch\bin\$name.exe" $t
-  if ($LASTEXITCODE -ne 0) { $failed += $t }
+  & nim c --hints:off $versionDef "--nimcache:C:\nc\t\$key" "-o:$scratch\bin\$key.exe" $t
+  if ($LASTEXITCODE -ne 0) { $failed += $t; continue }
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $p = Start-Process -FilePath "$scratch\bin\$key.exe" -NoNewWindow -PassThru
+  $null = $p.Handle   # keep the handle so ExitCode is readable after exit
+  if (-not $p.WaitForExit($testLimitSec * 1000)) {
+    & taskkill.exe /T /F /PID $p.Id | Out-Host
+    $p.WaitForExit(30000) | Out-Null
+    Write-Host "TIMEOUT: $t ran longer than $testLimitSec s; its process tree was killed"
+    $failed += $t
+    continue
+  }
+  Write-Host ("-- {0}: exit {1} in {2:N1} s" -f $t, $p.ExitCode, $sw.Elapsed.TotalSeconds)
+  if ($p.ExitCode -ne 0) { $failed += $t }
 }
 if ($failed) { Write-Host "FAILED: $($failed -join ', ')"; exit 1 }
 Write-Host "PASSED: $($tests.Count) test file(s)"

@@ -21,13 +21,26 @@ function Get-WinddVersion([string] $Repo) {
   }
   $dirty = if ((& git -C $Repo status --porcelain 2>$null | Out-String).Trim()) { '-dirty' } else { '' }
   $d = (& git -C $Repo describe --tags --long --match 'v*' 2>$null | Out-String).Trim()
-  if ($LASTEXITCODE -eq 0 -and $d -match '^v(\d+)\.(\d+)\.(\d+)-(\d+)-g([0-9a-f]+)$') {
-    $m = $Matches
-    return @{ Str = "$($m[1]).$($m[2]).$($m[3])-$($m[4])-g$($m[5])$dirty"
-              Quad = "$($m[1]),$($m[2]),$($m[3]),$([Math]::Min([int]$m[4], 65535))" }
+  if ($LASTEXITCODE -eq 0) {
+    # A tag was found. One that is not vX.Y.Z (v1.2, v2-beta, v1.2.3-rc1) is an
+    # error, not a reason to quietly call the build 0.0.0.
+    return ConvertFrom-WinddDescribe $d $dirty
   }
   $count = [int](& git -C $Repo rev-list --count HEAD)
   @{ Str = "0.0.0-$count-g$sha$dirty"; Quad = "0,0,0,$([Math]::Min($count, 65535))" }
+}
+
+# `git describe --tags --long` output -> version, or throws when it is not
+# vX.Y.Z-N-g<sha>. Pure, so the self-test can feed it.
+function ConvertFrom-WinddDescribe([string] $Described, [string] $Dirty = '') {
+  # Each of X, Y, Z is a 16-bit field of the numeric quad.
+  if ($Described -notmatch '^v(\d{1,5})\.(\d{1,5})\.(\d{1,5})-(\d+)-g([0-9a-f]+)$' -or
+      ($Matches[1], $Matches[2], $Matches[3] | Where-Object { [int]$_ -gt 65535 })) {
+    throw "version: the nearest tag '$Described' is not vX.Y.Z-N-g<sha> (X, Y, Z at most 65535); fix or delete that v* tag"
+  }
+  $m = $Matches
+  @{ Str = "$($m[1]).$($m[2]).$($m[3])-$($m[4])-g$($m[5])$Dirty"
+     Quad = "$($m[1]),$($m[2]),$($m[3]),$([Math]::Min([int]$m[4], 65535))" }
 }
 
 function Assert-WinddVersionShape([string] $Str, [string] $Quad) {

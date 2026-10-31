@@ -9,7 +9,12 @@
 # candidate endpoint for its OSType rather than trusting the docker context:
 # on this machine Docker Desktop serves Windows containers on
 # docker_engine_windows while the desktop-windows context names a pipe that
-# does not exist. Never run two invocations at once.
+# does not exist. Never run two invocations at once: a second one on the same
+# machine stops at once (a named mutex, tools\gate.ps1). Bounds: the whole run
+# by WINDD_GATE_TIMEOUT_MIN (default 45 min; on expiry the container is removed
+# and the run fails), and each test executable by WINDD_TEST_TIMEOUT_SEC
+# (default 300 s, tools\container.ps1; on expiry its process tree is killed).
+#requires -Version 7
 param(
   [Parameter(Position = 0)][string] $Command,
   [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]] $Paths = @()
@@ -24,6 +29,16 @@ if ($Command -notin @('build', 'test')) {
   Fail "usage: dev.ps1 build | dev.ps1 test <path>..."
 }
 if ($Command -eq 'test' -and $Paths.Count -eq 0) { Fail 'test needs at least one path' }
+
+if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {
+  Fail 'docker is not on PATH; install Docker Desktop and switch it to Windows containers'
+}
+Import-Module (Join-Path $PSScriptRoot 'tests\host\HostGuards.psm1') -Force
+. (Join-Path $PSScriptRoot 'tools\gate.ps1')
+# One container build at a time: the nimcache volume and the image tag are
+# shared, and two runs corrupt each other.
+$gateLock = Enter-GateLock
+if (-not $gateLock) { Fail 'another dev.ps1 run is in progress on this machine; wait for it (one container build at a time)' }
 
 # Pick the first engine that reports a Windows OSType.
 $candidates = @($env:DOCKER_HOST,
@@ -46,7 +61,7 @@ if ($LASTEXITCODE -ne 0) { Fail "docker build of $image failed" }
 # Test paths are passed repo-relative so they resolve under C:\app.
 $rel = @(foreach ($p in $Paths) {
   $full = [IO.Path]::GetFullPath((Join-Path (Get-Location) $p))
-  if (-not $full.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase)) {
+  if (-not (Test-PathUnder -Path $full -Root $repo)) {
     Fail "$p is outside the repository"
   }
   $full.Substring($repo.Length).TrimStart('\', '/').Replace('/', '\')
@@ -60,25 +75,20 @@ try { $version = Get-WinddVersion $repo } catch { Fail $_.Exception.Message }
 
 # One run is bounded as a whole: a hung test fails the gate with a message
 # instead of holding it forever. WINDD_GATE_TIMEOUT_MIN overrides the default.
-$limitMin = 45
-if ($env:WINDD_GATE_TIMEOUT_MIN) {
-  if (-not [int]::TryParse($env:WINDD_GATE_TIMEOUT_MIN, [ref] $limitMin) -or $limitMin -lt 1) {
-    Fail "WINDD_GATE_TIMEOUT_MIN must be a positive integer, not '$($env:WINDD_GATE_TIMEOUT_MIN)'"
-  }
-}
+. (Join-Path $PSScriptRoot 'tools\gate.ps1')
+try { $limitMin = Get-GateTimeoutMinutes $env:WINDD_GATE_TIMEOUT_MIN } catch { Fail $_.Exception.Message }
 $name = "windd-run-$PID"
 $psi = [Diagnostics.ProcessStartInfo]::new('docker')
 $psi.UseShellExecute = $false
+$testLimit = @(if ($env:WINDD_TEST_TIMEOUT_SEC) { '-e'; "WINDD_TEST_TIMEOUT_SEC=$($env:WINDD_TEST_TIMEOUT_SEC)" })
 foreach ($a in @('-H', $engine, 'run', '--rm', '--name', $name, '-m', '8g',
                  '-e', "WINDD_VERSION_STR=$($version.Str)",
-                 '-e', "WINDD_VERSION_QUAD=$($version.Quad)",
-                 '-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
+                 '-e', "WINDD_VERSION_QUAD=$($version.Quad)") + $testLimit +
+               @('-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
                  $image, 'powershell', '-NoProfile', '-File', 'C:\app\tools\container.ps1',
                  $Command) + $rel) { $psi.ArgumentList.Add($a) }
 $proc = [Diagnostics.Process]::Start($psi)
-if (-not $proc.WaitForExit($limitMin * 60 * 1000)) {
-  & docker -H $engine rm -f $name 2>&1 | Out-Null
-  try { $proc.Kill($true) } catch { }
+if (-not (Wait-GateProcess $proc ($limitMin * 60 * 1000) { & docker -H $engine rm -f $name 2>&1 | Out-Null })) {
   Fail "the run exceeded $limitMin min and was stopped (container $name removed); a test is hung, or raise WINDD_GATE_TIMEOUT_MIN"
 }
 $code = $proc.ExitCode

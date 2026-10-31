@@ -138,10 +138,10 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F44 | open | reviewer | `dev.ps1`/`container.ps1`: unit and e2e `t_operands.nim` share a nimcache and exe name; discovery only `t_*.nim`; `StartsWith($repo)` accepts a sibling dir; missing docker throws raw. |
 | F45 | open | reviewer | Ctrl handler's blocking wait and CTRL_CLOSE bound have no discriminating vector (`interrupt.nim:23-24`). |
 | F46 | open | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
-| F47 | open | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
+| F47 | fixed (cd549ba; refactor under green; plan.nim branches are live; no-length branch goes with RFC-0007 s22b) | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
 | F48 | open | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
 | F49 | deferred (constraint recorded in RFC-0005) | reviewer | `CopyPlan` is one contiguous extent; RFC-0005's range list breaks the confirmed-prefix invariant (more than "widen plan"). |
-| F50 | open | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
+| F50 | fixed (cd549ba; PolicyBits is CopyPolicy; ok*, kind and hint names stay with RFC-0007 D2 and s3b2, which forbid a mass rename) | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
 
 ## Refuted / downgraded
 
@@ -179,9 +179,9 @@ fix through Medium; Lows recorded and deferred.
 
 | id | status | verdict | finding |
 |----|--------|---------|---------|
-| F63 | open | reviewer | Stage buffer always allocated (`wmax + unit`) even when nothing stages. |
-| F64 | open | reviewer | `stopEvent` creation failure unchecked (falls back to loop-top stop). |
-| F65 | open | reviewer | `ERROR_IO_INCOMPLETE` unused. |
+| F63 | fixed (cd549ba; engine allocation test) | reviewer | Stage buffer always allocated (`wmax + unit`) even when nothing stages. |
+| F64 | refuted (stale: initInterrupt returns the event failure) | reviewer | `stopEvent` creation failure unchecked (falls back to loop-top stop). |
+| F65 | fixed (cd549ba) | reviewer | `ERROR_IO_INCOMPLETE` unused. |
 | F66 | open | reviewer | `ekTargetChanged` has no e2e through the real entry. |
 | F67 | fixed (ba34095; t_spelling) | reviewer | Reserved-name reroute builds `.\C:\x\com1` on OS builds that map directory-qualified names; the `nul.txt` comment is stale and the null-device rule depends on `GetFullPathNameW`'s OS-specific mapping. |
 | F68 | open | reviewer | `tools/version.ps1` and the gate timeout have no self-test; `version.ps1` silently accepts non-matching tags. |
@@ -189,7 +189,7 @@ fix through Medium; Lows recorded and deferred.
 | F70 | fixed (ba34095; t_low2_win32, same defect as F35) | reviewer | `queryIdentity` drops a `:stream` suffix past ~1024 chars (false refusal only). |
 | F71 | fixed (ba34095; t_low2_win32; the IOSB stays caller-owned on a refused wait) | reviewer | `win32handle.settled` ignores a failed wait and may read a pending IOSB. |
 | F72 | fixed (ba34095; t_low2_win32, same defect as F30) | reviewer | `win32inventory.openZero` returns before the caller reads `GetLastError`. |
-| F73 | open | reviewer | `Io` protocol leaks (public state, `stDone` without settling); engine imports win32 for the wait; `endpoint.nim` mixes interface and vocabularies; `truncateTo` policy split between plan and engine; `needsTargetRead` walks the whole schedule; `openFile` positional bools; `windd list` error path. |
+| F73 | fixed (cd549ba; t_plan_needs, FileOptions; truncateTo, Io state and endpoint.nim split stay with RFC-0007) | reviewer | `Io` protocol leaks (public state, `stDone` without settling); engine imports win32 for the wait; `endpoint.nim` mixes interface and vocabularies; `truncateTo` policy split between plan and engine; `needsTargetRead` walks the whole schedule; `openFile` positional bools; `windd list` error path. |
 | F74 | open | reviewer | Harness: `list_e2e` IEC tolerance a whole unit; `check` inside `t_manual_wait.fleet`; `t_status` interval tests unanchored; `dev.ps1` needs `#requires -Version 7`; `Mount-TestVhd` leaves the image attached on timeout; no per-test-file timeout; `StartsWith($repo)`; nimcache has no lock; `conpty`/`spawn` error-path leaks; `t_overlapped_handle` needs elevation. |
 
 Out of scope (recorded, not counted): NTSTATUS in `WinddError.code` (F31,
@@ -286,10 +286,10 @@ design findings on the round-3 refactors. Round 4 is the checkpoint.
 
 | id | status | verdict | finding |
 |----|--------|---------|---------|
-| F99 | open | reviewer | `admitTarget(Option[ObjectKind])` guarded by `doAssert`; `targetPin`'s `raiseAssert`; cli's `Result[_, int]` "already reported"; defaulted parameters before a required `stop`. |
-| F100 | open | reviewer | Stopped has two encodings (`Outcome.stopped`, `ekStopped`); `interruptedText` arms and the stopped-flush `copyClass` arm have no producer but are pinned by tests. |
+| F99 | fixed (cd549ba; targetPin raiseAssert waits for RFC-0007 s3c) | reviewer | `admitTarget(Option[ObjectKind])` guarded by `doAssert`; `targetPin`'s `raiseAssert`; cli's `Result[_, int]` "already reported"; defaulted parameters before a required `stop`. |
+| F100 | fixed (cd549ba; unifying the two encodings is RFC-0007 s27a and s11a2) | reviewer | Stopped has two encodings (`Outcome.stopped`, `ekStopped`); `interruptedText` arms and the stopped-flush `copyClass` arm have no producer but are pinned by tests. |
 | F101 | fixed (ba34095; t_low2_win32; FileIdInfo cancel has no test; settled cannot be bounded while the request is pending) | reviewer | `queryIdentity`'s `FileIdInfo` cancel falls through to the index identity; `settled` can hang if the cancel does not take and reads the IOSB on `WAIT_FAILED`; `conv=excl` racing a delete leaves an empty file. |
-| F102 | open | reviewer | `installInterrupt` failure is fatal also for `--help`/`--version`/`list` and possibly no-console runs; `windd list` swallows the first press and exits 0. |
+| F102 | fixed (cd549ba; t_cli_install) | reviewer | `installInterrupt` failure is fatal also for `--help`/`--version`/`list` and possibly no-console runs; `windd list` swallows the first press and exits 0. |
 | F103 | open | reviewer | Tests: `observed` at probe/openDevice and the Nt call sites unpinned; no e2e for the dangling-link refusal; `t_stop_device` ioctl case may pass via the pre-issue check; temp files and links left; negative waits anchored by a 20-retry positive case; `.blockopen.`/`.stall.` timing margins; near-tautological facts test; order-pinning logs. |
 
 ### Checkpoint trend
@@ -331,7 +331,7 @@ Two sonnet reviewers, read-only, one claim at a time for F89-F94 from the real e
 | F106 | fixed (ba34095; t_target_pin) | reviewer | `Opened.created` comes from the probe alone: conv=excl where the file vanished after the probe, then a stop after the open, omits the empty-target note. |
 | F107 | fixed (ba34095; t_device_target_stop; exit 1 at both timings) | reviewer | A refused device target (`of=disk:0`, `vol:X`) with a press during its zero-access probe drops the stop and prints the usage refusal, while an earlier press exits 4: the exit depends on timing. |
 | F108 | open | reviewer | `t_report_region` pins only the probe-failure report; the target-open report, usage failures and trace lines are unpinned. No e2e reaches a stop aborting the buffered reopen itself. |
-| F109 | open | fix agent L2 | A plan-level refusal after the open created the target leaves an empty file and no note saying so. |
+| F109 | fixed (cd549ba; t_plan_refusal_text; text only, no end-to-end path) | fix agent L2 | A plan-level refusal after the open created the target leaves an empty file and no note saying so. |
 
 ### Environment note
 

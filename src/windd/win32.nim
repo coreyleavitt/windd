@@ -109,7 +109,6 @@ const
 
   ERROR_HANDLE_EOF* = 38'u32
   ERROR_IO_PENDING* = 997'u32
-  ERROR_IO_INCOMPLETE* = 996'u32
   ERROR_OPERATION_ABORTED* = 995'u32   # a cancelled transfer's completion
   ERROR_NOT_FOUND* = 1168'u32          # CancelIoEx: nothing was in flight
 

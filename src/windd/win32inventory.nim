@@ -45,11 +45,19 @@ let listStop = noStop()
   ## `windd list` is not interruptible: it queries with no stop signal, so no
   ## query can come back stopped (the `.get` on a device question relies on it).
 
-proc openZero(path: string): OsHandle =
-  ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS.
+type ZeroOpen* = object
+  oh*: OsHandle
+  code*: DWORD      # GetLastError of a failed open, read before anything else can change it
+
+proc openZero*(path: string): ZeroOpen =
+  ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS. The
+  ## error code is taken before this proc returns: the wide name is freed on
+  ## the way out, and the caller must not read GetLastError after that.
   let w = toWide(path)
-  OsHandle(h: createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
-                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil))
+  let h = createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
+                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
+  let code = if h == invalidHandleValue: getLastError() else: 0
+  ZeroOpen(oh: OsHandle(h: h), code: code)
 
 proc listError(code: DWORD; what: string): ListFailure =
   ListFailure(step: what, code: code, text: messageFor(code))
@@ -71,10 +79,10 @@ proc wideAt(b: openArray[byte]; off: int): string =
 
 proc describeDisk(n: int): DiskInfo =
   var d = DiskInfo(number: n)
-  let oh = openZero("\\\\.\\PhysicalDrive" & $n)
-  let h = oh.h
+  let z = openZero("\\\\.\\PhysicalDrive" & $n)
+  let h = z.oh.h
   if h == invalidHandleValue:
-    d.problem = problemText("opening PhysicalDrive" & $n, getLastError())
+    d.problem = problemText("opening PhysicalDrive" & $n, z.code)
     return d
 
   var geo: array[256, byte]
@@ -154,12 +162,12 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
                          problem: problemText("reading the interface path", getLastError()))
       continue
     let path = wideAt(detail, 4)
-    let oh = openZero(path)
-    if oh.h == invalidHandleValue:
-      bad.add Unreadable(name: path, problem: problemText("opening", getLastError()))
+    let z = openZero(path)
+    if z.oh.h == invalidHandleValue:
+      bad.add Unreadable(name: path, problem: problemText("opening", z.code))
       continue
     var sdn: array[12, byte]
-    let sdnQuery = ioctl(oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len, listStop)
+    let sdnQuery = ioctl(z.oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len, listStop)
     if sdnQuery.isErr:
       bad.add Unreadable(name: path,
                          problem: problemText("reading the device number", sdnQuery.error.code))
@@ -263,12 +271,12 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
   ## A disk that cannot be opened or queried contributes nothing: the volumes
   ## on it stay unmapped with their own reason.
   for n in disks:
-    let oh = openZero("\\\\.\\PhysicalDrive" & $n)
-    if oh.h == invalidHandleValue: continue
+    let z = openZero("\\\\.\\PhysicalDrive" & $n)
+    if z.oh.h == invalidHandleValue: continue
     var buf = newSeq[byte](48 + 144 * 128)
     var returned = -1
     for attempt in 0 .. 2:
-      let q = ioctl(oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len, listStop)
+      let q = ioctl(z.oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len, listStop)
       if q.isOk:
         returned = q.get
         break
@@ -300,13 +308,13 @@ proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], ListFailu
     var v = VolumeInfo(guidPath: guidPath)
     let mp = mountPoints(guidPath)
     v.mountPoints = mp.points
-    let oh = openZero(bare)
-    if oh.h == invalidHandleValue:
-      let e = getLastError()
+    let z = openZero(bare)
+    if z.oh.h == invalidHandleValue:
+      let e = z.code
       v.extents = extentsByPartition(dosDeviceTarget(volumeLinkName(guidPath)), partitions())
       if v.extents.len == 0: v.problem = problemText("opening volume", e)
     else:
-      let ex = diskExtents(oh.h)
+      let ex = diskExtents(z.oh.h)
       v.extents = ex.extents
       v.problem = ex.problem
     if v.problem.len == 0: v.problem = mp.problem

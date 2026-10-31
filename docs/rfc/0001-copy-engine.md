@@ -5,7 +5,7 @@ title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device 
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "pending"
+review     = "floor"
 round      = 2
 size       = "l"
 value      = "high"
@@ -302,6 +302,16 @@ at = "b4d3c91759d2dedc5abd74871c82842f779555d6"
 owner = "corey"
 date = 2026-10-27
 reason = "stage 4 opens after wiring proven at fc4a7d9: s0-s28 landed, surface cb82218..b4d3c91"
+ledger = "0001-review"
+
+[[audit]]
+id = "review-2"
+closes = "review"
+verdict = "floor"
+at = "b0ff1a7ba4be9290d6e7e943fcaa93ea381170fa"
+owner = "corey"
+date = 2026-10-31
+reason = "Five rounds. No open Critical, High or Medium. F95-F98 design findings deferred to RFC-0007 by Corey at the round 4 checkpoint; Lows deferred. Round 5 verify-only clean; container 44/44 and host run 41176011838 at b0ff1a7."
 ledger = "0001-review"
 +++
 

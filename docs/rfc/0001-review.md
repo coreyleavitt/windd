@@ -2,7 +2,7 @@
 type    = "review"
 id      = "0001-review"
 title   = "RFC-0001 copy engine — code review ledger"
-state   = "pending"
+state   = "floor"
 profile = "rfc-flow@6"
 +++
 

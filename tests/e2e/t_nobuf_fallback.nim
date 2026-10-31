@@ -9,7 +9,7 @@
 ## (WINDD_EXE) is also run, to prove it ignores every marker.
 
 import std/[os, sequtils, strutils, unittest]
-import ../support/spawn
+import ../support/[scratch, spawn]
 import windd/faults
 
 const
@@ -34,7 +34,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s19_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s19_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc run(program: string; args: openArray[string]): Run =
   let traceFile = scratch("trace.txt")

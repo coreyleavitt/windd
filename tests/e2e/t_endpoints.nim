@@ -9,7 +9,7 @@
 
 import std/[os, sequtils, strutils, unittest]
 import windd/[win32, wide]
-import ../support/spawn
+import ../support/[scratch, spawn]
 
 const K = 1024
 
@@ -41,7 +41,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s6_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s6_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc run(args: openArray[string]): Run =
   let traceFile = scratch("trace.txt")

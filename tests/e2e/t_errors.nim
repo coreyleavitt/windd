@@ -15,7 +15,7 @@
 ## is synchronised.
 
 import std/[os, osproc, strutils, unittest]
-import ../support/spawn
+import ../support/[scratch, spawn]
 
 const
   K = 1024
@@ -68,7 +68,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s16_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s16_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc wide(s: string): seq[uint16] =
   for c in s: result.add uint16(ord(c))       # the scratch names are ASCII
@@ -260,14 +260,15 @@ suite "elevation hint (s17): the container is elevated, so none appears":
     writeBytes(sp, pattern(4 * K))
     let (_, rc) = execCmdEx("icacls \"" & sp & "\" /deny *S-1-1-0:(RD)")
     require rc == 0
-    let r = run(@["if=" & sp, "of=" & dp])
+    var r: ChildRun
+    try:
+      r = run(@["if=" & sp, "of=" & dp])
+    finally:
+      discard execCmdEx("icacls \"" & sp & "\" /remove:d *S-1-1-0")
     check r.code == 2
     check r.err.contains("(error 5)")
     check r.err.contains("opening source")
     check hintText notin r.err
-    discard execCmdEx("icacls \"" & sp & "\" /remove:d *S-1-1-0")
-    removeFile(sp)
-    removeFile(dp)
 
   test "a file-path source whose zero-access probe is denied: exit 2, error 5, no hint (s27)":
     # Denying read-attributes alone does not stop the probe (the container
@@ -500,3 +501,56 @@ suite "exit 2: the transfer buffers cannot be allocated (F1)":
     check readFile(dp) == pattern(256 * K)
     removeFile(sp)
     removeFile(dp)
+
+suite "a target that is not what the probe saw (F66, F46)":
+  ## ".swap." (seam exe) replaces the file at the target between the probe and
+  ## the data open: an existing target is moved aside and a different file put
+  ## in its place; an absent one appears. Either way the run is refused as a
+  ## changed target (exit 1, a usage-class refusal: nothing was written), names
+  ## the target, and neither the new file nor the old one is touched.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  proc runSeam(args: openArray[string]): ChildRun = runWindd(seamExe, args)
+
+  test "an existing target swapped for another file: identity mismatch, both files intact":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.swap.bin")
+    discard track(dp & ".swapped")
+    writeBytes(sp, pattern(64 * K))
+    writeBytes(dp, pattern(64 * K, seed = 5))
+    let r = runSeam(@["if=" & sp, "of=" & dp])
+    check r.code == 1
+    check r.err.errLines[0] == "windd: target changed while opening: " & dp
+    check "records in" notin r.err           # no copy started
+    check readFile(dp) == "THEIRS"
+    check readFile(dp & ".swapped") == pattern(64 * K, seed = 5)
+
+  test "an absent target that appears before the create: target changed, the new file intact":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst2.swap.bin")
+    discard track(dp & ".swapped")
+    writeBytes(sp, pattern(64 * K))
+    removeFile(dp)
+    let r = runSeam(@["if=" & sp, "of=" & dp])
+    check r.code == 1
+    check r.err.errLines[0] == "windd: target changed while opening: " & dp
+    check readFile(dp) == "THEIRS"
+    check not fileExists(dp & ".swapped")
+
+suite "a dangling link at the target (F103)":
+  ## The leaf is a symbolic link to nothing: not a race, and not something to
+  ## create through (that would create the link's target). The container token
+  ## is elevated, so mklink can make it.
+
+  test "of=<dangling symlink>: exit 1, said to be a link, and nothing is created behind it":
+    let sp = scratch("src.bin")
+    let link = scratch("dangling.lnk")
+    let victim = scratch("victim.bin")
+    writeBytes(sp, pattern(64 * K))
+    let (o, c) = execCmdEx("cmd /c mklink \"" & link & "\" \"" & victim & "\"")
+    require c == 0
+    let r = run(@["if=" & sp, "of=" & link])
+    check r.code == 1
+    check "symbolic link or junction whose target does not exist" in r.err
+    check "target changed" notin r.err
+    check not fileExists(victim)

@@ -5,7 +5,7 @@
 ## The console path is exercised through a pseudo console in t_status.nim.
 
 import std/[os, re, strutils, unittest]
-import ../support/spawn
+import ../support/[scratch, spawn]
 
 let exe = getEnv("WINDD_EXE")
 
@@ -13,7 +13,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s11_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s11_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc run(args: openArray[string]): ChildRun = runWindd(exe, args)
 

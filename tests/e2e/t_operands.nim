@@ -6,7 +6,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import windd/[help, operands]
-import ../support/spawn
+import ../support/[scratch, spawn]
 
 const
   fileWriteThrough = 0x2          # FILE_WRITE_THROUGH in FileModeInformation
@@ -31,7 +31,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s12_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s12_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc run(args: openArray[string]; dir = ""; program = exe): Run =
   let traceFile = scratch("trace.txt")

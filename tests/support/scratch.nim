@@ -53,3 +53,12 @@ proc scratchDir*(root, name: string): string =
   made.add dir
   made.add getTempDir() / root       # the root, once its children are gone
   dir
+
+proc track*(path: string): string =
+  ## Register a file or directory a test is about to make; removed at exit
+  ## (links not followed). Returns `path`.
+  if not hooked:
+    hooked = true
+    addExitProc(cleanupAll)
+  made.add path
+  path

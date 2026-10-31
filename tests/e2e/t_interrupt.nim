@@ -25,7 +25,7 @@
 ## helpers return a value and the test body checks it.
 
 import std/[os, re, strutils, unittest]
-import ../support/bigfile
+import ../support/[bigfile, scratch]
 import conpty
 
 let exe = getEnv("WINDD_EXE")
@@ -53,7 +53,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s18_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s18_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc sourceByte(i: int): byte =
   if i < patLen: byte((i * 7 + i div 4093) mod 251) else: 0'u8

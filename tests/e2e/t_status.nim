@@ -20,7 +20,7 @@
 ## helpers return a value and the test body checks it.
 
 import std/[os, re, strutils, unittest]
-import ../support/[bigfile, spawn]
+import ../support/[bigfile, scratch, spawn]
 import conpty
 
 let exe = getEnv("WINDD_EXE")
@@ -29,7 +29,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s13_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s13_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc run(args: openArray[string]; intervalMs = ""): ChildRun =
   if intervalMs.len > 0:

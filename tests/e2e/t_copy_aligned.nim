@@ -3,7 +3,7 @@
 ## handle's mode (FileModeInformation), which the test decodes itself.
 
 import std/[os, sequtils, strutils, unittest]
-import ../support/spawn
+import ../support/[scratch, spawn]
 
 const
   fileNoIntermediateBuffering = 0x08
@@ -27,7 +27,7 @@ var counter = 0
 
 proc scratch(name: string): string =
   inc counter
-  getTempDir() / ("windd_s3_" & $getCurrentProcessId() & "_" & $counter & "_" & name)
+  track(getTempDir() / ("windd_s3_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
 
 proc run(args: openArray[string]): Run =
   let traceFile = scratch("trace.txt")

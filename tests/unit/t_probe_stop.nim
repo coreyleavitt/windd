@@ -7,7 +7,7 @@
 
 import std/[atomics, os, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, faults, stop, win32, win32file]
+import windd/[endpoint, errors, faults, stop, wide, win32, win32file]
 import ../support/teststop
 
 const boundMs = 10000'u32
@@ -40,10 +40,28 @@ proc runMain(r: ptr Run) {.thread.} =
       r.outcome.store(int(res.error.kind) + 1)
   discard setEvent(r.done)
 
+var pipes = 0
+
+proc loadedPipe(server, client: var Handle): bool =
+  ## The client end of a private pipe (overlapped) that already holds 64 KiB,
+  ## so a read of any unit on it completes at issue.
+  inc pipes
+  let name = toWide(r"\\.\pipe\windd-t-probestop-" & $getCurrentProcessId() & "-" & $pipes)
+  server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
+                            PIPE_TYPE_BYTE or PIPE_WAIT, 1, 65536, 65536, 0, nil)
+  if server == invalidHandleValue: return false
+  client = createFileW(unsafeAddr name[0], GENERIC_READ, 0, nil, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
+  if client == invalidHandleValue: return false
+  var data = newString(65536)
+  var n: DWORD
+  writeFile(server, addr data[0], 65536, addr n, nil) != 0 and n == 65536
+
 suite "the source read probe honours the stop (F90)":
   test "a stop ends a pending probe read: ekStopped at the open, not a hang":
     let dir = getTempDir() / "windd-r4b"
     createDir(dir)
+    defer: removeDir(dir)
     let path = dir / "probe.bin"
     writeFile(path, newString(4096))
     let ts = newTestStop()
@@ -69,11 +87,25 @@ suite "the source read probe honours the stop (F90)":
     for h in [r.ready, r.done]: discard closeHandle(h)
 
   test "a read that completed before the stop is simply its result":
+    # The probe's read goes to a pipe that already holds more than a unit, so
+    # it completes at issue; the stop is set in the hook, immediately before
+    # the read is issued, and so is up while the probe finishes it. Nothing
+    # here depends on a disk read outrunning a cancel.
     let dir = getTempDir() / "windd-r4b"
     createDir(dir)
+    defer: removeDir(dir)
     let path = dir / "done.bin"
     writeFile(path, newString(4096))
     let ts = newTestStop()
-    ts.trigger()
-    let r = openSourceFile(path, path, stop = ts.sig)
+    var server, client: Handle
+    doAssert loadedPipe(server, client)
+    defer:
+      discard closeHandle(client)
+      discard closeHandle(server)
+    var hooks = realHooks()
+    hooks.probeHandle = proc (spelling: string; h: Handle): Handle =
+      ts.trigger()
+      client
+    let r = openSourceFile(path, path, hooks = hooks, stop = ts.sig)
+    check ts.sig.stopped
     check r.isOk

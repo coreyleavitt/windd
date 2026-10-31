@@ -225,6 +225,7 @@ const
   IOCTL_DISK_GET_LENGTH_INFO* = 0x0007405C'u32
   IOCTL_STORAGE_QUERY_PROPERTY* = 0x002D1400'u32
   FSCTL_ALLOW_EXTENDED_DASD_IO* = 0x00090083'u32
+  FSCTL_SET_SPARSE* = 0x000900C4'u32      # test fixtures: mark a file sparse
   FSCTL_REQUEST_OPLOCK* = 0x00090240'u32 # pends on a granted oplock until another open breaks it
 
   StorageAdapterProperty* = 1'u32

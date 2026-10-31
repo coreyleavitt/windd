@@ -3,13 +3,13 @@
 ## speed, so a copy of it runs for as long as its size demands without the test
 ## paying for the bytes. Used to make a copy outlast whatever the test needs to
 ## observe or do (an interrupt, a progress interval) by construction.
+##
+## Everything here is a direct Win32 call on one handle: fixture setup starts
+## no child process.
 
-import std/[os, osproc, strutils]
+import windd/win32
 
 {.push stdcall, dynlib: "kernel32".}
-proc CreateFileW(name: pointer; access, share: uint32; sa: pointer; disp, flags: uint32;
-                 tmpl: pointer): pointer {.importc.}
-proc CloseHandle(h: pointer): int32 {.importc.}
 proc SetFilePointerEx(h: pointer; dist: int64; newPos: ptr int64; whence: uint32): int32 {.importc.}
 proc SetEndOfFile(h: pointer): int32 {.importc.}
 proc GetLastError(): uint32 {.importc.}
@@ -20,10 +20,6 @@ proc extendSparse*(path: string; size: int64) =
   ## held before `size` stays; the rest reads as zeros. Raises, failing the
   ## calling test, when the volume cannot do it: the precondition of the tests
   ## that use it, not a reason to skip them.
-  let (o, rc) = execCmdEx("fsutil sparse setflag \"" & path & "\"")
-  if rc != 0:
-    raise newException(CatchableError, "fsutil sparse setflag " & path & " exited " &
-                       $rc & ": " & o.strip)
   var w = newSeq[uint16]()
   for c in path: w.add uint16(ord(c))          # scratch names are ASCII
   w.add 0
@@ -32,10 +28,14 @@ proc extendSparse*(path: string; size: int64) =
     shareAll = 7'u32
     openExisting = 3'u32
     normal = 0x80'u32
-  let h = CreateFileW(addr w[0], genericWrite, shareAll, nil, openExisting, normal, nil)
-  if h == cast[pointer](-1):
+  let h = createFileW(addr w[0], genericWrite, shareAll, nil, openExisting, normal, nil)
+  if h == cast[Handle](-1):
     raise newException(CatchableError, "open " & path & " failed, error " & $GetLastError())
-  defer: discard CloseHandle(h)
+  defer: discard closeHandle(h)
+  var returned: DWORD
+  if deviceIoControl(h, FSCTL_SET_SPARSE, nil, 0, nil, 0, addr returned, nil) == 0:
+    raise newException(CatchableError, "FSCTL_SET_SPARSE on " & path &
+                       " failed, error " & $GetLastError())
   var pos: int64
   if SetFilePointerEx(h, size, addr pos, 0) == 0 or SetEndOfFile(h) == 0:
     raise newException(CatchableError, "extending " & path & " to " & $size &

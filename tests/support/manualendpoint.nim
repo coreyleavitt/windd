@@ -23,6 +23,7 @@ type
     onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
     cancelFails*: bool      # cancel is refused: the record completes with its data
     cancelCode*: uint32     # the error a cancel settles the record with; 0 is ERROR_OPERATION_ABORTED
+    blindPoll*: bool        # poll reports false for a pending record even once it has completed
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
@@ -74,7 +75,7 @@ method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
 
 method poll*(e: ManualEndpoint; io: Io): bool =
   e.log.add "poll"
-  io.state == ioSettled or ManualIo(io).completed
+  not e.blindPoll and (io.state == ioSettled or ManualIo(io).completed)
 
 method finish*(e: ManualEndpoint; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res

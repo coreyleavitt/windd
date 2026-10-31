@@ -410,9 +410,16 @@ suite "interrupt after the target was created (R4a, F91)":
   ## sector-size query, which runs after the handle exists.
   let seamExe = getEnv("WINDD_SEAM_EXE")
 
-  for (how, marker) in [("the first open", "created.blockunit.dst.bin"),
-                        ("the buffered reopen after a refused unbuffered open",
-                         "created.nobuf.blockunit.dst.bin")]:
+  # The buffered reopen takes no sector size from a failed query (a buffered
+  # handle needs no alignment), so the cancelled query is absorbed there and
+  # the stop is seen where the pre-copy region closes: the same exit and the
+  # same empty target, said as "before the copy started".
+  for (how, marker, said) in [
+      ("the first open", "created.blockunit.dst.bin",
+       "interrupted while opening; the empty target "),
+      ("the buffered reopen after a refused unbuffered open",
+       "created.nobuf.blockunit.dst.bin",
+       "interrupted before the copy started; nothing was copied; the empty target ")]:
     test "CTRL_C during " & how & " (blocked sector-size query): exit 4, interrupted while opening, the empty target was created":
       let sp = scratch("created.src.bin")
       let dp = scratch(marker)
@@ -449,7 +456,8 @@ suite "interrupt after the target was created (R4a, F91)":
       if why.len > 0: echo "vector failed: ", why, "\n", text
       check why.len == 0
       check code == 4
-      check "interrupted while opening; the empty target " & dp & " was created" in text.replace("\r\n", "").replace("\n", "")
+      let flat = text.replace("\r\n", "").replace("\n", "")
+      check said & dp & " was created" in flat
       check made
       removeFile(sp)
       removeFile(dp)

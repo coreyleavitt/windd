@@ -9,6 +9,7 @@
 import std/[os, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, stop, win32, win32file, win32io]
+import ../support/scratch
 
 const
   MiB = 1 shl 20
@@ -131,3 +132,6 @@ suite "N overlapped records on one handle":
     let got = r.src.finish(r.ios[0])
     check got.isOk
     if got.isOk: check got.get == 0
+
+# The scratch directory does not outlive the run.
+removeTree(getTempDir() / "windd-r1h2")

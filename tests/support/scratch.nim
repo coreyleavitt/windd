@@ -4,6 +4,10 @@
 ## included: a link is removed itself (RemoveDirectoryW / DeleteFileW), never
 ## followed, so a test that left a junction to somewhere else cannot make the
 ## cleanup delete what it points at.
+##
+## The registry is plain shared memory, not a Nim global: Nim has already
+## destroyed its globals when exit procedures run, and a string or seq read
+## there faults.
 
 import std/[exitprocs, os]
 
@@ -36,29 +40,40 @@ proc removeTree*(path: string) =
   except OSError: discard
   discard removeDirectoryW(addr w[0])
 
-var made: seq[string]
+type Entry = object
+  path: cstring               # shared memory, owned by the registry
+  next: ptr Entry
+
+var head: ptr Entry           # newest first: children are removed before parents
 var hooked = false
 
 proc cleanupAll() {.noconv.} =
-  for i in countdown(made.high, 0): removeTree(made[i])
+  var e = head
+  while e != nil:
+    removeTree($e.path)
+    e = e.next
+
+proc register(path: string) =
+  if not hooked:
+    hooked = true
+    addExitProc(cleanupAll)
+  let e = cast[ptr Entry](allocShared0(sizeof(Entry)))
+  e.path = cast[cstring](allocShared0(path.len + 1))
+  if path.len > 0: copyMem(e.path, unsafeAddr path[0], path.len)
+  e.next = head
+  head = e
 
 proc scratchDir*(root, name: string): string =
   ## `<temp>/<root>/<name>`, emptied first and removed at exit.
   let dir = getTempDir() / root / name
   removeTree(dir)
   createDir(dir)
-  if not hooked:
-    hooked = true
-    addExitProc(cleanupAll)
-  made.add dir
-  made.add getTempDir() / root       # the root, once its children are gone
+  register(getTempDir() / root)       # the root, once its children are gone
+  register(dir)
   dir
 
 proc track*(path: string): string =
   ## Register a file or directory a test is about to make; removed at exit
   ## (links not followed). Returns `path`.
-  if not hooked:
-    hooked = true
-    addExitProc(cleanupAll)
-  made.add path
+  register(path)
   path

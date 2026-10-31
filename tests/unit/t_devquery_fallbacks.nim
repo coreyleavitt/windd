@@ -1,0 +1,49 @@
+## F48: the device queries' fallbacks, on a handle the container can make.
+## A plain file handle is not a device: the alignment and geometry ioctls and
+## the adapter query are all refused on it, so `sectorSize` must fall to the
+## file system's logical sector size, and `adapterMaxTransfer` must treat the
+## refused query as an unknown limit (the DWORD bound, rounded to the unit).
+## The geometry arm that *answers*, the alignment arm that answers, and the
+## CD-ROM source need a real disk or drive and are left to the host gates
+## (tests/host/*.ps1, run on GitHub); `deviceKind`'s CD-ROM row is a pure
+## truth table in t_devicecap.nim.
+
+import std/[options, os, unittest]
+import vendor/results
+import windd/[devquery, endpoint, stop, wide, win32]
+import ../support/scratch
+
+const
+  fileUnitsAccepted = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
+  dwordBound = 4294966784   # 0xFFFFFFFF rounded down to a multiple of 512
+
+proc openPlain(name: string): Handle =
+  let path = scratchDir("windd-l5-devquery", name) / "f.bin"
+  writeFile(path, newString(4096))
+  let w = toWide(path)
+  createFileW(unsafeAddr w[0], GENERIC_READ,
+              FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
+
+suite "sectorSize and adapterMaxTransfer fall back when the device does not answer":
+  test "a handle that answers neither device query gets the file system's sector size":
+    let h = openPlain("sector")
+    doAssert h != invalidHandleValue
+    defer: discard closeHandle(h)
+    var buf: array[64, byte]
+    # The premise: the first query really is refused on this handle.
+    check queryProperty(h, StorageAccessAlignmentProperty, buf, noStop()).isErr
+    let s = sectorSize(h, noStop())
+    check s.isOk
+    check s.get.isSome
+    check s.get.get in fileUnitsAccepted
+
+  test "a refused adapter query is an unknown limit: the DWORD bound":
+    let h = openPlain("adapter")
+    doAssert h != invalidHandleValue
+    defer: discard closeHandle(h)
+    var buf: array[64, byte]
+    check queryProperty(h, StorageAdapterProperty, buf, noStop()).isErr
+    let m = adapterMaxTransfer(h, 512, noStop())
+    check m.isOk
+    check m.get == dwordBound

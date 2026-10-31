@@ -66,5 +66,18 @@ suite "cancel and waitAny are total":
     cancelWin32Io(invalidHandleValue, io)
     check io.state == ioPending         # cancel never settles; finish does
 
+  test "a refused cancel leaves a real transfer running; finish then settles it":
+    var p: Pipe
+    check p.openPipe(r"\\.\pipe\windd-l5-refusedcancel")
+    check p.startRead() == stPending
+    cancelWin32Io(invalidHandleValue, p.io)       # CancelIoEx rejects the handle
+    check p.io.state == ioPending                 # the cancel settled nothing
+    check not pollWin32Io(p.io)                   # and aborted nothing
+    p.poke()
+    let r = finishWin32Io(p.server.h, rSrc, "pipe", p.io)
+    check r.isOk
+    if r.isOk: check r.get == 1
+    check p.io.state == ioSettled
+
   test "waitAny reports a failed wait as a value":
     check waitAny([Waitable(nil)], 0) == waitFailed

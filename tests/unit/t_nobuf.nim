@@ -3,6 +3,7 @@
 import std/[os, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, faults, nobuf, stop, win32file]
+import ../support/scratch
 
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
@@ -52,13 +53,6 @@ suite "the endpoint describes its own buffered fallback (F59)":
     check bufferedNotice(i) ==
       bufferedLine(rSrc, f.spelling, i.bufferedWhy) & "\n"
 
-  test "a decorated endpoint still yields the notice":
-    let f = bufferedFile("deco.ioref.bin")
-    let d = withFaults(f)
-    check d != Endpoint(f)          # it really is decorated
-    check bufferedNotice(d.facts) == bufferedNotice(f.facts)
-    check bufferedNotice(d.facts).len > 0
-
   test "an unbuffered endpoint has no notice":
     check bufferedNotice(OpenInfo(role: rDst, spelling: "x")) == ""
 
@@ -94,5 +88,7 @@ suite "a decorator shares the endpoint's one facts value (F61, F81)":
     let d = withFaults(f)
     check d != Endpoint(f)
     check $d.facts == $f.facts      # the value, every field of it, with nothing listed here
-    check d.role == f.role and d.spelling == f.spelling
-    check d.geo == f.geo and d.caps == f.caps
+
+# The scratch directories do not outlive the run.
+removeTree(getTempDir() / "windd-f59")
+removeTree(getTempDir() / "windd-f61")

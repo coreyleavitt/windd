@@ -8,6 +8,7 @@ import std/[os, options, unittest]
 import vendor/results
 import windd/[alignedbuf, devquery, endpoint, probe, stop, wide, win32, win32device,
               win32file]
+import ../support/scratch
 
 const
   fileSynchronousIoNonalert = 0x20'u32
@@ -101,3 +102,6 @@ suite "queries on an overlapped handle":
       check e.geo.length.isSome and e.geo.length.get > 0
       check e.geo.unit >= 512
       check e.geo.maxTransfer > 0
+
+# The scratch directory does not outlive the run.
+removeTree(getTempDir() / "windd-r1h1")

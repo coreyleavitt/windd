@@ -4,9 +4,9 @@
 ## pending until the client writes. The wait is the same code for any
 ## overlapped operation; a real pending DeviceIoControl (an oplock request, via
 ## `devquery.ioctl`) is driven in t_stop_device. Everything is signalled before
-## the wait, so nothing here depends on timing.
+## the wait but the flag-only case, which completes its operation from a thread.
 
-import std/unittest
+import std/[os, unittest]
 import vendor/results
 import windd/[devquery, endpoint, errors, stop, wide, win32]
 import ../support/teststop
@@ -86,12 +86,20 @@ suite "awaitOverlapped":
     if r.isOk: check r.get == 1
     p.close()
 
-  test "a flag with no wake is not waited on":
+  test "a flag with no wake is not waited on: the pending operation is waited for, not cancelled":
+    # The operation is still pending when the wait starts and the flag is
+    # already up; it completes later, from another thread. A wait that took
+    # the flag for a stop would cancel it and report an error.
     var p: Pending
     check p.open(r"\\.\pipe\windd-r2b-stopwait-4")
-    p.poke()
     let ts = newTestStop(withWake = false)
     ts.trigger()
+    var poker: Thread[ptr Pending]
+    createThread(poker, proc (pp: ptr Pending) {.thread.} =
+      sleep(150)
+      pp[].poke(), addr p)
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
+    joinThread(poker)
     check r.isOk
+    if r.isOk: check r.get == 1
     p.close()

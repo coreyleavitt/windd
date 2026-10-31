@@ -17,7 +17,7 @@
 import std/[atomics, os, unittest]
 import vendor/results
 import windd/[devquery, endpoint, errors, stop, wide, win32, win32device, win32handle]
-import ../support/teststop
+import ../support/[scratch, teststop]
 
 const
   boundMs = 15000'u32
@@ -149,3 +149,6 @@ suite "openDevice with a stop":
 
   test "without a stop the same open succeeds":
     check openDevice("\\\\.\\C:", "\\\\.\\C:", stop = noStop()).isOk
+
+# The scratch directory does not outlive the run.
+removeTree(getTempDir() / "windd-r3c")

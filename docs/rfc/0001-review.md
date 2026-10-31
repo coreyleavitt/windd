@@ -122,7 +122,7 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F28 | open | reviewer, unverified | `humanReadable` non-exact path may print `0.0 kB/s` for sub-1-unit rates (`summary.nim:89-95`); check GNU human.c. |
 | F29 | open | reviewer | `parseGnuSize`: `9223372036854775808z` says too large not invalid; `512cB` accepted. |
 | F30 | open | reviewer | `openZero` reads `GetLastError` after a destructor runs (`win32inventory.nim:44-48`). |
-| F31 | open | reviewer | NTSTATUS rendered as a Win32 code `(error 3221225506)`, and an NT access denial never gets the hint (`win32file.nim:140`, `win32device.nim:197`, `probe.nim:36`). |
+| F31 | deferred (RFC-0007 s11a1) | reviewer | NTSTATUS rendered as a Win32 code `(error 3221225506)`, and an NT access denial never gets the hint (`win32file.nim:140`, `win32device.nim:197`, `probe.nim:36`). |
 | F32 | open | reviewer | `isDeviceEndpoint` treats `\\?\C:` (no separator) as a file (`spelling.nim:43-46`). |
 | F33 | open | reviewer | `disk:007` not normalised to `PhysicalDrive7` (`spelling.nim:54-59`). |
 | F34 | open | reviewer | Lone surrogates in operands become U+FFFD; refuse with `WC_ERR_INVALID_CHARS` (`wide.nim`). |
@@ -140,7 +140,7 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F46 | open | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
 | F47 | open | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
 | F48 | open | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
-| F49 | open | reviewer | `CopyPlan` is one contiguous extent; RFC-0005's range list breaks the confirmed-prefix invariant (more than "widen plan"). |
+| F49 | deferred (constraint recorded in RFC-0005) | reviewer | `CopyPlan` is one contiguous extent; RFC-0005's range list breaks the confirmed-prefix invariant (more than "widen plan"). |
 | F50 | open | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
 
 ## Refuted / downgraded

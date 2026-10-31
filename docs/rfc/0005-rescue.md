@@ -64,6 +64,10 @@ cost  = "No interop; another format to version."
 `Endpoint` whose `finish`, on a read error, re-issues the transfer as
 `len / unit` sector reads on the inner endpoint. Resume widens RFC-0001's
 single-range `plan` to a list of ranges.
+This is more than widening the plan: `CopyPlan` is one contiguous extent, and the
+engine's confirmed-prefix invariant (exit 3 and 4 leave the target exactly the
+confirmed prefix) depends on that. Resume must define what is confirmed across
+several ranges (RFC-0001 review, F49).
 
 ## Summary
 

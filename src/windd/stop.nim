@@ -47,6 +47,6 @@ proc observed*(s: StopSignal; e: WinddError): WinddError =
   ## error cancelled while the stop is set is a stop. Writes and allocations
   ## are never cancelled, so a 995 there stays an ordinary error.
   if e.kind == ekIo and e.op == opOpen and s.cancelledByStop(e.code):
-    stoppedAt(opOpen, e.role, e.endpoint)
+    stoppedAt(e.role, e.endpoint)
   else:
     e

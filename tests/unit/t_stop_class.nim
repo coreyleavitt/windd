@@ -14,21 +14,21 @@ proc io(op: IoOp; code = aborted): WinddError =
   WinddError(op: op, role: rDst, code: code, msg: "x")
 
 suite "an error the stop caused":
-  test "ekStopped is interrupted (4) for every operation":
-    for op in [opOpen, opRead, opWrite, opSetEof, opFlush]:
-      let e = stoppedAt(op, rDst)
+  test "ekStopped is interrupted (4), and always an open-phase call (F100)":
+    # The only calls a stop cancels are the pre-copy region's; a read, a write,
+    # a set-end or a flush is never reported as stopped (the copy's own stop is
+    # Outcome.stopped), so stoppedAt takes no operation to choose.
+    for role in [rSrc, rDst]:
+      let e = stoppedAt(role)
       check e.kind == ekStopped
+      check e.op == opOpen
+      check e.role == role
       check failureClass(e) == ecStopped
       check exitCode(failureClass(e)) == 4
 
-  test "the text keys off the kind and the op":
-    check interruptedText(stoppedAt(opOpen, rSrc)) == "interrupted while opening"
-    check interruptedText(stoppedAt(opRead, rSrc)) == "interrupted while reading"
-    check interruptedText(stoppedAt(opFlush, rDst)) ==
-      "interrupted while flushing; the target may be incomplete or not fully flushed"
-    check interruptedText(stoppedAt(opSetEof, rDst)) ==
-      "interrupted while setting the end of the target; the target may be incomplete or not fully flushed"
-    check $stoppedAt(opOpen, rSrc, "in.img") == "interrupted while opening"
+  test "the text":
+    check $stoppedAt(rSrc, "in.img") == "interrupted while opening"
+    check $stoppedAt(rDst) == "interrupted while opening"
 
 suite "an independent 995 is an ordinary error":
   test "a 995 keeps its operation's class, with no stop in sight":
@@ -48,14 +48,11 @@ suite "an independent 995 is an ordinary error":
 suite "copyClass classifies each error once":
   test "a copy error decides, whatever the flush and the early end":
     check copyClass(some(io(opRead, 33)), none(WinddError), false) == ecCopy
-    check copyClass(some(io(opRead, 33)), some(stoppedAt(opFlush, rDst)), true) == ecCopy
     check copyClass(some(io(opOpen)), none(WinddError), true) == ecOpen
 
-  test "a flush that was stopped is an interrupt; a flush I/O error is 3":
-    check copyClass(none(WinddError), some(stoppedAt(opFlush, rDst)), false) == ecStopped
+  test "a flush I/O error is 3, and beats an interrupt":
     check copyClass(none(WinddError), some(io(opFlush)), false) == ecCopy
     check copyClass(none(WinddError), some(io(opFlush, 5)), true) == ecCopy     # 3 beats 4
-    check copyClass(none(WinddError), some(stoppedAt(opFlush, rDst)), true) == ecStopped
 
   test "an early end alone is an interrupt; nothing is success":
     check copyClass(none(WinddError), none(WinddError), true) == ecStopped

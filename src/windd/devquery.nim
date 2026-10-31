@@ -17,7 +17,7 @@ type
 proc ioctlFailure(stop: StopSignal; code: uint32): WinddError =
   ## One failed call, classified where it failed: cancelled while the stop is
   ## set is the stop's doing; anything else, 995 included, is the device's.
-  if stop.cancelledByStop(code): stoppedAt(opOpen, rSrc)
+  if stop.cancelledByStop(code): stoppedAt(rSrc)
   else: win32Error(opOpen, rSrc, 0, code)
 
 proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
@@ -47,7 +47,7 @@ proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
   ## A stop already set is an ekStopped error before the call is issued.
   # Nothing is started after a stop: a device open runs a series of queries,
   # most of which complete at once and would never see the stop.
-  if stop.stopped: return IoctlResult.err(stoppedAt(opOpen, rSrc))
+  if stop.stopped: return IoctlResult.err(stoppedAt(rSrc))
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil: return IoctlResult.err(ioctlFailure(stop, getLastError()))
   defer: discard closeHandle(ev)
@@ -92,7 +92,7 @@ proc sectorSize*(h: Handle; stop: StopSignal): Answer[Option[int]] =
   let got = getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                          DWORD(sizeof storage)) != 0
   if not got and stop.cancelledByStop(getLastError()):
-    return Answer[Option[int]].err(stoppedAt(opOpen, rSrc))
+    return Answer[Option[int]].err(stoppedAt(rSrc))
   if got and isUnit(storage.logicalBytesPerSector):
     return Answer[Option[int]].ok(some(int(storage.logicalBytesPerSector)))
   Answer[Option[int]].ok(none(int))

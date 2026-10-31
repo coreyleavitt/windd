@@ -48,11 +48,14 @@ proc exitCode*(c: ExitClass): int =
   of ecCopy: 3
   of ecStopped: 4
 
-proc stoppedAt*(op: IoOp; role: Role; endpoint = ""): WinddError =
-  ## An operation the stop request aborted, built by the code that observed
-  ## the abort (it knows: it cancelled the call, or the call came back
-  ## cancelled while the stop was set). Nothing infers it later.
-  WinddError(kind: ekStopped, op: op, role: role, endpoint: endpoint)
+proc stoppedAt*(role: Role; endpoint = ""): WinddError =
+  ## An open-phase call (a probe, an open, a device query) the stop request
+  ## aborted, built by the code that observed the abort (it knows: it
+  ## cancelled the call, or the call came back cancelled while the stop was
+  ## set). Nothing infers it later. Only the pre-copy region has blocking
+  ## calls a stop cancels; the copy's own stop is `Outcome.stopped`, and a
+  ## write is never cancelled.
+  WinddError(kind: ekStopped, op: opOpen, role: role, endpoint: endpoint)
 
 proc failureClass*(e: WinddError): ExitClass =
   ## The class of an error value, a function of the value alone. A stop is an
@@ -66,26 +69,15 @@ proc failureClass*(e: WinddError): ExitClass =
 
 proc copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass =
   ## The class of a finished copy, each error classified once: the copy's
-  ## error; else the final flush's (a failed flush is 3 and beats an interrupt,
-  ## a flush the stop aborted is 4); else 4 if the engine ended early; else 0.
+  ## error; else the final flush's (a failed flush is 3 and beats an interrupt);
+  ## else 4 if the engine ended early; else 0.
   if copyErr.isSome: failureClass(copyErr.get)
   elif flushErr.isSome: failureClass(flushErr.get)
   elif earlyEnd: ecStopped
   else: ecOk
 
-proc interruptedText*(e: WinddError): string =
-  ## What an operation aborted by the stop request says: interrupted, and,
-  ## where a write may have been in progress, that the target is incomplete.
-  result = "interrupted"
-  case e.op
-  of opOpen: result.add " while opening"
-  of opRead: result.add " while reading"
-  of opWrite: result.add " while writing"
-  of opSetEof: result.add " while setting the end of the target"
-  of opFlush: result.add " while flushing"
-  of opAlloc: discard
-  if e.op in {opWrite, opSetEof, opFlush}:
-    result.add "; the target may be incomplete or not fully flushed"
+const interruptedWhileOpening* = "interrupted while opening"
+  ## What a call the stop aborted says (`stoppedAt`: always an open-phase call).
 
 const elevationHint* = "run from an elevated prompt"
 
@@ -119,7 +111,7 @@ proc `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
   ## offset where one applies, then the reason and the Win32 code. The
   ## transfer buffers belong to neither endpoint, so an allocation names none.
-  if e.kind == ekStopped: return interruptedText(e)
+  if e.kind == ekStopped: return interruptedWhileOpening
   if e.kind == ekTargetChanged:
     return targetChangedMsg & (if e.endpoint.len > 0: ": " & e.endpoint else: "") &
            (if e.msg.len > 0: " (" & e.msg & ")" else: "")

@@ -27,7 +27,7 @@ proc filesystemObject(h: Handle; role: Role; useFsAttr: bool; stop: StopSignal):
   ## query the stop cancelled is the stop, not "no file name".
   var iosb: IoStatusBlock
   template stoppedHere(status: int32) =
-    if stop.cancelledByStop(ntCode(status)): return FsObject.err(stoppedAt(opOpen, role))
+    if stop.cancelledByStop(ntCode(status)): return FsObject.err(stoppedAt(role))
   if useFsAttr:
     var attr: array[512, byte]
     let s = ntQueryVolume(h, iosb, addr attr[0], uint32(attr.len),

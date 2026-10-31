@@ -84,7 +84,7 @@ proc queryIdentity*(h: Handle; role: Role; stop: StopSignal
       buf = newSeq[byte](need)
       nameStatus = ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
                                FileNameInformationClass, stop)
-  if stop.cancelledByStop(ntCode(nameStatus)): return R.err(stoppedAt(opOpen, role))
+  if stop.cancelledByStop(ntCode(nameStatus)): return R.err(stoppedAt(role))
   if ntOk(nameStatus):
     let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
     if chars > 0:
@@ -96,10 +96,10 @@ proc queryIdentity*(h: Handle; role: Role; stop: StopSignal
                                   stream: stream, source: idFileId)))
   # A query the stop cancelled is the stop; it is not "FileIdInfo unsupported",
   # which would fall through to the weaker index identity.
-  if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(opOpen, role))
+  if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(role))
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
-    if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(opOpen, role))
+    if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(role))
     return R.ok(none(FileIdentity))
   R.ok(some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream)))
 
@@ -112,7 +112,7 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
   let status = ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
                                       FileModeInformationClass, stop)
   if status < 0:
-    if stop.cancelledByStop(ntCode(status)): return err(stoppedAt(opOpen, role, spelling))
+    if stop.cancelledByStop(ntCode(status)): return err(stoppedAt(role, spelling))
     return err(WinddError(op: opOpen, role: role, endpoint: spelling, code: ntCode(status),
                           msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
                                toHex(uint32(status)) & ")"))
@@ -122,7 +122,7 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
   if basicOk:
     r.attrs = basic.fileAttributes
   elif stop.cancelledByStop(getLastError()):
-    return err(stoppedAt(opOpen, role, spelling))
+    return err(stoppedAt(role, spelling))
   case kind
   of hkDeviceObject:
     discard

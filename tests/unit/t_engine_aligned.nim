@@ -295,11 +295,11 @@ suite "engine allocation (F1)":
       sizes[].add size
       if calls == onCall: AllocResult.err(code) else: newAlignedBuf(size)
 
-  proc attempt(onCall: int; code: uint32):
+  proc attempt(onCall: int; code: uint32; srcOff = 0'i64):
       tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int]] =
     let src = newMemEndpoint(pattern(64 * 1024), 4096, role = rSrc)
     let dst = newMemEndpoint(pattern(128 * 1024), 4096, role = rDst)
-    let p = plan(PlanRequest(transferSize: 32768), src.info, dst.info).get
+    let p = plan(PlanRequest(srcOff: srcOff, transferSize: 32768), src.info, dst.info).get
     var sizes: ref seq[int]
     new sizes
     (copy(p, src, dst, nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)
@@ -316,8 +316,13 @@ suite "engine allocation (F1)":
     check r.dst.writeLog.len == 0
     check r.dst.contents == pattern(128 * 1024)      # not even truncated
 
+  test "an aligned copy that keeps nothing allocates the window alone (F63)":
+    let r = attempt(0, 0)          # no allocation fails
+    check r.o.error.isNone
+    check r.sizes[] == @[32768]
+
   test "a stage buffer that cannot be allocated is the same error, with its size":
-    let r = attempt(2, 1455)
+    let r = attempt(2, 1455, srcOff = 512)    # a shifted source stages
     check r.o.error.isSome
     check r.o.error.get.op == opAlloc
     check r.o.error.get.code == 1455

@@ -94,13 +94,18 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
   if winBuf.isErr:
     result.error = some(allocFailure(winSize, winBuf.error))
     return
-  let stageSize = wmax + unit
-  let stageBuf = alloc(stageSize)
-  if stageBuf.isErr:
-    result.error = some(allocFailure(stageSize, stageBuf.error))
-    return
+  # The stage exists only for a plan with a staged transfer: an aligned copy
+  # with nothing kept reads straight into the window.
+  var stage: AlignedBuf
+  if p.needsStage:
+    let stageSize = wmax + unit
+    let stageBuf = alloc(stageSize)
+    if stageBuf.isErr:
+      result.error = some(allocFailure(stageSize, stageBuf.error))
+      return
+    stage = stageBuf.get
   let win = winBuf.get
-  let stage = stageBuf.get
+  let stageData = if stage == nil: nil else: stage.data
   let srcSlot = src.newIo()
   if srcSlot.isErr:
     result.error = some(srcSlot.error)
@@ -135,7 +140,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
 
       let w = win.data
       let staged = t.staged
-      let into = if staged: stage.data else: w
+      let into = if staged: stageData else: w
 
       # 1. A staged source read goes out first: it lands in the stage, which
       # the target reads below never touch, so the two overlap.
@@ -178,7 +183,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       result.bytesIn += t.payload
 
       # 4. Compose the window.
-      compose(t, w, stage.data)
+      compose(t, w, stageData)
 
       # 5. Write it whole. A write is never cancelled: finish waits for it.
       discard dst.start(dstIo, ioWrite, t.dstOff, t.len, w)

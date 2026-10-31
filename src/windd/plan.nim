@@ -42,6 +42,7 @@ type
     srcEnd*: int64            # the source's length rounded up to its own unit;
                               # int64.high when it has no length
     needsTargetRead*: bool    # some transfer keeps existing target bytes
+    needsStage*: bool         # some source read goes through the stage buffer
     transfer*: int            # multiple of unit, <= both maxTransfers
     notrunc*: bool
     truncateTo*: Option[int64]  # applied before the first write
@@ -66,48 +67,73 @@ proc windowBytes*(p: CopyPlan): int =
   let span = ceilTo(p.dstOff + p.len, p.unit) - floorTo(p.dstOff, p.unit)
   int(min(int64(p.transfer), span))
 
+proc windowAt(p: CopyPlan; wd: int64): Transfer =
+  ## The transfer whose target window starts at `wd`: `floorTo(dstOff, unit)`
+  ## plus a multiple of `transfer`, below the plan's end.
+  let endAt = p.dstOff + p.len
+  let b = ceilTo(endAt, p.unit)
+  let wl = int(min(int64(p.transfer), b - wd))
+  let pd = max(wd, p.dstOff)
+  let pe = min(wd + wl, endAt)
+  let payload = int(pe - pd)
+  let dstSkip = int(pd - wd)
+  let s = p.srcOff + (pd - p.dstOff)
+  let so = floorTo(s, p.unit)
+  let srcSkip = int(s - so)
+  let head = int(clamp(min(p.oldLen, p.dstOff) - wd, 0'i64, int64(dstSkip)))
+  let tail =
+    if p.notrunc and wd + wl > endAt:
+      int(clamp(p.oldLen - pe, 0'i64, wd + wl - pe))
+    else: 0
+  # The head and tail sectors that keep bytes. A one-unit window whose
+  # head and tail share the sector is read once.
+  let tailAt = dstSkip + payload      # window offset of the payload end
+  var reads: seq[TargetRead]
+  if head > 0 and tail > 0 and wl == p.unit:
+    reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
+  else:
+    if head > 0: reads.add TargetRead(at: 0, len: p.unit, need: head)
+    if tail > 0:
+      let at = wl - p.unit
+      reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
+  # Rounded to the larger unit, but never past the source's own end.
+  let srcLen = int(min(int64(roundUp(srcSkip + payload, p.unit)), p.srcEnd - so))
+  Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
+           srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
+           tailMerge: tail, payload: payload, targetReads: reads)
+
 iterator transfers*(p: CopyPlan): Transfer =
   if p.len > 0:
-    let endAt = p.dstOff + p.len
-    let a = floorTo(p.dstOff, p.unit)
-    let b = ceilTo(endAt, p.unit)
-    var wd = a
+    let b = ceilTo(p.dstOff + p.len, p.unit)
+    var wd = floorTo(p.dstOff, p.unit)
     while wd < b:
-      let wl = int(min(int64(p.transfer), b - wd))
-      let pd = max(wd, p.dstOff)
-      let pe = min(wd + wl, endAt)
-      let payload = int(pe - pd)
-      let dstSkip = int(pd - wd)
-      let s = p.srcOff + (pd - p.dstOff)
-      let so = floorTo(s, p.unit)
-      let srcSkip = int(s - so)
-      let head = int(clamp(min(p.oldLen, p.dstOff) - wd, 0'i64, int64(dstSkip)))
-      let tail =
-        if p.notrunc and wd + wl > endAt:
-          int(clamp(p.oldLen - pe, 0'i64, wd + wl - pe))
-        else: 0
-      # The head and tail sectors that keep bytes. A one-unit window whose
-      # head and tail share the sector is read once.
-      let tailAt = dstSkip + payload      # window offset of the payload end
-      var reads: seq[TargetRead]
-      if head > 0 and tail > 0 and wl == p.unit:
-        reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
-      else:
-        if head > 0: reads.add TargetRead(at: 0, len: p.unit, need: head)
-        if tail > 0:
-          let at = wl - p.unit
-          reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
-      # Rounded to the larger unit, but never past the source's own end.
-      let srcLen = int(min(int64(roundUp(srcSkip + payload, p.unit)), p.srcEnd - so))
-      yield Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
-                     srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
-                     tailMerge: tail, payload: payload, targetReads: reads)
-      wd += wl
+      let t = windowAt(p, wd)
+      yield t
+      wd += t.len
 
 proc staged*(t: Transfer): bool =
   ## Whether the source read goes through the stage buffer. Otherwise it
   ## lands in the window itself: no skew, no kept bytes.
   t.srcSkip != 0 or t.dstSkip != 0 or t.headMerge > 0 or t.tailMerge > 0
+
+proc scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
+  ## Whether any transfer reads existing target sectors, and whether any
+  ## source read goes through the stage buffer, decided from three windows
+  ## instead of a walk of the schedule. Kept bytes (a head or tail merge) sit
+  ## only in the first and last windows, and a window after the first starts
+  ## unit-aligned in the target, so every window between the first and the
+  ## last has the second's skew: the first, the second and the last decide
+  ## both answers. (Exported for the test that checks it against the walk.)
+  if p.len <= 0: return
+  let a = floorTo(p.dstOff, p.unit)
+  let b = ceilTo(p.dstOff + p.len, p.unit)
+  let step = int64(p.transfer)
+  let last = a + (b - a - 1) div step * step
+  for wd in [a, a + step, last]:
+    if wd >= b: continue
+    let t = windowAt(p, wd)
+    if t.targetReads.len > 0: result.targetRead = true
+    if t.staged: result.stage = true
 
 proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
   ## Builds the write window once the reads are in. `window` holds the
@@ -185,10 +211,9 @@ proc plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
                              ceilTo(src.geo.length.get, src.geo.unit)
                            else: int64.high,
                    truncateTo: if r.notrunc: none(int64) else: some(r.dstOff))
-  for t in transfers(p):
-    if t.targetReads.len > 0:
-      p.needsTargetRead = true
-      break
+  let needs = scheduleNeeds(p)
+  p.needsTargetRead = needs.targetRead
+  p.needsStage = needs.stage
   if cRead notin dst.caps and p.needsTargetRead:
     return err(refuse(rDst, "the target does not support reading, which keeping " &
                             "its existing bytes needs"))

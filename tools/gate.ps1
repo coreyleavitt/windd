@@ -14,8 +14,16 @@
 #       mutex when the process ends, however it ends; the caller keeps the
 #       returned object referenced for its lifetime.
 
+#       A mutex that exists but cannot be opened (an elevated run created it with
+#       the default DACL, which a non-elevated run may not touch) throws a plain
+#       message: the lock is held or was created by a run at another privilege
+#       level, and the DACL is left alone (fail closed).
+
 function Enter-GateLock([string] $Name = 'Global\windd-dev-container') {
-  $m = [Threading.Mutex]::new($false, $Name)
+  try { $m = [Threading.Mutex]::new($false, $Name) }
+  catch [UnauthorizedAccessException] {
+    throw "the dev.ps1 lock '$Name' exists and this shell may not open it: another run, possibly an elevated one, holds or created it. Wait for that run to finish, or run this one from the same kind of shell."
+  }
   try { if ($m.WaitOne(0)) { return $m } }
   catch [Threading.AbandonedMutexException] { return $m }   # a killed run held it: now ours
   $m.Dispose()

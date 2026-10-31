@@ -84,5 +84,20 @@ Check 'a second run, from another process, is refused' ((& $pwsh -NoProfile -Com
 $held.ReleaseMutex(); $held.Dispose()
 Check 'after release the lock is free' ((& $pwsh -NoProfile -Command $probe) -join '') 'FREE'
 
+# F113: a lock whose DACL denies this caller (what an elevated run's default
+# DACL does to a non-elevated one) gives a plain message, not the raw
+# UnauthorizedAccessException, and still refuses.
+$denyName = 'Local\windd-selftest-deny-' + [guid]::NewGuid().ToString('N')
+$sec = [Security.AccessControl.MutexSecurity]::new()
+$sec.AddAccessRule([Security.AccessControl.MutexAccessRule]::new(
+  [Security.Principal.SecurityIdentifier]'S-1-5-18', 'FullControl', 'Allow'))
+$created = $false
+$denyHolder = [Threading.MutexAcl]::Create($false, $denyName, [ref] $created, $sec)
+try {
+  $msg = try { Enter-GateLock $denyName | Out-Null; 'no error' } catch { $_.Exception.Message }
+  Check 'an unopenable lock: the error says another run, possibly elevated' ($msg -match 'another run, possibly an elevated one') True
+  Check 'an unopenable lock: it is not the raw .NET exception text' ($msg -match 'Access to the path') False
+} finally { $denyHolder.Dispose() }
+
 if ($failures -gt 0) { Write-Host "TOOLS-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'TOOLS-SELFTEST: PASS'

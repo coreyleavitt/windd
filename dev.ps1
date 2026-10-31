@@ -37,7 +37,7 @@ Import-Module (Join-Path $PSScriptRoot 'tests\host\HostGuards.psm1') -Force
 . (Join-Path $PSScriptRoot 'tools\gate.ps1')
 # One container build at a time: the nimcache volume and the image tag are
 # shared, and two runs corrupt each other.
-$gateLock = Enter-GateLock
+try { $gateLock = Enter-GateLock } catch { Fail $_.Exception.Message }
 if (-not $gateLock) { Fail 'another dev.ps1 run is in progress on this machine; wait for it (one container build at a time)' }
 
 # Pick the first engine that reports a Windows OSType.
@@ -60,7 +60,10 @@ if ($LASTEXITCODE -ne 0) { Fail "docker build of $image failed" }
 
 # Test paths are passed repo-relative so they resolve under C:\app.
 $rel = @(foreach ($p in $Paths) {
-  $full = [IO.Path]::GetFullPath((Join-Path (Get-Location) $p))
+  # An absolute $p stands as written (Join-Path would glue it onto the cwd and
+  # throw); a relative one resolves against the shell's location, not the
+  # process directory. Test-PathUnder below refuses anything outside the repo.
+  $full = [IO.Path]::GetFullPath($p, (Get-Location).Path)
   if (-not (Test-PathUnder -Path $full -Root $repo)) {
     Fail "$p is outside the repository"
   }
@@ -87,11 +90,28 @@ foreach ($a in @('-H', $engine, 'run', '--rm', '--name', $name, '-m', '8g',
                @('-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
                  $image, 'powershell', '-NoProfile', '-File', 'C:\app\tools\container.ps1',
                  $Command) + $rel) { $psi.ArgumentList.Add($a) }
-$proc = [Diagnostics.Process]::Start($psi)
-if (-not (Wait-GateProcess $proc ($limitMin * 60 * 1000) { & docker -H $engine rm -f $name 2>&1 | Out-Null })) {
+# Ctrl+C (or any terminating error) while the container runs would end this
+# script and release the lock with the container still going on the shared
+# nimcache volume, so a second run could overlap it (F112). The finally removes
+# this run's container, by its own name and no other, before the lock goes. The
+# exit code is held in a variable and returned after the finally: nothing in
+# the cleanup can change it.
+$timedOut = $false
+$code = 1
+try {
+  $proc = [Diagnostics.Process]::Start($psi)
+  if (-not (Wait-GateProcess $proc ($limitMin * 60 * 1000) { & docker -H $engine rm -f $name 2>&1 | Out-Null })) {
+    $timedOut = $true
+  } else {
+    $code = $proc.ExitCode
+  }
+} finally {
+  try { & docker -H $engine rm -f $name 2>&1 | Out-Null } catch { }
+  try { $gateLock.ReleaseMutex() } catch { }
+}
+if ($timedOut) {
   Fail "the run exceeded $limitMin min and was stopped (container $name removed); a test is hung, or raise WINDD_GATE_TIMEOUT_MIN"
 }
-$code = $proc.ExitCode
 if ($code -ne 0) { exit $code }
 
 # The exe the run left in bin\ must name this checkout's HEAD: a build that lost

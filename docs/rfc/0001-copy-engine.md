@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0001"
 title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device reads"
-state      = "in-progress"
+state      = "implemented"
 profile    = "rfc-flow@6"
 wiring     = "proven"
 review     = "floor"
@@ -216,15 +216,17 @@ body  = "Wiring re-audit at bf9981e (lens A). (a) Removing the extents signal al
 id    = "t1"
 title = "Run tests/host/*.ps1 once on a local elevated shell against the container-built windd.exe"
 owner = "corey"
-state = "open"
+state = "done"
 body  = "The definition of done names a local elevated run as well as the windows-2025 workflow. The host shell this work ran in is not elevated and Windows sudo is disabled."
+reason = "Local elevated run at 1c19fd0 on 2026-10-31 (UAC approved by Corey): all 10 host gates passed against the container-built windd.exe, demoted vectors under token=localuser."
 
 [[task]]
 id    = "t2"
 title = "Review the s15 amendment to the Listing section (6bbaee4)"
 owner = "corey"
-state = "open"
+state = "done"
 body  = "Volumes whose zero-access open is denied are mapped through the object namespace; the RFC Listing section was amended to say so during s15."
+reason = "Reviewed and accepted by Corey on 2026-10-31, with the Listing text tightened; spanned and dynamic coverage is tracked in a GitHub issue."
 
 [[decision]]
 id       = "d1"
@@ -889,7 +891,8 @@ example "conv=noerror is not supported yet (planned: RFC-0005, rescue reads)".
 
 ### Listing
 
-`windd list` uses zero-access handles, so it needs no elevation. Size comes
+`windd list` uses zero-access handles, so it needs no elevation for disks and
+for volumes with the default descriptor (see below for the rest). Size comes
 from `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX.DiskSize`, because `GET_LENGTH_INFO`
 needs read access. A copy of a disk reads its length with
 `GET_LENGTH_INFO` instead (it holds a read handle), so the two sources differ
@@ -909,8 +912,8 @@ and their volumes carry the default descriptor (World: execute, which grants
 both), but a VHD attached without an explicit descriptor gives its volumes
 the image file's ACL, so the volumes of a VHD an administrator mounted from
 a protected folder refuse a standard user with error 5 (found by s15's CI
-gate; the disk itself still opens). Such a volume is mapped without opening
-it: `QueryDosDeviceW` of its `Volume{GUID}` link gives its device object, the
+gate; the disk itself still opens). A volume that refuses the open, with this
+or any other error, is mapped without opening it: `QueryDosDeviceW` of its `Volume{GUID}` link gives its device object, the
 disk's `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` gives every partition's offset and
 length, and the `\Device\HarddiskN\PartitionM` links name the device object
 of the volume on each partition; the join is pure (`extentsByPartition`).

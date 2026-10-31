@@ -3,8 +3,9 @@
 - **Stage:** 4 code review at its floor (ledger `docs/rfc/0001-review.md`): no finding open; F31, F95-F98 deferred to RFC-0007, F49 to RFC-0005   •   **Round:** 6 (verify-only of the Low fixes) and batch L7 done. Gate at 1c19fd0: container 53/53, host run 41232301636 success
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
-- **Resume:** stage 5 close-out once Corey has done tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (review of the s15 Listing amendment 6bbaee4). RFC-0007 implementation follows, via `/loop` + `/tdd`; it carries F95-F98 and its citations need re-checking against rounds 2-4.
-- **Open forks:** none. Owed by Corey: tasks t1 and t2 in the fence.
+- **Closed out 2026-10-31:** t1 done (local elevated run at 1c19fd0, all 10 host gates passed, token=localuser; the linked and SAFER tokens were passed over and the fallback drops the reason, not established why). t2 done (Corey accepted the s15 amendment; Listing text tightened). Follow-ups for spanned and dynamic volumes, the unmapped row's hint and the fallback's dropped failures: https://github.com/coreyleavitt/windd/issues/1.
+- **Resume:** RFC-0007 implementation, via `/loop` + `/tdd`; it carries F95-F98 and its citations need re-checking against rounds 2-6.
+- **Open forks:** none. Nothing owed.
 
 ## Wiring re-audit (2026-10-27, at bf9981e)
 Two Fable lenses (W1-W5 device path; W6-W7 plus proof chain and

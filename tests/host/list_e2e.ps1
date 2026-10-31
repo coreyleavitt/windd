@@ -225,9 +225,9 @@ try {
   Vector 'neither fixture appears in a trailing (unmapped or unreadable) section' ($trail.Count -eq 0) ($trail | ForEach-Object Line)
 
   # ---------------- diskExtents on a volume that opens ----------------
-  # The demoted token cannot open C: (or the fixture volume), so the mapping
-  # through volume extents is exercised by an ELEVATED listing: vol:C must sit
-  # under the disk Get-Partition says C: lives on.
+  # The demoted token cannot open the fixture volume, so the mapping through
+  # volume extents is pinned here by an ELEVATED listing: vol:C must sit under
+  # the disk Get-Partition says C: lives on.
   $cDisk = (Get-Partition -DriveLetter C -ErrorAction Stop).DiskNumber
   $elev = & $exe list 2>&1 | Out-String
   [IO.File]::WriteAllText((Join-Path $results 'list_e2e_list_elevated.txt'), $elev)

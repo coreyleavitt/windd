@@ -29,23 +29,43 @@
 # need the token's session fixed up, which needs SeTcb; LOGON_NETCREDENTIALS_ONLY
 # keeps the caller's elevated token locally, so it is not used.)
 # The user cannot reach the caller's profile, so output files live in a
-# directory under ProgramData with a Modify ACE for the user, and the exe's
-# directory is granted read+execute unless it is under Windows or Program
-# Files. Grant-DemotionAccess does the ACL work; Remove-DemotionUser removes
-# those ACEs and the account, and must be called from the caller's finally.
+# directory under ProgramData. Every output directory is created with a
+# protected DACL in the create call (HostGuards New-DemoteDirectory: SYSTEM,
+# Administrators, the caller, and for this user Modify), so nothing a directory
+# above grants to Users reaches it; before the elevated script reads or deletes
+# anything there it re-checks the directory (Get-DemoteDirFindings) and never
+# follows a link. The exe itself is granted read+execute (one non-inherited
+# ACE on the file, none when it is under Windows or Program Files).
+# Grant-DemotionAccess records a grant and applies it only once the account
+# exists, so a machine that demotes through a linked or SAFER token never
+# creates the account. Remove-DemotionUser removes the ACEs and the account and
+# must be called from the caller's finally. An account left by a killed run is
+# deleted and recreated (a new SID), so ACEs it left behind name a dead SID.
+#
+# A timeout is not retried: once the child has been launched, Invoke-Demoted
+# kills its process tree (taskkill /T /F) and throws; it never runs the command
+# a second time under another token.
 #
 # Output capture: the child is started as `cmd /d /s /c "exe args >out 2>err"`
 # so no handle inheritance is needed (CreateProcessWithTokenW cannot inherit).
 # Consequently arguments may not contain a double quote or a percent sign;
 # Invoke-Demoted throws on those instead of mis-quoting them.
 
+#requires -Version 7
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'HostGuards.psm1') -Force
 
 if (-not ('WinddDemote' -as [type])) {
   Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+
+// Thrown once the child has been launched: a timeout or a wait failure. The
+// command may have run, so the caller must not run it again.
+public class DemotedRunException : Exception {
+  public DemotedRunException(string m) : base(m) { }
+}
 
 public static class WinddDemote {
   const uint TOKEN_QUERY = 0x0008;
@@ -228,10 +248,19 @@ public static class WinddDemote {
   static uint WaitExit(PROCESS_INFORMATION pi, int timeoutMs, string cmdline) {
     try {
       uint w = WaitForSingleObject(pi.hProcess, timeoutMs < 0 ? 0xFFFFFFFF : (uint)timeoutMs);
-      if (w == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 0xFFFF); throw new TimeoutException("demoted process timed out: " + cmdline); }
-      if (w != WAIT_OBJECT_0) throw Err("WaitForSingleObject");
+      if (w == WAIT_TIMEOUT) {
+        // TerminateProcess ends the cmd.exe only; the tree it started (the
+        // program under test) is ended by taskkill /T.
+        try {
+          System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("taskkill.exe",
+            "/T /F /PID " + pi.dwProcessId) { UseShellExecute = false, CreateNoWindow = true }).WaitForExit(15000);
+        } catch (Exception) { }
+        TerminateProcess(pi.hProcess, 0xFFFF);
+        throw new DemotedRunException("demoted process timed out after " + timeoutMs + " ms and its process tree was killed: " + cmdline);
+      }
+      if (w != WAIT_OBJECT_0) throw new DemotedRunException("WaitForSingleObject: " + new Win32Exception(Marshal.GetLastWin32Error()).Message);
       uint code;
-      if (!GetExitCodeProcess(pi.hProcess, out code)) throw Err("GetExitCodeProcess");
+      if (!GetExitCodeProcess(pi.hProcess, out code)) throw new DemotedRunException("GetExitCodeProcess: " + new Win32Exception(Marshal.GetLastWin32Error()).Message);
       return code;
     } finally { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
   }
@@ -295,7 +324,9 @@ public static class WinddDemote {
 
 $script:DemotionUserName = 'windd-test-user'
 $script:DemotionUser = $null   # @{ Name; Password; Sid } once created this session
-$script:DemotionGrants = [System.Collections.Generic.List[string]]::new()
+$script:DemotionGrants = [System.Collections.Generic.List[string]]::new()   # applied
+$script:DemotionWanted = [System.Collections.Generic.List[object]]::new()   # @{ Path; Rights }
+$script:DemotionDescription = 'windd host tests (temporary)'
 
 function Test-Elevated {
   ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -322,8 +353,11 @@ function Invoke-Icacls([string[]] $IcaclsArgs) {
   if ($LASTEXITCODE -ne 0) { throw "icacls $($IcaclsArgs -join ' ') exited $LASTEXITCODE : $($o.Trim())" }
 }
 
-# Create (or reset) the standard local user, member of Users only. Idempotent:
-# an existing account gets a fresh password and is re-enabled. Needs elevation.
+# Create the standard local user, member of Users only, then apply the grants
+# recorded so far. An account of that name that already exists was left by a
+# killed run: it is deleted and recreated, so its old SID (and any ACE still
+# naming it) is dead. An account of that name that is not ours is refused.
+# Needs elevation.
 function Initialize-DemotionUser {
   [CmdletBinding()]
   param()
@@ -337,22 +371,18 @@ function Initialize-DemotionUser {
     $step = 'Get-LocalUser'
     $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
     if ($u) {
-      $step = 'Set-LocalUser (reset password of existing account)'
-      Set-LocalUser -Name $name -Password $secure -PasswordNeverExpires $true -ErrorAction Stop
-      $step = 'Enable-LocalUser'
-      Enable-LocalUser -Name $name -ErrorAction Stop
-    } else {
-      $step = 'New-LocalUser'
-      New-LocalUser -Name $name -Password $secure -PasswordNeverExpires -AccountNeverExpires `
-        -UserMayNotChangePassword -Description 'windd host tests (temporary)' -ErrorAction Stop | Out-Null
+      if ($u.Description -ne $script:DemotionDescription) {
+        throw "an account named $name exists and was not created by these scripts (description '$($u.Description)'); not touching it"
+      }
+      $step = 'Remove-LocalUser (account left by a killed run)'
+      Remove-LocalUser -Name $name -ErrorAction Stop
     }
+    $step = 'New-LocalUser'
+    New-LocalUser -Name $name -Password $secure -PasswordNeverExpires -AccountNeverExpires `
+      -UserMayNotChangePassword -Description $script:DemotionDescription -ErrorAction Stop | Out-Null
     $u = Get-LocalUser -Name $name -ErrorAction Stop
-    $step = 'Get-LocalGroupMember Users'
-    $users = @(Get-LocalGroupMember -SID 'S-1-5-32-545' -ErrorAction Stop | Where-Object { $_.SID -eq $u.SID })
-    if ($users.Count -eq 0) {
-      $step = 'Add-LocalGroupMember Users'
-      Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name -ErrorAction Stop
-    }
+    $step = 'Add-LocalGroupMember Users'
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name -ErrorAction Stop
     $step = 'Get-LocalGroupMember Administrators'
     $admins = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object { $_.SID -eq $u.SID })
     if ($admins.Count -gt 0) {
@@ -363,21 +393,30 @@ function Initialize-DemotionUser {
     throw "local user setup failed at ${step}: $($_.Exception.Message)"
   }
   $script:DemotionUser = [pscustomobject]@{ Name = $name; Password = $pw; Sid = $u.SID.Value }
+  foreach ($w in @($script:DemotionWanted)) { Add-DemotionGrant $script:DemotionUser $w.Path $w.Rights }
   $script:DemotionUser
 }
 
-# Grant the demotion user an inheritable ACE on a directory, remembered so
-# Remove-DemotionUser can take it back. Rights: 'M' (modify) or 'RX'.
+function Add-DemotionGrant($User, [string] $Path, [string] $Rights) {
+  # A directory's ACE is inherited by what is created in it; a file's is not.
+  $inherit = if (Test-Path -LiteralPath $Path -PathType Container) { '(OI)(CI)' } else { '' }
+  try {
+    Invoke-Icacls @($Path, '/grant', "*$($User.Sid):$inherit$Rights")
+  } catch {
+    throw "granting $Rights on '$Path' to $($User.Name) failed: $($_.Exception.Message)"
+  }
+  if (-not $script:DemotionGrants.Contains($Path)) { $script:DemotionGrants.Add($Path) }
+}
+
+# Record that the demotion user needs $Rights ('M' modify or 'RX') on a path.
+# The ACE is applied as soon as the account exists (at once when it already
+# does) and taken back by Remove-DemotionUser. Recording does not create the
+# account, so a linked or SAFER token never costs one.
 function Grant-DemotionAccess {
   [CmdletBinding()]
   param([Parameter(Mandatory)][string] $Path, [ValidateSet('M', 'RX')][string] $Rights = 'RX')
-  $u = Initialize-DemotionUser
-  try {
-    Invoke-Icacls @($Path, '/grant', "*$($u.Sid):(OI)(CI)$Rights")
-  } catch {
-    throw "granting $Rights on '$Path' to $($u.Name) failed: $($_.Exception.Message)"
-  }
-  if (-not $script:DemotionGrants.Contains($Path)) { $script:DemotionGrants.Add($Path) }
+  $script:DemotionWanted.Add(@{ Path = $Path; Rights = $Rights })
+  if ($script:DemotionUser) { Add-DemotionGrant $script:DemotionUser $Path $Rights }
 }
 
 # Undo Initialize-DemotionUser: remove the ACEs granted, then the account.
@@ -391,13 +430,14 @@ function Remove-DemotionUser {
     $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
     if ($u) { $sid = $u.SID.Value }
   }
-  if (-not $sid) { return }
+  if (-not $sid) { $script:DemotionWanted.Clear(); return }
   foreach ($p in $script:DemotionGrants) {
     if (Test-Path -LiteralPath $p) {
       try { Invoke-Icacls @($p, '/remove', "*$sid") } catch { Write-Warning "Remove-DemotionUser: $($_.Exception.Message)" }
     }
   }
   $script:DemotionGrants.Clear()
+  $script:DemotionWanted.Clear()
   $script:DemotionUser = $null
   if (-not (Test-Elevated)) { Write-Warning "Remove-DemotionUser: not elevated, $name left in place"; return }
   try { Remove-LocalUser -Name $name -ErrorAction Stop }
@@ -456,14 +496,6 @@ function ConvertTo-CmdArg([string] $a) {
   '"' + $a + $trail + '"'
 }
 
-# Directories the standard user can already read and execute from.
-function Test-PubliclyReadable([string] $Path) {
-  foreach ($root in @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-    if ($root -and $Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return $true }
-  }
-  $false
-}
-
 function Invoke-Demoted {
   [CmdletBinding()]
   param(
@@ -480,41 +512,51 @@ function Invoke-Demoted {
   foreach ($k in $kinds) {
     $tok = $null
     $dir = $null
+    $base = $null
     try {
       $tok = Get-DemotedToken -Kind $k
 
       # Output files. The token kinds that are the caller's own user use the
       # caller's temp; the local user cannot reach another profile, so it
-      # gets a directory under ProgramData with a Modify ACE.
+      # gets a directory under ProgramData. Either way the directory is made
+      # with a protected DACL that names who may write in it.
       $base = if ($tok.Kind -eq 'localuser') { [Environment]::GetFolderPath('CommonApplicationData') } else { [IO.Path]::GetTempPath() }
-      $dir = Join-Path $base ("windd-demote-" + [guid]::NewGuid().ToString('N'))
-      [IO.Directory]::CreateDirectory($dir) | Out-Null
+      $u = if ($tok.Kind -eq 'localuser') { Initialize-DemotionUser } else { $null }
+      $writer = if ($u) { $u.Sid } else { $null }
+      $dir = New-DemoteDirectory -Base $base -WriterSid $writer
       $out = Join-Path $dir 'out.txt'
       $err = Join-Path $dir 'err.txt'
       $cmd = '"{0}" /d /s /c "{1} >"{2}" 2>"{3}""' -f $env:ComSpec, $inner, $out, $err
 
       $method = $null
       if ($tok.Kind -eq 'localuser') {
-        $u = Initialize-DemotionUser
-        Grant-DemotionAccess -Path $dir -Rights M
-        $exeDir = Split-Path -Parent $exe
-        if (-not (Test-PubliclyReadable $exeDir)) { Grant-DemotionAccess -Path $exeDir -Rights RX }
+        if (-not (Test-PubliclyReadable $exe)) { Grant-DemotionAccess -Path $exe -Rights RX }
         $envTok = $tok.Handle   # LogonUserW token, only used for the environment block
         $code = [WinddDemote]::RunAsUser($u.Name, $u.Password, $envTok, $cmd, $dir, $TimeoutSeconds * 1000, [ref] $method)
       } else {
         $code = [WinddDemote]::Run($tok.Handle, $cmd, $TimeoutSeconds * 1000, [ref] $method)
       }
-      $so = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '' }
-      $se = if (Test-Path $err) { [IO.File]::ReadAllText($err) } else { '' }
+      # The directory was writable by the demoted process: re-check it, and
+      # never read through a link.
+      $bad = @(Get-DemoteDirFindings -Path $dir -Base $base -WriterSid $writer)
+      if ($bad.Count -gt 0) { throw "demote directory changed while the command ran: $($bad -join '; ')" }
+      $so = Read-DemoteOutput $out
+      $se = Read-DemoteOutput $err
       return [pscustomobject]@{
         ExitCode = [int] $code; StdOut = $so; StdErr = $se
         TokenKind = $tok.Kind; Method = $method
       }
     } catch {
+      # Only a failure to launch falls through to the next token kind. Once the
+      # command has been launched (timeout, wait failure) it may have run, and
+      # it is not run again.
+      for ($e = $_.Exception; $e; $e = $e.InnerException) {
+        if ($e.GetType().Name -eq 'DemotedRunException') { throw "Invoke-Demoted ($k): $($e.Message)" }
+      }
       $errors += "${k}: $($_.Exception.Message)"
     } finally {
       if ($tok) { Close-DemotedToken $tok }
-      if ($dir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
+      if ($dir) { Remove-DemoteDirectory -Path $dir -Base $base }
     }
   }
   throw "Invoke-Demoted failed ($($errors -join '; '))"

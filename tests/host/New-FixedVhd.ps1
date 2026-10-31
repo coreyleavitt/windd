@@ -18,7 +18,9 @@
 #   Dismount-TestVhd -Path p
 #   Read-VhdSlice -Path p -Offset o -Length n   the oracle for a volume image
 
-$script:VhdEpoch = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+Import-Module (Join-Path $PSScriptRoot 'HostGuards.psm1') -Force
+
+$script:VhdEpoch =[DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
 $script:MinPayload = 3MB
 
 function Resolve-FullPath([string] $p) {
@@ -176,31 +178,55 @@ function Mount-TestVhd {
   $access = if ($ReadWrite) { 'ReadWrite' } else { 'ReadOnly' }
   Mount-DiskImage -ImagePath $full -StorageType VHD -Access $access | Out-Null
 
-  $deadline = [DateTime]::UtcNow.AddSeconds(30)
-  $number = $null
-  while ([DateTime]::UtcNow -lt $deadline) {
-    $img = Get-DiskImage -ImagePath $full
-    $np = $img.PSObject.Properties['Number']
-    if ($img.Attached -and $np -and $null -ne $np.Value) { $number = [int] $np.Value; break }
-    Start-Sleep -Milliseconds 250
-  }
-  if ($null -eq $number) { throw "timed out waiting for $full to attach" }
-
-  $volume = $null
-  if ($WaitForVolume) {
+  # Once the image is attached, a failure below must not leave it attached for
+  # the caller (which never received a handle to detach it by).
+  try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    $number = $null
     while ([DateTime]::UtcNow -lt $deadline) {
-      $v = Get-Partition -DiskNumber $number -ErrorAction SilentlyContinue |
-        Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
-      if ($v) {
-        $letter = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $null }
-        $volume = [pscustomobject]@{ Path = $v.Path; DriveLetter = $letter }
-        break
-      }
+      $img = Get-DiskImage -ImagePath $full
+      $np = $img.PSObject.Properties['Number']
+      if ($img.Attached -and $np -and $null -ne $np.Value) { $number = [int] $np.Value; break }
       Start-Sleep -Milliseconds 250
     }
-    if (-not $volume) { throw "timed out waiting for a volume on disk $number" }
+    if ($null -eq $number) { throw "timed out waiting for $full to attach" }
+
+    $volume = $null
+    if ($WaitForVolume) {
+      while ([DateTime]::UtcNow -lt $deadline) {
+        $v = Get-Partition -DiskNumber $number -ErrorAction SilentlyContinue |
+          Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+        if ($v) {
+          $letter = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $null }
+          $volume = [pscustomobject]@{ Path = $v.Path; DriveLetter = $letter }
+          break
+        }
+        Start-Sleep -Milliseconds 250
+      }
+      if (-not $volume) { throw "timed out waiting for a volume on disk $number" }
+    }
+  } catch {
+    $why = $_
+    try { Dismount-TestVhd -Path $full } catch { Write-Warning "Mount-TestVhd: detach after failure: $($_.Exception.Message)" }
+    throw $why
   }
   [pscustomobject]@{ Number = $number; Volume = $volume }
+}
+
+# Throws unless disk $DiskNumber is the fixed VHD at $Path (it is attached as
+# that number, is file-backed virtual, and has the payload's size). Called
+# immediately before each step that writes to the disk: the number came from a
+# query made some time ago and a disk number can be reused.
+function Assert-VhdDisk {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][int] $DiskNumber, [Parameter(Mandatory)][uint64] $SizeBytes)
+  $full = Resolve-FullPath $Path
+  $img = Get-DiskImage -ImagePath $full -ErrorAction Stop
+  $np = $img.PSObject.Properties['Number']
+  $imageNumber = if ($img.Attached -and $np) { $np.Value } else { $null }
+  $disk = Get-Disk -Number $DiskNumber -ErrorAction Stop
+  $bad = @(Test-VhdDiskIdentity -Disk $disk -ImageNumber $imageNumber -DiskNumber $DiskNumber -SizeBytes $SizeBytes)
+  if ($bad.Count -gt 0) { throw "refusing to write to disk ${DiskNumber}: $($bad -join '; ')" }
 }
 
 function Dismount-TestVhd {
@@ -257,11 +283,16 @@ function New-FormattedVhd {
   $m = Mount-TestVhd -Path $Path -ReadWrite
   try {
     $n = $m.Number
+    Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
     $disk = Get-Disk -Number $n
     if ($disk.IsOffline) { Set-Disk -Number $n -IsOffline $false }
     if ($disk.IsReadOnly) { Set-Disk -Number $n -IsReadOnly $false }
+    Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
     Initialize-Disk -Number $n -PartitionStyle MBR
+    Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
     $part = New-Partition -DiskNumber $n -UseMaximumSize -AssignDriveLetter
+    if ($part.DiskNumber -ne $n) { throw "new partition is on disk $($part.DiskNumber), not the VHD disk $n; not formatting it" }
+    Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
     Format-Volume -Partition $part -FileSystem $FileSystem -NewFileSystemLabel 'WINDDFIX' -Confirm:$false -Force | Out-Null
     $part = Get-Partition -DiskNumber $n -PartitionNumber $part.PartitionNumber
     if (-not $part.DriveLetter) { throw 'formatted partition has no drive letter' }

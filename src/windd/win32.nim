@@ -387,6 +387,9 @@ proc resetEvent*(h: Handle): int32 {.importc: "ResetEvent", stdcall.}
 proc waitForSingleObject*(h: Handle; ms: DWORD): DWORD
   {.importc: "WaitForSingleObject", stdcall.}
 
+proc getTickCount64*(): uint64 {.importc: "GetTickCount64", stdcall.}
+  ## Milliseconds since boot; allocates nothing, so a console handler may use it.
+
 proc cancelSynchronousIo*(thread: Handle): int32
   {.importc: "CancelSynchronousIo", stdcall.}
   ## Cancels a synchronous (non-overlapped) call another thread is blocked in;

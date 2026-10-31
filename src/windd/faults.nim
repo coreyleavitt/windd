@@ -26,7 +26,8 @@ type
     fAllocFail = ".allocfail."  ## the transfer buffers fail as under a commit limit (8)
     fUnitFail = ".unitfail."    ## the FileStorageInfo query is rejected (87)
     fUnitZero = ".unitzero."    ## FileStorageInfo reports a logical sector size of 0
-    fStall = ".stall."        ## the target's open waits (stallMs) first: a pre-copy phase a test can interrupt, with no blocked call to cancel
+    fStall = ".stall."        ## an open (either side's) waits (stallMs) first, announcing it: a pre-copy phase a test can interrupt, with no blocked call to cancel
+    fBlockUnit = ".blockunit." ## the sector-size query, after the handle exists (a target is already created), blocks in a synchronous Win32 call only CancelSynchronousIo ends; its error is the query's
     fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
     fBlockOpen = ".blockopen."  ## the target's open blocks in a synchronous Win32 call nothing completes; only CancelSynchronousIo ends it, and its error is the open's
 
@@ -55,7 +56,7 @@ proc faultTrace(line: string) {.raises: [].} =
       f.close()
   except IOError, OSError: discard
 
-proc blockInSyncCall(): uint32 =
+proc blockInSyncCall(announce: string): uint32 =
   ## ConnectNamedPipe, synchronous, on a private pipe no client ever opens:
   ## the call returns only when something cancels it, and its error (995 when
   ## CancelSynchronousIo did) is the result, as a refused open's code.
@@ -64,7 +65,7 @@ proc blockInSyncCall(): uint32 =
                               PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
   if pipe == invalidHandleValue: return getLastError()
   defer: discard closeHandle(pipe)
-  faultTrace "fault blockopen pending"
+  faultTrace announce
   if connectNamedPipe(pipe, nil) != 0: return errorInvalidParameter   # cannot happen: no client
   getLastError()
 
@@ -153,10 +154,12 @@ proc faultHooks*(): OpenHooks =
   OpenHooks(
     beforeOpen: proc (spelling: string; role: Role) =
       real.beforeOpen(spelling, role)
-      if role == rDst and fStall in parseFaults(spelling): sleep(stallMs),
+      if fStall in parseFaults(spelling):
+        faultTrace "fault stall pending"
+        sleep(stallMs),
     refuseOpen: proc (spelling: string): uint32 =
       let fs = parseFaults(spelling)
-      if fBlockOpen in fs: blockInSyncCall()
+      if fBlockOpen in fs: blockInSyncCall("fault blockopen pending")
       elif fNoBuf in fs: errorInvalidParameter
       else: real.refuseOpen(spelling),
     refuseProbe: proc (spelling: string): uint32 =
@@ -164,6 +167,7 @@ proc faultHooks*(): OpenHooks =
       else: real.refuseProbe(spelling),
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)
+      if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")
       if fUnitFail in fs: return errorInvalidParameter
       result = real.storage(spelling, h, storage)
       if result == 0 and fUnitZero in fs: storage.logicalBytesPerSector = 0)

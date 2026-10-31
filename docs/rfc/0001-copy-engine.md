@@ -927,15 +927,25 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 
 Ctrl+C and Ctrl+Break set an atomic stop flag and a manual-reset stop event
 (together one `StopSignal`). Ctrl+C stops opening and reading: while the main
-thread is inside the cancellable region (the probes, opens and device queries
-before the copy; the write probe's unit write and restoring set-end are a
-shielded step inside it), the handler also calls `CancelSynchronousIo` on it,
-under a lock the main thread takes to leave the region, so a cancel can never
-land after the region closed. A blocked open, probe or query, the engine's read
+thread is inside the cancellable region, the handler also calls
+`CancelSynchronousIo` on it. The region is each blocking call of the pre-copy
+phase on its own (a probe, the source open, the target open, a device query;
+the write probe's unit write and restoring set-end are a shielded step inside
+it); a report, a usage failure or a trace line is never inside it, so a press
+cannot cancel a diagnostic. The CLI checks the stop before each such call and,
+once it is set, makes no further call (exit 4, "interrupted before the copy
+started; nothing was copied"), so a stop seen before the target open never
+creates the target. The cancel is made under a lock the main thread takes to
+leave the region, so it can never land after the region closed, and it is
+repeated every 50 ms while the handler waits for the main thread, which
+reaches a call that started after an earlier cancel (between a check and its
+call, or after a shielded step ended). A blocked open, probe or query, the engine's read
 wait, `devquery.ioctl`'s wait and an Nt query's wait on an overlapped handle
 are released; a stop seen where the region closes ends the run before the
 target is truncated or the first byte moves (exit 4, "nothing was copied"; a
-target the open created is left empty and the message says so). An issued
+target the open created is left empty and the message says so, also when the
+stop aborted the open itself after it had created the file, in either the
+unbuffered or the buffered reopen: "the empty target ... was created"). An issued
 write, the final length fix and the flush complete, and the report is printed:
 none is ever cancelled. The engine finishes the in-flight transfer and its
 edge fix-up, sets the final length, prints the summary and exits 4. An

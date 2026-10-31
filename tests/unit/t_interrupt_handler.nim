@@ -209,3 +209,57 @@ suite "installing the handler (R3c, F77)":
     # reaches the main thread only through the duplicate installInterrupt made.
     check installInterruptFor(nil) == ERROR_INVALID_HANDLE
     interruptDone()
+
+suite "the press repeats its cancel (R4a, F89)":
+  ## One cancel per press leaves a gap: a blocking call that starts after it
+  ## (between a stop check and the call it guards, or after a shielded step
+  ## ends) is not reached, and nothing else would release it. While the main
+  ## thread is not done the handler cancels again on a short period.
+
+  test "the shield holds, and a call the shield was hiding is cancelled when it ends":
+    let name = toWide(r"\\.\pipe\windd-r4a-shield-" & $getCurrentProcessId())
+    var b: Blocked
+    b.ready = createEventW(nil, 1, 0, nil)
+    b.done = createEventW(nil, 1, 0, nil)
+    b.pipe = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
+                              PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
+    doAssert b.pipe != invalidHandleValue
+    createThread(b.thread, blockedMain, addr b)
+    doAssert waitForSingleObject(b.ready, boundMs) == WAIT_OBJECT_0
+    sleep(100)                                  # let the thread reach the call
+    let me = getCurrentProcess()
+    var dup: Handle
+    doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
+    initInterrupt(dup)
+    enterCancellable()
+    enterNonCancellable()
+    var p: Press
+    pressAsync(addr p, CTRL_C_EVENT)
+    check waitAny([stopSignal().waitable], boundMs) == 0
+    # Several periods of the handler's loop pass with the shield held.
+    let heldBack = waitForSingleObject(b.done, 500) == WAIT_TIMEOUT
+    leaveNonCancellable()
+    let released = waitForSingleObject(b.done, boundMs) == WAIT_OBJECT_0
+    leaveCancellable()
+    release(addr p)
+    if not released:
+      let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
+      discard closeHandle(c)
+      discard waitForSingleObject(b.done, boundMs)
+    joinThread(b.thread)
+    let code = b.code.load()
+    for h in [b.ready, b.done, b.handle, b.pipe]: discard closeHandle(h)
+    check heldBack                              # the shield held
+    check released                              # a later cancel reached the call
+    check code == ERROR_OPERATION_ABORTED
+
+  test "CTRL_CLOSE_EVENT stops waiting for the main thread after the bound, and is handled":
+    initInterrupt(ownThreadHandle())
+    var p: Press
+    let t0 = getTickCount64()
+    pressAsync(addr p, CTRL_CLOSE_EVENT)
+    check waitForSingleObject(p.done, 8000) == WAIT_OBJECT_0   # bounded, though never released
+    let took = getTickCount64() - t0
+    check took >= 4000 and took < 8000
+    check p.result.load() == 1
+    release(addr p)

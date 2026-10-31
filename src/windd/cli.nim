@@ -16,19 +16,30 @@ proc progressInterval(): Duration =
   except ValueError: discard
   initDuration(milliseconds = if ms > 0: ms else: 1000)
 
-proc complain(e: WinddError; spelling: string) =
+proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
   ## stamped the role (the one authority for it); the caller knows what the
   ## user typed for that side and supplies it when the adapter did not.
   ## A stop is not a failure: its error value renders as the interrupt.
+  ## `note` is appended to the message.
   var v = e
   if v.endpoint.len == 0: v.endpoint = spelling
-  say(sErr, "windd: " & $v)
+  say(sErr, "windd: " & $v & note)
 
 proc report(e: WinddError; spelling: string): int =
   ## Print an error and return the exit code of its class.
   complain(e, spelling)
   exitCode(failureClass(e))
+
+proc emptyTargetNote(target: string): string =
+  "; the empty target " & target & " was created"
+
+proc reportTargetOpen(f: OpenError; spelling: string): int =
+  ## A failed target open. One that a stop aborted after the open had created
+  ## the file says the file is there, empty.
+  complain(f.err, spelling,
+           if f.created and f.err.kind == ekStopped: emptyTargetNote(spelling) else: "")
+  exitCode(failureClass(f.err))
 
 proc reportProbe(e: WinddError; spec: EndpointSpec): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
@@ -43,28 +54,46 @@ proc usageFail(msg: string): int =
   say(sErr, "windd: " & msg)
   exitCode(ecUsage)
 
-proc probeTraced(tr: Tracer; spec: EndpointSpec; role: Role;
-                 stop: StopSignal): Result[Probed, WinddError] =
-  ## The one probe of an operand, with its trace line.
-  result = probe(spec.path, role, stop)
-  if result.isOk: tr.traceProbe(role, result.get)
+proc stoppedBeforeCopy(target: string; created: bool): int =
+  ## The one message for a stop seen between the pre-copy phase's calls, or
+  ## after the last of them: nothing was copied.
+  emit(sErr, "windd: interrupted before the copy started; nothing was copied" &
+             (if created: emptyTargetNote(target) else: "") & "\n")
+  exitCode(ecStopped)
+
+template blockingStep(stop: StopSignal; target: string; call: untyped): untyped =
+  ## One blocking call of the pre-copy phase, and only that call, is the
+  ## cancellable region: a press cancels it, and nothing the caller does with
+  ## its result (a report, a usage failure, a trace line) can be cancelled.
+  ## The stop is checked first: once it is up, the call is not made and the
+  ## phase ends as "interrupted before the copy started" (exit 4). For use in a
+  ## proc returning Result[_, int]. A step not made created nothing.
+  if stop.stopped: return err(stoppedBeforeCopy(target, false))
+  withCancellable(call)
+
+proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, WinddError]
+                ): Result[Probed, WinddError] =
+  ## The probe's trace line, written after its region has closed.
+  if r.isOk: tr.traceProbe(role, r.get)
+  r
 
 proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
-                pol: PolicyBits; stop: StopSignal): Result[Endpoint, int] =
-  ## Ok, or the exit code of the failure, already reported.
+                pol: PolicyBits; stop: StopSignal): Result[Endpoint, WinddError] =
+  ## The blocking call only; the caller reports.
   case route
   of srDevice:
     let d = openDevice(spec.path, spec.spelling, spec.hint, probed.deviceType, stop)
-    if d.isErr: return err(report(d.error, spec.spelling))
+    if d.isErr: return err(d.error)
     ok(Endpoint(d.get))
   of srFile:
     let f = openSourceFile(spec.path, spec.spelling, allowFallback = not pol.srcDirect,
                            hooks = fileHooks(), stop = stop)
-    if f.isErr: return err(report(f.error, spec.spelling))
+    if f.isErr: return err(f.error)
     ok(decorate(f.get))
 
 proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: PolicyBits;
-                src: Endpoint; stop: StopSignal): Result[Endpoint, int] =
+                src: Endpoint; stop: StopSignal): Result[Endpoint, OpenError] =
+  ## The blocking call only; the caller reports.
   case route
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
@@ -73,11 +102,11 @@ proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: Policy
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     # A probed file with no identity is refused here, before any open.
     let pin = targetPin(probed)
-    if pin.isErr: return err(report(pin.error, spec.spelling))
+    if pin.isErr: return err(OpenError(err: pin.error))
     let f = openTargetFile(spec.path, spec.spelling, pin.get, disp, pol.writeThrough,
                            allowFallback = not pol.dstDirect, hooks = fileHooks(),
                            stop = stop)
-    if f.isErr: return err(report(f.error, spec.spelling))
+    if f.isErr: return err(f.error)
     ok(decorate(f.get))
 
 type Opened = object
@@ -86,37 +115,40 @@ type Opened = object
 
 proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
                   tr: Tracer; stop: StopSignal): Result[Opened, int] =
-  ## The pre-copy phase: probe, admit and open both operands. Run as the
-  ## cancellable region (a stop aborts the blocked synchronous calls in it);
-  ## err carries the exit code, the failure already reported.
+  ## The pre-copy phase: probe, admit and open both operands. Each blocking
+  ## call is its own cancellable region (`blockingStep`: a stop aborts it, and
+  ## is checked before it); reports, usage failures and trace lines run
+  ## outside any region. err carries the exit code, the failure already
+  ## reported.
   if refusedBySpelling(ds.hint):
     # disk:N and vol:X are refused before the source is probed (a device
     # target is reported ahead of any source problem). Still probe the object,
     # with zero access, so the trace records what the target really is; a
     # failed probe changes nothing, the refusal stands.
-    let dp = probeTraced(tr, ds, rDst, stop)
+    let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
     let refused = admitTarget(a.dst, ds.hint,
                               if dp.isOk: some(dp.get.kind) else: none(ObjectKind))
     return err(usageFail(refused.error.msg))
 
   # Probe and admit each side, before anything is opened for I/O.
-  let sp = probeTraced(tr, ss, rSrc, stop)
+  let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop)))
   if sp.isErr: return err(reportProbe(sp.error, ss))
   let srcRoute = admitSource(a.src, sp.get.kind)
   if srcRoute.isErr: return err(usageFail(srcRoute.error.msg))
-  let dp = probeTraced(tr, ds, rDst, stop)
+  let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
   if dp.isErr: return err(reportProbe(dp.error, ds))
   let dstRoute = admitTarget(a.dst, ds.hint, some(dp.get.kind))
   if dstRoute.isErr: return err(usageFail(dstRoute.error.msg))
 
   # Open. The source line is traced as soon as the source is open, so a target
   # that fails to open keeps it.
-  let so = openSource(srcRoute.get, ss, sp.get, pol, stop)
-  if so.isErr: return err(so.error)
+  let so = blockingStep(stop, a.dst, openSource(srcRoute.get, ss, sp.get, pol, stop))
+  if so.isErr: return err(report(so.error, ss.spelling))
   let src = so.get
   tr.traceOpen(src)
-  let to = openTarget(dstRoute.get, ds, dp.get, pol, src, stop)
-  if to.isErr: return err(to.error)
+  let to = blockingStep(stop, a.dst,
+                        openTarget(dstRoute.get, ds, dp.get, pol, src, stop))
+  if to.isErr: return err(reportTargetOpen(to.error, ds.spelling))
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
   let dst = to.get
@@ -135,18 +167,13 @@ proc runCopy(a: Operands): int =
   if ss.isErr: return usageFail(ss.error.msg)
   let ds = classify(a.dst)
   if ds.isErr: return usageFail(ds.error.msg)
-  # The pre-copy phase is the one place a Ctrl+C aborts a blocked call. The
-  # region closes before anything is planned, so a stop that landed between
-  # calls (and cancelled nothing) is seen here, before the target is
-  # truncated or the first byte moves.
+  # The pre-copy phase is the one place a Ctrl+C aborts a blocked call, one
+  # call at a time (see blockingStep). A stop that lands after the last call
+  # is seen here, before the target is truncated or the first byte moves.
   let stop = stopSignal()       # the run's one stop signal
-  let opened = withCancellable(openOperands(a, ss.get, ds.get, pol, tr, stop))
+  let opened = openOperands(a, ss.get, ds.get, pol, tr, stop)
   if opened.isErr: return opened.error
-  if stop.stopped:
-    emit(sErr, "windd: interrupted before the copy started; nothing was copied" &
-               (if opened.get.created: "; the empty target " & a.dst & " was created" else: "") &
-               "\n")
-    return exitCode(ecStopped)
+  if stop.stopped: return stoppedBeforeCopy(a.dst, opened.get.created)
   let src = opened.get.src
   let dst = opened.get.dst
   let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)

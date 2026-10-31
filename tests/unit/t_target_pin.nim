@@ -3,7 +3,8 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, probe, stop, win32file]
+import windd/[endpoint, errors, probe, stop, win32, win32file]
+import ../support/teststop
 
 proc fresh(name: string): string =
   ## A scratch directory for one test, emptied first.
@@ -26,8 +27,9 @@ proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, WinddError] =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  openTargetFile(path, path, targetPin(p.get).get, disposition, hooks = hooks,
-                 stop = noStop())
+  let r = openTargetFile(path, path, targetPin(p.get).get, disposition, hooks = hooks,
+                         stop = noStop())
+  if r.isOk: ok(r.get) else: err(r.error.err)
 
 proc isChanged(r: Result[Win32File, WinddError]): bool =
   r.isErr and r.error.kind == ekTargetChanged
@@ -170,3 +172,54 @@ suite "the buffered reopen keeps the pin (F54)":
     check opens == 2
     check r.isChanged
     check readFile(path) == "THEIRS"
+
+suite "an open that created the target says so (R4a, F91)":
+  ## `OpenError.created`: the file exists, empty, because a handle of this open
+  ## made it, however the open then failed.
+
+  proc openRaw(path: string; hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =
+    let p = probe(path, rDst, noStop())
+    doAssert p.isOk
+    openTargetFile(path, path, targetPin(p.get).get, hooks = hooks, stop = stop)
+
+  test "a stop that aborts the open after CREATE_NEW is a stop, and created":
+    let path = fresh("stopcreated") / "t.bin"
+    let ts = newTestStop()
+    var hooks = realHooks()
+    hooks.storage = proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+      ts.trigger()
+      995'u32                       # the cancelled call
+    let r = openRaw(path, hooks, ts.sig)
+    check r.isErr
+    check r.error.err.kind == ekStopped
+    check r.error.created
+    check fileExists(path) and getFileSize(path) == 0
+
+  test "the fact survives the buffered reopen":
+    let dir = fresh("reopencreated")
+    let path = dir / "t.bin"
+    var hooks = realHooks()
+    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    var opens = 0
+    hooks.beforeOpen = proc (spelling: string; role: Role) =
+      inc opens
+      if opens == 2:
+        moveFile(path, dir / "mine.bin")
+        writeFile(path, "THEIRS")
+    let r = openRaw(path, hooks, noStop())
+    check r.isErr
+    check r.error.err.kind == ekTargetChanged
+    check r.error.created
+
+  test "an open of an existing target created nothing":
+    let path = fresh("existing") / "t.bin"
+    writeFile(path, "OLD")
+    let ts = newTestStop()
+    var hooks = realHooks()
+    hooks.storage = proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+      ts.trigger()
+      995'u32
+    let r = openRaw(path, hooks, ts.sig)
+    check r.isErr
+    check r.error.err.kind == ekStopped
+    check not r.error.created

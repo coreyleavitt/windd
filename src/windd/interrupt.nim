@@ -10,7 +10,11 @@
 ## first so a thread the cancel releases already sees `stopped`. Outside the
 ## region (the copy's finalisation, the write probe's restore, the report) a
 ## press cancels nothing: the main thread sees the flag where the region
-## closes. The handler then waits for the main thread, so the process exits 4
+## closes. The region is one blocking call wide (the CLI checks the stop before
+## each call, so none starts once the flag is up), but a call can start between
+## a check and the press, or after a shielded step ends, so the handler repeats
+## the cancel on a short period for as long as it waits. The handler waits for
+## the main thread, so the process exits 4
 ## through the normal path. A second press
 ## while the first is still being handled returns FALSE at once: the default
 ## handler terminates the process. A forced second press is the operator's
@@ -37,6 +41,9 @@ const closeWaitMs = 4500'u32
   ## the handler is called (SetConsoleCtrlHandler / HandlerRoutine documentation),
   ## so the wait stays below that. The other events wait without a bound.
 
+const cancelPeriodMs = 50'u32
+  ## How often a press that is waiting for the main thread repeats its cancel.
+
 proc stopSignal*(): StopSignal =
   ## The process's stop signal: the flag and the event the handler sets. Valid
   ## once `initInterrupt` has run (`installInterrupt` does); before it nothing
@@ -58,21 +65,29 @@ proc handleCtrl*(ctrlType: DWORD): bool =
       if stopEvent != nil: discard setEvent(stopEvent)
       # A blocked synchronous call (an open, probe, flush or set-end) does not
       # watch the event: abort it. The main thread then runs its normal path
-      # to exit 4; a call that has not started yet is not affected, and a
-      # write in flight is overlapped, which this does not touch.
-      # Only while the main thread is inside the cancellable region and not in
-      # a shielded step, and the check and the cancel are one step under the
-      # region lock: leaving the region takes the same lock, so no cancel can
-      # land after the main thread has left (on the finalisation, the write
-      # probe's restore or the report). Outside, the flag and the event are
-      # all the press does; the main thread sees them at the region's close.
-      acquireSRWLockExclusive(addr regionLock)
-      if cancellable and shielded == 0 and mainThread != nil:
-        discard cancelSynchronousIo(mainThread)
-      releaseSRWLockExclusive(addr regionLock)
-      if finished != nil:
-        discard waitForSingleObject(finished,
-                                    if ctrlType == CTRL_CLOSE_EVENT: closeWaitMs else: INFINITE)
+      # to exit 4; a write in flight is overlapped, which this does not touch.
+      # One cancel is not enough: a call that starts after it (between the
+      # main thread's stop check and the call it guards, or after a shielded
+      # step ends) would block unreached. So the cancel is repeated every
+      # cancelPeriodMs until the main thread is done.
+      # Each cancel is made only while the main thread is inside the
+      # cancellable region and not in a shielded step, and the check and the
+      # cancel are one step under the region lock: leaving the region takes the
+      # same lock, so no cancel can land after the main thread has left (on the
+      # finalisation, the write probe's restore or the report). Outside, the
+      # flag and the event are all the press does; the main thread sees them
+      # at the region's close.
+      let started = getTickCount64()
+      while true:
+        acquireSRWLockExclusive(addr regionLock)
+        if cancellable and shielded == 0 and mainThread != nil:
+          discard cancelSynchronousIo(mainThread)
+        releaseSRWLockExclusive(addr regionLock)
+        # No event to wait on (initInterrupt partly failed): do not spin.
+        if finished == nil: break
+        if waitForSingleObject(finished, cancelPeriodMs) != WAIT_TIMEOUT: break
+        if ctrlType == CTRL_CLOSE_EVENT and
+           getTickCount64() - started >= uint64(closeWaitMs): break
       true
     else:
       false

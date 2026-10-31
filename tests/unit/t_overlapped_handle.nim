@@ -20,8 +20,9 @@ proc scratchFile(name: string): string =
 
 proc openDst(path, spelling: string): Result[Win32File, WinddError] =
   ## A target is opened as its probe saw it.
-  openTargetFile(path, spelling, targetPin(probe(path, rDst, noStop()).get).get,
-                 stop = noStop())
+  let r = openTargetFile(path, spelling, targetPin(probe(path, rDst, noStop()).get).get,
+                         stop = noStop())
+  if r.isOk: ok(r.get) else: err(r.error.err)
 
 proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
   ## One transfer through the Io interface: -1 on failure.

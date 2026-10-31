@@ -268,14 +268,17 @@ suite "interrupt before the copy":
   ## R3a (F75): a press during the pre-copy phase that lands between blocked
   ## calls cancels nothing; it is seen where the cancellable region closes, so
   ## the target is not truncated and the first byte does not move. The seam
-  ## exe's ".stall." target waits 3 s before its open, with no call to cancel.
-  ## Synchronised on the target's probe trace line.
+  ## exe's ".stall." operand waits 3 s before its open, with no call to cancel.
+  ## Synchronised on the stall's own trace line. A press during the SOURCE's
+  ## stall is R4a (F89): the stop is checked before the target open, which then
+  ## never runs, so an absent target is not even created.
   let seamExe = getEnv("WINDD_SEAM_EXE")
   const oldLen = 1024 * 1024
   const srcLen = 16 * 1024
 
-  proc pressDuringStall(dp: string; event: uint32): tuple[why: string, code: int, text: string] =
-    let sp = scratch("early.src.bin")
+  proc pressDuringStall(dp: string; event: uint32;
+                        srcName = "early.src.bin"): tuple[why: string, code: int, text: string] =
+    let sp = scratch(srcName)
     let tp = scratch("early.trace.txt")
     writeFile(sp, newString(srcLen))
     putEnv("WINDD_TRACE", tp)
@@ -288,13 +291,13 @@ suite "interrupt before the copy":
       return
     try:
       var waited = 0
-      while not traceHas(tp, "probe role=dst"):
+      while not traceHas(tp, "fault stall pending"):
         if ptyWait(s, 20):
-          result.why = "windd exited before the target was probed"
+          result.why = "windd exited before the open stalled"
           return
         waited += 20
         if waited > waitMs:
-          result.why = "no target probe trace line within 60 s"
+          result.why = "no stall trace line within 60 s"
           return
       result.why = sendEvent(s.pid, event)
       if result.why.len == 0:
@@ -329,6 +332,77 @@ suite "interrupt before the copy":
     check fileExists(dp) and getFileSize(dp) == 0
     check "was created" in o.text
     removeFile(dp)
+
+  test "a press during the source's open: the target open never runs, so an absent target is not created":
+    let dp = scratch("early.new.bin")
+    removeFile(dp)
+    let o = pressDuringStall(dp, ctrlC, "early.stall.src.bin")
+    let made = fileExists(dp)
+    removeFile(dp)
+    if o.why.len > 0: echo "vector failed: ", o.why, "\n", o.text
+    check o.why.len == 0
+    check o.code == 4
+    check not made
+    check "interrupted before the copy started; nothing was copied" in o.text
+    check "was created" notin o.text
+
+  test "a press during the source's open leaves an existing target untouched":
+    let dp = scratch("early.old.bin")
+    writeFile(dp, 'A'.repeat(oldLen))
+    let o = pressDuringStall(dp, ctrlC, "early.stall.src.bin")
+    if o.why.len > 0: echo "vector failed: ", o.why, "\n", o.text
+    check o.why.len == 0
+    check o.code == 4
+    check getFileSize(dp) == oldLen
+    removeFile(dp)
+
+suite "interrupt after the target was created (R4a, F91)":
+  ## The target open created the file (CREATE_NEW) and a stop then aborts it:
+  ## the file is left empty, and the message says so. ".blockunit." blocks the
+  ## sector-size query, which runs after the handle exists.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  test "CTRL_C during the open's later steps: exit 4, interrupted while opening, the empty target was created":
+    let sp = scratch("created.src.bin")
+    let dp = scratch("created.blockunit.dst.bin")
+    let tp = scratch("created.trace.txt")
+    writeFile(sp, newString(16 * 1024))
+    removeFile(dp)
+    putEnv("WINDD_TRACE", tp)
+    var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 300, 25,
+                     createNewProcessGroup)
+    delEnv("WINDD_TRACE")
+    check s.ok
+    var why = ""
+    var code = -1
+    var text = ""
+    try:
+      var waited = 0
+      while not traceHas(tp, "fault blockunit pending"):
+        if ptyWait(s, 20):
+          why = "windd exited before the query blocked"
+          break
+        waited += 20
+        if waited > waitMs:
+          why = "the query never blocked (60 s)"
+          break
+      if why.len == 0:
+        why = sendEvent(s.pid, ctrlC)
+      if why.len == 0:
+        if ptyWait(s, 15000): code = ptyExitCode(s)
+        else: why = "windd still blocked 15 s after the event (killed)"
+    finally:
+      let r = ptyFinish(s)
+      text = r.raw.replace(osc, "").replace(csi, "")
+    let made = fileExists(dp) and getFileSize(dp) == 0
+    if why.len > 0: echo "vector failed: ", why, "\n", text
+    check why.len == 0
+    check code == 4
+    check "interrupted while opening; the empty target " & dp & " was created" in text.replace("\r\n", "").replace("\n", "")
+    check made
+    removeFile(sp)
+    removeFile(dp)
+    removeFile(tp)
 
 suite "interrupt in a blocked synchronous call":
   ## R3c (F77): the target's open blocks in a real synchronous Win32 call

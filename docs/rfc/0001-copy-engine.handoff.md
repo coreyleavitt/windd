@@ -1,10 +1,10 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 3.5 closed: W1-W7 and follow-ups s27, s28 landed (29 of 29); `wiring` proven at fc4a7d9 (host run 40478175416); next is code review   •   **Round:** architect rounds 1 and 2 done; state `in-progress`
+- **Stage:** 4 code review, at the round 4 checkpoint (ledger `docs/rfc/0001-review.md`; surface `cb82218..b4d3c91`)   •   **Round:** 4 reviewed at `84c66fd..1a3b3da`, F89-F98 open (Medium); rounds 1-3 fixed. Gate at 1a3b3da: container 42/42, host run 40610349586 success
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
-- **Resume:** `/code-review docs/rfc/0001-copy-engine.md` (stage 4). Close-out (stage 5) still needs Corey's tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (s15 Listing review).
-- **Open forks:** none. Owed by Corey: tasks t1 and t2 in the fence.
+- **Resume:** Corey's close-or-loop answer at the round 4 checkpoint decides the next step; then fix per the ledger through serial sonnet worktree agents, gate from `git worktree add <scratch>/gate <sha>` with `pwsh -NoProfile -File dev.ps1 test tests` plus `gh workflow run host.yml --ref main`. At the floor: `quipu audit 0001/review floor --owner corey --reason ... --ledger 0001-review`, `quipu set 0001-review/state floor`. Close-out (stage 5) still needs Corey's tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (s15 Listing review).
+- **Open forks:** the round 4 close-or-loop checkpoint. Owed by Corey: tasks t1 and t2 in the fence.
 
 ## Wiring re-audit (2026-10-27, at bf9981e)
 Two Fable lenses (W1-W5 device path; W6-W7 plus proof chain and

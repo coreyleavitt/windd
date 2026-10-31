@@ -258,7 +258,7 @@ Serial agents:
 4. R3d: F79, F80.
 5. R3e: F81, F82.
 
-Round 3 gate: container suite 42/42 at 1a3b3da (gate worktree); host.yml run 40610349586 at 1a3b3da.
+Round 3 gate: container suite 42/42 at 1a3b3da (gate worktree); host.yml run 40610349586 at 1a3b3da success.
 
 ## Round 4 (delta `84c66fd..1a3b3da`)
 
@@ -297,6 +297,6 @@ design findings on the round-3 refactors. Round 4 is the checkpoint.
 | round | in-scope C/H/M | from the previous round's fixes |
 |-------|----------------|----------------------------------|
 | 1 | 26 | n/a |
-| 2 | 12 | about 7 |
-| 3 | 8 | 7 |
+| 2 | 12 | most (not counted one by one) |
+| 3 | 8 | all (F75-F78 from F52, F79-F80 from F54, F81 from F61, F82 from F58) |
 | 4 | 10 (6 defects, 4 design) | 6 defects + the design findings on the round-3 refactors |

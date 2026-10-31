@@ -49,6 +49,17 @@ proc isDeviceEndpoint*(spec: EndpointSpec): bool =
     not (drive or unc)
   else: false
 
+proc splitLeaf*(spelling: string): tuple[dir, leaf: string] =
+  ## The directory part (up to and including the last separator, or the drive
+  ## colon of `C:name`; `.\` for a bare name) and the leaf of a path spelling.
+  ## The leaf is joined to the resolved directory, so a reserved name keeps
+  ## its directory instead of being re-resolved with it.
+  var cut = max(spelling.rfind('\\'), spelling.rfind('/'))
+  if cut < 0 and spelling.len >= 2 and spelling[0] in Letters and spelling[1] == ':':
+    cut = 1
+  if cut < 0: (".\\", spelling)
+  else: (spelling[0 .. cut], spelling[cut + 1 .. ^1])
+
 proc classify*(spelling: string): Result[EndpointSpec, Refusal] =
   if spelling == "-":
     return refuse("'-' (standard streams) is not supported yet (planned: RFC-0006, streams)")
@@ -79,16 +90,24 @@ proc classify*(spelling: string): Result[EndpointSpec, Refusal] =
     return refuse("'" & spelling & "' is a drive-relative path on Windows, not the volume; " &
                   "use vol:" & spelling[0].toUpperAscii & " for the volume")
 
-  # Everything else is a path for the probe. GetFullPathNameW maps nul, NUL,
-  # nul.txt and C:\nul to \\.\nul, and leaves \\.\ and \\?\ paths alone.
+  # Everything else is a path for the probe. GetFullPathNameW maps nul, NUL
+  # and C:\nul (and, on OS builds before Windows 11, nul.txt) to \\.\nul, and
+  # leaves \\.\ and \\?\ paths alone. The null-device rule is whatever the OS
+  # in use maps (RFC: "any form GetFullPathNameW maps to \\.\nul").
   var full = fullPath(spelling)
-  # A bare legacy device name (com1, con, lpt1, prn, aux) comes back from
+  # A legacy device name (com1, con, lpt1, prn, aux), bare or after a
+  # directory on the OS builds that map those too, comes back from
   # GetFullPathNameW as \\.\NAME, the device. The RFC makes it an ordinary
-  # file: the explicit current-directory form is not mapped. nul stays the
-  # null device, and a spelling that itself says \\.\ or // is taken as typed.
-  if full.ok and spelling.len > 0 and spelling[0] notin {'\\', '/'} and
+  # file: the name is rebuilt from its directory part and its leaf. nul stays
+  # the null device, and a spelling that itself says \\.\ or // is taken as
+  # typed.
+  if full.ok and spelling.len > 0 and not spelling.startsWith("\\\\") and
+     not spelling.startsWith("//") and
      full.path.startsWith("\\\\.\\") and full.path.toLowerAscii != "\\\\.\\nul":
-    full = fullPath(".\\" & spelling)
+    let (dir, leaf) = splitLeaf(spelling)
+    let d = fullPath(dir)
+    full = (d.ok, d.path & (if d.path.endsWith("\\") or d.path.endsWith("/"): "" else: "\\") & leaf,
+            d.code)
   if not full.ok:
     return refuse(spelling & ": not a valid path (error " & $full.code & ")")
   let p = full.path

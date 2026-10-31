@@ -121,14 +121,14 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F27 | fixed (58153d2; t_progress) | reviewer | `WINDD_PROGRESS_INTERVAL_MS=9223372036854775807` overflows `initDuration` (`cli.nim:~389`). |
 | F28 | refuted (matches GNU human.c float path) | reviewer, unverified | `humanReadable` non-exact path may print `0.0 kB/s` for sub-1-unit rates (`summary.nim:89-95`); check GNU human.c. |
 | F29 | refuted (matches GNU parse_integer and xstrtol) | reviewer | `parseGnuSize`: `9223372036854775808z` says too large not invalid; `512cB` accepted. |
-| F30 | open | reviewer | `openZero` reads `GetLastError` after a destructor runs (`win32inventory.nim:44-48`). |
+| F30 | fixed (ba34095; t_low2_win32) | reviewer | `openZero` reads `GetLastError` after a destructor runs (`win32inventory.nim:44-48`). |
 | F31 | deferred (RFC-0007 s11a1) | reviewer | NTSTATUS rendered as a Win32 code `(error 3221225506)`, and an NT access denial never gets the hint (`win32file.nim:140`, `win32device.nim:197`, `probe.nim:36`). |
 | F32 | fixed (58153d2; t_spelling) | reviewer | `isDeviceEndpoint` treats `\\?\C:` (no separator) as a file (`spelling.nim:43-46`). |
 | F33 | fixed (58153d2; t_spelling) | reviewer | `disk:007` not normalised to `PhysicalDrive7` (`spelling.nim:54-59`). |
 | F34 | fixed (58153d2; t_wide) | reviewer | Lone surrogates in operands become U+FFFD; refuse with `WC_ERR_INVALID_CHARS` (`wide.nim`). |
-| F35 | open | reviewer | `streamName` truncates names over ~1022 chars (`probe.nim:56-71`). |
+| F35 | fixed (ba34095; t_low2_win32) | reviewer | `streamName` truncates names over ~1022 chars (`probe.nim:56-71`). |
 | F36 | fixed (58153d2; t_inventory_render) | reviewer | Inventory cuts strings by byte and passes bytes >= 0x80 as raw chars (`inventory.nim`, `win32inventory.nim:58-65`). |
-| F37 | open | reviewer | Target opened read/write by name before handle classification (nothing written; reopen-after-classify or `FILE_FLAG_OPEN_REPARSE_POINT`) (`win32file.nim:51-85`). |
+| F37 | wontfix (nothing is written before classification and the pin check; a zero-access open then a second open adds a race of its own) | reviewer | Target opened read/write by name before handle classification (nothing written; reopen-after-classify or `FILE_FLAG_OPEN_REPARSE_POINT`) (`win32file.nim:51-85`). |
 | F38 | open | reviewer | `WINDD_TRACE` target unconstrained and re-opened per event (`trace.nim:44-50`). |
 | F39 | open | reviewer | Demote output dir under `C:\ProgramData` with inherited ACL, read and recursively deleted by the elevated script (`Demote.psm1`). |
 | F40 | open | reviewer | A killed host run leaves `windd-test-user` and inheritable ACEs; `Test-PubliclyReadable` prefix match has no separator boundary; `Grant-DemotionAccess` always creates the user; `Invoke-Demoted` swallows timeouts and retries. |
@@ -183,12 +183,12 @@ fix through Medium; Lows recorded and deferred.
 | F64 | open | reviewer | `stopEvent` creation failure unchecked (falls back to loop-top stop). |
 | F65 | open | reviewer | `ERROR_IO_INCOMPLETE` unused. |
 | F66 | open | reviewer | `ekTargetChanged` has no e2e through the real entry. |
-| F67 | open | reviewer | Reserved-name reroute builds `.\C:\x\com1` on OS builds that map directory-qualified names; the `nul.txt` comment is stale and the null-device rule depends on `GetFullPathNameW`'s OS-specific mapping. |
+| F67 | fixed (ba34095; t_spelling) | reviewer | Reserved-name reroute builds `.\C:\x\com1` on OS builds that map directory-qualified names; the `nul.txt` comment is stale and the null-device rule depends on `GetFullPathNameW`'s OS-specific mapping. |
 | F68 | open | reviewer | `tools/version.ps1` and the gate timeout have no self-test; `version.ps1` silently accepts non-matching tags. |
-| F69 | open | reviewer | Zero-write probe can clobber a file grown between `readInfo` and the probe. |
-| F70 | open | reviewer | `queryIdentity` drops a `:stream` suffix past ~1024 chars (false refusal only). |
-| F71 | open | reviewer | `win32handle.settled` ignores a failed wait and may read a pending IOSB. |
-| F72 | open | reviewer | `win32inventory.openZero` returns before the caller reads `GetLastError`. |
+| F69 | fixed (ba34095; t_target_pin) | reviewer | Zero-write probe can clobber a file grown between `readInfo` and the probe. |
+| F70 | fixed (ba34095; t_low2_win32, same defect as F35) | reviewer | `queryIdentity` drops a `:stream` suffix past ~1024 chars (false refusal only). |
+| F71 | fixed (ba34095; t_low2_win32; the IOSB stays caller-owned on a refused wait) | reviewer | `win32handle.settled` ignores a failed wait and may read a pending IOSB. |
+| F72 | fixed (ba34095; t_low2_win32, same defect as F30) | reviewer | `win32inventory.openZero` returns before the caller reads `GetLastError`. |
 | F73 | open | reviewer | `Io` protocol leaks (public state, `stDone` without settling); engine imports win32 for the wait; `endpoint.nim` mixes interface and vocabularies; `truncateTo` policy split between plan and engine; `needsTargetRead` walks the whole schedule; `openFile` positional bools; `windd list` error path. |
 | F74 | open | reviewer | Harness: `list_e2e` IEC tolerance a whole unit; `check` inside `t_manual_wait.fleet`; `t_status` interval tests unanchored; `dev.ps1` needs `#requires -Version 7`; `Mount-TestVhd` leaves the image attached on timeout; no per-test-file timeout; `StartsWith($repo)`; nimcache has no lock; `conpty`/`spawn` error-path leaks; `t_overlapped_handle` needs elevation. |
 
@@ -238,10 +238,10 @@ reaches any synchronous call rather than only the pre-copy ones.
 | id | status | verdict | finding |
 |----|--------|---------|---------|
 | F83 | open | reviewer | `interrupt.nim` state is loose globals; `interruptDone` closes `mainThread` racing the handler's read; `stopSignal()` before init yields a wake-less signal; `initStop`'s assertion text. |
-| F84 | open | reviewer | `waitFailed` paths: `awaitRead` falls back to a stop-blind `finish`; `finishWin32Io` settles a record whose `GetOverlappedResult` failed without re-checking it is no longer pending (no realistic trigger). |
+| F84 | wontfix (finishWin32Io item unreachable: a test passed on the old code; awaitRead fallback goes with F95 in RFC-0007) | reviewer | `waitFailed` paths: `awaitRead` falls back to a stop-blind `finish`; `finishWin32Io` settles a record whose `GetOverlappedResult` failed without re-checking it is no longer pending (no realistic trigger). |
 | F85 | open | reviewer | `win32io` keeps free procs beside `OverlappedEndpoint` for the pre-endpoint probe; `HangIo` reimplements event creation; `awaitRead`/`awaitOverlapped` duplicate wait-with-stop; `stop.nim` imports `endpoint` for `Waitable`. |
 | F86 | fixed (58153d2; t_nobuf; bufferedWhy left: keeping the code would change pinned notice text) | reviewer | `bufferedNotice` has two overloads with different newline rules; `bufferedWhy` keeps only the message. |
-| F87 | open | reviewer | Target open edges: the buffered retry of a `probedAbsent` target after a `phOpen` fallback repeats `CREATE_NEW`; `conv=excl` racing a delete leaves an empty file; an identity-less provider (some SMB/WebDAV) refuses an existing target with no documented escape; `of=link:stream` lands on the link object. |
+| F87 | fixed (ba34095; t_target_pin, t_open_plan; link:stream refused, excl delete race, RFC documents identity-less refusal; buffered CREATE_NEW retry left: no known filesystem triggers it) | reviewer | Target open edges: the buffered retry of a `probedAbsent` target after a `phOpen` fallback repeats `CREATE_NEW`; `conv=excl` racing a delete leaves an empty file; an identity-less provider (some SMB/WebDAV) refuses an existing target with no documented escape; `of=link:stream` lands on the link object. |
 | F88 | open | reviewer | Tests: vacuous `t_stop_wait` flag-only case; `t_cancel_real` bad-handle case never finishes the record; no engine `waitFailed` test; `t_interrupt_handler` leaks handles; temp dirs and junctions left by `t_target_pin`; `windd list` ignores the stop. |
 
 ### Round 3 fix plan
@@ -288,7 +288,7 @@ design findings on the round-3 refactors. Round 4 is the checkpoint.
 |----|--------|---------|---------|
 | F99 | open | reviewer | `admitTarget(Option[ObjectKind])` guarded by `doAssert`; `targetPin`'s `raiseAssert`; cli's `Result[_, int]` "already reported"; defaulted parameters before a required `stop`. |
 | F100 | open | reviewer | Stopped has two encodings (`Outcome.stopped`, `ekStopped`); `interruptedText` arms and the stopped-flush `copyClass` arm have no producer but are pinned by tests. |
-| F101 | open | reviewer | `queryIdentity`'s `FileIdInfo` cancel falls through to the index identity; `settled` can hang if the cancel does not take and reads the IOSB on `WAIT_FAILED`; `conv=excl` racing a delete leaves an empty file. |
+| F101 | fixed (ba34095; t_low2_win32; FileIdInfo cancel has no test; settled cannot be bounded while the request is pending) | reviewer | `queryIdentity`'s `FileIdInfo` cancel falls through to the index identity; `settled` can hang if the cancel does not take and reads the IOSB on `WAIT_FAILED`; `conv=excl` racing a delete leaves an empty file. |
 | F102 | open | reviewer | `installInterrupt` failure is fatal also for `--help`/`--version`/`list` and possibly no-console runs; `windd list` swallows the first press and exits 0. |
 | F103 | open | reviewer | Tests: `observed` at probe/openDevice and the Nt call sites unpinned; no e2e for the dangling-link refusal; `t_stop_device` ioctl case may pass via the pre-issue check; temp files and links left; negative waits anchored by a 20-retry positive case; `.blockopen.`/`.stall.` timing margins; near-tautological facts test; order-pinning logs. |
 
@@ -328,9 +328,10 @@ Two sonnet reviewers, read-only, one claim at a time for F89-F94 from the real e
 |----|--------|---------|---------|
 | F104 | open | reviewer | `t_probe_stop` "a read that completed before the stop": the stop is set before the open, so the outcome depends on a disk read not being cancelled. It can flake if the cancel lands, and it passes with F90 removed. Fix: a `probeHandle` pipe already holding a unit, so the read completes at issue. |
 | F105 | open | reviewer | The buffered-reopen `identityUnreadable` refusal has no test; reverting it to `ekTargetChanged` stays green. |
-| F106 | open | reviewer | `Opened.created` comes from the probe alone: conv=excl where the file vanished after the probe, then a stop after the open, omits the empty-target note. |
-| F107 | open | reviewer | A refused device target (`of=disk:0`, `vol:X`) with a press during its zero-access probe drops the stop and prints the usage refusal, while an earlier press exits 4: the exit depends on timing. |
+| F106 | fixed (ba34095; t_target_pin) | reviewer | `Opened.created` comes from the probe alone: conv=excl where the file vanished after the probe, then a stop after the open, omits the empty-target note. |
+| F107 | fixed (ba34095; t_device_target_stop; exit 1 at both timings) | reviewer | A refused device target (`of=disk:0`, `vol:X`) with a press during its zero-access probe drops the stop and prints the usage refusal, while an earlier press exits 4: the exit depends on timing. |
 | F108 | open | reviewer | `t_report_region` pins only the probe-failure report; the target-open report, usage failures and trace lines are unpinned. No e2e reaches a stop aborting the buffered reopen itself. |
+| F109 | open | fix agent L2 | A plan-level refusal after the open created the target leaves an empty file and no note saying so. |
 
 ### Environment note
 

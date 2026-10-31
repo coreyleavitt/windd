@@ -357,3 +357,17 @@ Corey asked for the deferred Lows to be fixed now. Serial batches, each on its o
 | L6 tooling and host | F39, F40, F41, F42, F44, F68, F74 |
 
 Left with the document that owns them: F31 (RFC-0007 s11a1); F49 (a constraint on RFC-0005, not a defect in this surface). A verify-only round and the full gate follow the last batch.
+
+## Round 6 (verify-only, delta `b99260c..affa441`, the Low-findings fixes)
+
+Two sonnet reviewers, read-only: product code, then tooling, host scripts and tests. No regression that can write where it should not or lose data; the three-window `needsStage`/`needsTargetRead` shortcut holds. One Medium, in the host scripts.
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F110 | open | reviewer, Low | `traceTargetRefused` (F38) tests the raw `WINDD_TRACE` string: `//./PhysicalDrive1` and `/\.\PhysicalDrive1` are not refused, and `CreateFile` treats `/` as `\`, so trace text can reach a device. `faults.nim` has the same check. |
+| F111 | open | reviewer, Medium | `Remove-DemotionUser` deletes any account named `windd-test-user` with no ownership check: on a machine where the UAC linked token works, `Initialize-DemotionUser` and its description guard never run, then the host scripts' `finally` removes a real account of that name. |
+| F112 | open | reviewer, Low | Ctrl+C during `dev.ps1 test` releases the lock but may leave the container running on the shared nimcache volume, so a second run can overlap it. |
+| F113 | open | reviewer, Low | The `Global\` mutex has the default DACL: after an elevated run, a non-elevated run gets an uncaught `UnauthorizedAccessException` instead of a clear message. |
+| F114 | open | reviewer, Low | `dev.ps1 test <absolute in-repo path>` throws from `Join-Path`; it fails closed with an unhelpful error. |
+| F115 | open | reviewer, Low | Removing the settle sleep weakened `t_report_region`: the drain can beat the cancel, so the test may pass with reports cancellable again. |
+| F116 | open | reviewer, Low | `tests/support/scratch.nim` `wide` decodes UTF-8 as Latin-1, so a non-ASCII temp path leaks scratch trees; `scratchDir("", n)` would register the whole temp directory for removal. |

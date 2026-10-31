@@ -470,6 +470,14 @@ this RFC cites by file and line:
   `try ... finally` (:112, :181) so the drain happens on every exit.
 - `interrupt.nim`: `stopWaitable()` (:20) and `mainThreadHandle()` (:25).
 
+Carried in from the RFC-0001 review (ledger round 4, deferred at its checkpoint),
+to be folded into this RFC's slices when implementation starts: F95 (one
+stop-aware wait, one stop-to-error conversion), F96 (the target-open decision
+table moves out of `openHandle` into `openplan.nim`), F97 (the cancellable region
+and shield stop being process globals; unused raw procs removed; the shield
+pinned by a test), F98 (`Endpoint.facts` private; the decorator contract pinned
+by the type system rather than a text scan). The citations above predate rounds
+2-4 of that review and are to be re-checked then.
 The goldens (s0a, s0c) and the bench baseline (s0b) are taken from the exe
 built at 0007's first commit, which already contains all of this.
 

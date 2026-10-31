@@ -277,10 +277,10 @@ design findings on the round-3 refactors. Round 4 is the checkpoint.
 | F92 | open | reviewer (design, Win32, engine, security; from F79) | The dangling-link re-probe in `openHandle` swallows its error: a stop (or any probe error) during it is reported as "target changed" (exit 1) instead of exit 4 or the real error. |
 | F93 | open | reviewer (design, engine, security, liveness; from F75) | The cancellable region wraps all of `openOperands`, so `report`/`usageFail` and the trace writes run inside it and a press can cancel a diagnostic. |
 | F94 | open | reviewer (design, Win32; from F54/F80) | A target whose identity cannot be read is reported as `ekTargetChanged` ("target changed while opening") although nothing changed; and with `conv=excl` on an existing file the refusal pre-empts the RFC's exit 2. |
-| F95 | open | reviewer (design) | The stop-aware wait is implemented three times (`awaitRead`, `awaitOverlapped`, `settled`) and the stop-to-error conversion is scattered (`observed`, `ioctlFailure`, hand-written `cancelledByStop` blocks, a repeated "stopped propagates" ladder in the device queries, role hard-coded `rSrc`). |
-| F96 | open | reviewer (design) | `OpenPlan` is a configuration record (three redundant booleans) while the decision table (error code x leaf facts -> changed / refused / error) still lives in `openHandle`, untestable without I/O. |
-| F97 | open | reviewer (design, liveness) | The region and shield are process globals reached by `win32file` importing `interrupt`, while the stop is otherwise a passed value; the raw enter/leave procs are exported, the `nonCancellable` template is unused, and no test fails if the shield is removed from `probeUnbuffered`. |
-| F98 | open | reviewer (design, liveness) | `Endpoint.facts` is public and mutable (tests mutate it) and copied by value into the decorator; the decorator contract is pinned by text-scanning `endpoint.nim` for `{.base`, and the `fHang` forwarding branches are uncovered. |
+| F95 | deferred (RFC-0007, Corey's decision at the round 4 checkpoint) | reviewer (design) | The stop-aware wait is implemented three times (`awaitRead`, `awaitOverlapped`, `settled`) and the stop-to-error conversion is scattered (`observed`, `ioctlFailure`, hand-written `cancelledByStop` blocks, a repeated "stopped propagates" ladder in the device queries, role hard-coded `rSrc`). |
+| F96 | deferred (RFC-0007, Corey's decision at the round 4 checkpoint) | reviewer (design) | `OpenPlan` is a configuration record (three redundant booleans) while the decision table (error code x leaf facts -> changed / refused / error) still lives in `openHandle`, untestable without I/O. |
+| F97 | deferred (RFC-0007, Corey's decision at the round 4 checkpoint) | reviewer (design, liveness) | The region and shield are process globals reached by `win32file` importing `interrupt`, while the stop is otherwise a passed value; the raw enter/leave procs are exported, the `nonCancellable` template is unused, and no test fails if the shield is removed from `probeUnbuffered`. |
+| F98 | deferred (RFC-0007, Corey's decision at the round 4 checkpoint) | reviewer (design, liveness) | `Endpoint.facts` is public and mutable (tests mutate it) and copied by value into the decorator; the decorator contract is pinned by text-scanning `endpoint.nim` for `{.base`, and the `fHang` forwarding branches are uncovered. |
 
 ### Low (deferred)
 
@@ -300,3 +300,18 @@ design findings on the round-3 refactors. Round 4 is the checkpoint.
 | 2 | 12 | most (not counted one by one) |
 | 3 | 8 | all (F75-F78 from F52, F79-F80 from F54, F81 from F61, F82 from F58) |
 | 4 | 10 (6 defects, 4 design) | 6 defects + the design findings on the round-3 refactors |
+
+### Round 4 fix plan
+
+Corey's decision at the checkpoint: fix the defects F89-F94, defer the design findings F95-F98 to RFC-0007, then a verify-only round 5 of the fix delta.
+
+Decisions (control loop):
+- F89, F93: the cancellable region narrows from all of `openOperands` to each blocking call (a probe, an operand open), with the stop checked before each. Reports, usage failures and trace lines run outside it, so a press cannot cancel a diagnostic and a stop seen before the target open never creates the file. While the region is open the handler repeats `CancelSynchronousIo` on a short period until the main thread is done, closing the gap between a check and the call it guards.
+- F90: the source read probe waits on {io.wake, stop}, cancels and finishes, through an existing stop-aware wait and not a fourth copy.
+- F91: an open that created the target and then failed on a stop says so ("the empty target ... was created").
+- F92: the re-probe's error is returned.
+- F94: unreadable identity becomes `ekTargetRefused`; conv=excl needs no pin, so an existing target gets the RFC's exit 2.
+
+Serial agents:
+1. R4a: F89, F93, F91.
+2. R4b: F90, F92, F94.

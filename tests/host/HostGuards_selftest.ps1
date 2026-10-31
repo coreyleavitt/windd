@@ -109,5 +109,27 @@ Check 'disk identity: a physical bus type fails' (Ident ([pscustomobject]@{ Numb
 Check 'disk identity: a different size fails' (Ident ([pscustomobject]@{ Number = 7; BusType = 'File Backed Virtual'; Size = [uint64]1TB }) 7 7 $size) 1
 Check 'disk identity: a disk that is wrong in every way reports every reason' (Ident ([pscustomobject]@{ Number = 3; BusType = 'SATA'; Size = [uint64]1TB }) 9 7 $size) 4
 
+# ---- the demotion account (F111) ----------------------------------------------
+$marker = 'windd host tests (temporary)'
+$mine = 'S-1-5-21-1-2-3-1001'
+function Acct($sid, $desc) { [pscustomobject]@{ SID = [pscustomobject]@{ Value = $sid }; Description = $desc } }
+function RemAct($acct, $created) { Get-DemotionRemoveAction -Account $acct -CreatedSid $created -Marker $marker }
+Check 'remove: no account is absent' (RemAct $null $mine) absent
+Check 'remove: no account and nothing created is absent' (RemAct $null $null) absent
+Check 'remove: the account this run created is deleted' (RemAct (Acct $mine $marker) $mine) delete
+Check 'remove: SID compare ignores case' (RemAct (Acct $mine.ToLower() $marker) $mine.ToUpper()) delete
+Check 'remove: nothing created this session, marker present, is kept' (RemAct (Acct $mine $marker) $null) keep
+Check 'remove: nothing created this session, real account, is kept' (RemAct (Acct $mine 'Corey') $null) keep
+Check 'remove: created a user, but the real account has another description, is kept' (RemAct (Acct $mine 'Corey') $mine) keep
+Check 'remove: empty description is kept' (RemAct (Acct $mine '') $mine) keep
+Check 'remove: same name, different SID (recreated by someone else), is kept' (RemAct (Acct 'S-1-5-21-9-9-9-1002' $marker) $mine) keep
+Check 'remove: marker is case-sensitive' (RemAct (Acct $mine $marker.ToUpper()) $mine) keep
+function Lo($acct) { Get-DemotionLeftoverAction -Account $acct -Marker $marker }
+Check 'leftover: none means create' (Lo $null) create
+Check 'leftover: a killed run (marker) is replaced' (Lo (Acct $mine $marker)) replace
+Check 'leftover: a real account is refused' (Lo (Acct $mine 'Corey')) refuse
+Check 'leftover: an empty description is refused' (Lo (Acct $mine '')) refuse
+Check 'leftover: a null description is refused' (Lo (Acct $mine $null)) refuse
+
 if ($failures -gt 0) { Write-Host "HOSTGUARDS-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'HOSTGUARDS-SELFTEST: PASS'

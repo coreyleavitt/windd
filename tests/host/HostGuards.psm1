@@ -25,6 +25,9 @@
 #   Test-VhdDiskIdentity -Disk d -ImageNumber n -DiskNumber n -SizeBytes s
 #       The reasons a disk is not the fixed VHD that was just attached; empty
 #       when it is.
+#   Get-DemotionRemoveAction / Get-DemotionLeftoverAction
+#       Whether the demotion account may be deleted at cleanup, and what to do
+#       with one found at setup (see Demote.psm1).
 
 Set-StrictMode -Version Latest
 
@@ -199,5 +202,35 @@ function Test-VhdDiskIdentity {
   $found.ToArray()
 }
 
+# Whether Remove-DemotionUser may delete the local account. $Account is what
+# Get-LocalUser returned for the fixed name (Description, SID) or $null.
+# $CreatedSid is the SID of the account this session created, or $null when it
+# created none. Deletes only an account this session created (same SID) that
+# still carries the marker description; a real account of that name is never
+# deleted, whether or not a run created one this session.
+#   'absent' - no such account; 'delete' - ours; 'keep' - not ours, leave it.
+function Get-DemotionRemoveAction {
+  [CmdletBinding()]
+  param($Account, [string] $CreatedSid, [Parameter(Mandatory)][string] $Marker)
+  if (-not $Account) { return 'absent' }
+  if (-not $CreatedSid) { return 'keep' }
+  $sid = if ($Account.SID -is [string]) { $Account.SID } else { "$($Account.SID.Value)" }
+  if (-not $sid.Equals($CreatedSid, [StringComparison]::OrdinalIgnoreCase)) { return 'keep' }
+  if ($Account.Description -cne $Marker) { return 'keep' }
+  'delete'
+}
+
+# What Initialize-DemotionUser does about an account that already has the fixed
+# name: 'create' when there is none, 'replace' for one left by a killed run (it
+# carries the marker description), 'refuse' for any other.
+function Get-DemotionLeftoverAction {
+  [CmdletBinding()]
+  param($Account, [Parameter(Mandatory)][string] $Marker)
+  if (-not $Account) { return 'create' }
+  if ($Account.Description -ceq $Marker) { return 'replace' }
+  'refuse'
+}
+
 Export-ModuleMember -Function Test-PathUnder, Test-PubliclyReadable, New-DemoteDirectory,
-  Get-DemoteDirFindings, Test-DemoteDirName, Remove-DemoteDirectory, Read-DemoteOutput, Test-VhdDiskIdentity
+  Get-DemoteDirFindings, Test-DemoteDirName, Remove-DemoteDirectory, Read-DemoteOutput, Test-VhdDiskIdentity,
+  Get-DemotionRemoveAction, Get-DemotionLeftoverAction

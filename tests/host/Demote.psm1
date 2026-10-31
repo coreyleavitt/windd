@@ -366,20 +366,23 @@ function Initialize-DemotionUser {
   $name = $script:DemotionUserName
   $pw = New-DemotionPassword
   $step = 'ConvertTo-SecureString'
+  $made = $false
   try {
     $secure = ConvertTo-SecureString $pw -AsPlainText -Force
     $step = 'Get-LocalUser'
     $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
-    if ($u) {
-      if ($u.Description -ne $script:DemotionDescription) {
-        throw "an account named $name exists and was not created by these scripts (description '$($u.Description)'); not touching it"
-      }
+    $left = Get-DemotionLeftoverAction -Account $u -Marker $script:DemotionDescription
+    if ($left -eq 'refuse') {
+      throw "an account named $name exists and was not created by these scripts (description '$($u.Description)'); not touching it"
+    }
+    if ($left -eq 'replace') {
       $step = 'Remove-LocalUser (account left by a killed run)'
       Remove-LocalUser -Name $name -ErrorAction Stop
     }
     $step = 'New-LocalUser'
     New-LocalUser -Name $name -Password $secure -PasswordNeverExpires -AccountNeverExpires `
       -UserMayNotChangePassword -Description $script:DemotionDescription -ErrorAction Stop | Out-Null
+    $made = $true
     $u = Get-LocalUser -Name $name -ErrorAction Stop
     $step = 'Add-LocalGroupMember Users'
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name -ErrorAction Stop
@@ -390,6 +393,9 @@ function Initialize-DemotionUser {
       Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member $name -ErrorAction Stop
     }
   } catch {
+    # Remove-DemotionUser only deletes what $script:DemotionUser names, so an
+    # account this call created before failing is removed here.
+    if ($made) { try { Remove-LocalUser -Name $name -ErrorAction Stop } catch { Write-Warning "could not remove the half-made $name : $($_.Exception.Message)" } }
     throw "local user setup failed at ${step}: $($_.Exception.Message)"
   }
   $script:DemotionUser = [pscustomobject]@{ Name = $name; Password = $pw; Sid = $u.SID.Value }
@@ -420,17 +426,16 @@ function Grant-DemotionAccess {
 }
 
 # Undo Initialize-DemotionUser: remove the ACEs granted, then the account.
-# Safe to call when nothing was created, and never throws.
+# Safe to call when nothing was created, and never throws. Only the account
+# this session created (its SID, held in $script:DemotionUser) is deleted, and
+# only while it still carries the marker description: where the linked token
+# works nothing is created, and a real account of that name is left alone.
 function Remove-DemotionUser {
   [CmdletBinding()]
   param()
   $name = $script:DemotionUserName
   $sid = if ($script:DemotionUser) { $script:DemotionUser.Sid } else { $null }
-  if (-not $sid) {
-    $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
-    if ($u) { $sid = $u.SID.Value }
-  }
-  if (-not $sid) { $script:DemotionWanted.Clear(); return }
+  if (-not $sid) { $script:DemotionGrants.Clear(); $script:DemotionWanted.Clear(); return }
   foreach ($p in $script:DemotionGrants) {
     if (Test-Path -LiteralPath $p) {
       try { Invoke-Icacls @($p, '/remove', "*$sid") } catch { Write-Warning "Remove-DemotionUser: $($_.Exception.Message)" }
@@ -440,8 +445,12 @@ function Remove-DemotionUser {
   $script:DemotionWanted.Clear()
   $script:DemotionUser = $null
   if (-not (Test-Elevated)) { Write-Warning "Remove-DemotionUser: not elevated, $name left in place"; return }
-  try { Remove-LocalUser -Name $name -ErrorAction Stop }
-  catch { Write-Warning "Remove-DemotionUser: Remove-LocalUser $name failed: $($_.Exception.Message)" }
+  try {
+    $acct = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
+    $act = Get-DemotionRemoveAction -Account $acct -CreatedSid $sid -Marker $script:DemotionDescription
+    if ($act -eq 'keep') { Write-Warning "Remove-DemotionUser: $name is not the account this run created (SID or description differs); left in place"; return }
+    if ($act -eq 'delete') { Remove-LocalUser -SID $sid -ErrorAction Stop }
+  } catch { Write-Warning "Remove-DemotionUser: Remove-LocalUser $name failed: $($_.Exception.Message)" }
 }
 
 function Get-DemotedToken {

@@ -53,7 +53,7 @@
 
 #requires -Version 7
 Set-StrictMode -Version Latest
-Import-Module (Join-Path $PSScriptRoot 'HostGuards.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'HostGuards.psm1')
 
 if (-not ('WinddDemote' -as [type])) {
   Add-Type -Language CSharp -TypeDefinition @'

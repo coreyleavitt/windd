@@ -18,7 +18,7 @@
 #   Dismount-TestVhd -Path p
 #   Read-VhdSlice -Path p -Offset o -Length n   the oracle for a volume image
 
-Import-Module (Join-Path $PSScriptRoot 'HostGuards.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'HostGuards.psm1')
 
 $script:VhdEpoch =[DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
 $script:MinPayload = 3MB

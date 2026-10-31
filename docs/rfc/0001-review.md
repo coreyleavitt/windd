@@ -134,12 +134,12 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F40 | open | reviewer | A killed host run leaves `windd-test-user` and inheritable ACEs; `Test-PubliclyReadable` prefix match has no separator boundary; `Grant-DemotionAccess` always creates the user; `Invoke-Demoted` swallows timeouts and retries. |
 | F41 | open | reviewer | VHD fixture formats disk `$n` without re-checking it is the VHD (`New-FixedVhd.ps1`). |
 | F42 | open | reviewer | host.yml: no `permissions:` block, `persist-credentials` default, actions pinned by tag; Dockerfile base pinned by tag, not digest. |
-| F43 | open | reviewer | Cleanup (`removeFile`, `icacls /remove`) not in `defer`/`finally` in several e2e tests. |
+| F43 | fixed (0955f5c; tests/support/scratch.nim; trailing removeFile calls remain, backed by exit cleanup) | reviewer | Cleanup (`removeFile`, `icacls /remove`) not in `defer`/`finally` in several e2e tests. |
 | F44 | open | reviewer | `dev.ps1`/`container.ps1`: unit and e2e `t_operands.nim` share a nimcache and exe name; discovery only `t_*.nim`; `StartsWith($repo)` accepts a sibling dir; missing docker throws raw. |
 | F45 | fixed (c9a40a0; t_interrupt_handler) | reviewer | Ctrl handler's blocking wait and CTRL_CLOSE bound have no discriminating vector (`interrupt.nim:23-24`). |
-| F46 | open | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
+| F46 | fixed (0955f5c; .swap. e2e) | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
 | F47 | fixed (cd549ba; refactor under green; plan.nim branches are live; no-length branch goes with RFC-0007 s22b) | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
-| F48 | open | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
+| F48 | fixed (0955f5c; t_devquery_fallbacks; answering geometry and alignment arms and CD-ROM need a real device, left to host gates) | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
 | F49 | deferred (constraint recorded in RFC-0005) | reviewer | `CopyPlan` is one contiguous extent; RFC-0005's range list breaks the confirmed-prefix invariant (more than "widen plan"). |
 | F50 | fixed (cd549ba; PolicyBits is CopyPolicy; ok*, kind and hint names stay with RFC-0007 D2 and s3b2, which forbid a mass rename) | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
 
@@ -182,7 +182,7 @@ fix through Medium; Lows recorded and deferred.
 | F63 | fixed (cd549ba; engine allocation test) | reviewer | Stage buffer always allocated (`wmax + unit`) even when nothing stages. |
 | F64 | refuted (stale: initInterrupt returns the event failure) | reviewer | `stopEvent` creation failure unchecked (falls back to loop-top stop). |
 | F65 | fixed (cd549ba) | reviewer | `ERROR_IO_INCOMPLETE` unused. |
-| F66 | open | reviewer | `ekTargetChanged` has no e2e through the real entry. |
+| F66 | fixed (0955f5c; .swap. e2e) | reviewer | `ekTargetChanged` has no e2e through the real entry. |
 | F67 | fixed (ba34095; t_spelling) | reviewer | Reserved-name reroute builds `.\C:\x\com1` on OS builds that map directory-qualified names; the `nul.txt` comment is stale and the null-device rule depends on `GetFullPathNameW`'s OS-specific mapping. |
 | F68 | open | reviewer | `tools/version.ps1` and the gate timeout have no self-test; `version.ps1` silently accepts non-matching tags. |
 | F69 | fixed (ba34095; t_target_pin) | reviewer | Zero-write probe can clobber a file grown between `readInfo` and the probe. |
@@ -242,7 +242,7 @@ reaches any synchronous call rather than only the pre-copy ones.
 | F85 | fixed (c9a40a0; HangIo removed; Waitable move is RFC-0007 s12b; free procs serve the pre-endpoint probe; the wait goes with F95) | reviewer | `win32io` keeps free procs beside `OverlappedEndpoint` for the pre-endpoint probe; `HangIo` reimplements event creation; `awaitRead`/`awaitOverlapped` duplicate wait-with-stop; `stop.nim` imports `endpoint` for `Waitable`. |
 | F86 | fixed (58153d2; t_nobuf; bufferedWhy left: keeping the code would change pinned notice text) | reviewer | `bufferedNotice` has two overloads with different newline rules; `bufferedWhy` keeps only the message. |
 | F87 | fixed (ba34095; t_target_pin, t_open_plan; link:stream refused, excl delete race, RFC documents identity-less refusal; buffered CREATE_NEW retry left: no known filesystem triggers it) | reviewer | Target open edges: the buffered retry of a `probedAbsent` target after a `phOpen` fallback repeats `CREATE_NEW`; `conv=excl` racing a delete leaves an empty file; an identity-less provider (some SMB/WebDAV) refuses an existing target with no documented escape; `of=link:stream` lands on the link object. |
-| F88 | open | reviewer | Tests: vacuous `t_stop_wait` flag-only case; `t_cancel_real` bad-handle case never finishes the record; no engine `waitFailed` test; `t_interrupt_handler` leaks handles; temp dirs and junctions left by `t_target_pin`; `windd list` ignores the stop. |
+| F88 | fixed (0955f5c; t_stop_wait, t_cancel_real, t_engine_slots; handler leak stale; windd list ignoring the stop is by design since F102) | reviewer | Tests: vacuous `t_stop_wait` flag-only case; `t_cancel_real` bad-handle case never finishes the record; no engine `waitFailed` test; `t_interrupt_handler` leaks handles; temp dirs and junctions left by `t_target_pin`; `windd list` ignores the stop. |
 
 ### Round 3 fix plan
 
@@ -290,7 +290,7 @@ design findings on the round-3 refactors. Round 4 is the checkpoint.
 | F100 | fixed (cd549ba; unifying the two encodings is RFC-0007 s27a and s11a2) | reviewer | Stopped has two encodings (`Outcome.stopped`, `ekStopped`); `interruptedText` arms and the stopped-flush `copyClass` arm have no producer but are pinned by tests. |
 | F101 | fixed (ba34095; t_low2_win32; FileIdInfo cancel has no test; settled cannot be bounded while the request is pending) | reviewer | `queryIdentity`'s `FileIdInfo` cancel falls through to the index identity; `settled` can hang if the cancel does not take and reads the IOSB on `WAIT_FAILED`; `conv=excl` racing a delete leaves an empty file. |
 | F102 | fixed (cd549ba; t_cli_install) | reviewer | `installInterrupt` failure is fatal also for `--help`/`--version`/`list` and possibly no-console runs; `windd list` swallows the first press and exits 0. |
-| F103 | open | reviewer | Tests: `observed` at probe/openDevice and the Nt call sites unpinned; no e2e for the dangling-link refusal; `t_stop_device` ioctl case may pass via the pre-issue check; temp files and links left; negative waits anchored by a 20-retry positive case; `.blockopen.`/`.stall.` timing margins; near-tautological facts test; order-pinning logs. |
+| F103 | fixed (0955f5c; dangling-link e2e, stall waits on the stop; left: ioctl pre-issue path, handler negative waits, observed at Nt sites, each needing a signal no seam gives) | reviewer | Tests: `observed` at probe/openDevice and the Nt call sites unpinned; no e2e for the dangling-link refusal; `t_stop_device` ioctl case may pass via the pre-issue check; temp files and links left; negative waits anchored by a 20-retry positive case; `.blockopen.`/`.stall.` timing margins; near-tautological facts test; order-pinning logs. |
 
 ### Checkpoint trend
 
@@ -326,11 +326,11 @@ Two sonnet reviewers, read-only, one claim at a time for F89-F94 from the real e
 
 | id | status | verdict | finding |
 |----|--------|---------|---------|
-| F104 | open | reviewer | `t_probe_stop` "a read that completed before the stop": the stop is set before the open, so the outcome depends on a disk read not being cancelled. It can flake if the cancel lands, and it passes with F90 removed. Fix: a `probeHandle` pipe already holding a unit, so the read completes at issue. |
-| F105 | open | reviewer | The buffered-reopen `identityUnreadable` refusal has no test; reverting it to `ekTargetChanged` stays green. |
+| F104 | fixed (0955f5c; t_probe_stop) | reviewer | `t_probe_stop` "a read that completed before the stop": the stop is set before the open, so the outcome depends on a disk read not being cancelled. It can flake if the cancel lands, and it passes with F90 removed. Fix: a `probeHandle` pipe already holding a unit, so the read completes at issue. |
+| F105 | fixed (0955f5c; t_target_pin) | reviewer | The buffered-reopen `identityUnreadable` refusal has no test; reverting it to `ekTargetChanged` stays green. |
 | F106 | fixed (ba34095; t_target_pin) | reviewer | `Opened.created` comes from the probe alone: conv=excl where the file vanished after the probe, then a stop after the open, omits the empty-target note. |
 | F107 | fixed (ba34095; t_device_target_stop; exit 1 at both timings) | reviewer | A refused device target (`of=disk:0`, `vol:X`) with a press during its zero-access probe drops the stop and prints the usage refusal, while an earlier press exits 4: the exit depends on timing. |
-| F108 | open | reviewer | `t_report_region` pins only the probe-failure report; the target-open report, usage failures and trace lines are unpinned. No e2e reaches a stop aborting the buffered reopen itself. |
+| F108 | fixed (0955f5c; t_report_region; a trace append cannot be made to block, so that item has no pin) | reviewer | `t_report_region` pins only the probe-failure report; the target-open report, usage failures and trace lines are unpinned. No e2e reaches a stop aborting the buffered reopen itself. |
 | F109 | fixed (cd549ba; t_plan_refusal_text; text only, no end-to-end path) | fix agent L2 | A plan-level refusal after the open created the target leaves an empty file and no note saying so. |
 
 ### Environment note

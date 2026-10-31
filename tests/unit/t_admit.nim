@@ -14,7 +14,7 @@ proc srcRouteOf(k: ObjectKind): SrcRoute =
   r.get
 
 proc dstRouteOf(k: ObjectKind): DstRoute =
-  let r = admitTarget("X", hkPath, some(k))
+  let r = admitTarget("X", k)
   doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
   r.get
 
@@ -24,7 +24,7 @@ proc srcRefusalOf(k: ObjectKind): string =
   r.error.msg
 
 proc dstRefusalOf(k: ObjectKind): string =
-  let r = admitTarget("X", hkPath, some(k))
+  let r = admitTarget("X", k)
   doAssert r.isErr, "admitted as " & $r.get
   r.error.msg
 
@@ -51,18 +51,13 @@ suite "target admission":
   test "the spelling alone refuses a disk: or vol: target, with or without a probe":
     check refusedBySpelling(hkDisk) and refusedBySpelling(hkVolume)
     check not refusedBySpelling(hkPath)
-    for hint in [hkDisk, hkVolume]:
-      # absent (refused before any probe, or the trace probe failed) ...
-      check admitTarget("X", hint, none(ObjectKind)).error.msg == devTarget
-      # ... or present, whatever the probe found: the spelling already decided.
-      for k in ObjectKind:
-        let r = admitTarget("X", hint, some(k))
-        check r.isErr
-        check r.error.msg == devTarget
+    # The refusal takes no probe result: it is the same whatever the probe of
+    # the trace found, or whether it failed.
+    check deviceTargetRefusal("X").msg == devTarget
 
   test "one decision: a probed device behind a path spelling gets the same text":
     check dstRefusalOf(okStorageDevice) == devTarget
 
   test "refusals name the spelling the caller gave":
-    let r = admitTarget("C:\\some dir", hkPath, some(okDirectory))
+    let r = admitTarget("C:\\some dir", okDirectory)
     check r.error.msg.endsWith(": C:\\some dir")

@@ -3,7 +3,6 @@
 ## probe found (endpoint.nim's ObjectKind), and returns the role's route or the one
 ## canonical Refusal. The CLI opens, prints and exits; it decides nothing here.
 
-import std/options
 import vendor/results
 import endpoint, errors, spelling
 
@@ -21,9 +20,14 @@ proc deviceTarget(spelling: string): string =
 proc refusedBySpelling*(hint: Hint): bool =
   ## disk:N and vol:X are devices by their spelling, so as a target the
   ## spelling alone refuses them: the caller need not wait for a probe (it
-  ## reports the refusal before it probes the source). admitTarget is where
-  ## that is decided; this only says whether the probe can matter.
+  ## reports the refusal before it probes the source, with
+  ## `deviceTargetRefusal`). A path spelling is decided by its probe.
   hint != hkPath
+
+proc deviceTargetRefusal*(spelling: string): Refusal =
+  ## The refusal of a target a disk: or vol: spelling names, whatever a probe
+  ## found: no probe result is needed or consulted.
+  Refusal(msg: deviceTarget(spelling))
 
 proc streamsRefusal(spelling: string): Refusal =
   Refusal(msg: "pipes and character devices are not supported " &
@@ -39,17 +43,12 @@ proc admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusa
   of okDirectory: err(Refusal(msg: "source is a directory: " & spelling))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))
 
-proc admitTarget*(spelling: string; hint: Hint;
-                  probed: Option[ObjectKind]): Result[DstRoute, Refusal] =
-  ## The one decision on a target, and the only place a device target is
-  ## refused. `probed` is what the probe found, or none where no probe result
-  ## exists to consult: only for a spelling `refusedBySpelling` (a probe taken
-  ## for the trace may have failed, and cannot change the refusal). A path
-  ## spelling must come with its probe.
-  if refusedBySpelling(hint):
-    return err(Refusal(msg: deviceTarget(spelling)))
-  doAssert probed.isSome, "admitTarget: a path target is decided by its probe"
-  case probed.get
+proc admitTarget*(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal] =
+  ## The decision on a path-spelled target, by what its probe found (a
+  ## spelling `refusedBySpelling` never reaches here: it has
+  ## `deviceTargetRefusal`). A device behind a path spelling is refused with
+  ## the same text.
+  case probed
   of okFile, okAbsent: ok(dsFile)
   of okNull: ok(dsNull)
   of okStorageDevice: err(Refusal(msg: deviceTarget(spelling)))

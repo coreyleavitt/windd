@@ -28,10 +28,10 @@ suite "direct refusal":
 
 suite "notice":
   test "names the role, the spelling and the reason":
-    check bufferedNotice(rDst, r"D:\x.img", "The parameter is incorrect") ==
+    check bufferedLine(rDst, r"D:\x.img", "The parameter is incorrect") ==
       r"windd: target D:\x.img was opened buffered (the filesystem refused " &
       "unbuffered I/O: The parameter is incorrect)"
-    check bufferedNotice(rSrc, "s.bin", "The request is not supported").startsWith(
+    check bufferedLine(rSrc, "s.bin", "The request is not supported").startsWith(
       "windd: source s.bin was opened buffered")
 
 suite "the endpoint describes its own buffered fallback (F59)":
@@ -50,7 +50,7 @@ suite "the endpoint describes its own buffered fallback (F59)":
     check i.buffered
     check i.bufferedWhy.len > 0
     check bufferedNotice(i) ==
-      bufferedNotice(rSrc, f.spelling, i.bufferedWhy) & "\n"
+      bufferedLine(rSrc, f.spelling, i.bufferedWhy) & "\n"
 
   test "a decorated endpoint still yields the notice":
     let f = bufferedFile("deco.ioref.bin")

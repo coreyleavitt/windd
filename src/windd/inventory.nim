@@ -58,6 +58,7 @@
 ## volumes; a volume no partition link names stays unmapped with its reason.
 
 import std/[algorithm, strutils]
+from std/unicode import runeLen, runeSubStr
 import summary
 
 type
@@ -176,14 +177,18 @@ proc volumeSpelling*(v: VolumeInfo): string =
     v.guidPath
 
 proc clean(s: string): string =
-  ## One printable line of ASCII-ish text; "-" when there is nothing.
+  ## One printable line of ASCII text; "-" when there is nothing. The free-text
+  ## columns come from the device's ANSI descriptor, so a byte above 0x7f is
+  ## not UTF-8 and would print as an invalid sequence: it becomes `?`. Being
+  ## pure ASCII afterwards is what lets `cut` and the column widths count bytes.
   result = s.strip
   for c in result.mitems:
-    if c < ' ' or c == '\x7f': c = '?'
+    if c < ' ' or c >= '\x7f': c = '?'
   if result.len == 0: result = "-"
 
 proc cut(s: string; w: int): string =
-  ## s within w characters, the last one a `~` when something was dropped.
+  ## s (ASCII, see `clean`) within w characters, the last one a `~` when
+  ## something was dropped.
   if s.len <= w:
     s
   elif w <= 0:
@@ -237,12 +242,15 @@ proc diskCells(d: DiskInfo): array[11, string] =
 proc clip(line: string; width, keep: int): string =
   ## Cuts a line that is wider than `width` and marks the cut, but never
   ## inside its first `keep` characters (the spelling) or the space after it.
-  if width <= 0 or line.len <= width: return line
+  ## Characters are counted as code points, and a cut never lands inside a
+  ## multi-byte sequence (a folder mount point can be any Unicode name).
+  let chars = line.runeLen
+  if width <= 0 or chars <= width: return line
   let at = max(width - 1, keep + 1)   # the character after the spelling is a space
-  if at >= line.len:
+  if at >= chars:
     line
   else:
-    line[0 ..< at] & "~"
+    line.runeSubStr(0, at) & "~"
 
 proc extentsOn(v: VolumeInfo; disk: int): seq[tuple[off, len: int64]] =
   for e in v.extents:

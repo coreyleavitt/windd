@@ -1,5 +1,7 @@
 ## UTF-8 <-> UTF-16 conversion for the Win32 wide-character entry points.
 
+import std/options
+import vendor/results
 import errors, win32
 
 proc toWide*(s: string): seq[uint16] =
@@ -17,20 +19,42 @@ proc fromWide*(w: openArray[uint16]): string =
     discard wideCharToMultiByte(CP_UTF8, 0, unsafeAddr w[0], int32(w.len),
                                 addr result[0], n, nil, nil)
 
+proc fromWideStrict*(w: openArray[uint16]): Option[string] =
+  ## Like fromWide, but none for text that is not valid UTF-16 (an unpaired
+  ## surrogate): fromWide would turn it into U+FFFD, a different name.
+  if w.len == 0: return some("")
+  let n = wideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, unsafeAddr w[0],
+                              int32(w.len), nil, 0, nil, nil)
+  if n <= 0: return none(string)
+  var s = newString(n)
+  if wideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, unsafeAddr w[0],
+                         int32(w.len), addr s[0], n, nil, nil) <= 0:
+    return none(string)
+  some(s)
+
 proc wideLen(p: ptr UncheckedArray[uint16]): int =
   while p[result] != 0: inc result
 
-proc commandLineArgs*(): seq[string] =
+proc commandLineArgs*(): Result[seq[string], int] =
   ## The arguments after the program name, split by CommandLineToArgvW from
   ## the process's UTF-16 command line, so Unicode is exact and quoting
-  ## follows the Windows backslash-quote rule.
+  ## follows the Windows backslash-quote rule. An argument that is not valid
+  ## UTF-16 is an error carrying its 1-based position: it cannot be
+  ## represented, and a lossy copy would name some other file.
   var argc: int32
   let argv = commandLineToArgvW(getCommandLineW(), addr argc)
-  if argv == nil: return
+  if argv == nil: return ok(newSeq[string]())
+  var args: seq[string]
+  var bad = 0
   for i in 1 ..< int(argc):
     let p = argv[i]
-    result.add fromWide(p.toOpenArray(0, wideLen(p) - 1))
+    let a = fromWideStrict(p.toOpenArray(0, wideLen(p) - 1))
+    if a.isNone:
+      bad = i
+      break
+    args.add a.get
   discard localFree(argv)
+  if bad > 0: err(bad) else: ok(args)
 
 proc fullPath*(path: string): tuple[ok: bool, path: string, code: DWORD] =
   ## GetFullPathNameW: a pure string function, no handle is opened.

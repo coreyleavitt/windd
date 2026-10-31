@@ -3,6 +3,7 @@
 ## volume it names (pasteability is the contract).
 
 import std/[strutils, unittest]
+from std/unicode import runeLen, validateUtf8
 import vendor/results
 import windd/[inventory, spelling]
 
@@ -178,6 +179,23 @@ suite "render: width":
     for l in linesOf(t): check l.len <= 100
     check "67108864" in t
     check "~" in t
+
+  test "a cut never splits a multi-byte mount point and counts characters":
+    # 20 two-byte characters: 40 bytes, 20 characters.
+    let name = "\xC3\xA9".repeat(20)
+    let d = disk(0, mib64, vols = @[
+      vol(guidA, @["C:\\mnt\\" & name & "\\"], @[(disk: 0, off: 0'i64, len: 1000'i64)])])
+    let r = rowLines(render(@[d], 60))
+    check r.vols.len == 1
+    check validateUtf8(r.vols[0]) == -1
+    check r.vols[0].endsWith("~")
+    check r.vols[0].runeLen == 60
+
+  test "a text column byte above 0x7f is shown as ? and the output is valid UTF-8":
+    let t = render(@[disk(0, mib64, vendor = "AC\xC9ME", product = "\xFFDisk")], 200)
+    check validateUtf8(t) == -1
+    check "AC?ME" in t
+    check "?Disk" in t
 
   test "a spelling wider than the width is still printed whole":
     let d = disk(0, mib64, vols = @[

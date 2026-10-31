@@ -3,18 +3,10 @@
 ## an operand gets, or why none, is admit.nim's; every exit number is
 ## errors.exitCode's.
 
-import std/[monotimes, options, os, strutils, times]
+import std/[monotimes, options, os]
 import errors, win32error
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
        spelling, summary, trace, version, win32device, win32file, win32inventory
-
-proc progressInterval(): Duration =
-  ## One second, as GNU; WINDD_PROGRESS_INTERVAL_MS overrides it so a fast
-  ## copy can be observed. Anything that is not a positive integer is ignored.
-  var ms = 1000
-  try: ms = parseInt(getEnv("WINDD_PROGRESS_INTERVAL_MS", "1000"))
-  except ValueError: discard
-  initDuration(milliseconds = if ms > 0: ms else: 1000)
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -191,7 +183,7 @@ proc runCopy(a: Operands): int =
 
   # Copy.
   let started = getMonoTime()
-  var prog = initProgress(progressInterval())
+  var prog = initProgress(intervalFromMs(getEnv("WINDD_PROGRESS_INTERVAL_MS")))
   var seen = 0'i64
   let width = consoleWidth(sErr)
   var obs: Observer

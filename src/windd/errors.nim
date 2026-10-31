@@ -89,6 +89,10 @@ proc interruptedText*(e: WinddError): string =
 
 const elevationHint* = "run from an elevated prompt"
 
+proc badArgumentMsg*(position: int): string =
+  ## A command-line argument that is not valid UTF-16 (usage error, exit 1).
+  "argument " & $position & " is not valid Unicode (unpaired surrogate)"
+
 proc wantsElevationHint*(code: uint32; deviceEndpoint: bool;
                          elevated: proc (): bool): bool =
   ## ERROR_ACCESS_DENIED (5) opening a device endpoint under a token that is

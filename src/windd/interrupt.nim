@@ -46,8 +46,9 @@ const cancelPeriodMs = 50'u32
 
 proc stopSignal*(): StopSignal =
   ## The process's stop signal: the flag and the event the handler sets. Valid
-  ## once `initInterrupt` has run (`installInterrupt` does); before it nothing
-  ## ever wakes a wait.
+  ## once `initInterrupt` has run (`installInterrupt` does). Before it, the
+  ## signal could never wake a wait, which is a caller's bug, not a value.
+  doAssert stopEvent != nil, "stopSignal: initInterrupt has not made the stop event"
   initStop(addr stopFlag, Waitable(stopEvent))
 
 proc handleCtrl*(ctrlType: DWORD): bool =
@@ -139,9 +140,15 @@ proc interruptDone*() =
   ## a handler thread that is waiting, and close the thread handle. Call on
   ## every path out of main.
   if finished != nil: discard setEvent(finished)
-  if mainThread != nil:
-    discard closeHandle(mainThread)
-    mainThread = nil
+  # The handler reads `mainThread` under the region lock and cancels on it
+  # there; the handle is taken out under the same lock and closed after, so
+  # a cancel that read it has finished, and none can follow, before it is
+  # closed (never against a closed or reused handle).
+  acquireSRWLockExclusive(addr regionLock)
+  let thread = mainThread
+  mainThread = nil
+  releaseSRWLockExclusive(addr regionLock)
+  if thread != nil: discard closeHandle(thread)
 
 proc enterCancellable*() =
   ## The main thread is about to make synchronous calls a stop may abort (the

@@ -23,7 +23,7 @@ proc noStop*(): StopSignal = StopSignal()
 proc initStop*(flag: ptr Atomic[bool]; wake: Waitable = Waitable(nil)): StopSignal =
   ## The flag must outlive the signal. The wake, when given, is set only after
   ## the flag is, so a wait that ends on it finds `stopped` true.
-  doAssert flag != nil, "initStop: a wake needs its flag"
+  doAssert flag != nil, "initStop: a stop signal needs its flag"
   StopSignal(flag: flag, wake: wake)
 
 proc stopped*(s: StopSignal): bool =

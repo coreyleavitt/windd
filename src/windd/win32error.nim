@@ -26,10 +26,10 @@ proc processIsElevated*(): bool =
   discard closeHandle(tok)
   not ok or elevation != 0
 
-proc openFailure*(role: Role; spelling: string; code: DWORD;
-                  deviceEndpoint: bool): WinddError =
-  ## CreateFileW refused. Access denied on a device under a token that is not
-  ## elevated carries the elevation hint; a file endpoint never does.
+proc deviceOpenFailure*(role: Role; spelling: string; code: DWORD): WinddError =
+  ## CreateFileW refused a device endpoint. Access denied under a token that
+  ## is not elevated carries the elevation hint (a file endpoint's open never
+  ## does, so it uses win32Error directly).
   result = win32Error(opOpen, role, 0, code, spelling)
-  if wantsElevationHint(code, deviceEndpoint, processIsElevated):
+  if wantsElevationHint(code, true, processIsElevated):
     result.hint = elevationHint

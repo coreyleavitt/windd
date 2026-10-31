@@ -78,7 +78,7 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING, nil)
   if h == invalidHandleValue:
     # openDevice is only ever reached for device endpoints.
-    return err(openFailure(rSrc, spelling, getLastError(), deviceEndpoint = true))
+    return err(deviceOpenFailure(rSrc, spelling, getLastError()))
   var owned = OsHandle(h: h)   # closed by any failure below; the endpoint is made at the end
 
   var length: int64

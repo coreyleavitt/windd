@@ -183,7 +183,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan;
     if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
       return err(refusal(WinddError(op: opOpen, role: role, endpoint: spelling,
                                     code: code, msg: "the file is read-only"), phOpen))
-  err(refusal(openFailure(role, spelling, code, deviceEndpoint = false), phOpen))
+  err(refusal(win32Error(opOpen, role, 0, code, spelling), phOpen))   # a file open never carries the elevation hint
 
 proc verifyIsFile(h: Handle; role: Role; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified

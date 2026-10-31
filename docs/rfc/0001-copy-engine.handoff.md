@@ -1,10 +1,10 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 4 code review, at the round 4 checkpoint (ledger `docs/rfc/0001-review.md`; surface `cb82218..b4d3c91`)   •   **Round:** 4 reviewed at `84c66fd..1a3b3da`, F89-F98 open (Medium); rounds 1-3 fixed. Gate at 1a3b3da: container 42/42, host run 40610349586 success
+- **Stage:** 4 code review at its floor (ledger `docs/rfc/0001-review.md`): no open Critical, High or Medium; F95-F98 deferred to RFC-0007; Lows deferred   •   **Round:** 5 (verify-only) clean. Gate at b0ff1a7: container 44/44, host run 41176011838 success
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
-- **Resume:** Corey's close-or-loop answer at the round 4 checkpoint decides the next step; then fix per the ledger through serial sonnet worktree agents, gate from `git worktree add <scratch>/gate <sha>` with `pwsh -NoProfile -File dev.ps1 test tests` plus `gh workflow run host.yml --ref main`. At the floor: `quipu audit 0001/review floor --owner corey --reason ... --ledger 0001-review`, `quipu set 0001-review/state floor`. Close-out (stage 5) still needs Corey's tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (s15 Listing review).
-- **Open forks:** the round 4 close-or-loop checkpoint. Owed by Corey: tasks t1 and t2 in the fence.
+- **Resume:** stage 5 close-out once Corey has done tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (review of the s15 Listing amendment 6bbaee4). RFC-0007 implementation follows, via `/loop` + `/tdd`; it carries F95-F98 and its citations need re-checking against rounds 2-4.
+- **Open forks:** none. Owed by Corey: tasks t1 and t2 in the fence.
 
 ## Wiring re-audit (2026-10-27, at bf9981e)
 Two Fable lenses (W1-W5 device path; W6-W7 plus proof chain and

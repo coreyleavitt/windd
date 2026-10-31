@@ -315,3 +315,29 @@ Decisions (control loop):
 Serial agents:
 1. R4a: F89, F93, F91.
 2. R4b: F90, F92, F94.
+
+Round 4 gate: container suite 44/44 at b0ff1a7 (gate worktree); host.yml run 41176011838 at b0ff1a7 success.
+
+## Round 5 (verify-only, delta `1a3b3da..b0ff1a7`)
+
+Two sonnet reviewers, read-only, one claim at a time for F89-F94 from the real entry point. No Critical, High or Medium: every fix does what it claims, except that an unidentified conv=excl target has no end-to-end vector (no seam fakes a no-identity probe; pinned by the plan table and unit tests through the real `openTargetFile`). The review is at its floor.
+
+### Low (deferred)
+
+| id | status | verdict | finding |
+|----|--------|---------|---------|
+| F104 | open | reviewer | `t_probe_stop` "a read that completed before the stop": the stop is set before the open, so the outcome depends on a disk read not being cancelled. It can flake if the cancel lands, and it passes with F90 removed. Fix: a `probeHandle` pipe already holding a unit, so the read completes at issue. |
+| F105 | open | reviewer | The buffered-reopen `identityUnreadable` refusal has no test; reverting it to `ekTargetChanged` stays green. |
+| F106 | open | reviewer | `Opened.created` comes from the probe alone: conv=excl where the file vanished after the probe, then a stop after the open, omits the empty-target note. |
+| F107 | open | reviewer | A refused device target (`of=disk:0`, `vol:X`) with a press during its zero-access probe drops the stop and prints the usage refusal, while an earlier press exits 4: the exit depends on timing. |
+| F108 | open | reviewer | `t_report_region` pins only the probe-failure report; the target-open report, usage failures and trace lines are unpinned. No e2e reaches a stop aborting the buffered reopen itself. |
+
+### Environment note
+
+During this round the host ran out of commit charge (a Python process unrelated to this work held 57 GB private), so three container starts failed with "insufficient system resources". On the next run `t_interrupt` wedged in the existing `extendSparse` setup of the conv=notrunc vector, before any windd process started and with no scratch progress for 10 minutes. The cause was not established. The immediate rerun and the full gate both passed. If it recurs, look at `extendSparse`'s `execCmdEx("fsutil ...")`, which has no timeout.
+
+### Trend
+
+| round | in-scope C/H/M | from the previous round's fixes |
+|-------|----------------|----------------------------------|
+| 5 | 0 | 0 (5 Low) |

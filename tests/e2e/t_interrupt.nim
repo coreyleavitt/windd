@@ -410,47 +410,50 @@ suite "interrupt after the target was created (R4a, F91)":
   ## sector-size query, which runs after the handle exists.
   let seamExe = getEnv("WINDD_SEAM_EXE")
 
-  test "CTRL_C during the open's later steps: exit 4, interrupted while opening, the empty target was created":
-    let sp = scratch("created.src.bin")
-    let dp = scratch("created.blockunit.dst.bin")
-    let tp = scratch("created.trace.txt")
-    writeFile(sp, newString(16 * 1024))
-    removeFile(dp)
-    putEnv("WINDD_TRACE", tp)
-    var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 300, 25,
-                     createNewProcessGroup)
-    delEnv("WINDD_TRACE")
-    check s.ok
-    var why = ""
-    var code = -1
-    var text = ""
-    try:
-      var waited = 0
-      while not traceHas(tp, "fault blockunit pending"):
-        if ptyWait(s, 20):
-          why = "windd exited before the query blocked"
-          break
-        waited += 20
-        if waited > waitMs:
-          why = "the query never blocked (60 s)"
-          break
-      if why.len == 0:
-        why = sendEvent(s.pid, ctrlC)
-      if why.len == 0:
-        if ptyWait(s, 15000): code = ptyExitCode(s)
-        else: why = "windd still blocked 15 s after the event (killed)"
-    finally:
-      let r = ptyFinish(s)
-      text = r.raw.replace(osc, "").replace(csi, "")
-    let made = fileExists(dp) and getFileSize(dp) == 0
-    if why.len > 0: echo "vector failed: ", why, "\n", text
-    check why.len == 0
-    check code == 4
-    check "interrupted while opening; the empty target " & dp & " was created" in text.replace("\r\n", "").replace("\n", "")
-    check made
-    removeFile(sp)
-    removeFile(dp)
-    removeFile(tp)
+  for (how, marker) in [("the first open", "created.blockunit.dst.bin"),
+                        ("the buffered reopen after a refused unbuffered open",
+                         "created.nobuf.blockunit.dst.bin")]:
+    test "CTRL_C during " & how & " (blocked sector-size query): exit 4, interrupted while opening, the empty target was created":
+      let sp = scratch("created.src.bin")
+      let dp = scratch(marker)
+      let tp = scratch("created.trace.txt")
+      writeFile(sp, newString(16 * 1024))
+      removeFile(dp)
+      putEnv("WINDD_TRACE", tp)
+      var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 300, 25,
+                       createNewProcessGroup)
+      delEnv("WINDD_TRACE")
+      check s.ok
+      var why = ""
+      var code = -1
+      var text = ""
+      try:
+        var waited = 0
+        while not traceHas(tp, "fault blockunit pending"):
+          if ptyWait(s, 20):
+            why = "windd exited before the query blocked"
+            break
+          waited += 20
+          if waited > waitMs:
+            why = "the query never blocked (60 s)"
+            break
+        if why.len == 0:
+          why = sendEvent(s.pid, ctrlC)
+        if why.len == 0:
+          if ptyWait(s, 15000): code = ptyExitCode(s)
+          else: why = "windd still blocked 15 s after the event (killed)"
+      finally:
+        let r = ptyFinish(s)
+        text = r.raw.replace(osc, "").replace(csi, "")
+      let made = fileExists(dp) and getFileSize(dp) == 0
+      if why.len > 0: echo "vector failed: ", why, "\n", text
+      check why.len == 0
+      check code == 4
+      check "interrupted while opening; the empty target " & dp & " was created" in text.replace("\r\n", "").replace("\n", "")
+      check made
+      removeFile(sp)
+      removeFile(dp)
+      removeFile(tp)
 
 suite "interrupt in a blocked synchronous call":
   ## R3c (F77): the target's open blocks in a real synchronous Win32 call

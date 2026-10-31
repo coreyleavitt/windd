@@ -40,7 +40,7 @@ var made: seq[string]
 var hooked = false
 
 proc cleanupAll() {.noconv.} =
-  for d in made: removeTree(d)
+  for i in countdown(made.high, 0): removeTree(made[i])
 
 proc scratchDir*(root, name: string): string =
   ## `<temp>/<root>/<name>`, emptied first and removed at exit.

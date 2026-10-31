@@ -100,10 +100,9 @@ proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: Policy
     ok(Endpoint(newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
   of dsFile:
     let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
-    # A probed file with no identity is refused here, before any open.
-    let pin = targetPin(probed)
-    if pin.isErr: return err(OpenError(err: pin.error))
-    let f = openTargetFile(spec.path, spec.spelling, pin.get, disp, pol.writeThrough,
+    # A probed file with no identity is refused by the open, before any handle,
+    # unless conv=excl (which never adopts it).
+    let f = openTargetFile(spec.path, spec.spelling, targetPin(probed), disp, pol.writeThrough,
                            allowFallback = not pol.dstDirect, hooks = fileHooks(),
                            stop = stop)
     if f.isErr: return err(f.error)

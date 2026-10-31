@@ -264,6 +264,54 @@ suite "interrupt reaches a blocked read":
       removeFile(dp)
       removeFile(tp)
 
+suite "interrupt reaches a blocked source probe":
+  ## R4b (F90): the source's open-time read probe never completes (".hangprobe."
+  ## in its spelling, seam exe: a read on a pipe nobody writes to), so only the
+  ## stop can end it. Synchronised on the trace line the fault writes when the
+  ## probe is about to read. Red if the probe waits in GetOverlappedResult
+  ## alone: the process then stays blocked and the vector is killed at its bound.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  for (name, event) in [("CTRL_BREAK", ctrlBreak), ("CTRL_C", ctrlC)]:
+    test name & " ends an open blocked in the source's read probe: exit 4, interrupted":
+      let sp = scratch("src.hangprobe.bin")
+      let dp = scratch("dst.bin")
+      let tp = scratch("trace.txt")
+      writeFile(sp, newString(1024 * 1024))
+      putEnv("WINDD_TRACE", tp)
+      var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 80, 25,
+                       createNewProcessGroup)
+      delEnv("WINDD_TRACE")
+      check s.ok
+      var why = ""
+      var code = -1
+      var text = ""
+      try:
+        var waited = 0
+        while not traceHas(tp, "fault hangprobe pending"):
+          if ptyWait(s, 20):
+            why = "windd exited before the probe read was pending"
+            break
+          waited += 20
+          if waited > waitMs:
+            why = "no pending-probe trace line within 60 s"
+            break
+        if why.len == 0:
+          why = sendEvent(s.pid, event)
+        if why.len == 0:
+          if ptyWait(s, 15000): code = ptyExitCode(s)
+          else: why = "windd still blocked 15 s after the event (killed)"
+      finally:
+        text = ptyFinish(s).raw.replace(osc, "").replace(csi, "")
+      if why.len > 0: echo name, " vector failed: ", why
+      check why.len == 0
+      check code == 4
+      check "interrupted" in text
+      check not fileExists(dp)          # a stop in the source's open never reaches the target
+      removeFile(sp)
+      removeFile(dp)
+      removeFile(tp)
+
 suite "interrupt before the copy":
   ## R3a (F75): a press during the pre-copy phase that lands between blocked
   ## calls cancels nothing; it is seen where the cancellable region closes, so

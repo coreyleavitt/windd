@@ -13,7 +13,7 @@
 ## A record must not be destroyed while its transfer is pending: the kernel
 ## holds pointers into it and into the caller's buffer until the completion.
 
-import endpoint, win32, win32error
+import endpoint, stop, win32, win32error
 
 type
   OsHandle* = object
@@ -115,6 +115,29 @@ proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   if r >= DWORD(wakes.len):
     return waitFailed
   int(r - WAIT_OBJECT_0)
+
+proc cancelOnStop*(h: Handle; ov: ptr Overlapped; stop: StopSignal) =
+  ## Wait for the pending operation `ov` (its event is `ov.hEvent`) or for the
+  ## stop, whichever comes first; a stop cancels the operation (CancelIoEx) and
+  ## returns, leaving the caller to wait for it (GetOverlappedResult with wait),
+  ## because the OVERLAPPED and the buffers must stay live until the kernel lets
+  ## go. A signal that cannot wake a wait (`noStop`, a flag alone) is not waited
+  ## on. The one stop-aware wait of a caller that has a handle and no executor:
+  ## the device queries and the file open's read probe both use it.
+  if stop.hasWake:
+    let wakes = [Waitable(ov.hEvent), stop.waitable]
+    if waitAny(wakes, INFINITE) == 1:
+      discard cancelIoEx(h, ov)
+
+proc finishWin32IoUnlessStopped*(h: Handle; role: Role; spelling: string; io: Io;
+                                 stop: StopSignal): Result[int, WinddError] =
+  ## `finishWin32Io` for a caller with no executor: a stop cancels the transfer
+  ## first, so the finish returns promptly (ERROR_OPERATION_ABORTED, unless the
+  ## transfer had completed) and the record is settled either way. A transfer
+  ## that already polls complete is finished without waiting.
+  if io.state == ioPending and not pollWin32Io(io):
+    cancelOnStop(h, addr Win32Io(io).ov, stop)
+  finishWin32Io(h, role, spelling, io)
 
 type
   OverlappedEndpoint* = ref object of Endpoint

@@ -30,10 +30,7 @@ proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
   ## aborted reports ERROR_OPERATION_ABORTED, which the caller maps to an
   ## ekStopped error. A wait the OS refuses falls through to the blocking
   ## GetOverlappedResult, as the engine's does.
-  if stop.hasWake:
-    let wakes = [Waitable(ov.hEvent), stop.waitable]
-    if waitAny(wakes, INFINITE) == 1:
-      discard cancelIoEx(h, ov)
+  cancelOnStop(h, ov, stop)
   if getOverlappedResult(h, ov, returned, 1) != 0:
     IoctlResult.ok(int(returned[]))
   else:

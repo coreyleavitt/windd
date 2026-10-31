@@ -468,8 +468,9 @@ proc refusedBySpelling(hint: Hint): bool  # disk:/vol: target: admitTarget refus
 # target is still probed with zero access for its `probe role=dst` trace line.
 # cli.nim probes each operand once, admits, then dispatches; there is no single open()
 # openplan.nim (pure) decides how a file is opened: sourcePlan(), and
-# targetPlan(disposition, pin) with pin a TargetPin = absent | present(id), built
-# from the probe by targetPin (a probed file with no identity is refused there).
+# targetPlan(disposition, pin) with pin a TargetPin = absent | identified(id) |
+# unidentified, built from the probe by targetPin; targetPlan refuses an
+# unidentified file (ekTargetRefused) unless the disposition is conv=excl.
 proc openSourceFile(path, spelling: string; ...): Result[Win32File, WinddError]
 proc openTargetFile(path, spelling: string; pin: TargetPin; ...): Result[Win32File, WinddError]
 proc openDevice(path, spelling: string; ...): Result[Win32Device, WinddError]
@@ -703,8 +704,11 @@ changed" (exit 1) and nothing is written through it. A target the probe found
 as a file is opened `OPEN_EXISTING` (a deletion since is "target changed", not
 a silent recreation) and must be the very file the probe saw (the identity
 compare also catches a symlink swapped in at the leaf); a probe that saw a file but could not read its
-identity pins nothing, so that target is refused as "target changed" with the
-reason. The buffered reopen of a target this run opened or created is pinned
+identity leaves nothing to check the open against, so that target is refused
+(exit 1, nothing written) with the reason, as a refusal and not as "target
+changed", since nothing changed; `conv=excl` is exempt, because `CREATE_NEW`
+never adopts an existing file and so collides with it (exit 2) whatever its
+identity. The buffered reopen of a target this run opened or created is pinned
 to the identity of the handle this run opened, so a swap between the two
 opens is still "target changed". The decision is a pure function of the role,
 the conv= disposition and what the probe saw (`openPlan`), which the file
@@ -939,7 +943,9 @@ creates the target. The cancel is made under a lock the main thread takes to
 leave the region, so it can never land after the region closed, and it is
 repeated every 50 ms while the handler waits for the main thread, which
 reaches a call that started after an earlier cancel (between a check and its
-call, or after a shielded step ended). A blocked open, probe or query, the engine's read
+call, or after a shielded step ended). A blocked open, probe or query, the source open's read probe (an overlapped
+read, waited on the stop event as well: a stop cancels it and the open ends as
+"interrupted while opening"; the write probe stays shielded), the engine's read
 wait, `devquery.ioctl`'s wait and an Nt query's wait on an overlapped handle
 are released; a stop seen where the region closes ends the run before the
 target is truncated or the first byte moves (exit 4, "nothing was copied"; a

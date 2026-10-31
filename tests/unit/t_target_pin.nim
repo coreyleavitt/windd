@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, probe, stop, win32, win32file]
+import windd/[endpoint, errors, probe, stop, win32, win32error, win32file]
 import ../support/teststop
 
 proc fresh(name: string): string =
@@ -27,7 +27,7 @@ proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, WinddError] =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  let r = openTargetFile(path, path, targetPin(p.get).get, disposition, hooks = hooks,
+  let r = openTargetFile(path, path, targetPin(p.get), disposition, hooks = hooks,
                          stop = noStop())
   if r.isOk: ok(r.get) else: err(r.error.err)
 
@@ -134,11 +134,32 @@ suite "a probed file is opened as it is, never recreated (F54)":
   test "a probed file with no identity is refused, and the message says why":
     let path = fresh("noid") / "t.bin"
     writeFile(path, "DATA")
-    let r = targetPin(Probed(kind: okFile))
+    let r = openTargetFile(path, path, targetPin(Probed(kind: okFile)), stop = noStop())
     check r.isErr
-    check r.error.kind == ekTargetChanged
-    check "identity" in $r.error
+    check r.error.err.kind == ekTargetRefused     # nothing changed: the file's identity cannot be read
+    check failureClass(r.error.err) == ecUsage
+    check not r.error.created
+    check "identity" in $r.error.err
+    check "target changed" notin $r.error.err
+    check path in $r.error.err                    # the endpoint spelling is carried
     check readFile(path) == "DATA"
+
+  test "conv=excl needs no identity: an existing target with an unreadable one collides (exit 2)":
+    let path = fresh("noidexcl") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openTargetFile(path, path, targetPin(Probed(kind: okFile)), tdCreateNew,
+                           stop = noStop())
+    check r.isErr
+    check r.error.err.kind == ekIo
+    check r.error.err.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
+    check failureClass(r.error.err) == ecOpen
+    check readFile(path) == "DATA"
+
+  test "conv=excl with a target absent at the probe that has appeared: target changed, as before":
+    let path = fresh("exclappeared") / "t.bin"
+    let r = openPinned(path, raceHooks(proc () = writeFile(path, "KEEP")), tdCreateNew)
+    check r.isChanged
+    check readFile(path) == "KEEP"
 
   test "an existing target opens, contents intact":
     let path = fresh("existing") / "t.bin"
@@ -180,7 +201,7 @@ suite "an open that created the target says so (R4a, F91)":
   proc openRaw(path: string; hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =
     let p = probe(path, rDst, noStop())
     doAssert p.isOk
-    openTargetFile(path, path, targetPin(p.get).get, hooks = hooks, stop = stop)
+    openTargetFile(path, path, targetPin(p.get), hooks = hooks, stop = stop)
 
   test "a stop that aborts the open after CREATE_NEW is a stop, and created":
     let path = fresh("stopcreated") / "t.bin"
@@ -223,3 +244,38 @@ suite "an open that created the target says so (R4a, F91)":
     check r.isErr
     check r.error.err.kind == ekStopped
     check not r.error.created
+
+suite "the dangling-link re-probe returns its own error (R4b, F92)":
+  ## The re-probe that tells a dangling link from a leaf that appeared used to
+  ## swallow its error, so a stop or a real failure in it was "target changed".
+
+  proc danglingLink(name: string): string =
+    let dir = fresh(name)
+    let path = dir / "t.bin"
+    let (o, c) = execCmdEx("cmd /c mklink \"" & path & "\" \"" & (dir / "victim.bin") & "\"")
+    doAssert c == 0, "mklink failed (privilege?): " & o
+    path
+
+  test "a stop during the re-probe is a stop, not a changed target":
+    let path = danglingLink("reprobestop")
+    var hooks = realHooks()
+    hooks.reprobe = proc (path: string; role: Role; stop: StopSignal
+                         ): Result[Probed, WinddError] =
+      err(stoppedAt(opOpen, role))
+    let r = openPinned(path, hooks)
+    check r.isErr
+    check r.error.kind == ekStopped
+    check failureClass(r.error) == ecStopped
+    check "target changed" notin $r.error
+
+  test "any other error of the re-probe is reported as itself":
+    let path = danglingLink("reprobefail")
+    var hooks = realHooks()
+    hooks.reprobe = proc (path: string; role: Role; stop: StopSignal
+                         ): Result[Probed, WinddError] =
+      err(win32Error(opOpen, role, 0, 5'u32))
+    let r = openPinned(path, hooks)
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code == 5'u32
+    check "target changed" notin $r.error

@@ -13,7 +13,7 @@
 ##    which wraps the opened endpoint;
 ##  - the buffer allocator is the engine's own injection point.
 
-import std/[os, strutils]
+import std/[atomics, os, strutils]
 import alignedbuf, endpoint, nobuf, wide, win32, win32error, win32file, win32io
 
 type
@@ -30,6 +30,8 @@ type
     fBlockUnit = ".blockunit." ## the sector-size query, after the handle exists (a target is already created), blocks in a synchronous Win32 call only CancelSynchronousIo ends; its error is the query's
     fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
     fBlockOpen = ".blockopen."  ## the target's open blocks in a synchronous Win32 call nothing completes; only CancelSynchronousIo ends it, and its error is the open's
+
+    fHangProbe = ".hangprobe." ## the source's open-time read probe never completes by itself; only a stop ends it (a source that stalls at the first read)
 
   FaultSpec* = set[Fault]
 
@@ -68,6 +70,21 @@ proc blockInSyncCall(announce: string): uint32 =
   faultTrace announce
   if connectNamedPipe(pipe, nil) != 0: return errorInvalidParameter   # cannot happen: no client
   getLastError()
+
+var hungPipes: Atomic[int]
+
+proc hungReadHandle*(): Handle =
+  ## The client end of a private pipe nobody writes to, opened overlapped: a
+  ## read on it stays pending until cancelled. The server end stays open for
+  ## the life of the process (the seam exe and the tests exit shortly), and the
+  ## caller owns the returned handle.
+  let n = hungPipes.fetchAdd(1)
+  let name = toWide(r"\\.\pipe\windd-hangprobe-" & $getCurrentProcessId() & "-" & $n)
+  let server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
+                                PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
+  if server == invalidHandleValue: return invalidHandleValue
+  createFileW(unsafeAddr name[0], GENERIC_READ, 0, nil, OPEN_EXISTING,
+              FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
 
 proc parseFaults*(spelling: string): FaultSpec =
   for f in Fault:
@@ -165,6 +182,14 @@ proc faultHooks*(): OpenHooks =
     refuseProbe: proc (spelling: string): uint32 =
       if {fProbeFail, fIoRef} * parseFaults(spelling) != {}: errorInvalidParameter
       else: real.refuseProbe(spelling),
+    probeHandle: proc (spelling: string; h: Handle): Handle =
+      if fHangProbe in parseFaults(spelling):
+        let hung = hungReadHandle()
+        if hung != invalidHandleValue:
+          faultTrace "fault hangprobe pending"
+          return hung
+      real.probeHandle(spelling, h),
+    reprobe: real.reprobe,
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)
       if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")

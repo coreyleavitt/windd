@@ -148,6 +148,7 @@ proc closeHandle*(h: Handle): int32 {.importc: "CloseHandle", stdcall.}
 
 const
   PIPE_ACCESS_INBOUND* = 0x00000001'u32
+  PIPE_ACCESS_OUTBOUND* = 0x00000002'u32
   PIPE_TYPE_BYTE* = 0'u32
   PIPE_WAIT* = 0'u32
   ERROR_INVALID_HANDLE* = 6'u32

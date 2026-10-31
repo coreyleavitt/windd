@@ -13,11 +13,16 @@ type
     tdCreateNew   ## conv=excl: an existing target fails
     tdExisting    ## conv=nocreat: an absent target fails
 
+  PinKind* = enum
+    pkAbsent        ## the probe found nothing at the leaf
+    pkIdentified    ## the probe found a file and read its identity
+    pkUnidentified  ## the probe found a file and could not read its identity
+
   TargetPin* = object
     ## What the probe saw of a target, narrowed to what the open can use.
-    case present*: bool
-    of false: discard
-    of true:
+    case seen*: PinKind
+    of pkAbsent, pkUnidentified: discard
+    of pkIdentified:
       id*: FileIdentity    ## the file the open must turn out to be
 
   OpenPlan* = object
@@ -41,20 +46,25 @@ type
       ## OPEN_EXISTING of a target the probe saw absent: a handle at all
       ## means the leaf has appeared.
 
+proc identityUnreadable*(why: string): WinddError =
+  ## A file whose identity cannot be read cannot be checked to be the file the
+  ## probe saw. Nothing changed, so it is a refusal and not "target changed"
+  ## (exit 1, nothing was written). The caller stamps the endpoint.
+  WinddError(kind: ekTargetRefused, op: opOpen, role: rDst, msg: why)
+
 const targetNoIdentity = "the probe could not read the file's identity, " &
                          "so it cannot be checked to be the file the probe saw"
 
-proc targetPin*(p: Probed): Result[TargetPin, WinddError] =
-  ## The pin for a probed file target (kind okFile or okAbsent; admission has
-  ## refused every other kind). A file the probe could not identify pins
-  ## nothing, so it is refused here, before any handle exists.
+proc targetPin*(p: Probed): TargetPin =
+  ## What the probe saw of a file target (kind okFile or okAbsent; admission
+  ## has refused every other kind). Total: whether a file that could not be
+  ## identified may be opened is the plan's decision, which knows the
+  ## disposition.
   case p.kind
-  of okAbsent: ok(TargetPin(present: false))
+  of okAbsent: TargetPin(seen: pkAbsent)
   of okFile:
-    if p.id.isNone:
-      return err(WinddError(kind: ekTargetChanged, op: opOpen, role: rDst,
-                            msg: targetNoIdentity))
-    ok(TargetPin(present: true, id: p.id.get))
+    if p.id.isSome: TargetPin(seen: pkIdentified, id: p.id.get)
+    else: TargetPin(seen: pkUnidentified)
   else:
     raiseAssert "a file target is probed as a file or absent"
 
@@ -65,24 +75,35 @@ proc sourcePlan*(): OpenPlan =
            share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
-proc targetPlan*(disposition: TargetDisposition; pin: TargetPin): OpenPlan =
+proc targetPlan*(disposition: TargetDisposition; pin: TargetPin
+                ): Result[OpenPlan, WinddError] =
   ## A target is never truncated and is opened as the probe saw it: absent
   ## means created (CREATE_NEW, so anything that has appeared since is
   ## refused, not adopted), a file means opened as it is (OPEN_EXISTING, so a
   ## deletion since is refused, not undone, and the handle must be that very
   ## file). `disposition` only adds conv=excl and conv=nocreat to that.
+  ## A file the probe could not identify cannot be checked to be the file it
+  ## saw, so every open that would adopt it is refused; conv=excl never adopts
+  ## (CREATE_NEW collides with the file, which is the RFC's exit 2), so it
+  ## needs no identity.
+  if pin.seen == pkUnidentified and disposition != tdCreateNew:
+    return err(identityUnreadable(targetNoIdentity))
   let create = case disposition
-    of tdAlways: not pin.present
+    of tdAlways: pin.seen == pkAbsent
     of tdCreateNew: true
     of tdExisting: false
-  result = OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
-                    share: FILE_SHARE_READ,
-                    createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
-                    flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT
-                                         else: 0'u32))
-  if pin.present:
-    result.expect = some(pin.id)
-    result.absentMeansChanged = not create
-  else:
-    result.existsMeansChanged = create
-    result.openedMeansChanged = not create
+  var plan = OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
+                      share: FILE_SHARE_READ,
+                      createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
+                      flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT
+                                           else: 0'u32))
+  case pin.seen
+  of pkIdentified:
+    plan.expect = some(pin.id)
+    plan.absentMeansChanged = not create
+  of pkUnidentified:
+    discard         # conv=excl only: nothing to compare, nothing to adopt
+  of pkAbsent:
+    plan.existsMeansChanged = create
+    plan.openedMeansChanged = not create
+  ok(plan)

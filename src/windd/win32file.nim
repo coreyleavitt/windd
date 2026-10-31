@@ -31,9 +31,20 @@ type
       ## Called immediately before each CreateFileW of a data handle: the
       ## window between the probe and the open, so a test can make the
       ## filesystem change in it deterministically.
+    probeHandle*: proc (spelling: string; h: Handle): Handle
+      ## The handle the unbuffered probe's READ goes to: `h` itself, or (a test)
+      ## another overlapped handle whose read stays pending until cancelled, so
+      ## the wait on it can be shown to honour a stop. The caller owns the
+      ## substitute.
+    reprobe*: proc (path: string; role: Role; stop: StopSignal): Result[Probed, WinddError]
+      ## The probe an open makes again to tell a dangling link from a leaf that
+      ## appeared; a test makes it fail or stop.
 
 proc realHooks*(): OpenHooks =
   OpenHooks(
+    probeHandle: proc (spelling: string; h: Handle): Handle = h,
+    reprobe: proc (path: string; role: Role; stop: StopSignal): Result[Probed, WinddError] =
+      probe(path, role, stop),
     refuseOpen: proc (spelling: string): uint32 = 0,
     refuseProbe: proc (spelling: string): uint32 = 0,
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
@@ -140,8 +151,9 @@ proc openHandle(path, spelling: string; plan: OpenPlan;
       if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != 0xFFFFFFFF'u32:
         # A link the probe followed to nothing is not a leaf that appeared.
         if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
-          let again = probe(path, role, stop)
-          if again.isOk and again.get.kind == okAbsent:
+          let again = hooks.reprobe(path, role, stop)
+          if again.isErr: return err(fatal(again.error))   # a stop, or what failed
+          if again.get.kind == okAbsent:
             return err(danglingLink(role, spelling))
         return err(changed(role))
     if plan.absentMeansChanged and code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
@@ -197,7 +209,7 @@ proc chooseUnit(h: Handle; role: Role; spelling: string;
   err(refusal(q.error, phProbe))
 
 proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
-                     unit: int; hooks: OpenHooks): OpenStep[void] =
+                     unit: int; hooks: OpenHooks; stop: StopSignal): OpenStep[void] =
   ## Step 6: one unit, aligned, at offset 0. Alignment is right by construction
   ## here, so a failure is the filesystem's refusal and not a windd bug.
   ##  - size > 0 (a source, or a target with data): read the unit back. A
@@ -228,10 +240,18 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   # Decided before any I/O, so a refused write probe leaves nothing behind.
   var code = hooks.refuseProbe(spelling)
   if code == 0:
-    discard startWin32Io(h, role, spelling, io, if probeWrite: ioWrite else: ioRead,
+    let ph = if probeWrite: h else: hooks.probeHandle(spelling, h)
+    discard startWin32Io(ph, role, spelling, io, if probeWrite: ioWrite else: ioRead,
                          0, unit, pb.data)
-    let r = finishWin32Io(h, role, spelling, io)
-    if r.isErr: code = r.error.code
+    # The write probe is shielded (never cancelled); the read probe waits on
+    # the stop too, and a read the stop cancelled is the stop. A read that
+    # completed before the stop is its result.
+    let r = if probeWrite: finishWin32Io(ph, role, spelling, io)
+            else: finishWin32IoUnlessStopped(ph, role, spelling, io, stop)
+    if r.isErr:
+      if stop.cancelledByStop(r.error.code):
+        return err(fatal(stoppedAt(opOpen, role, spelling)))
+      code = r.error.code
   if code != 0:
     return err(refusal(win32Error(if probeWrite: opWrite else: opRead, role, 0, code,
                                   spelling), phProbe))
@@ -269,7 +289,7 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
     return err(e)
   let unit = uq.get
   if not buffered and (size > 0 or role == rDst):
-    let pr = probeUnbuffered(h, role, spelling, size, unit, hooks)
+    let pr = probeUnbuffered(h, role, spelling, size, unit, hooks, stop)
     if pr.isErr:
       var e = pr.error
       e.opened = opened
@@ -324,11 +344,14 @@ proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallba
   var again = plan
   if refused.phase == phProbe and role == rDst:
     if refused.opened.isNone:
-      return err(OpenError(created: madeIt, err: WinddError(
-        kind: ekTargetChanged, op: opOpen, role: role,
-        msg: "the file's identity could not be read, so " &
-             "it cannot be checked on the buffered reopen")))
-    again = targetPlan(tdExisting, TargetPin(present: true, id: refused.opened.get))
+      var e = identityUnreadable("the file's identity could not be read, so " &
+                                 "it cannot be checked on the buffered reopen")
+      e.endpoint = spelling
+      return err(OpenError(created: madeIt, err: e))
+    # An identified pin always plans.
+    let pinned = targetPlan(tdExisting, TargetPin(seen: pkIdentified, id: refused.opened.get))
+    if pinned.isErr: return err(OpenError(created: madeIt, err: pinned.error))
+    again = pinned.get
   let second = openOnce(path, spelling, again, writeThrough, true, refused.err.msg,
                         hooks, stop)
   if second.isErr: return err(OpenError(err: second.error.err, created: madeIt))
@@ -353,9 +376,14 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin;
                      allowFallback = true; hooks = realHooks();
                      stop: StopSignal): Result[Win32File, OpenError] =
   ## `pin` is what the probe saw (`targetPin`); it has no default, so a target
-  ## is never opened as if nothing were known of it.
-  openPlanned(path, spelling, targetPlan(disposition, pin), writeThrough,
-              allowFallback, hooks, stop)
+  ## is never opened as if nothing were known of it. A file the probe could not
+  ## identify is refused here (ekTargetRefused) unless conv=excl.
+  let plan = targetPlan(disposition, pin)
+  if plan.isErr:
+    var e = plan.error
+    e.endpoint = spelling
+    return err(OpenError(err: e))      # refused before any handle exists
+  openPlanned(path, spelling, plan.get, writeThrough, allowFallback, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)

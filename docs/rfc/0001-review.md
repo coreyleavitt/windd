@@ -130,12 +130,12 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F36 | fixed (58153d2; t_inventory_render) | reviewer | Inventory cuts strings by byte and passes bytes >= 0x80 as raw chars (`inventory.nim`, `win32inventory.nim:58-65`). |
 | F37 | wontfix (nothing is written before classification and the pin check; a zero-access open then a second open adds a race of its own) | reviewer | Target opened read/write by name before handle classification (nothing written; reopen-after-classify or `FILE_FLAG_OPEN_REPARSE_POINT`) (`win32file.nim:51-85`). |
 | F38 | fixed (c9a40a0; t_trace; device-namespace target refused, links still followed; the reopen item was stale) | reviewer | `WINDD_TRACE` target unconstrained and re-opened per event (`trace.nim:44-50`). |
-| F39 | open | reviewer | Demote output dir under `C:\ProgramData` with inherited ACL, read and recursively deleted by the elevated script (`Demote.psm1`). |
-| F40 | open | reviewer | A killed host run leaves `windd-test-user` and inheritable ACEs; `Test-PubliclyReadable` prefix match has no separator boundary; `Grant-DemotionAccess` always creates the user; `Invoke-Demoted` swallows timeouts and retries. |
-| F41 | open | reviewer | VHD fixture formats disk `$n` without re-checking it is the VHD (`New-FixedVhd.ps1`). |
-| F42 | open | reviewer | host.yml: no `permissions:` block, `persist-credentials` default, actions pinned by tag; Dockerfile base pinned by tag, not digest. |
+| F39 | fixed (59cc143; HostGuards_selftest) | reviewer | Demote output dir under `C:\ProgramData` with inherited ACL, read and recursively deleted by the elevated script (`Demote.psm1`). |
+| F40 | fixed (59cc143; HostGuards_selftest; an inert ACE naming a dead SID can remain after a killed run) | reviewer | A killed host run leaves `windd-test-user` and inheritable ACEs; `Test-PubliclyReadable` prefix match has no separator boundary; `Grant-DemotionAccess` always creates the user; `Invoke-Demoted` swallows timeouts and retries. |
+| F41 | fixed (59cc143; HostGuards_selftest, host fixture runs) | reviewer | VHD fixture formats disk `$n` without re-checking it is the VHD (`New-FixedVhd.ps1`). |
+| F42 | fixed (59cc143; host.yml pinned, Dockerfile by digest) | reviewer | host.yml: no `permissions:` block, `persist-credentials` default, actions pinned by tag; Dockerfile base pinned by tag, not digest. |
 | F43 | fixed (0955f5c; tests/support/scratch.nim; trailing removeFile calls remain, backed by exit cleanup) | reviewer | Cleanup (`removeFile`, `icacls /remove`) not in `defer`/`finally` in several e2e tests. |
-| F44 | open | reviewer | `dev.ps1`/`container.ps1`: unit and e2e `t_operands.nim` share a nimcache and exe name; discovery only `t_*.nim`; `StartsWith($repo)` accepts a sibling dir; missing docker throws raw. |
+| F44 | fixed (59cc143; collision was latent, no run was masked) | reviewer | `dev.ps1`/`container.ps1`: unit and e2e `t_operands.nim` share a nimcache and exe name; discovery only `t_*.nim`; `StartsWith($repo)` accepts a sibling dir; missing docker throws raw. |
 | F45 | fixed (c9a40a0; t_interrupt_handler) | reviewer | Ctrl handler's blocking wait and CTRL_CLOSE bound have no discriminating vector (`interrupt.nim:23-24`). |
 | F46 | fixed (0955f5c; .swap. e2e) | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
 | F47 | fixed (cd549ba; refactor under green; plan.nim branches are live; no-length branch goes with RFC-0007 s22b) | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
@@ -184,13 +184,13 @@ fix through Medium; Lows recorded and deferred.
 | F65 | fixed (cd549ba) | reviewer | `ERROR_IO_INCOMPLETE` unused. |
 | F66 | fixed (0955f5c; .swap. e2e) | reviewer | `ekTargetChanged` has no e2e through the real entry. |
 | F67 | fixed (ba34095; t_spelling) | reviewer | Reserved-name reroute builds `.\C:\x\com1` on OS builds that map directory-qualified names; the `nul.txt` comment is stale and the null-device rule depends on `GetFullPathNameW`'s OS-specific mapping. |
-| F68 | open | reviewer | `tools/version.ps1` and the gate timeout have no self-test; `version.ps1` silently accepts non-matching tags. |
+| F68 | fixed (59cc143; Tools_selftest) | reviewer | `tools/version.ps1` and the gate timeout have no self-test; `version.ps1` silently accepts non-matching tags. |
 | F69 | fixed (ba34095; t_target_pin) | reviewer | Zero-write probe can clobber a file grown between `readInfo` and the probe. |
 | F70 | fixed (ba34095; t_low2_win32, same defect as F35) | reviewer | `queryIdentity` drops a `:stream` suffix past ~1024 chars (false refusal only). |
 | F71 | fixed (ba34095; t_low2_win32; the IOSB stays caller-owned on a refused wait) | reviewer | `win32handle.settled` ignores a failed wait and may read a pending IOSB. |
 | F72 | fixed (ba34095; t_low2_win32, same defect as F30) | reviewer | `win32inventory.openZero` returns before the caller reads `GetLastError`. |
 | F73 | fixed (cd549ba; t_plan_needs, FileOptions; truncateTo, Io state and endpoint.nim split stay with RFC-0007) | reviewer | `Io` protocol leaks (public state, `stDone` without settling); engine imports win32 for the wait; `endpoint.nim` mixes interface and vocabularies; `truncateTo` policy split between plan and engine; `needsTargetRead` walks the whole schedule; `openFile` positional bools; `windd list` error path. |
-| F74 | open | reviewer | Harness: `list_e2e` IEC tolerance a whole unit; `check` inside `t_manual_wait.fleet`; `t_status` interval tests unanchored; `dev.ps1` needs `#requires -Version 7`; `Mount-TestVhd` leaves the image attached on timeout; no per-test-file timeout; `StartsWith($repo)`; nimcache has no lock; `conpty`/`spawn` error-path leaks; `t_overlapped_handle` needs elevation. |
+| F74 | fixed (59cc143; per-file timeout, mutex, Mount-TestVhd, conpty; t_status item stale; spawn had no realistic leak; t_overlapped_handle still needs elevation) | reviewer | Harness: `list_e2e` IEC tolerance a whole unit; `check` inside `t_manual_wait.fleet`; `t_status` interval tests unanchored; `dev.ps1` needs `#requires -Version 7`; `Mount-TestVhd` leaves the image attached on timeout; no per-test-file timeout; `StartsWith($repo)`; nimcache has no lock; `conpty`/`spawn` error-path leaks; `t_overlapped_handle` needs elevation. |
 
 Out of scope (recorded, not counted): NTSTATUS in `WinddError.code` (F31,
 RFC-0007 s11a1); unpaired surrogates in argv; `deviceTypeClass` default;

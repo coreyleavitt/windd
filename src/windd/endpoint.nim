@@ -106,6 +106,7 @@ type
     buffered*: bool          # opened without FILE_FLAG_NO_BUFFERING (s19)
     bufferedWhy*: string     # the refusal that caused it; empty unless buffered
     evidence*: Option[Evidence]   # devices only
+    created*: bool           # a file target this open made (CREATE_NEW succeeded, in either of its two opens)
 
   Endpoint* = ref object of RootObj
     facts*: OpenInfo         # set once by the adapter's open; read through the accessors below

@@ -190,6 +190,7 @@ proc faultHooks*(): OpenHooks =
           return hung
       real.probeHandle(spelling, h),
     reprobe: real.reprobe,
+    beforeProbe: real.beforeProbe,
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)
       if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")

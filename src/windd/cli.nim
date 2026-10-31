@@ -102,7 +102,7 @@ proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: Policy
 
 type Opened = object
   src, dst: Endpoint
-  created: bool    ## the target did not exist and the open created it
+  created: bool    ## the open created the target (the endpoint's own fact, not the probe's guess)
 
 proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
                   tr: Tracer; stop: StopSignal): Result[Opened, int] =
@@ -115,10 +115,15 @@ proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
     # disk:N and vol:X are refused before the source is probed (a device
     # target is reported ahead of any source problem). Still probe the object,
     # with zero access, so the trace records what the target really is; a
-    # failed probe changes nothing, the refusal stands.
-    let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
-    let refused = admitTarget(a.dst, ds.hint,
-                              if dp.isOk: some(dp.get.kind) else: none(ObjectKind))
+    # failed probe changes nothing, the refusal stands. The refusal is decided
+    # by the spelling alone, so it is also what a stop ends with, whenever the
+    # press lands (before the probe, which is then not made, or during it):
+    # always exit 1, never 4. The probe is only the trace's.
+    var seen = none(ObjectKind)
+    if not stop.stopped:
+      let dp = tracedProbe(tr, rDst, withCancellable(probe(ds.path, rDst, stop)))
+      if dp.isOk: seen = some(dp.get.kind)
+    let refused = admitTarget(a.dst, ds.hint, seen)
     return err(usageFail(refused.error.msg))
 
   # Probe and admit each side, before anything is opened for I/O.
@@ -144,7 +149,7 @@ proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: PolicyBits;
   # side's identity came from.
   let dst = to.get
   tr.traceOpen(dst)
-  ok(Opened(src: src, dst: dst, created: dp.get.kind == okAbsent and dstRoute.get == dsFile))
+  ok(Opened(src: src, dst: dst, created: dst.facts.created))
 
 proc runCopy(a: Operands): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once

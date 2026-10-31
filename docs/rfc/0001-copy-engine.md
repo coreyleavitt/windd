@@ -718,7 +718,12 @@ identity leaves nothing to check the open against, so that target is refused
 (exit 1, nothing written) with the reason, as a refusal and not as "target
 changed", since nothing changed; `conv=excl` is exempt, because `CREATE_NEW`
 never adopts an existing file and so collides with it (exit 2) whatever its
-identity. The buffered reopen of a target this run opened or created is pinned
+identity, and creates the file if the probed one was deleted since. A new
+stream named through a symbolic link or junction (`of=link:s`) is refused
+(exit 1) rather than made on the link object itself. A provider that answers neither identity query (some SMB and WebDAV
+shares) therefore cannot be a copy's target at all: an existing file is refused
+at the open, and a file created there is refused by the planner (same-file
+cannot be checked). The refusal is deliberate and there is no flag to waive it. The buffered reopen of a target this run opened or created is pinned
 to the identity of the handle this run opened, so a swap between the two
 opens is still "target changed". The decision is a pure function of the role,
 the conv= disposition and what the probe saw (`openPlan`), which the file
@@ -949,7 +954,10 @@ it); a report, a usage failure or a trace line is never inside it, so a press
 cannot cancel a diagnostic. The CLI checks the stop before each such call and,
 once it is set, makes no further call (exit 4, "interrupted before the copy
 started; nothing was copied"), so a stop seen before the target open never
-creates the target. The cancel is made under a lock the main thread takes to
+creates the target. One refusal is exempt: a device target by spelling
+(`of=disk:N`, `of=vol:X`) is refused (exit 1) whenever the press lands, since
+the spelling alone decides it; the trace-only probe of such a target is not made
+once the stop is set and is not what the exit follows. The cancel is made under a lock the main thread takes to
 leave the region, so it can never land after the region closed, and it is
 repeated every 50 ms while the handler waits for the main thread, which
 reaches a call that started after an earlier cancel (between a check and its

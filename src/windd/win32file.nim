@@ -31,6 +31,10 @@ type
       ## Called immediately before each CreateFileW of a data handle: the
       ## window between the probe and the open, so a test can make the
       ## filesystem change in it deterministically.
+    beforeProbe*: proc (spelling: string; h: Handle)
+      ## Called on the open handle of a target seen empty, immediately before
+      ## the write probe asks its size again: the window between `readInfo` and
+      ## the probe, so a test can grow the file in it deterministically.
     probeHandle*: proc (spelling: string; h: Handle): Handle
       ## The handle the unbuffered probe's READ goes to: `h` itself, or (a test)
       ## another overlapped handle whose read stays pending until cancelled, so
@@ -52,7 +56,8 @@ proc realHooks*(): OpenHooks =
                                       DWORD(sizeof storage)) == 0:
         getLastError()
       else: 0'u32,
-    beforeOpen: proc (spelling: string; role: Role) = discard)
+    beforeOpen: proc (spelling: string; role: Role) = discard,
+    beforeProbe: proc (spelling: string; h: Handle) = discard)
 
 const bufferedUnit = 512
   ## The unit of a buffered handle whose filesystem gave no usable one. A
@@ -135,6 +140,20 @@ proc openHandle(path, spelling: string; plan: OpenPlan;
               (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
   var h = invalidHandleValue
   hooks.beforeOpen(spelling, role)
+  if plan.existsMeansChanged:
+    # A new stream named through a link (`of=link:s`). The creating open does
+    # not follow a reparse point at the leaf, so it would make the stream on
+    # the link object itself, where an existing `link:s` is followed to the
+    # file the link names. Refused before anything is created.
+    let base = streamBase(path)
+    if base.isSome:
+      let bw = toWide(base.get)
+      let attrs = getFileAttributesW(addr bw[0])
+      if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+        return err(fatal(WinddError(
+          kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
+          msg: "the target names a new stream of a symbolic link or junction; " &
+               "windd does not create a stream on a link")))
   let refused = if buffered: 0'u32 else: hooks.refuseOpen(spelling)
   if refused == 0:
     h = createFileW(addr w[0], plan.access, plan.share, nil, plan.createDisposition,
@@ -216,7 +235,10 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ##    file shorter than a unit gives a short read at EOF, which is the
   ##    answer, not a failure. Reading writes nothing.
   ##  - size == 0, target only (new or empty; a source of size 0 is never
-  ##    read, so it needs no probe): write one unit of zeros at offset 0,
+  ##    read, so it needs no probe), and still empty when the handle is asked
+  ##    again, immediately before the write (the file may have grown since
+  ##    `readInfo`, and zeros over its data would be lost; a grown file gets
+  ##    the read probe instead): write one unit of zeros at offset 0,
   ##    then setEof(0) on the same handle. The target was empty and is empty
   ##    again, and this happens before planning and before any truncate the
   ##    plan asks for, so nothing the user wanted is lost (its modification
@@ -227,7 +249,13 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
     return err(fatal(win32Error(opOpen, role, 0, pbr.error, spelling,
                                 "allocating the probe buffer")))
   let pb = pbr.get
-  let probeWrite = size == 0
+  var probeWrite = size == 0
+  if probeWrite:
+    hooks.beforeProbe(spelling, h)
+    var now: int64
+    if getFileSizeEx(h, addr now) == 0:
+      return err(fatal(win32Error(opOpen, role, 0, getLastError(), spelling)))
+    probeWrite = now == 0
   # The unit of zeros and its restoring set-end are one step: a stop must not
   # cut the restore short and leave the target non-empty (the cancel is held
   # off for as long as this scope lasts).
@@ -302,7 +330,8 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
                   maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit),
     caps: if role == rSrc: {cRead} else: {cRead, cWrite, cResize},
     identity: hi.identity, mode: hi.mode, attrs: hi.attrs,
-    buffered: buffered, bufferedWhy: bufferedWhy)))
+    buffered: buffered, bufferedWhy: bufferedWhy,
+    created: plan.createDisposition == CREATE_NEW)))
 
 proc openOnce(path, spelling: string; plan: OpenPlan; writeThrough, buffered: bool;
               bufferedWhy: string; hooks: OpenHooks;
@@ -355,7 +384,9 @@ proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallba
   let second = openOnce(path, spelling, again, writeThrough, true, refused.err.msg,
                         hooks, stop)
   if second.isErr: return err(OpenError(err: second.error.err, created: madeIt))
-  ok(second.get)
+  let f = second.get
+  f.facts.created = f.facts.created or madeIt     # the first open made it; the reopen found it
+  ok(f)
 
 proc openPlanned(path, spelling: string; plan: OpenPlan; writeThrough, allowFallback: bool;
                  hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =

@@ -3,7 +3,7 @@
 ## matrix (role x conv= disposition x what the probe saw) is a table test.
 ## win32file executes the plan.
 
-import std/options
+import std/[options, strutils]
 import vendor/results
 import endpoint, errors, probe, win32
 
@@ -55,6 +55,15 @@ proc identityUnreadable*(why: string): WinddError =
 const targetNoIdentity = "the probe could not read the file's identity, " &
                          "so it cannot be checked to be the file the probe saw"
 
+proc streamBase*(path: string): Option[string] =
+  ## For a path whose last component names a stream (`dir\f:s`), the path of
+  ## the file that holds it (`dir\f`); none for an ordinary path. The drive's
+  ## colon is never in the last component of the prefixed paths this is given.
+  let lead = max(path.rfind('\\'), path.rfind('/'))
+  let colon = path.find(':', lead + 1)
+  if colon <= lead + 1: none(string)          # no colon, or a leaf that starts with one
+  else: some(path[0 ..< colon])
+
 proc targetPin*(p: Probed): TargetPin =
   ## What the probe saw of a file target (kind okFile or okAbsent; admission
   ## has refused every other kind). Total: whether a file that could not be
@@ -99,8 +108,13 @@ proc targetPlan*(disposition: TargetDisposition; pin: TargetPin
                                            else: 0'u32))
   case pin.seen
   of pkIdentified:
-    plan.expect = some(pin.id)
-    plan.absentMeansChanged = not create
+    # A creating open (conv=excl) adopts nothing: it makes the file or collides
+    # with one, so there is no probed file for the handle to turn out to be. (A
+    # pin here would call a file this very open created "target changed" when
+    # the probed one was deleted in between, and leave it behind empty.)
+    if not create:
+      plan.expect = some(pin.id)
+      plan.absentMeansChanged = true
   of pkUnidentified:
     discard         # conv=excl only: nothing to compare, nothing to adopt
   of pkAbsent:

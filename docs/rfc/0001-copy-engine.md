@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0001"
 title      = "RFC-0001 \u2014 windd base: the unbuffered copy engine and device reads"
-state      = "implemented"
+state      = "complete"
 profile    = "rfc-flow@6"
 wiring     = "proven"
 review     = "floor"

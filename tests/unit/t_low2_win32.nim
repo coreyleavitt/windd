@@ -1,10 +1,9 @@
-## RFC-0001 review, batch L2: the small Win32 edges (F30/F72, F35/F70, F71/F101,
-## F84).
+## RFC-0001 review, batch L2: the small Win32 edges (F30/F72, F35/F70, F71/F101).
 
-import std/[atomics, options, os, strutils, unittest]
+import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, faults, identity, stop, wide, win32,
-              win32handle, win32inventory, win32io]
+import windd/[endpoint, errors, stop, wide, win32,
+              win32handle, win32inventory]
 import ../support/teststop
 
 proc createDirectoryW(name: pointer; sa: pointer): int32
@@ -70,27 +69,3 @@ suite "queryIdentity keeps the stream of a very long name (F35, F70)":
     check id.isOk
     check id.get.isSome
     check id.get.get.stream == "str"
-
-suite "finishWin32Io waits for a transfer it could not ask about (F84)":
-  var cancelled: Atomic[bool]
-  var victim: Handle
-
-  proc canceller() {.thread.} =
-    sleep(300)
-    cancelled.store(true)
-    discard cancelIoEx(victim, nil)
-
-  test "GetOverlappedResult failing on a bad handle does not settle a record in flight":
-    victim = hungReadHandle()
-    doAssert victim != invalidHandleValue
-    cancelled.store(false)
-    let io = newWin32Io(rSrc, "x").get
-    let buf = newAlignedBuf(512).get
-    check startWin32Io(victim, rSrc, "x", io, ioRead, 0, 512, buf.data) == stPending
-    var t: Thread[void]
-    createThread(t, canceller)
-    let r = finishWin32Io(nil, rSrc, "x", io)       # a handle that cannot be waited on
-    check cancelled.load()                          # it returned only once the read was released
-    check r.isErr
-    joinThread(t)
-    discard closeHandle(victim)

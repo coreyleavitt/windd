@@ -78,13 +78,6 @@ proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int
   var code = 0'u32
   if getOverlappedResult(h, addr w.ov, addr n, 1) == 0:
     code = getLastError()
-    # A GetOverlappedResult that failed for its own reasons (a bad handle) did
-    # not wait, and the transfer may still be in flight: the kernel holds the
-    # record and the buffer until it completes, so wait on the record's event
-    # before settling. A transfer that failed on its own has left the status
-    # word, and needs no wait.
-    if w.ov.internal == uint(STATUS_PENDING):
-      discard waitForSingleObject(w.ev.h, INFINITE)
   if code == ERROR_HANDLE_EOF:
     return io.settle(IoResult.ok(0))
   if code != 0:

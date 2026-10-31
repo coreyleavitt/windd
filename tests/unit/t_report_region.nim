@@ -12,6 +12,9 @@
 import std/[atomics, os, strutils, unittest]
 import windd/[cli, interrupt, stop, wide, win32, win32io]
 
+proc installed(): uint32 = 0
+  ## The test drives the handler itself (handleCtrl); runCli installs none.
+
 {.push stdcall, dynlib: "kernel32.dll".}
 proc SetStdHandle(which: uint32; h: Handle): int32 {.importc.}
 proc PeekNamedPipe(h: Handle; buf: pointer; size: uint32; read: ptr uint32;
@@ -37,7 +40,7 @@ proc workerMain(w: ptr Worker) {.thread.} =
   discard setEvent(w.ready)
   doAssert waitForSingleObject(w.go, boundMs.uint32) == WAIT_OBJECT_0
   {.cast(gcsafe).}:
-    w.code.store(runCli(w.args))
+    w.code.store(runCli(w.args, installed))
   discard setEvent(w.done)
 
 proc pressMain() {.thread.} =

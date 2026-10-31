@@ -1,9 +1,9 @@
 ## The executor: runs a plan, owns no policy.
 ##
 ## Slots. The engine owns a fixed set of slots, made once before any I/O: a
-## window buffer, a stage buffer, and one transfer record per endpoint. Every
-## transfer re-arms them (`start`); nothing is allocated per transfer. RFC-0001
-## runs depth 1: one slot plus the stage. A record that cannot be made (its
+## window buffer, a stage buffer when the plan stages (`needsStage`), and one
+## transfer record per endpoint. Every transfer re-arms them (`start`); nothing
+## is allocated per transfer. RFC-0001 runs depth 1: one slot plus the stage. A record that cannot be made (its
 ## event) is an allocation failure, reported before any I/O.
 ##
 ## The safety rule. Once a transfer is issued the kernel holds pointers into

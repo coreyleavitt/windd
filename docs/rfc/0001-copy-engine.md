@@ -470,9 +470,9 @@ proc classify(spelling: string): Result[EndpointSpec, Refusal]
 type SrcRoute = enum srFile, srDevice    # one route type per role: no impossible arm
 type DstRoute = enum dsFile, dsNull
 proc admitSource(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal]
-proc admitTarget(spelling: string; hint: Hint; probed: Option[ObjectKind]): Result[DstRoute, Refusal]
-proc refusedBySpelling(hint: Hint): bool  # disk:/vol: target: admitTarget refuses it whatever the probe (none) says
-# admitTarget is the only place a device target is refused. Ordering contract
+proc admitTarget(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal]
+proc refusedBySpelling(hint: Hint): bool  # disk:/vol: target: refused by deviceTargetRefusal(spelling), no probe result consulted
+# admitTarget and deviceTargetRefusal are the only places a device target is refused. Ordering contract
 # (pinned by t_endpoints): a disk:/vol: target is refused before the source is
 # probed, so a device-target refusal (exit 1) precedes any source error; the
 # target is still probed with zero access for its `probe role=dst` trace line.
@@ -511,7 +511,8 @@ type
     oldLen: int64                  # the target's length at plan time
     unit: int                      # max(src.unit, dst.unit)
     srcEnd: int64                  # source length rounded up to its own unit (int64.high: none)
-    needsTargetRead: bool          # some transfer keeps target bytes; computed once
+    needsTargetRead: bool          # some transfer keeps target bytes; from three windows
+    needsStage: bool               # some source read is staged; the engine allocates the stage only then
     transfer: int                  # multiple of unit, <= both maxTransfers
     notrunc: bool
     truncateTo: Option[int64]      # applied before the first write
@@ -944,6 +945,13 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 | 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
 | 4 | interrupted; target is exactly the confirmed prefix |
 
+The handler is installed for a copy only (`runCli` asks for it in the copy
+arm): `--help`, `--version` and `windd list` start no work a stop could cut
+short, so they run, with the system's default Ctrl+C, even where the install
+fails; a copy that cannot install it does not start (exit 2, nothing touched).
+`SetConsoleCtrlHandler` needs no console, so a detached or redirected run
+installs it.
+
 Ctrl+C and Ctrl+Break set an atomic stop flag and a manual-reset stop event
 (together one `StopSignal`). Ctrl+C stops opening and reading: while the main
 thread is inside the cancellable region, the handler also calls
@@ -969,7 +977,7 @@ are released; a stop seen where the region closes ends the run before the
 target is truncated or the first byte moves (exit 4, "nothing was copied"; a
 target the open created is left empty and the message says so, also when the
 stop aborted the open itself after it had created the file, in either the
-unbuffered or the buffered reopen: "the empty target ... was created"). An issued
+unbuffered or the buffered reopen: "the empty target ... was created"; a planner refusal after the open created the target says it too, and the file is reported, not deleted). An issued
 write, the final length fix and the flush complete, and the report is printed:
 none is ever cancelled. The engine finishes the in-flight transfer and its
 edge fix-up, sets the final length, prints the summary and exits 4. An

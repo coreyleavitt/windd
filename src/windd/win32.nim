@@ -79,6 +79,7 @@ const
   STATUS_BUFFER_OVERFLOW* = cast[int32](0x80000005'u32)
   STATUS_CANCELLED* = cast[int32](0xC0000120'u32)
   STATUS_PENDING* = 0x103'i32
+  STATUS_INVALID_HANDLE* = cast[int32](0xC0000008'u32)
 
   # FS_INFORMATION_CLASS and FILE_INFORMATION_CLASS values for the Nt calls
   FileFsDeviceInformationClass* = 4'i32

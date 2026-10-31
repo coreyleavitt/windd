@@ -35,16 +35,24 @@ proc settled*(h: Handle; iosb: var IoStatusBlock; status: int32;
   ## answers pending, so this is the identity there. With a stop signal the
   ## wait also wakes on the stop: the request is then cancelled (CancelIoEx)
   ## and still waited for, because the IOSB must not be read, nor its owner
-  ## return, while the request is pending.
+  ## return, while the request is pending. A wait the OS refuses (a bad
+  ## handle) settles nothing: if the IOSB still says pending, the answer is
+  ## STATUS_INVALID_HANDLE, a failure, never the pending status read as success.
   if status != STATUS_PENDING: return status
+  var waited: bool
   if stop.hasWake:
     var hs = [h, Handle(stop.waitable)]
-    if waitForMultipleObjects(2, addr hs[0], 0, INFINITE) == WAIT_OBJECT_0 + 1:
+    let r = waitForMultipleObjects(2, addr hs[0], 0, INFINITE)
+    if r == WAIT_OBJECT_0 + 1:
       discard cancelIoEx(h, nil)
-      discard waitForSingleObject(h, INFINITE)
+      waited = waitForSingleObject(h, INFINITE) == WAIT_OBJECT_0
+    else:
+      waited = r == WAIT_OBJECT_0
   else:
-    discard waitForSingleObject(h, INFINITE)
-  cast[int32](cast[uint](iosb.status) and 0xFFFFFFFF'u)
+    waited = waitForSingleObject(h, INFINITE) == WAIT_OBJECT_0
+  let final = cast[int32](cast[uint](iosb.status) and 0xFFFFFFFF'u)
+  if not waited and final == STATUS_PENDING: return STATUS_INVALID_HANDLE
+  final
 
 proc ntQueryFile*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
                   cls: int32; stop: StopSignal): int32 =
@@ -64,8 +72,17 @@ proc queryIdentity*(h: Handle; role: Role; stop: StopSignal
   type R = Result[Option[FileIdentity], WinddError]
   var stream = ""
   var iosb: IoStatusBlock
-  var buf: array[2052, byte]
-  let nameStatus = ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
+  # The stream is the end of the name, so a name cut to the buffer would lose
+  # it: STATUS_BUFFER_OVERFLOW reports the full length, and the query is asked
+  # again with room for it.
+  var buf = newSeq[byte](2052)
+  var nameStatus = ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
+                               FileNameInformationClass, stop)
+  if nameStatus == STATUS_BUFFER_OVERFLOW:
+    let need = int(cast[ptr uint32](addr buf[0])[]) + 4
+    if need > buf.len:
+      buf = newSeq[byte](need)
+      nameStatus = ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
                                FileNameInformationClass, stop)
   if stop.cancelledByStop(ntCode(nameStatus)): return R.err(stoppedAt(opOpen, role))
   if ntOk(nameStatus):
@@ -77,6 +94,9 @@ proc queryIdentity*(h: Handle; role: Role; stop: StopSignal
   if getFileInformationByHandleEx(h, FileIdInfoClass, addr info, DWORD(sizeof info)) != 0:
     return R.ok(some(FileIdentity(volume: info.volumeSerialNumber, fileId: info.fileId,
                                   stream: stream, source: idFileId)))
+  # A query the stop cancelled is the stop; it is not "FileIdInfo unsupported",
+  # which would fall through to the weaker index identity.
+  if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(opOpen, role))
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
     if stop.cancelledByStop(getLastError()): return R.err(stoppedAt(opOpen, role))

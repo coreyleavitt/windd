@@ -341,3 +341,18 @@ During this round the host ran out of commit charge (a Python process unrelated 
 | round | in-scope C/H/M | from the previous round's fixes |
 |-------|----------------|----------------------------------|
 | 5 | 0 | 0 (5 Low) |
+
+## Low-findings round (Corey's request, after the floor)
+
+Corey asked for the deferred Lows to be fixed now. Serial batches, each on its own branch:
+
+| batch | findings |
+|-------|----------|
+| L1 parsing and text | F27, F28, F29, F32, F33, F34, F36, F86 |
+| L2 Win32 and open edges | F30, F35, F37, F67, F69, F70, F71, F72, F84, F87, F101, F106, F107 |
+| L3 cli, engine and types | F47, F50, F63, F64, F65, F73, F99, F100, F102 |
+| L4 interrupt and trace | F38, F45, F83, F85 |
+| L5 tests | F43, F46, F48, F66, F88, F103, F104, F105, F108 |
+| L6 tooling and host | F39, F40, F41, F42, F44, F68, F74 |
+
+Left with the document that owns them: F31 (RFC-0007 s11a1); F49 (a constraint on RFC-0005, not a defect in this surface). A verify-only round and the full gate follow the last batch.

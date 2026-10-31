@@ -9,7 +9,8 @@
 ## destroyed its globals when exit procedures run, and a string or seq read
 ## there faults.
 
-import std/[exitprocs, os]
+import std/[exitprocs, os, strutils]
+import windd/wide
 
 const
   attrDirectory = 0x10'u32
@@ -20,8 +21,29 @@ proc removeDirectoryW(name: pointer): int32 {.importc: "RemoveDirectoryW", stdca
 proc deleteFileW(name: pointer): int32 {.importc: "DeleteFileW", stdcall, dynlib: "kernel32".}
 
 proc wide(s: string): seq[uint16] =
-  for c in s: result.add uint16(ord(c))        # scratch names are ASCII
-  result.add 0
+  ## A real UTF-8 to UTF-16 conversion: a temp path with a non-ASCII character
+  ## (a user name, say) must name the same directory the narrow calls do, or
+  ## the tree is never removed.
+  toWide(s)
+
+proc comparable(p: string): string =
+  ## Separators unified, `.` and `..` resolved, no trailing separator, ASCII
+  ## case folded: enough to tell whether two spellings name one directory.
+  var s = normalizedPath(p.replace('/', '\\')).replace('/', '\\')
+  while s.len > 3 and s.endsWith('\\'): s.setLen(s.len - 1)
+  s.toLowerAscii
+
+proc scratchRefusal*(path, tempRoot: string): string =
+  ## Why `path` may not be registered for removal at exit, or "" when it may:
+  ## an empty path, the temp root itself (removing it would delete every
+  ## other process's temp files), or anything outside the temp root.
+  if path.len == 0: return "empty path"
+  let p = comparable(path)
+  let r = comparable(tempRoot)
+  if p == r: return "the temp root itself"
+  if not p.startsWith(r.strip(leading = false, chars = {'\\'}) & "\\"):
+    return "outside the temp root"
+  ""
 
 proc removeTree*(path: string) =
   ## Remove `path` and everything under it; never raises.
@@ -54,6 +76,9 @@ proc cleanupAll() {.noconv.} =
     e = e.next
 
 proc register(path: string) =
+  let why = scratchRefusal(path, getTempDir())
+  if why.len > 0:
+    raise newException(ValueError, "scratch: refusing to register '" & path & "' for removal: " & why)
   if not hooked:
     hooked = true
     addExitProc(cleanupAll)
@@ -64,8 +89,15 @@ proc register(path: string) =
   head = e
 
 proc scratchDir*(root, name: string): string =
-  ## `<temp>/<root>/<name>`, emptied first and removed at exit.
+  ## `<temp>/<root>/<name>`, emptied first and removed at exit. An empty
+  ## `root` or `name` would name the temp root (or `<temp>/<root>`) itself: refused
+  ## before anything is emptied.
+  if root.len == 0 or name.len == 0:
+    raise newException(ValueError, "scratch: scratchDir needs a non-empty root and name")
   let dir = getTempDir() / root / name
+  let why = scratchRefusal(dir, getTempDir())
+  if why.len > 0:
+    raise newException(ValueError, "scratch: refusing '" & dir & "': " & why)
   removeTree(dir)
   createDir(dir)
   register(getTempDir() / root)       # the root, once its children are gone

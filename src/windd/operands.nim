@@ -340,18 +340,16 @@ proc mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
     return err(usageErr(operand & " is too large: it overflows a byte offset"))
   ok(n * unit)
 
-type PolicyBits* = object
+type CopyPolicy* = object
   ## What the operands ask of the endpoints, apart from the plan.
   excl*, nocreat*, writeThrough*, flush*: bool
   srcDirect*, dstDirect*: bool   ## iflag=direct / oflag=direct: no buffered fallback
-  status*: Status
 
-proc policy*(o: Operands): PolicyBits =
-  PolicyBits(excl: cvExcl in o.conv, nocreat: cvNocreat in o.conv,
+proc policy*(o: Operands): CopyPolicy =
+  CopyPolicy(excl: cvExcl in o.conv, nocreat: cvNocreat in o.conv,
              writeThrough: o.oflag * {ofSync, ofDsync} != {},
              flush: o.conv * {cvFsync, cvFdatasync} != {},
-             srcDirect: ifDirect in o.iflag, dstDirect: ofDirect in o.oflag,
-             status: o.status)
+             srcDirect: ifDirect in o.iflag, dstDirect: ofDirect in o.oflag)
 
 proc toPlanRequest*(o: Operands): Result[PlanRequest, UsageError] =
   ## Applies ibs/obs units and the _bytes flags, with overflow checking, and

@@ -264,7 +264,6 @@ suite "policy":
     check not p.nocreat
     check p.writeThrough
     check p.flush
-    check p.status == stNoxfer
     check policy(okOf("oflag=dsync")).writeThrough
     check policy(okOf("conv=fdatasync")).flush
     check policy(okOf("conv=nocreat")).nocreat

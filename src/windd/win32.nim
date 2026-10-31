@@ -121,6 +121,7 @@ const
   FORMAT_MESSAGE_FROM_SYSTEM* = 0x1000'u32
 
   CP_UTF8* = 65001'u32
+  WC_ERR_INVALID_CHARS* = 0x80'u32
 
 let invalidHandleValue* = cast[Handle](-1)
 

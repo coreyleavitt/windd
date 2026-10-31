@@ -44,6 +44,20 @@ suite "interval gating":
     check p.tick(1, ms(1), 0).len > 0
     check p.tick(2, ms(2), 0).len > 0
 
+suite "interval override":
+  test "a positive integer is milliseconds":
+    check intervalFromMs("250") == ms(250)
+
+  test "empty, zero, negative and non-numeric fall back to one second":
+    for text in ["", "0", "-5", "abc", "99999999999999999999"]:
+      check intervalFromMs(text) == ms(1000)
+
+  test "the largest integer clamps instead of overflowing the Duration":
+    let d = intervalFromMs("9223372036854775807")
+    check d.inNanoseconds > 0
+    var p = initProgress(d)
+    check p.tick(1, ms(1000), 0) == ""
+
 suite "redirected form":
   test "whole newline-terminated lines, no carriage return":
     var p = initProgress(ms(1000))

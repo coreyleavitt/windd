@@ -40,7 +40,10 @@ proc isDeviceEndpoint*(spec: EndpointSpec): bool =
   of '.': true
   of '?':
     let rest = p[4 .. ^1]
-    let drive = rest.len >= 2 and rest[0] in Letters and rest[1] == ':'
+    # `\\?\C:` with nothing after the colon is the volume; only `\\?\C:\...`
+    # is a file.
+    let drive = rest.len >= 3 and rest[0] in Letters and rest[1] == ':' and
+                rest[2] == '\\'
     let unc = rest.len >= 3 and rest[0 .. 2].toLowerAscii == "unc" and
               (rest.len == 3 or rest[3] == '\\')
     not (drive or unc)
@@ -55,7 +58,10 @@ proc classify*(spelling: string): Result[EndpointSpec, Refusal] =
     let n = spelling[5 .. ^1]
     if n.len == 0 or n.len > 4 or not n.allCharsInSet(Digits):
       return refuse("bad disk number in '" & spelling & "' (expected disk:N, e.g. disk:0)")
-    return ok(EndpointSpec(spelling: spelling, path: "\\\\.\\PhysicalDrive" & n,
+    # disk:007 is disk 7: the device name carries no leading zeros.
+    var digits = n
+    while digits.len > 1 and digits[0] == '0': digits.delete(0 .. 0)
+    return ok(EndpointSpec(spelling: spelling, path: "\\\\.\\PhysicalDrive" & digits,
                            hint: hkDisk))
 
   if lower.startsWith("vol:"):

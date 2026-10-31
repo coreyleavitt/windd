@@ -23,6 +23,16 @@ type Progress* = object
   nextNs: int64         # elapsed at which the next line is due
   shown: int            # columns of the console line on screen (GNU progress_len)
 
+proc intervalFromMs*(text: string): Duration =
+  ## The WINDD_PROGRESS_INTERVAL_MS override: one second unless `text` is a
+  ## positive integer, and clamped so the Duration itself cannot overflow
+  ## (an interval that long never fires, which is what was asked for).
+  var ms = 1000'i64
+  try: ms = parseBiggestInt(text)
+  except ValueError: discard
+  if ms <= 0: ms = 1000
+  initDuration(milliseconds = min(ms, high(int64) div 1_000_000))
+
 proc initProgress*(interval: Duration): Progress =
   let ns = max(interval.inNanoseconds, 1'i64)
   Progress(intervalNs: ns, nextNs: ns)

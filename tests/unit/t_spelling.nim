@@ -22,6 +22,12 @@ suite "device spellings":
     check r.get.path == "\\\\.\\PhysicalDrive3"
     check r.get.hint == hkDisk
 
+  test "leading zeros in disk:N are dropped from the device name":
+    check classify("disk:007").get.path == "\\\\.\\PhysicalDrive7"
+    check classify("disk:0").get.path == "\\\\.\\PhysicalDrive0"
+    check classify("disk:000").get.path == "\\\\.\\PhysicalDrive0"
+    check classify("disk:007").get.hint == hkDisk
+
   test "vol:X and vol:X: map to the drive device with a volume hint":
     for s in ["vol:C", "vol:C:", "vol:c"]:
       let r = classify(s)
@@ -104,6 +110,10 @@ suite "isDeviceEndpoint":
     for s in ["\\\\.\\E:", "\\\\.\\PhysicalDrive3", "\\\\?\\Volume{abc}",
               "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1",
               "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1"]:
+      check dev(s)
+
+  test "a bare \\\\?\\X: is the volume, not a file":
+    for s in ["\\\\?\\C:", "\\\\?\\c:"]:
       check dev(s)
 
   test "file paths are not devices":

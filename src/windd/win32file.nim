@@ -43,9 +43,14 @@ type
     reprobe*: proc (path: string; role: Role; stop: StopSignal): Result[Probed, WinddError]
       ## The probe an open makes again to tell a dangling link from a leaf that
       ## appeared; a test makes it fail or stop.
+    readback*: proc (spelling: string; info: var HandleInfo)
+      ## After the open handle's size, attributes, mode and identity are read:
+      ## a test replaces what a provider could not have answered (an identity
+      ## no query can establish), which no filesystem of a container does.
 
 proc realHooks*(): OpenHooks =
   OpenHooks(
+    readback: proc (spelling: string; info: var HandleInfo) = discard,
     probeHandle: proc (spelling: string; h: Handle): Handle = h,
     reprobe: proc (path: string; role: Role; stop: StopSignal): Result[Probed, WinddError] =
       probe(path, role, stop),
@@ -312,7 +317,8 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   let role = plan.role
   var owned = OsHandle(h: h)
   if role == rDst: ? verifyIsFile(h, role, stop)
-  let hi = ?readInfo(h, role, spelling, stop)
+  var hi = ?readInfo(h, role, spelling, stop)
+  hooks.readback(spelling, hi)
   # A handle at a leaf the probe saw absent, from an open that does not create:
   # it has appeared since.
   if plan.openedMeansChanged: return err(changed(role))

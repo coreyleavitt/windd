@@ -14,7 +14,7 @@
 ##  - the buffer allocator is the engine's own injection point.
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, nobuf, trace, wide, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, interrupt, nobuf, stop, trace, wide, win32, win32error, win32file, win32io
 
 type
   Fault* = enum
@@ -31,6 +31,7 @@ type
     fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
     fBlockOpen = ".blockopen."  ## the target's open blocks in a synchronous Win32 call nothing completes; only CancelSynchronousIo ends it, and its error is the open's
 
+    fSwap = ".swap."            ## immediately before the target's data open (once) the file at the target is moved aside to <spelling>.swapped (if there is one) and a new one holding "THEIRS" put in its place: an existing target changes identity, an absent one appears
     fHangProbe = ".hangprobe." ## the source's open-time read probe never completes by itself; only a stop ends it (a source that stalls at the first read)
 
   FaultSpec* = set[Fault]
@@ -42,7 +43,8 @@ const
   markers* = allMarkers()
     ## Every marker, derived from the enum, for tests that must cover all.
   runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang}
-  stallMs = 3000
+  stallBoundMs = 60000
+  swapContent* = "THEIRS"
   errIoDevice = 1117'u32
   errNotEnoughMemory = 8'u32
 
@@ -160,12 +162,22 @@ method flush*(e: FaultEndpoint): Result[void, WinddError] =
 proc faultHooks*(): OpenHooks =
   ## The real hooks, with the open-time faults of the spelling laid over them.
   let real = realHooks()
+  var swapped = false
   OpenHooks(
     beforeOpen: proc (spelling: string; role: Role) =
       real.beforeOpen(spelling, role)
-      if fStall in parseFaults(spelling):
+      let fs = parseFaults(spelling)
+      if fStall in fs:
         faultTrace "fault stall pending"
-        sleep(stallMs),
+        # Ends when the stop arrives, so a press cannot miss it by a margin; the
+        # bound only keeps a run nobody interrupts from waiting forever.
+        discard waitAny([stopSignal().waitable], stallBoundMs)
+      if fSwap in fs and role == rDst and not swapped:
+        swapped = true
+        try:
+          if fileExists(spelling): moveFile(spelling, spelling & ".swapped")
+          writeFile(spelling, swapContent)
+        except OSError, IOError: discard,
     refuseOpen: proc (spelling: string): uint32 =
       let fs = parseFaults(spelling)
       if fBlockOpen in fs: blockInSyncCall("fault blockopen pending")
@@ -182,6 +194,7 @@ proc faultHooks*(): OpenHooks =
           return hung
       real.probeHandle(spelling, h),
     reprobe: real.reprobe,
+    readback: real.readback,
     beforeProbe: real.beforeProbe,
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)

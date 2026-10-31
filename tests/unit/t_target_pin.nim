@@ -3,15 +3,13 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, probe, stop, win32, win32error, win32file]
-import ../support/teststop
+import windd/[endpoint, errors, identity, probe, stop, win32, win32error, win32file, win32handle]
+import ../support/[scratch, teststop]
 
 proc fresh(name: string): string =
-  ## A scratch directory for one test, emptied first.
-  let dir = getTempDir() / "windd-f54" / name
-  if dirExists(dir): removeDir(dir)
-  createDir(dir)
-  dir
+  ## A scratch directory for one test, emptied first and removed at exit with
+  ## any junction or link in it (never followed).
+  scratchDir("windd-f54", name)
 
 proc raceHooks(onOpen: proc ()): OpenHooks =
   ## The real hooks, with `onOpen` run before the first data open only.
@@ -279,6 +277,29 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
     check r.error.kind == ekIo
     check r.error.code == 5'u32
     check "target changed" notin $r.error
+
+suite "the buffered reopen of a file whose identity was never read (F105)":
+  test "refused as unreadable, not as a changed target; the file this run created is reported":
+    # Only an open that creates (an absent target) reaches the probe with no
+    # pin to hold it to, so only there can the identity be unread when the
+    # unbuffered probe is refused. No container filesystem answers without an
+    # identity: the readback hook takes it away.
+    let path = fresh("noidreopen") / "t.bin"
+    var hooks = realHooks()
+    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    hooks.readback = proc (spelling: string; info: var HandleInfo) =
+      info.identity = Identity(kind: idUnverifiable)
+    let p = probe(path, rDst, noStop())
+    doAssert p.isOk
+    let r = openTargetFile(path, path, targetPin(p.get), hooks = hooks, stop = noStop())
+    check r.isErr
+    check r.error.err.kind == ekTargetRefused
+    check failureClass(r.error.err) == ecUsage
+    check "identity could not be read" in $r.error.err
+    check "target changed" notin $r.error.err
+    check path in $r.error.err
+    check r.error.created
+    check fileExists(path) and getFileSize(path) == 0
 
 suite "the write probe never writes over a file that grew (F69)":
   test "a target seen empty that grows before the probe keeps its length":

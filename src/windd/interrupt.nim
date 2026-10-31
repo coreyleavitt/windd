@@ -28,6 +28,7 @@ import endpoint, stop, win32
 
 var stopFlag: Atomic[bool]
 var handling: Atomic[bool]    # a press is being handled; the next one is the override
+var cancelRoundCount: Atomic[int]   # passes the handler has made through {check region, cancel}
 var stopEvent: Handle         # manual-reset, set by the handler beside stopFlag
 var finished: Handle          # manual-reset event, set when the main thread is done
 var mainThread: Handle        # a real handle to the thread to cancel, for CancelSynchronousIo
@@ -50,6 +51,14 @@ proc stopSignal*(): StopSignal =
   ## signal could never wake a wait, which is a caller's bug, not a value.
   doAssert stopEvent != nil, "stopSignal: initInterrupt has not made the stop event"
   initStop(addr stopFlag, Waitable(stopEvent))
+
+proc cancelRounds*(): int =
+  ## How many times the handler has decided whether to cancel (and cancelled,
+  ## when the main thread was in the region) since `initInterrupt`. A test that
+  ## must act only after the cancel has been issued, or ruled out, waits for
+  ## this to reach 1 instead of sleeping: the flag and the event are up well
+  ## before the first round, so they say nothing about the cancel.
+  cancelRoundCount.load()
 
 proc handleCtrl*(ctrlType: DWORD): bool =
   ## What the console handler does, callable without a console: true when the
@@ -84,6 +93,7 @@ proc handleCtrl*(ctrlType: DWORD): bool =
         if cancellable and shielded == 0 and mainThread != nil:
           discard cancelSynchronousIo(mainThread)
         releaseSRWLockExclusive(addr regionLock)
+        discard cancelRoundCount.fetchAdd(1)
         # No event to wait on (initInterrupt partly failed): do not spin.
         if finished == nil: break
         if waitForSingleObject(finished, cancelPeriodMs) != WAIT_TIMEOUT: break
@@ -105,6 +115,7 @@ proc initInterrupt*(target: Handle): uint32 {.discardable.} =
   ## stop cannot wake a wait, which is a failure to install.
   stopFlag.store(false)
   handling.store(false)
+  cancelRoundCount.store(0)
   finished = createEventW(nil, 1, 0, nil)
   if finished == nil: result = getLastError()
   stopEvent = createEventW(nil, 1, 0, nil)

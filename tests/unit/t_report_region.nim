@@ -17,7 +17,7 @@
 ## cancel is aimed at), with the handler's logic driven through `handleCtrl`.
 
 import std/[atomics, os, strutils, unittest]
-import windd/[cli, interrupt, stop, wide, win32, win32io]
+import windd/[cli, interrupt, wide, win32]
 import ../support/scratch
 
 proc installed(): uint32 = 0
@@ -98,7 +98,15 @@ proc pressDuringReport(args: seq[string]): Report =
 
   var press: Thread[void]
   createThread(press, pressMain)
-  doAssert waitAny([stopSignal().waitable], boundMs.uint32) == 0
+  # Wait for the handler's first pass through {check region, cancel}, not for
+  # the stop signal: the flag and event are up before that pass, so a drain
+  # that followed them could unblock the write before the cancel was issued
+  # and the test would pass with reports cancellable again (F115).
+  waited = 0
+  while cancelRounds() < 1 and waited < boundMs:
+    sleep(1)
+    inc waited
+  doAssert cancelRounds() >= 1, "the handler never made its first cancel pass"
 
   var chunk: array[8192, byte]
   waited = 0

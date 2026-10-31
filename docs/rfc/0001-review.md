@@ -129,14 +129,14 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F35 | fixed (ba34095; t_low2_win32) | reviewer | `streamName` truncates names over ~1022 chars (`probe.nim:56-71`). |
 | F36 | fixed (58153d2; t_inventory_render) | reviewer | Inventory cuts strings by byte and passes bytes >= 0x80 as raw chars (`inventory.nim`, `win32inventory.nim:58-65`). |
 | F37 | wontfix (nothing is written before classification and the pin check; a zero-access open then a second open adds a race of its own) | reviewer | Target opened read/write by name before handle classification (nothing written; reopen-after-classify or `FILE_FLAG_OPEN_REPARSE_POINT`) (`win32file.nim:51-85`). |
-| F38 | open | reviewer | `WINDD_TRACE` target unconstrained and re-opened per event (`trace.nim:44-50`). |
+| F38 | fixed (c9a40a0; t_trace; device-namespace target refused, links still followed; the reopen item was stale) | reviewer | `WINDD_TRACE` target unconstrained and re-opened per event (`trace.nim:44-50`). |
 | F39 | open | reviewer | Demote output dir under `C:\ProgramData` with inherited ACL, read and recursively deleted by the elevated script (`Demote.psm1`). |
 | F40 | open | reviewer | A killed host run leaves `windd-test-user` and inheritable ACEs; `Test-PubliclyReadable` prefix match has no separator boundary; `Grant-DemotionAccess` always creates the user; `Invoke-Demoted` swallows timeouts and retries. |
 | F41 | open | reviewer | VHD fixture formats disk `$n` without re-checking it is the VHD (`New-FixedVhd.ps1`). |
 | F42 | open | reviewer | host.yml: no `permissions:` block, `persist-credentials` default, actions pinned by tag; Dockerfile base pinned by tag, not digest. |
 | F43 | open | reviewer | Cleanup (`removeFile`, `icacls /remove`) not in `defer`/`finally` in several e2e tests. |
 | F44 | open | reviewer | `dev.ps1`/`container.ps1`: unit and e2e `t_operands.nim` share a nimcache and exe name; discovery only `t_*.nim`; `StartsWith($repo)` accepts a sibling dir; missing docker throws raw. |
-| F45 | open | reviewer | Ctrl handler's blocking wait and CTRL_CLOSE bound have no discriminating vector (`interrupt.nim:23-24`). |
+| F45 | fixed (c9a40a0; t_interrupt_handler) | reviewer | Ctrl handler's blocking wait and CTRL_CLOSE bound have no discriminating vector (`interrupt.nim:23-24`). |
 | F46 | open | reviewer | `targetChangedMsg` race and the identity-mismatch arm have no producer in any test (`win32file.nim:78-86`). |
 | F47 | fixed (cd549ba; refactor under green; plan.nim branches are live; no-length branch goes with RFC-0007 s22b) | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
 | F48 | open | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
@@ -237,9 +237,9 @@ reaches any synchronous call rather than only the pre-copy ones.
 
 | id | status | verdict | finding |
 |----|--------|---------|---------|
-| F83 | open | reviewer | `interrupt.nim` state is loose globals; `interruptDone` closes `mainThread` racing the handler's read; `stopSignal()` before init yields a wake-less signal; `initStop`'s assertion text. |
+| F83 | fixed (c9a40a0; t_stop_signal; interruptDone race fixed by reasoning, no deterministic test; globals go with F97) | reviewer | `interrupt.nim` state is loose globals; `interruptDone` closes `mainThread` racing the handler's read; `stopSignal()` before init yields a wake-less signal; `initStop`'s assertion text. |
 | F84 | wontfix (finishWin32Io item unreachable: a test passed on the old code; awaitRead fallback goes with F95 in RFC-0007) | reviewer | `waitFailed` paths: `awaitRead` falls back to a stop-blind `finish`; `finishWin32Io` settles a record whose `GetOverlappedResult` failed without re-checking it is no longer pending (no realistic trigger). |
-| F85 | open | reviewer | `win32io` keeps free procs beside `OverlappedEndpoint` for the pre-endpoint probe; `HangIo` reimplements event creation; `awaitRead`/`awaitOverlapped` duplicate wait-with-stop; `stop.nim` imports `endpoint` for `Waitable`. |
+| F85 | fixed (c9a40a0; HangIo removed; Waitable move is RFC-0007 s12b; free procs serve the pre-endpoint probe; the wait goes with F95) | reviewer | `win32io` keeps free procs beside `OverlappedEndpoint` for the pre-endpoint probe; `HangIo` reimplements event creation; `awaitRead`/`awaitOverlapped` duplicate wait-with-stop; `stop.nim` imports `endpoint` for `Waitable`. |
 | F86 | fixed (58153d2; t_nobuf; bufferedWhy left: keeping the code would change pinned notice text) | reviewer | `bufferedNotice` has two overloads with different newline rules; `bufferedWhy` keeps only the message. |
 | F87 | fixed (ba34095; t_target_pin, t_open_plan; link:stream refused, excl delete race, RFC documents identity-less refusal; buffered CREATE_NEW retry left: no known filesystem triggers it) | reviewer | Target open edges: the buffered retry of a `probedAbsent` target after a `phOpen` fallback repeats `CREATE_NEW`; `conv=excl` racing a delete leaves an empty file; an identity-less provider (some SMB/WebDAV) refuses an existing target with no documented escape; `of=link:stream` lands on the link object. |
 | F88 | open | reviewer | Tests: vacuous `t_stop_wait` flag-only case; `t_cancel_real` bad-handle case never finishes the record; no engine `waitFailed` test; `t_interrupt_handler` leaks handles; temp dirs and junctions left by `t_target_pin`; `windd list` ignores the stop. |

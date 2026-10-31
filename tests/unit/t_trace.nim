@@ -59,6 +59,16 @@ suite "tracer":
     check not traceTargetRefused(p)
     check not traceTargetRefused(r"\\?\C:\x\trace.txt")   # a file through the long-path prefix
     check not traceTargetRefused("")
+    # CreateFile reads `/` as `\`: every mixed spelling of the device namespace
+    # is the same device (F110).
+    check traceTargetRefused("//./PhysicalDrive1")
+    check traceTargetRefused("//?/Volume{00000000-0000-0000-0000-000000000000}/x")
+    check traceTargetRefused(r"/\.\PhysicalDrive1")
+    check traceTargetRefused(r"\/./PhysicalDrive1")
+    check traceTargetRefused("//./" & p)
+    check not traceTargetRefused("//?/C:/x/trace.txt")    # still a file
+    check not traceTargetRefused(r"\/?\C:\x\trace.txt")
+    check not traceTargetRefused("x/y/trace.txt")
     let t = newTracer(dev)
     t.traceFlush(rDst)
     t.close()

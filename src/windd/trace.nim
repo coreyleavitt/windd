@@ -23,8 +23,11 @@ proc traceTargetRefused*(path: string): bool =
   ## would make the append write text into a disk or volume. Refused from the
   ## spelling, by the same rule the copy's own operands use. A link at a file
   ## path is followed as for any file the user names; only the spelling is
-  ## constrained.
-  path.len > 0 and isDeviceEndpoint(EndpointSpec(spelling: path, path: path, hint: hkPath))
+  ## constrained. `/` is read as `\` by CreateFile, so the check runs on the
+  ## text with every `/` turned into `\` (`//./PhysicalDrive1`, `/\.\...`).
+  ## Pure text: no Win32 call decides it. faults.nim uses this same proc.
+  if path.len == 0: return false
+  isDeviceEndpoint(EndpointSpec(spelling: path, path: path.replace('/', '\\'), hint: hkPath))
 
 proc newTracer*(path: string): Tracer =
   ## A refused target (`traceTargetRefused`) gives a silent tracer, as no path does.

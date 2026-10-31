@@ -136,8 +136,8 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
     caps: {cRead}, mode: info.get.mode, attrs: info.get.attrs,
     evidence: some(cls.evidence))))
 
-proc openDevice*(path, spelling: string; hint = hkPath; deviceType = 0'u32;
-                 stop: StopSignal): Result[Win32Device, WinddError] =
+proc openDevice*(path, spelling: string; stop: StopSignal; hint = hkPath;
+                 deviceType = 0'u32): Result[Win32Device, WinddError] =
   ## `path` is the spelling layer's output. `hint` is what the spelling said
   ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
   ## told apart by its handle. The queries are stop-aware: a stop that aborts

@@ -27,7 +27,7 @@ proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, WinddError] =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  let r = openTargetFile(path, path, targetPin(p.get), disposition, hooks = hooks,
+  let r = openTargetFile(path, path, targetPin(p.get), disposition = disposition, hooks = hooks,
                          stop = noStop())
   if r.isOk: ok(r.get) else: err(r.error.err)
 
@@ -147,7 +147,7 @@ suite "a probed file is opened as it is, never recreated (F54)":
   test "conv=excl needs no identity: an existing target with an unreadable one collides (exit 2)":
     let path = fresh("noidexcl") / "t.bin"
     writeFile(path, "DATA")
-    let r = openTargetFile(path, path, targetPin(Probed(kind: okFile)), tdCreateNew,
+    let r = openTargetFile(path, path, targetPin(Probed(kind: okFile)), disposition = tdCreateNew,
                            stop = noStop())
     check r.isErr
     check r.error.err.kind == ekIo
@@ -261,7 +261,7 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
     var hooks = realHooks()
     hooks.reprobe = proc (path: string; role: Role; stop: StopSignal
                          ): Result[Probed, WinddError] =
-      err(stoppedAt(opOpen, role))
+      err(stoppedAt(role))
     let r = openPinned(path, hooks)
     check r.isErr
     check r.error.kind == ekStopped

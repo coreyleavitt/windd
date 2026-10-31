@@ -59,6 +59,18 @@ proc realHooks*(): OpenHooks =
     beforeOpen: proc (spelling: string; role: Role) = discard,
     beforeProbe: proc (spelling: string; h: Handle) = discard)
 
+type
+  FileOptions* = object
+    ## What an open adds to the role and the conv= disposition. Named fields,
+    ## so two flags of the same type cannot be swapped at a call.
+    writeThrough*: bool   ## oflag=sync/dsync: FILE_FLAG_WRITE_THROUGH
+    direct*: bool         ## iflag/oflag=direct: an unbuffered open the filesystem
+                          ## refuses is the answer, not a reason to reopen buffered
+
+  Buffering = enum
+    bfUnbuffered    ## FILE_FLAG_NO_BUFFERING: the first open
+    bfBuffered      ## the reopen after a filesystem refused the unbuffered one
+
 const bufferedUnit = 512
   ## The unit of a buffered handle whose filesystem gave no usable one. A
   ## buffered handle has no alignment requirement (RFC-0001 Endpoints, "Files":
@@ -129,15 +141,15 @@ proc danglingLink(role: Role; spelling: string): OpenFailure =
                         "does not exist; windd does not create a file through a link"))
 
 proc openHandle(path, spelling: string; plan: OpenPlan;
-                writeThrough, buffered: bool; hooks: OpenHooks;
+                opts: FileOptions; buffering: Buffering; hooks: OpenHooks;
                 stop: StopSignal): OpenStep[Handle] =
   ## Step 1: CreateFileW, as the plan says. A failure is phOpen: the only step
   ## whose failure the filesystem's refusal can be.
   let w = toWide(path)
   let role = plan.role
   let flags = plan.flags or
-              (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
-              (if writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
+              (if buffering == bfBuffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
+              (if opts.writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
   var h = invalidHandleValue
   hooks.beforeOpen(spelling, role)
   if plan.existsMeansChanged:
@@ -154,7 +166,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan;
           kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
           msg: "the target names a new stream of a symbolic link or junction; " &
                "windd does not create a stream on a link")))
-  let refused = if buffered: 0'u32 else: hooks.refuseOpen(spelling)
+  let refused = if buffering == bfBuffered: 0'u32 else: hooks.refuseOpen(spelling)
   if refused == 0:
     h = createFileW(addr w[0], plan.access, plan.share, nil, plan.createDisposition,
                     flags, nil)
@@ -278,7 +290,7 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
             else: finishWin32IoUnlessStopped(ph, role, spelling, io, stop)
     if r.isErr:
       if stop.cancelledByStop(r.error.code):
-        return err(fatal(stoppedAt(opOpen, role, spelling)))
+        return err(fatal(stoppedAt(role, spelling)))
       code = r.error.code
   if code != 0:
     return err(refusal(win32Error(if probeWrite: opWrite else: opRead, role, 0, code,
@@ -333,31 +345,31 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
     buffered: buffered, bufferedWhy: bufferedWhy,
     created: plan.createDisposition == CREATE_NEW)))
 
-proc openOnce(path, spelling: string; plan: OpenPlan; writeThrough, buffered: bool;
-              bufferedWhy: string; hooks: OpenHooks;
+proc openOnce(path, spelling: string; plan: OpenPlan; opts: FileOptions;
+              buffering: Buffering; bufferedWhy: string; hooks: OpenHooks;
               stop: StopSignal): OpenStep[Win32File] =
   ## Step 1, then the rest. A failure after the handle exists says whether the
   ## handle had created the file.
-  let h = ?openHandle(path, spelling, plan, writeThrough, buffered, hooks, stop)
-  let r = adopt(h, spelling, plan, buffered, bufferedWhy, hooks, stop)
+  let h = ?openHandle(path, spelling, plan, opts, buffering, hooks, stop)
+  let r = adopt(h, spelling, plan, buffering == bfBuffered, bufferedWhy, hooks, stop)
   if r.isOk: return r
   var f = r.error
   f.created = plan.createDisposition == CREATE_NEW
   err(f)
 
-proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallback: bool;
+proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
   let role = plan.role
-  let first = openOnce(path, spelling, plan, writeThrough, false, "", hooks, stop)
+  let first = openOnce(path, spelling, plan, opts, bfUnbuffered, "", hooks, stop)
   if first.isOk: return ok(first.get)
   let refused = first.error
   let madeIt = refused.created
   if not fallsBack(refused.err.code, refused.phase):
     return err(OpenError(err: refused.err, created: madeIt))
-  if not allowFallback:
+  if opts.direct:
     # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
     # O_DIRECT open the filesystem refuses). Nothing was written.
     var e = refused.err
@@ -381,31 +393,31 @@ proc openSteps(path, spelling: string; plan: OpenPlan; writeThrough, allowFallba
     let pinned = targetPlan(tdExisting, TargetPin(seen: pkIdentified, id: refused.opened.get))
     if pinned.isErr: return err(OpenError(created: madeIt, err: pinned.error))
     again = pinned.get
-  let second = openOnce(path, spelling, again, writeThrough, true, refused.err.msg,
+  let second = openOnce(path, spelling, again, opts, bfBuffered, refused.err.msg,
                         hooks, stop)
   if second.isErr: return err(OpenError(err: second.error.err, created: madeIt))
   let f = second.get
   f.facts.created = f.facts.created or madeIt     # the first open made it; the reopen found it
   ok(f)
 
-proc openPlanned(path, spelling: string; plan: OpenPlan; writeThrough, allowFallback: bool;
+proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                  hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =
   ## The open steps, with a call the stop cancelled coming back as an
   ## ekStopped error (`observed`, the pre-copy region's one conversion).
-  let r = openSteps(path, spelling, plan, writeThrough, allowFallback, hooks, stop)
+  let r = openSteps(path, spelling, plan, opts, hooks, stop)
   if r.isOk: return ok(r.get)
   err(OpenError(err: stop.observed(r.error.err), created: r.error.created))
 
-proc openSourceFile*(path, spelling: string; allowFallback = true;
-                     hooks = realHooks(); stop: StopSignal): Result[Win32File, WinddError] =
-  let r = openPlanned(path, spelling, sourcePlan(), false, allowFallback, hooks, stop)
+proc openSourceFile*(path, spelling: string; stop: StopSignal;
+                     opts = FileOptions(); hooks = realHooks()
+                    ): Result[Win32File, WinddError] =
+  let r = openPlanned(path, spelling, sourcePlan(), opts, hooks, stop)
   if r.isOk: return ok(r.get)
   err(r.error.err)      # a source open creates nothing
 
-proc openTargetFile*(path, spelling: string; pin: TargetPin;
-                     disposition = tdAlways; writeThrough = false;
-                     allowFallback = true; hooks = realHooks();
-                     stop: StopSignal): Result[Win32File, OpenError] =
+proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
+                     disposition = tdAlways; opts = FileOptions();
+                     hooks = realHooks()): Result[Win32File, OpenError] =
   ## `pin` is what the probe saw (`targetPin`); it has no default, so a target
   ## is never opened as if nothing were known of it. A file the probe could not
   ## identify is refused here (ekTargetRefused) unless conv=excl.
@@ -414,7 +426,7 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin;
     var e = plan.error
     e.endpoint = spelling
     return err(OpenError(err: e))      # refused before any handle exists
-  openPlanned(path, spelling, plan.get, writeThrough, allowFallback, hooks, stop)
+  openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)

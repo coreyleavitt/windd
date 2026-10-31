@@ -90,6 +90,18 @@ suite "paths":
     # An explicit device spelling is still the device.
     check path("\\\\.\\com1").toLowerAscii == "\\\\.\\com1"
 
+  test "a reserved leaf keeps its directory part (F67)":
+    # On OS builds that map directory-qualified legacy names, GetFullPathNameW
+    # turns C:\x\com1 into \\.\com1; the rebuilt name is the directory's full
+    # path plus the leaf, never ".\" in front of the whole spelling.
+    check splitLeaf("com1") == (".\\", "com1")
+    check splitLeaf("C:\\x\\com1") == ("C:\\x\\", "com1")
+    check splitLeaf("x/aux") == ("x/", "aux")
+    check splitLeaf("C:con") == ("C:", "con")
+    check splitLeaf("com1:s") == (".\\", "com1:s")        # a stream is not a directory
+    check path("C:\\x\\com1") == "\\\\?\\C:\\x\\com1"
+    check path("C:\\x\\com1.img") == "\\\\?\\C:\\x\\com1.img"
+
   test "every spelling of nul is the null device":
     # Older Windows also mapped nul.txt; this build's GetFullPathNameW does
     # not, and the layer follows whatever GetFullPathNameW yields.

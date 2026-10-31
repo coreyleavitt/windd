@@ -69,7 +69,8 @@ suite "the target open plan":
       check (cell, p.absentMeansChanged) == (cell, row.absentMeansChanged)
       check (cell, p.existsMeansChanged) == (cell, row.existsMeansChanged)
       check (cell, p.openedMeansChanged) == (cell, row.openedMeansChanged)
-      check (cell, p.expect.isSome) == (cell, row.seen == pkIdentified)
+      # conv=excl adopts nothing, so it has no identity to verify (F87, F101)
+      check (cell, p.expect.isSome) == (cell, row.seen == pkIdentified and not row.create)
 
   test "the identity to verify is the pinned one":
     let p = targetPlan(tdAlways, pinOf(pkIdentified)).get
@@ -107,3 +108,10 @@ suite "the pin of a probed target":
     var e = r.error
     e.endpoint = "C:\\out.img"
     check ($e).startsWith("opening target C:\\out.img: ")
+
+suite "the file that holds a named stream (F87)":
+  test "a stream leaf gives its file; an ordinary path gives none":
+    check streamBase("\\\\?\\C:\\d\\ln:s") == some("\\\\?\\C:\\d\\ln")
+    check streamBase("\\\\?\\C:\\d\\f:s:$DATA") == some("\\\\?\\C:\\d\\f")
+    check streamBase("\\\\?\\C:\\d\\f.bin").isNone
+    check streamBase("\\\\?\\C:\\a:b\\f").isNone      # not in the last component

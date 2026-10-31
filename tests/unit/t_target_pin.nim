@@ -279,3 +279,72 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
     check r.error.kind == ekIo
     check r.error.code == 5'u32
     check "target changed" notin $r.error
+
+suite "the write probe never writes over a file that grew (F69)":
+  test "a target seen empty that grows before the probe keeps its length":
+    let path = fresh("grown") / "t.bin"
+    writeFile(path, "")
+    var hooks = realHooks()
+    hooks.beforeProbe = proc (spelling: string; h: Handle) =
+      var eof = FileEndOfFileInfo(endOfFile: 8192)
+      doAssert setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
+                                          DWORD(sizeof eof)) != 0
+    let r = openPinned(path, hooks)
+    check r.isOk
+    check getFileSize(path) == 8192            # the probe read, not wrote and cut
+
+  test "a target still empty at the probe is probed by a write and left empty":
+    let path = fresh("stillempty") / "t.bin"
+    writeFile(path, "")
+    var probed = 0
+    var hooks = realHooks()
+    hooks.beforeProbe = proc (spelling: string; h: Handle) = inc probed
+    let r = openPinned(path, hooks)
+    check r.isOk
+    check probed == 1
+    check getFileSize(path) == 0
+
+suite "the endpoint says whether its open created the file (F106, F87)":
+  test "an absent target is created":
+    let path = fresh("madeit") / "t.bin"
+    let r = openPinned(path, realHooks())
+    check r.isOk
+    check r.get.facts.created
+
+  test "an existing target is not":
+    let path = fresh("found") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, realHooks())
+    check r.isOk
+    check not r.get.facts.created
+
+  test "conv=excl on a file the probe saw, deleted before the open: created":
+    let path = fresh("exclgone") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, raceHooks(proc () = removeFile(path)), tdCreateNew)
+    check r.isOk
+    check r.get.facts.created
+    check getFileSize(path) == 0
+
+  test "the buffered reopen of a file the first open created still says created":
+    let path = fresh("reopenmade") / "t.bin"
+    var hooks = realHooks()
+    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    let r = openPinned(path, hooks)
+    check r.isOk
+    check r.get.facts.buffered
+    check r.get.facts.created
+
+suite "of=link:stream does not create a stream on the link object (F87)":
+  test "an absent stream named through a symlink is refused, and nothing is created":
+    let dir = fresh("linkstream")
+    let victim = dir / "victim.bin"
+    let link = dir / "ln"
+    writeFile(victim, "V")
+    let (o, c) = execCmdEx("cmd /c mklink \"" & link & "\" \"" & victim & "\"")
+    doAssert c == 0, "mklink failed (privilege?): " & o
+    let r = openPinned(link & ":s", realHooks())
+    check r.isErr
+    check r.isErr and r.error.kind == ekTargetRefused
+    check not fileExists(link & ":s")
+    check not fileExists(victim & ":s")

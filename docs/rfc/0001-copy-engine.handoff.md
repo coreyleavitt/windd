@@ -1,6 +1,6 @@
 # RFC-0001 copy engine — handoff
 
-- **Stage:** 4 code review at its floor (ledger `docs/rfc/0001-review.md`): no open Critical, High or Medium; F95-F98 deferred to RFC-0007; Lows deferred   •   **Round:** 5 (verify-only) clean. Gate at b0ff1a7: container 44/44, host run 41176011838 success
+- **Stage:** 4 code review at its floor (ledger `docs/rfc/0001-review.md`): no finding open; F31, F95-F98 deferred to RFC-0007, F49 to RFC-0005   •   **Round:** 6 (verify-only of the Low fixes) and batch L7 done. Gate at 1c19fd0: container 53/53, host run 41232301636 success
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
 - **Resume:** stage 5 close-out once Corey has done tasks t1 (local elevated run of tests/host/*.ps1, required by the DoD) and t2 (review of the s15 Listing amendment 6bbaee4). RFC-0007 implementation follows, via `/loop` + `/tdd`; it carries F95-F98 and its citations need re-checking against rounds 2-4.

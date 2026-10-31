@@ -6,7 +6,8 @@ endpoints, safe device writes (lock/dismount/guards), dd-compatible operands.
 
 ## Toolchain
 - Build and non-device tests run in a Windows container
-  `FROM ghcr.io/coreyleavitt/nim:2.2.10-windows` (patched Nim 2.2.10, MSVC),
+  `FROM ghcr.io/coreyleavitt/nim:2.2.10-windows@sha256:...` (patched Nim
+  2.2.10, MSVC; tag for reading, digest for pulling, see the Dockerfile),
   via `dev.ps1`. Windows images need Docker Desktop in Windows-containers
   mode; podman cannot run them.
 - Device tests (`tests/host/*.ps1`) and benchmarks (`bench/*.ps1`) run on the

@@ -12,9 +12,10 @@ const
   cancelled = 995'u32
 
 proc fleet(e: ManualEndpoint): seq[Io] =
+  ## A `check` inside a helper does not fail the test; doAssert does.
   for i in 0 ..< n:
     let io = e.newIo().get
-    check e.start(io, ioRead, int64(i) * 512, 512, nil) == stPending
+    doAssert e.start(io, ioRead, int64(i) * 512, 512, nil) == stPending
     result.add io
 
 proc wakesOf(ios: seq[Io]; idx: openArray[int]): seq[Waitable] =

@@ -89,15 +89,16 @@ function Get-DiskColumns([string] $line) {
 }
 
 # True when an IEC display ("1.0 MiB", "256 KiB", "512 B") can stand for the
-# exact byte count: same unit, and within the rounding of the digits shown
-# (one decimal when the text has one, else whole units).
+# exact byte count: same unit, and within half of the last digit shown (windd
+# rounds to nearest: 0.05 of a unit when the text has one decimal, 0.5 of a
+# unit when it has none), so a value one digit off is not accepted.
 function Test-IecMatches([string] $text, [int64] $bytes) {
   if ($text -notmatch '^(?<v>\d+(?:\.\d+)?) (?<u>[A-Za-z]+)$') { return $false }
   $mult = switch ($Matches.u) {
     'B' { 1L } 'KiB' { 1KB } 'MiB' { 1MB } 'GiB' { 1GB } 'TiB' { 1TB } 'PiB' { 1PB } default { return $false }
   }
-  $tol = if ($Matches.v.Contains('.')) { $mult / 10.0 } else { [double] $mult }
-  [Math]::Abs(([double] $Matches.v) * $mult - $bytes) -le $tol
+  $tol = if ($Matches.v.Contains('.')) { $mult / 20.0 } else { $mult / 2.0 }
+  [Math]::Abs(([double] $Matches.v) * $mult - $bytes) -le ($tol + 1e-6 * $mult)
 }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-list-' + [guid]::NewGuid().ToString('N'))

@@ -47,6 +47,7 @@ const
 
 var
   readerPipe: pointer
+  inputWrite: pointer     # our end of the pseudo console's input pipe; never written
   readerBuf: string
   readerLock: Lock
   readerEnded: bool
@@ -82,24 +83,29 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0): PtySes
   ## `extraFlags` are added to the creation flags (EXTENDED_STARTUPINFO_PRESENT
   ## is always set), for example `createNewProcessGroup`.
   var inR, inW, outR, outW, hPC: pointer
+  template closeIf(h: pointer) =
+    if h != nil: discard CloseHandle(h)
+  template bail(msg: string) =
+    ## A failure before the child exists: release every handle made so far.
+    result.why = msg
+    if hPC != nil: ClosePseudoConsole(hPC)
+    closeIf inR; closeIf inW; closeIf outR; closeIf outW
+    return
   if CreatePipe(addr inR, addr inW, nil, 0) == 0 or
      CreatePipe(addr outR, addr outW, nil, 0) == 0:
-    result.why = "CreatePipe failed"
-    return
+    bail "CreatePipe failed"
   let hr = CreatePseudoConsole(uint32(cols) or (uint32(rows) shl 16), inR, outW, 0, addr hPC)
   if hr != 0:
-    result.why = "CreatePseudoConsole hr=0x" & toHex(int(hr), 8)
-    return
+    hPC = nil
+    bail "CreatePseudoConsole hr=0x" & toHex(int(hr), 8)
   var size: csize_t
   discard InitializeProcThreadAttributeList(nil, 1, 0, addr size)
   var attrs = newSeq[byte](int(size))
   if InitializeProcThreadAttributeList(addr attrs[0], 1, 0, addr size) == 0:
-    result.why = "InitializeProcThreadAttributeList failed"
-    return
+    bail "InitializeProcThreadAttributeList failed"
   if UpdateProcThreadAttribute(addr attrs[0], 0, 0x20016'u, hPC, csize_t(sizeof(pointer)),
                                nil, nil) == 0:
-    result.why = "UpdateProcThreadAttribute failed"
-    return
+    bail "UpdateProcThreadAttribute failed"
   var si: StartupInfoEx
   si.cb = uint32(sizeof(StartupInfoEx))
   si.attrList = addr attrs[0]
@@ -114,12 +120,12 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0): PtySes
   for i, c in cmdline: cmd[i] = uint16(ord(c))
   if CreateProcessW(nil, addr cmd[0], nil, nil, 0, 0x80000'u32 or extraFlags, nil, nil,
                     addr si, addr pi) == 0:
-    result.why = "CreateProcessW failed, error " & $GetLastError()
-    return
+    bail "CreateProcessW failed, error " & $GetLastError()
   discard CloseHandle(inR)               # the pseudo console holds its own copies
   discard CloseHandle(outW)
   discard CloseHandle(pi.hThread)
   readerPipe = outR
+  inputWrite = inW
   withLock readerLock:
     readerBuf = ""
     readerEnded = false
@@ -171,7 +177,13 @@ proc ptyFinish*(s: var PtySession): Pty =
       result.ok = false
       result.why = (if result.why.len > 0: result.why & "; " else: "") &
                    "ConPTY reader did not stop within 15 s"
-  if readerDone(): joinThread(reader)
+  if readerDone():
+    joinThread(reader)
+    discard CloseHandle(readerPipe)      # only once nothing is reading it
+    readerPipe = nil
+  if inputWrite != nil:
+    discard CloseHandle(inputWrite)
+    inputWrite = nil
   result.raw = ptyOutput()
   discard CloseHandle(s.hProcess)
 

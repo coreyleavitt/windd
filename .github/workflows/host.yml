@@ -6,21 +6,28 @@ name: host
 on:
   workflow_dispatch:
 
+# Least privilege: nothing here writes to the repository, so the token can only
+# read it (checkout needs contents: read), and checkout does not leave it in
+# .git/config for the steps that run elevated scripts.
+permissions:
+  contents: read
+
 jobs:
   host:
     runs-on: windows-2025
     # Budget: container gates ~11 min (run 40478175416), host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (20 + 40 min) plus checkout and upload, so every step
+    # step limits below (20 + 55 min) plus checkout and upload, so every step
     # timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 70
+    timeout-minutes: 85
     defaults:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Every container gate; also builds bin\windd.exe for the host scripts.
       - name: Container gates
@@ -35,18 +42,20 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 8 scripts x 300 s (4x the slowest recorded run) = 40 min < the 45 min
+      # 10 scripts x 300 s (4x the slowest recorded run) = 50 min < the 55 min
       # step limit. Output is captured to testresults\transcripts (uploaded
       # even on failure, timeout or cancel) and echoed into this log.
       - name: Host gates
-        timeout-minutes: 45
+        timeout-minutes: 55
         run: |
           $expected = [ordered]@{
             ci_probe            = 'CI-PROBE token='
             device_e2e          = 'DEVICE-E2E: PASS'
             fixture_selftest    = 'FIXTURE-SELFTEST: PASS'
+            HostGuards_selftest = 'HOSTGUARDS-SELFTEST: PASS'
             list_e2e            = 'LIST-E2E: PASS'
             samefile_fat        = 'SAMEFILE-FAT: PASS'
+            Tools_selftest      = 'TOOLS-SELFTEST: PASS'
             unelevated_errors   = 'UNELEVATED-ERRORS: PASS'
             vhd_footer_selftest = 'VHD-FOOTER-SELFTEST: PASS'
             WinddBuild_selftest = 'WINDDBUILD-SELFTEST: PASS'
@@ -117,7 +126,7 @@ jobs:
       # per-script transcripts and traces are needed.
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: testresults
           path: testresults/

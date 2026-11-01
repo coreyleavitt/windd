@@ -2,6 +2,11 @@
 
 {.push raises: [].}
 
+# A unit that must stay off Win32 (the modules with a poison row in rules.list)
+# is checked with -d:winddPure, which refuses to compile this module.
+when defined(winddPure):
+  {.error: "impure import in a pure module".}
+
 type
   DWORD* = uint32
   Handle* = pointer

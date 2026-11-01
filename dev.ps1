@@ -37,7 +37,7 @@ if ($Command -eq 'rules') {
   $Paths = @(Join-Path $repo 'tests\unit\t_compile_rules.nim')
   $env:WINDD_RULES_FULL = '1'
   # Twice the measured full sweep (RFC-0007 s1 records the measurement).
-  $env:WINDD_TEST_TIMEOUT_SEC = '86'
+  $env:WINDD_TEST_TIMEOUT_SEC = '170'
 }
 
 if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {

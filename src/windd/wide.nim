@@ -6,6 +6,10 @@ import errors, spelling, win32
 
 {.push raises: [].}
 
+# As in win32.nim: reaching this module is reaching Win32.
+when defined(winddPure):
+  {.error: "impure import in a pure module".}
+
 proc toWide*(s: string): seq[uint16] =
   ## NUL-terminated.
   let n = multiByteToWideChar(CP_UTF8, 0, cstring(s), int32(s.len), nil, 0)

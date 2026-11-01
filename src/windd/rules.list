@@ -68,3 +68,21 @@ raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref
 raises | win32handle.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref IOError
+
+# A pure module (a tags row) reaches no Win32: nim check -d:winddPure, with win32.nim and
+# wide.nim refusing that define. The rows are exactly the tags rows' modules (t_compile_rules).
+poison | plan.nim | winddPure | pure | import | impure import in a pure module
+poison | admit.nim | winddPure | pure | import | impure import in a pure module
+poison | probetypes.nim | winddPure | pure | import | impure import in a pure module
+poison | openinfo.nim | winddPure | pure | import | impure import in a pure module
+poison | operands.nim | winddPure | pure | import | impure import in a pure module
+poison | errors.nim | winddPure | pure | import | impure import in a pure module
+poison | identity.nim | winddPure | pure | import | impure import in a pure module
+poison | outcome.nim | winddPure | pure | import | impure import in a pure module
+poison | summary.nim | winddPure | pure | import | impure import in a pure module
+poison | progress.nim | winddPure | pure | import | impure import in a pure module
+poison | help.nim | winddPure | pure | import | impure import in a pure module
+poison | devdesc.nim | winddPure | pure | import | impure import in a pure module
+poison | inventory.nim | winddPure | pure | import | impure import in a pure module
+poison | spelling.nim | winddPure | pure | import | impure import in a pure module
+poison | trace.nim | winddPure | pure | import | impure import in a pure module

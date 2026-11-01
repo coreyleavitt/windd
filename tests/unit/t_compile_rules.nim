@@ -8,11 +8,15 @@
 ## Row grammar: `rule | module | defines | lint | mutation | expected-message`,
 ## with `-` for an empty column.
 ##   rule      `pending` (not yet classified: a positive control only) or what
-##             the row holds: a pragma name (`raises`, `tags`) or `func`.
+##             the row holds: a pragma name (`raises`, `tags`), `func`, or `poison`: the
+##             module reaches no Win32 (its define is winddPure, which win32.nim and
+##             wide.nim turn into an error).
 ##   module    a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
 ##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
 ##             declaration, and no `{.pop.}` in the file.
+##             `pure`: the module also has a `tags` row, so the poison rows and the
+##             tags rows are one list (poisonProblems holds the other direction).
 ##             `func:a,b,c`: each named routine is declared `func` at the top level
 ##             and none of them is declared `proc`. `func` stops a side effect, not
 ##             an importc (the compiler exempts importc from noSideEffect), so this
@@ -24,6 +28,10 @@
 ##             `effect`: a call to a `.sideEffect` proc inserted into the body of
 ##             the first listed func with a block body. The rule's removal turns
 ##             the listed funcs back into procs, and the same call is then accepted.
+##             `import`: the module imports win32 directly, and a bridge module that
+##             imports wide (which imports win32). The message comes from win32.nim
+##             and wide.nim, not from the mutated module. The rule's removal strips
+##             the guards, and the same imports are then accepted.
 ##   expected  text the compiler's message must contain.
 ##
 ## WINDD_RULES_FULL=1 runs every row. Otherwise: the rows this change added
@@ -41,6 +49,22 @@ const
   checkTimeoutMs = 120_000
   mutantMark = "cfMutant"
   funcLint = "func:"
+  # The poison (RFC-0007 s4): win32.nim and wide.nim refuse to compile under this
+  # define, so a unit that reaches either, directly or through any import chain,
+  # is rejected. Neither tags: [] nor func sees an importc (fact o).
+  poisonDefine = "winddPure"
+  poisonText = "impure import in a pure module"
+  poisonCarriers = ["win32.nim", "wide.nim"]
+  bridgeModule = "cfPoisonBridge"
+  # The unit tests compiled under the poison. A test that imports a poisoned
+  # module and nothing else impure must be here (unlistedPureTests), so a new pure
+  # test cannot be left off; a test importing endpoint (no tags row) may be listed too.
+  pureTests = ["t_compose.nim", "t_devdesc.nim", "t_elevation_hint.nim",
+               "t_errors_render.nim", "t_identity.nim", "t_inventory_render.nim",
+               "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_progress.nim",
+               "t_spelling.nim", "t_summary_render.nim", "t_volume_map.nim"]
+  # A test that is impure on purpose: it imports wide, which the poison must refuse.
+  poisonedTest = "t_wide.nim"
 
 type
   Row = object
@@ -52,7 +76,8 @@ type
   Mutant = object
     id, expected: string
     named: string             # what the message names instead of the id, when it cannot
-    first, last: int          # 1-based lines of the mutated file, inclusive
+    file: string              # the file the message is in, when not the mutated module's
+    first, last: int          # 1-based lines of that file, inclusive
 
   Job = object
     label, program: string
@@ -91,12 +116,18 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
         row.funcs = row.lint[funcLint.len .. ^1].split(',')
         if row.rule != "func" or row.funcs.anyIt(it.len == 0):
           result.add at & "a func lint belongs to a func row and names its routines"
-      elif row.lint notin ["push"]: result.add at & "unknown lint '" & row.lint & "'"
+      elif row.lint notin ["push", "pure"]: result.add at & "unknown lint '" & row.lint & "'"
+      if (row.rule == "poison") != (row.lint == "pure"):
+        result.add at & "the pure lint belongs to the poison rule, and only to it"
+      if row.rule == "poison" and row.defines != @[poisonDefine]:
+        result.add at & "a poison row's only define is " & poisonDefine
       if (row.rule == "func") != (row.funcs.len > 0):
         result.add at & "the func rule names its routines in a func lint, and only it"
       if (row.rule == "func") != (row.mutation == "effect"):
         result.add at & "the effect mutation belongs to the func rule, and only to it"
-      if row.mutation notin ["raise", "getenv", "effect"]:
+      if (row.rule == "poison") != (row.mutation == "import"):
+        result.add at & "the import mutation belongs to the poison rule, and only to it"
+      if row.mutation notin ["raise", "getenv", "effect", "import"]:
         result.add at & "unknown mutation '" & row.mutation & "'"
       if row.expected.len == 0: result.add at & "a real row names its expected message"
     let key = row.rule & " " & row.module
@@ -120,6 +151,22 @@ proc completenessProblems(rows: seq[Row]; sources: seq[string]): seq[string] =
       result.add s & " is not classified: add its rows to rules.list"
   for e in exempt:
     if e notin sources: result.add "exempt but gone: " & e
+
+proc poisonProblems(rows: seq[Row]): seq[string] =
+  ## The poison rows are the pure modules: every module with a tags or func row has
+  ## a poison row, and every poison row names a module with a tags row. One list,
+  ## not two, so a module cannot join the pure set and escape the poison.
+  var tagged, funced, poisoned = initHashSet[string]()
+  for r in rows:
+    case r.rule
+    of "tags": tagged.incl r.module
+    of "func": funced.incl r.module
+    of "poison": poisoned.incl r.module
+    else: discard
+  for m in tagged + funced:
+    if m notin poisoned: result.add m & " is pure (a tags or func row) and has no poison row"
+  for m in poisoned:
+    if m notin tagged: result.add m & " has a poison row and no tags row"
 
 proc selectRows(rows: seq[Row]; full: bool; added: HashSet[string]): seq[Row] =
   ## The rows whose mutations this run proves, in table order.
@@ -170,6 +217,40 @@ proc withoutRule(source, rule: string): string =
       kept.add raw
   kept.join("\n")
 
+proc windddImports(source: string): seq[string] =
+  ## The src/windd modules a test imports, by name: `import windd/x` and
+  ## `import windd/[x, y]`, a list may continue over lines.
+  var statement = ""
+  var open = false
+  for raw in source.splitLines:
+    let line = raw.code
+    if not open and not line.startsWith("import "): continue
+    statement.add " " & line
+    open = statement.count('[') > statement.count(']')
+    if open: continue
+    var rest = statement
+    statement = ""
+    var at = rest.find("windd/")
+    while at >= 0:
+      var i = at + len("windd/")
+      if i < rest.len and rest[i] == '[':
+        let close = rest.find(']', i)
+        for part in rest[i + 1 ..< close].split(','): result.add part.strip
+        i = close
+      else:
+        var name: string
+        discard parseIdent(rest, name, i)
+        result.add name
+      at = rest.find("windd/", i)
+
+proc unlistedPureTests(tests: seq[(string, string)]; pureModules: HashSet[string]): seq[string] =
+  ## `tests`: (file name, source). The tests whose windd imports are all poisoned
+  ## modules and are not in `pureTests`.
+  for (name, source) in tests:
+    let imports = windddImports(source)
+    if imports.len > 0 and imports.allIt(it & ".nim" in pureModules) and name notin pureTests:
+      result.add name & " imports only pure modules: add it to pureTests"
+
 proc declaresRoutine(line, kind, name: string): bool =
   ## Whether `line` starts a top-level `kind` declaration of `name`, exported or not.
   if not line.startsWith(kind & " " & name): return false
@@ -183,6 +264,26 @@ proc funcProblems(source: string; names: seq[string]): seq[string] =
       result.add name & " is not declared func"
     if lines.anyIt(it.declaresRoutine("proc", name)):
       result.add name & " is declared proc"
+
+proc withoutPoison(source: string): string =
+  ## `source` without its `when defined(winddPure):` block: what a slice dropping
+  ## the poison would leave.
+  var kept: seq[string]
+  var inside = false
+  for raw in source.splitLines:
+    if raw.startsWith("when defined(" & poisonDefine & "):"):
+      inside = true
+    elif inside and (raw.len == 0 or raw[0] in {' ', '\t'}):
+      discard
+    else:
+      inside = false
+      kept.add raw
+  kept.join("\n")
+
+proc poisonLine(source: string): int =
+  ## The 1-based line of the poison's `{.error.}`, or 0.
+  for n, raw in source.splitLines.toSeq:
+    if poisonText in raw: return n + 1
 
 proc withoutFuncs(source: string; names: seq[string]): string =
   ## `source` with the listed routines back to `proc`: what a slice dropping the
@@ -279,6 +380,17 @@ proc insertEffect(lines: var seq[string]; id: string; names: seq[string];
     return
   doAssert false, "no listed func with a block body: " & names.join(",")
 
+proc bindPoison(mutants: var seq[Mutant]; carriers: array[2, string]; lines: array[2, int]) =
+  ## The poison mutants' messages come from the carriers, not from the mutated
+  ## module: the direct import reaches win32.nim, the bridge reaches wide.nim.
+  for m in mutants.mitems:
+    if not m.id.startsWith(mutantMark & "Poison"): continue
+    let at = if m.id.endsWith("Direct"): 0 else: 1
+    m.file = carriers[at]
+    m.first = lines[at]
+    m.last = lines[at]
+    m.named = poisonText
+
 proc appendLines(lines: var seq[string]; add: openArray[string]; id: string;
                  mutants: var seq[Mutant]; expected: string) =
   lines.add ""
@@ -310,6 +422,12 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
                           "  getEnv(\"" & id & "\")"], id, mutants, r.expected)
     of "effect":
       insertEffect(lines, stem & "Effect", r.funcs, mutants, r.expected)
+    of "import":
+      # The bare imports bring in no name, so nothing in the module can clash. The
+      # messages are in the poison carriers: the caller binds each mutant to its line.
+      appendLines(lines, ["from win32 import nil"], stem & "Direct", mutants, r.expected)
+      appendLines(lines, ["from " & bridgeModule & " import nil"], stem & "Bridge", mutants,
+                  r.expected)
     else:
       doAssert false, "unknown mutation " & r.mutation
   lines.join("\n")
@@ -425,12 +543,13 @@ proc rejectionProblems(run: ChildRun; file: string; mutants: seq[Mutant]): seq[s
     var hit = false
     for i, e in errors:
       let names = if m.named.len > 0: m.named else: m.id
-      if e.file.extractFilename == file and e.line in m.first .. m.last and names in e.text:
+      let where = if m.file.len > 0: m.file else: file
+      if e.file.extractFilename == where and e.line in m.first .. m.last and names in e.text:
         bound[i] = true
         if m.expected in e.text: hit = true
     if not hit:
       result.add m.id & ": no message with '" & m.expected & "' on lines " &
-                 $m.first & ".." & $m.last & " of " & file
+                 $m.first & ".." & $m.last & " of " & (if m.file.len > 0: m.file else: file)
   for i, e in errors:
     if not bound[i]:
       result.add "a message no mutant explains: " & e.file & "(" & $e.line & ") " & e.text
@@ -471,6 +590,22 @@ proc copyTree(name: string): string =
   result = scratchPath("rules", name)
   copyDir(repo / "src", result / "src")
   copyFile(repo / "nim.cfg", result / "nim.cfg")
+
+proc addBridge(tree: string) =
+  ## The module the bridge mutant imports: it reaches win32 only through wide.
+  writeFile(tree / "src" / "windd" / (bridgeModule & ".nim"), "import wide\nexport wide\n")
+
+proc poisonBinding(tree: string): tuple[carriers: array[2, string]; lines: array[2, int]] =
+  ## Where the poison messages will be: win32.nim for the direct import, wide.nim
+  ## for the bridge. A carrier with no poison line has line 0 and binds nothing.
+  result.carriers = [poisonCarriers[0], poisonCarriers[1]]
+  for i, c in poisonCarriers:
+    result.lines[i] = poisonLine(readFile(tree / "src" / "windd" / c))
+
+proc stripPoison(tree: string) =
+  for c in poisonCarriers:
+    let path = tree / "src" / "windd" / c
+    writeFile(path, withoutPoison(readFile(path)))
 
 proc checkJob(label, tree, module: string; defines: seq[string]): Job =
   result = Job(label: label, program: nim,
@@ -694,6 +829,65 @@ suite "the runner":
     check r[0].timedOut
     check (getMonoTime() - started).inSeconds < 20
 
+suite "the poison rows":
+  const poisonRow = "poison | plan.nim | winddPure | pure | import | impure import in a pure module"
+
+  test "a poison row parses, and a wrong pairing is refused":
+    check parsed(poisonRow).len == 0
+    check parsed(poisonRow.replace("winddPure", "-")).len == 1
+    check parsed(poisonRow.replace("winddPure", "winddPur")).len == 1
+    check parsed(poisonRow.replace("| pure |", "| push |")).len == 1
+    check parsed(poisonRow.replace("| import |", "| raise |")).len == 1
+    check parsed("raises | plan.nim | - | pure | raise | x").len == 1
+    check parsed("raises | plan.nim | - | push | import | x").len == 1
+
+  test "a pure module without a poison row, or a poison row without tags, fails":
+    let tags = Row(rule: "tags", module: "a.nim")
+    let funcs = Row(rule: "func", module: "b.nim")
+    let poison = [Row(rule: "poison", module: "a.nim"), Row(rule: "poison", module: "b.nim")]
+    check poisonProblems(@[tags, funcs, poison[0], poison[1]]).len == 1   # b has no tags
+    check poisonProblems(@[tags, poison[0]]).len == 0
+    check poisonProblems(@[tags]).len == 1
+    check poisonProblems(@[funcs]).len == 1
+    check poisonProblems(@[tags, Row(rule: "tags", module: "c.nim"), poison[0]]).len == 1
+
+  test "the windd modules a test imports, over lines and lists":
+    check windddImports("import std/os\nimport windd/plan\n") == @["plan"]
+    check windddImports("import windd/[a, b,\n  c]\nimport ../support/x\n") == @["a", "b", "c"]
+    check windddImports("import vendor/results\nimport windd/cli {.all.}\n") == @["cli"]
+    check windddImports("import std/unittest\n").len == 0
+
+  test "a test of poisoned modules only must be listed":
+    let pure = ["plan.nim", "errors.nim"].toHashSet
+    check unlistedPureTests(@[("t_new.nim", "import windd/[plan, errors]\n")], pure).len == 1
+    check unlistedPureTests(@[("t_new.nim", "import windd/[plan, wide]\n")], pure).len == 0
+    check unlistedPureTests(@[("t_plan_needs.nim", "import windd/plan\n")], pure).len == 0
+    check unlistedPureTests(@[("t_other.nim", "import std/os\n")], pure).len == 0
+
+  test "the poison block comes out whole, and its line is found":
+    const guarded = "import a\nwhen defined(winddPure):\n  {.error: \"impure import in a pure module\".}\n\nproc f() = discard\n"
+    check poisonLine(guarded) == 3
+    check withoutPoison(guarded) == "import a\nproc f() = discard\n"
+    check poisonLine(withoutPoison(guarded)) == 0
+
+  test "the import mutants are bound to the carriers, not to the mutated module":
+    var mutants: seq[Mutant]
+    let mutated = mutate("proc f() =\n  discard\n",
+                         @[Row(rule: "poison", module: "m.nim", mutation: "import", expected: poisonText)],
+                         mutants)
+    check "from win32 import nil" in mutated
+    check "from cfPoisonBridge import nil" in mutated
+    bindPoison(mutants, ["win32.nim", "wide.nim"], [7, 9])
+    check (mutants[0].file, mutants[0].first) == ("win32.nim", 7)
+    check (mutants[1].file, mutants[1].first) == ("wide.nim", 9)
+    let r = ChildRun(code: 1, outp: "C:\\x\\win32.nim(7, 3) Error: impure import in a pure module\n" &
+                                    "C:\\x\\wide.nim(9, 3) Error: impure import in a pure module\n")
+    check rejectionProblems(r, "m.nim", mutants).len == 0
+    # a poison that never engages leaves the imports accepted
+    check rejectionProblems(ChildRun(code: 0, outp: ""), "m.nim", mutants).len > 0
+    # one carrier silent: the other mutant has no message
+    check rejectionProblems(ChildRun(code: 1, outp: r.outp.splitLines[0] & "\n"), "m.nim", mutants).len > 0
+
 suite "the check policy's lints":
   const allLines = "--boundChecks:on\n--overflowChecks:on\n--rangeChecks:on\n" &
                    "--objChecks:on\n--fieldChecks:on\n--assertions:on\n"
@@ -786,6 +980,29 @@ suite "the rules hold on the real sources":
     for p in problems: echo p
     check problems.len == 0
 
+  test "the poison rows are the pure modules":
+    let problems = poisonProblems(rows)
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "the poison carriers hold the guard":
+    for c in poisonCarriers:
+      let source = readFile(repo / "src" / "windd" / c)
+      check poisonLine(source) > 0
+      check ("when defined(" & poisonDefine & "):") in source
+
+  test "every test of poisoned modules only is in pureTests, and every one listed exists":
+    var tests: seq[(string, string)]
+    for f in walkFiles(repo / "tests" / "unit" / "t_*.nim"):
+      tests.add (f.extractFilename, readFile(f))
+    var pureModules = initHashSet[string]()
+    for r in rows:
+      if r.rule == "poison": pureModules.incl r.module
+    let problems = unlistedPureTests(tests, pureModules)
+    for p in problems: echo p
+    check problems.len == 0
+    for t in pureTests: check fileExists(repo / "tests" / "unit" / t)
+
   test "every real row's lint holds":
     for r in rows:
       let source = readFile(repo / "src" / "windd" / r.module)
@@ -825,15 +1042,38 @@ suite "the rules hold on the real sources":
       let tree = copyTree("mutated")
       var mutants: seq[Mutant]
       writeFile(tree / "src" / "windd" / module, mutate(source, group, mutants))
+      if group[0].rule == "poison":
+        addBridge(tree)
+        let b = poisonBinding(tree)
+        bindPoison(mutants, b.carriers, b.lines)
       expected[jobs.len] = (module, mutants)
       jobs.add checkJob("mutants: " & key, tree, module, group[0].defines)
     for r in group:
       let tree = copyTree("removed")
       var mutants: seq[Mutant]
-      let stripped = if r.rule == "func": withoutFuncs(source, r.funcs) else: withoutRule(source, r.rule)
+      let stripped = case r.rule
+        of "func": withoutFuncs(source, r.funcs)
+        of "poison": source        # the rule lives in the carriers
+        else: withoutRule(source, r.rule)
       writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants, inserted = false))
+      if r.rule == "poison":
+        addBridge(tree)
+        stripPoison(tree)
       mustPass.incl jobs.len
       jobs.add checkJob("rule " & r.rule & " removed: " & key, tree, module, r.defines)
+
+  # The pure tests under the poison, and one that must be refused: a test that
+  # reaches wide proves the define engages on a test, not only on a module.
+  let unit = repo / "tests" / "unit"
+  proc testJob(name: string): Job =
+    Job(label: "poisoned test: " & name, program: nim,
+        args: @["check", "--errorMax:0", "-d:" & poisonDefine, "--nimcache:" & scratchPath("rules", "ncp")] &
+              buildFlags & @[unit / name])
+  for t in pureTests:
+    mustPass.incl jobs.len
+    jobs.add testJob(t)
+  let refusedAt = jobs.len
+  jobs.add testJob(poisonedTest)
 
   # The compiler facts the table leans on, in the batch as well: facts b and o by
   # nim check, fact j by the exe it has to behave as.
@@ -862,6 +1102,10 @@ suite "the rules hold on the real sources":
     echo r.outp
     check r.code == 0
     check "FACT-J: HELD" in r.outp
+
+  test "a test that reaches wide is refused by the poison, so the pure tests prove something":
+    check runs[refusedAt].code != 0
+    check poisonText in runs[refusedAt].outp
 
   test "every mutant is rejected for the expected reason":
     for i, e in expected:

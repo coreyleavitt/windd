@@ -1,7 +1,7 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 implement slices   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 10 of 66 done and pushed, through s3b2 (last gated sha eb48c08). Host CI green at 5e612a0 (s2b); the s3b2 run is in flight. s3c is committed at 670623a with its gate running. Next: s31, s32, s33. The gate now also runs `dev.ps1 rules`.
+- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 13 of 66 done and pushed, through s32 (last gated sha 4883af7). Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). s33 is in progress. Next: s29a, s29b, s30a, s30b. The gate also runs `dev.ps1 rules`.
 - **Resume:** `/loop implement the next unimplemented RFC-0007 slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented. do not defer anything, come to me only if you're stuck on a decision that doesnt have a clear best in class phd level design. do research when things are unclear as well (use fable only for that or very hard slices)`
 - **Open forks:** none.
 
@@ -18,6 +18,8 @@
 - s0b: `bench/checks.ps1` reports QueryProcessCycleTime, pinned to one core at High priority, bs=512 over 12 GiB (25,165,824 iterations), N = 15. A single invocation resolves about 2 to 4% (IQR/median), so s2b's 2% rule sits at the noise floor: s2b builds both variants and alternates them back to back in one session, taking the median of several invocations.
 - s1: fact j holds and `nim.cfg` pins `--exceptions:goto`. Fact o was false: `tags: []` and `func` do not catch an importc, so only s4's poison proves a module avoids win32. `dev.ps1 rules` carries a bound of twice the measured sweep, with little margin, so a slice that adds rows re-measures it.
 - s2b: fact l is false: a Defect through `raises: []` frames skips destructors, while `finally` and `defer` run. `--rangeChecks` does not guard unsigned targets, so each new unsigned conversion is proven in range at its site. Definition of done item 4 is a back-to-back run against a 9945ae2 build, bound 5%, because the absolute figure drifts between sessions.
+- s31: the leaf's attributes are asked once, where the old code asked twice on one path; output differs only if a read-only file appears between the two old calls (access denied instead of the read-only text; nothing is written either way). `settle` is the one place that maps a Verdict to an OpenFailure, and the code compares and refusal text live in `next` and `settle` for s11c3 and s17b. `TargetDisposition` lives in probetypes.nim.
+- s32: `Endpoint.facts` and `inner` are private with same-named getters; `newMemEndpoint` and `newManualEndpoint` take `length` and `caps`. `FaultEndpoint.cancel` only signals, so `poll` stays false until `finish`.
 - s20b: e2e helpers are `ChildRun`, `field`, `linesOf`, `readTrace` and `scratchPath` in tests/support.
 - s0c: trace goldens are stored masked in tests/golden/trace/. Regenerate only through `pwsh -NoProfile -File dev.ps1 test tests/support/trace_golden_regen.nim`, and a slice that changes trace text amends the RFC-0001 Trace contract in the same commit.
 

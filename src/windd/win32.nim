@@ -109,13 +109,13 @@ proc flushFileBuffers*(h: Handle): int32
 proc getConsoleScreenBufferInfo*(h: Handle; info: ptr ConsoleScreenBufferInfo): int32
   {.importc: "GetConsoleScreenBufferInfo".}
 
-proc findFirstVolumeW*(name: pointer; len: DWORD): Handle
+proc findFirstVolumeW*(name: pointer; len: DWORD): FindHandle
   {.importc: "FindFirstVolumeW".}
 
-proc findNextVolumeW*(h: Handle; name: pointer; len: DWORD): int32
+proc findNextVolumeW*(h: FindHandle; name: pointer; len: DWORD): int32
   {.importc: "FindNextVolumeW".}
 
-proc findVolumeClose*(h: Handle): int32 {.importc: "FindVolumeClose".}
+proc findVolumeClose*(h: FindHandle): int32 {.importc: "FindVolumeClose".}
 
 proc getVolumePathNamesForVolumeNameW*(volume: pointer; names: pointer; len: DWORD;
                                        returned: ptr DWORD): int32
@@ -194,19 +194,19 @@ proc commandLineToArgvW*(cmd: pointer; argc: ptr int32): ptr UncheckedArray[ptr 
 {.push dynlib: "setupapi".}
 
 proc setupDiGetClassDevsW*(classGuid: pointer; enumerator: pointer; hwnd: Handle;
-                           flags: DWORD): Handle
+                           flags: DWORD): DevInfo
   {.importc: "SetupDiGetClassDevsW".}
 
-proc setupDiEnumDeviceInterfaces*(devs: Handle; devInfo: pointer; classGuid: pointer;
+proc setupDiEnumDeviceInterfaces*(devs: DevInfo; devInfo: pointer; classGuid: pointer;
                                   index: DWORD; data: pointer): int32
   {.importc: "SetupDiEnumDeviceInterfaces".}
 
-proc setupDiGetDeviceInterfaceDetailW*(devs: Handle; data: pointer; detail: pointer;
+proc setupDiGetDeviceInterfaceDetailW*(devs: DevInfo; data: pointer; detail: pointer;
                                        size: DWORD; required: ptr DWORD;
                                        devInfo: pointer): int32
   {.importc: "SetupDiGetDeviceInterfaceDetailW".}
 
-proc setupDiDestroyDeviceInfoList*(devs: Handle): int32
+proc setupDiDestroyDeviceInfoList*(devs: DevInfo): int32
   {.importc: "SetupDiDestroyDeviceInfoList".}
 
 {.pop.}

@@ -131,6 +131,23 @@ const
   releaseCall = "  release(h)"
   releaseText = "can raise an unlisted exception: IOError"
 
+  # RFC-0007 s12b: a handle of one kind is not accepted where another is wanted. The
+  # module calls the kind-erased close with a find handle (line 3) and the file read
+  # with an event (line 5); the control closes a plain Handle. Kinds are distinct
+  # types in win32types, so the refusal is a type mismatch; with the two aliased to
+  # a plain pointer the same module compiles, which is what keeps the rejection
+  # honest. A file handle is an owned kind only from s12d, which adds its half.
+  kindsModule = "cfKinds.nim"
+  kindsSource = "import win32\nlet cfKindsFind = FindHandle(nil)\n" &
+                "discard closeHandle(cfKindsFind)\n" &
+                "let cfKindsEvent = EventHandle(nil)\n" &
+                "discard readFile(cfKindsEvent, nil, 0, nil, nil)\n" &
+                "discard closeHandle(Handle(nil))\n"
+  kindsLines = [3, 5]
+  kindsText = "type mismatch"
+  kindsTypesModule = "win32types.nim"
+  kindDistinctions = ["FindHandle* = distinct pointer", "EventHandle* = distinct pointer"]
+
 type
   Row = object
     rule, module: string
@@ -1551,6 +1568,30 @@ suite "the rules hold on the real sources":
     writeFile(total / "src" / "windd" / releaserModule, releaserSource % totalRelease)
     mustPass.incl jobs.len
     jobs.add generateJob("the same kind with a total release accepted", total, releaserModule)
+
+  # The kinds (RFC-0007 s12b): a find handle to the kind-erased close, and an event to
+  # the file read, are each a type mismatch on their own line; with the distinctions
+  # removed the module compiles, so the refusal is the kinds and nothing else.
+  block kinds:
+    let refused = copyTree("kinds")
+    writeFile(refused / "src" / "windd" / kindsModule, kindsSource)
+    var found: seq[Mutant]
+    for i, line in kindsLines:
+      found.add Mutant(id: "cfKinds" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (kindsModule, found)
+    jobs.add checkJob("kind mismatch refused", refused, kindsModule, @[])
+    let aliased = copyTree("kindsAliased")
+    writeFile(aliased / "src" / "windd" / kindsModule, kindsSource)
+    let types = aliased / "src" / "windd" / kindsTypesModule
+    var text = readFile(types)
+    for d in kindDistinctions:
+      doAssert d in text, d
+      text = text.replace(d, d.replace("distinct ", ""))
+    writeFile(types, text)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same module compiles once the kinds are aliases", aliased, kindsModule, @[])
 
   # The scope (RFC-0007 s10): a warning outside src/windd stays a warning. An unused
   # import appended to vendor/results.nim, and one in a test-like root that imports

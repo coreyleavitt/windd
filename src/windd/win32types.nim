@@ -14,6 +14,8 @@ type
 
   EventHandle* = distinct pointer   ## fails with NULL
   ThreadHandle* = distinct pointer  ## fails with NULL
+  FindHandle* = distinct pointer    ## FindFirstVolume's; fails with INVALID_HANDLE_VALUE
+  DevInfo* = distinct pointer       ## SetupDiGetClassDevs's; fails with INVALID_HANDLE_VALUE
 
   Waitable* = distinct pointer
     ## What a wait waits on, of whatever kind: an event, or the file object

@@ -27,9 +27,19 @@ proc release*(h: EventHandle) =
 proc release*(h: ThreadHandle) =
   discard closeHandle(Handle(h))
 
+proc release*(h: FindHandle) =
+  discard findVolumeClose(h)
+
+proc release*(h: DevInfo) =
+  discard setupDiDestroyDeviceInfoList(h)
+
 proc failure*(_: typedesc[EventHandle]): EventHandle = EventHandle(nil)
 
 proc failure*(_: typedesc[ThreadHandle]): ThreadHandle = ThreadHandle(nil)
+
+proc failure*(_: typedesc[FindHandle]): FindHandle = FindHandle(invalidHandleValue)
+
+proc failure*(_: typedesc[DevInfo]): DevInfo = DevInfo(invalidHandleValue)
 
 proc releaseChecked[K](h: K) =
   ## Not a hook, so a kind's `release` that can raise is refused here: the compiler

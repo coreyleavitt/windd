@@ -102,3 +102,32 @@ suite "the real kinds":
     check r.isErr
     check isWin32(r.error, Win32Code(3))
     check r.error.text.len > 0
+
+  # A find handle and a device info set are heap objects, not kernel handles, so a
+  # use after the owner released them is not a safe probe: only the adoption is.
+  test "a find handle is adopted as the one the create returned":
+    var name: array[260, uint16]
+    let raw = findFirstVolumeW(addr name[0], DWORD(name.len))
+    block:
+      var r = adopt(raw)
+      require r.isOk
+      check pointer(borrow(r.get)) == pointer(raw)
+
+  test "a find handle that failed is the system's reason, from the create":
+    let r = adopt(findFirstVolumeW(nil, 0))
+    check r.isErr
+    check r.error.text.len > 0
+
+  test "a device info set that failed is the system's reason, from the create":
+    # No class and no DIGCF_ALLCLASSES: ERROR_INVALID_PARAMETER.
+    let r = adopt(setupDiGetClassDevsW(nil, nil, nil, 0))
+    check r.isErr
+    check isWin32(r.error, Win32Code(87))
+
+  test "a device info set is adopted as the one the create returned":
+    var guid: array[16, byte]
+    let raw = setupDiGetClassDevsW(addr guid[0], nil, nil, DIGCF_PRESENT or DIGCF_DEVICEINTERFACE)
+    block:
+      var r = adopt(raw)
+      require r.isOk
+      check pointer(borrow(r.get)) == pointer(raw)

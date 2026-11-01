@@ -279,7 +279,7 @@ body  = "A declared mechanical sweep for the event and thread handles. Raw per-k
 [[slice]]
 id    = "s12b"
 title = "FindHandle and DevInfo: owned, failing with INVALID_HANDLE_VALUE"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "FindHandle (FindFirstVolume) and DevInfo (SetupDiGetClassDevs) are adopted through `Owned[K]` with the INVALID_HANDLE_VALUE (-1) sentinel (win32inventory.nim:135 and :297 compare against invalidHandleValue). Red-when-removed rows in rules.list: `closeHandle(findHandle)` is rejected (wrong handle kind); an event passed where a file is wanted is rejected (this half lands fully in s12d). Modules: win32.nim, win32types.nim, win32inventory.nim, rules.list. Needs: s12a. Gate: tests/unit/t_compile_rules.nim."
 

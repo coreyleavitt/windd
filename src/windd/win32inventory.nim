@@ -37,7 +37,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, errors, inventory, wide, win32, win32error, win32io
+import devdesc, devquery, errors, inventory, wide, win32, win32error, win32io, win32own
 
 {.push raises: [].}
 
@@ -130,11 +130,13 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
   # GUID_DEVINTERFACE_DISK {53f56307-b6bf-11d0-94f2-00a0c91efb8b}, little endian.
   var guid: array[16, byte] = [0x07'u8, 0x63, 0xf5, 0x53, 0xbf, 0xb6, 0xd0, 0x11,
                                0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b]
-  let devs = setupDiGetClassDevsW(addr guid[0], nil, nil,
-                                  DIGCF_PRESENT or DIGCF_DEVICEINTERFACE)
-  if devs == invalidHandleValue:
-    return err(listError(lastError(), "enumerating disk devices (SetupDiGetClassDevsW)"))
-  defer: discard setupDiDestroyDeviceInfoList(devs)
+  var made = adopt(setupDiGetClassDevsW(addr guid[0], nil, nil,
+                                        DIGCF_PRESENT or DIGCF_DEVICEINTERFACE))
+  if made.isErr:
+    return err(ListFailure(step: "enumerating disk devices (SetupDiGetClassDevsW)",
+                           cause: made.error))
+  let owner = move(made.get)    # destroys the list on every way out
+  let devs = borrow(owner)
   var numbers: seq[int]
   var bad: seq[Unreadable]
   var index = 0'u32
@@ -350,11 +352,13 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
     Result[seq[VolumeInfo], ListFailure] =
   ## `partitions` is consulted only for a volume that refused the open.
   var name = newSeq[uint16](260)
-  let fh = findFirstVolumeW(addr name[0], DWORD(name.len))
-  if fh == invalidHandleValue:
-    let e = lastError()
-    if e == errNoMoreFiles or e == errFileNotFound: return ok(newSeq[VolumeInfo]())
-    return err(listError(e, "enumerating volumes (FindFirstVolumeW)"))
+  var made = adopt(findFirstVolumeW(addr name[0], DWORD(name.len)))
+  if made.isErr:
+    let e = made.error
+    if e.isWin32(errNoMoreFiles) or e.isWin32(errFileNotFound): return ok(newSeq[VolumeInfo]())
+    return err(ListFailure(step: "enumerating volumes (FindFirstVolumeW)", cause: e))
+  let owner = move(made.get)    # closes the search on every way out
+  let fh = borrow(owner)
   var vols: seq[VolumeInfo]
   while true:
     var n = 0
@@ -379,7 +383,6 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
     vols.add v
     if findNextVolumeW(fh, addr name[0], DWORD(name.len)) == 0:
       let e = lastError()
-      discard findVolumeClose(fh)
       if e != errNoMoreFiles:
         return err(listError(e, "enumerating volumes (FindNextVolumeW)"))
       break

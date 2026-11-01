@@ -18,7 +18,7 @@
 ## helpers here (`runWindd`, `finishOk`) fail it by exception, the rest return
 ## values.
 
-import std/[locks, monotimes, os, osproc, streams, strtabs, strutils, times]
+import std/[locks, monotimes, os, osproc, sequtils, streams, strtabs, strutils, times]
 
 const defaultTimeoutMs* = 120_000
 
@@ -43,6 +43,7 @@ type
     code*: int
     outp*, err*: string      ## err is empty when stderr was merged into outp
     timedOut*: bool
+    trace*: seq[string]      ## non-empty lines of the WINDD_TRACE file, when the test read one (`readTrace`)
 
 template output*(r: ChildRun): string =
   ## The merged stream, for runs started with `merge = true`.
@@ -189,3 +190,18 @@ proc runWindd*(program: string; args: openArray[string] = [];
   ## Run to exit with both pipes drained concurrently. Raises (failing the
   ## calling test) when the child outlives `timeoutMs`.
   spawn(program, args, env, workingDir, merge).finishOk(timeoutMs)
+
+proc readTrace*(traceFile: string): seq[string] =
+  ## The non-empty lines windd wrote to `traceFile`, which is removed; empty
+  ## when the run wrote none.
+  if fileExists(traceFile):
+    result = readFile(traceFile).splitLines.filterIt(it.len > 0)
+    removeFile(traceFile)
+
+proc field*(line, key: string): string =
+  ## The value of `key=value` in a trace line; "" when the key is absent.
+  for part in line.splitWhitespace:
+    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
+
+proc linesOf*(r: ChildRun; prefix: string): seq[string] =
+  r.trace.filterIt(it.startsWith(prefix))

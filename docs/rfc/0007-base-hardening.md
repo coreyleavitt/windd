@@ -27,7 +27,7 @@ body  = "Creates bench/checks.ps1 (new in this slice; it is the gate: it exits n
 [[slice]]
 id    = "s20b"
 title = "Test helpers consolidated: tests/support/spawn.nim and scratch.nim absorb the Run, scratch, field and linesOf copies in the e2e files"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_aligned.nim"
 body  = "A declared mechanical sweep, test-only, early so every later e2e slice writes against one helper. tests/support/spawn.nim (`ChildRun`, `runWindd`) and tests/support/scratch.nim (`track`) exist, and four e2e files already return `ChildRun` (t_errors:81, t_list:15, t_summary:18, t_status:34). The five e2e files that still declare their own `Run` (t_copy_aligned:21, t_copy_edges:21, t_endpoints:35, t_nobuf_fallback:28, t_operands:25) move onto `ChildRun`, and the nine one-line `scratch` wrappers (t_copy_aligned:28, t_copy_edges:28, t_endpoints:42, t_errors:69, t_interrupt:54, t_nobuf_fallback:35, t_operands:32, t_status:30, t_summary:14) move onto scratch.nim. Only `field` and `linesOf` are added, to spawn.nim; no second run type is created. The unrelated unit-test `Run` records (t_plan_edges:26, t_probe_stop:16, t_stop_device:30) are not touched. Modules: tests/support/spawn.nim, tests/support/scratch.nim and the e2e files above. No src change; every e2e passes unchanged, so the slice is certified by running the whole tests/e2e directory (the quipu gate field takes one file, so it names t_copy_aligned.nim as the representative). The trace parser is not here (s20a). Needs: none. Gate: tests/e2e/t_copy_aligned.nim, with the whole tests/e2e directory run for certification."
 

@@ -32,38 +32,19 @@ proc pattern(n: int; seed = 0): string =
   for i in 0 ..< n:
     result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) and 0xFF)
 
-type Run = object
-  code: int
-  output: string
-  trace: seq[string]
+proc scratch(name: string): string = scratchPath("s6", name)
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s6_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
-
-proc run(args: openArray[string]): Run =
+proc run(args: openArray[string]): ChildRun =
   let traceFile = scratch("trace.txt")
   let c = runWindd(exe, args, env = {"WINDD_TRACE": traceFile}, merge = true)
-  result.output = c.output
-  result.code = c.code
-  if fileExists(traceFile):
-    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
-    removeFile(traceFile)
+  result = c
+  result.trace = readTrace(traceFile)
 
-proc field(line, key: string): string =
-  for part in line.splitWhitespace:
-    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
-
-proc linesOf(r: Run; prefix: string): seq[string] =
-  r.trace.filterIt(it.startsWith(prefix))
-
-proc probeKind(r: Run; role: string): string =
+proc probeKind(r: ChildRun; role: string): string =
   let l = r.linesOf("probe role=" & role)
   if l.len == 1: field(l[0], "kind") else: "<" & $l.len & " probe lines>"
 
-proc neverOpenedDst(r: Run): bool =
+proc neverOpenedDst(r: ChildRun): bool =
   r.linesOf("open role=dst").len == 0
 
 proc wideBuf(w: seq[uint16]): string =
@@ -86,7 +67,7 @@ proc cDevicePath(): string =
   if queryDosDeviceW(addr n[0], addr buf[0], 1024) == 0: return ""
   wideBuf(buf)
 
-proc expectDeviceRefusal(r: Run; role = "dst"): bool =
+proc expectDeviceRefusal(r: ChildRun; role = "dst"): bool =
   result = r.code == 1 and "RFC-0002" in r.output and
            r.probeKind(role) == "device" and r.neverOpenedDst()
   if not result:

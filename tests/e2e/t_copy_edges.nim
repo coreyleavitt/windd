@@ -18,31 +18,15 @@ proc pattern(n: int; seed = 0): string =
   for i in 0 ..< n:
     result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) mod 255 + 1)
 
-type Run = object
-  code: int
-  output: string
-  trace: seq[string]
+proc scratch(name: string): string = scratchPath("s5", name)
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s5_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
-
-proc run(args: openArray[string]): Run =
+proc run(args: openArray[string]): ChildRun =
   let traceFile = scratch("trace.txt")
   let c = runWindd(exe, args, env = {"WINDD_TRACE": traceFile}, merge = true)
-  result.output = c.output
-  result.code = c.code
-  if fileExists(traceFile):
-    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
-    removeFile(traceFile)
+  result = c
+  result.trace = readTrace(traceFile)
 
-proc field(line, key: string): string =
-  for part in line.splitWhitespace:
-    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
-
-proc unbuffered(r: Run): bool =
+proc unbuffered(r: ChildRun): bool =
   ## Both handles opened, and the kernel reports no intermediate buffering.
   let opens = r.trace.filterIt(it.startsWith("open role="))
   if opens.len != 2: return false

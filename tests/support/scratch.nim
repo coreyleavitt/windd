@@ -109,3 +109,11 @@ proc track*(path: string): string =
   ## (links not followed). Returns `path`.
   register(path)
   path
+
+var counter = 0
+
+proc scratchPath*(tag, name: string): string =
+  ## A fresh, registered path under the temp root, unique to this process and
+  ## call; `tag` names the test file's slice so stray files are attributable.
+  inc counter
+  track(getTempDir() / ("windd_" & tag & "_" & $getCurrentProcessId() & "_" & $counter & "_" & name))

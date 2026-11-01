@@ -64,11 +64,7 @@ proc pattern(n: int; seed = 0; first = 0): string =
   result = newString(n)
   for i in 0 ..< n: result[i] = patternAt(first + i, seed)
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s16_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
+proc scratch(name: string): string = scratchPath("s16", name)
 
 proc wide(s: string): seq[uint16] =
   for c in s: result.add uint16(ord(c))       # the scratch names are ASCII

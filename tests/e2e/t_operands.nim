@@ -22,45 +22,26 @@ proc pattern(n: int; seed = 0): string =
   for i in 0 ..< n:
     result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) mod 255 + 1)
 
-type Run = object
-  code: int
-  output: string
-  trace: seq[string]
+proc scratch(name: string): string = scratchPath("s12", name)
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s12_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
-
-proc run(args: openArray[string]; dir = ""; program = exe): Run =
+proc run(args: openArray[string]; dir = ""; program = exe): ChildRun =
   let traceFile = scratch("trace.txt")
   let c = runWindd(program, args, env = {"WINDD_TRACE": traceFile}, workingDir = dir,
                    merge = true)
-  result.output = c.output
-  result.code = c.code
-  if fileExists(traceFile):
-    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
-    removeFile(traceFile)
+  result = c
+  result.trace = readTrace(traceFile)
 
-proc field(line, key: string): string =
-  for part in line.splitWhitespace:
-    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
-
-proc linesOf(r: Run; prefix: string): seq[string] =
-  r.trace.filterIt(it.startsWith(prefix))
-
-proc idOf(r: Run; role: string): string =
+proc idOf(r: ChildRun; role: string): string =
   ## The `id=` key of the role's open line; "" when there is no such line.
   let l = r.linesOf("open role=" & role)
   if l.len == 1: field(l[0], "id") else: ""
 
-proc modeOf(r: Run; role: string): int =
+proc modeOf(r: ChildRun; role: string): int =
   let l = r.linesOf("open role=" & role)
   doAssert l.len == 1, "no " & role & " open line"
   parseHexInt(field(l[0], "mode"))
 
-proc dstMode(r: Run): int = r.modeOf("dst")
+proc dstMode(r: ChildRun): int = r.modeOf("dst")
 
 proc zeroPad(s: string; n: int): string =
   if s.len >= n: s else: s & repeat('\0', n - s.len)
@@ -143,7 +124,7 @@ proc shortPath(p: string): string =
   if n == 0 or n >= 1024: return ""
   narrow(buf.toOpenArray(0, int(n) - 1))
 
-proc runRaw(args: string): Run =
+proc runRaw(args: string): ChildRun =
   ## Spawns windd with exactly `args` after the quoted exe, output to a file.
   let outFile = scratch("raw.out")
   let traceFile = scratch("trace.txt")
@@ -172,11 +153,9 @@ proc runRaw(args: string): Run =
   discard closeHandle(h)
   delEnv("WINDD_TRACE")
   result.code = int(code)
-  result.output = readFile(outFile)
+  result.outp = readFile(outFile)
   removeFile(outFile)
-  if fileExists(traceFile):
-    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
-    removeFile(traceFile)
+  result.trace = readTrace(traceFile)
 
 # ---- the operands ---------------------------------------------------------
 

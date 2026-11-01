@@ -25,11 +25,7 @@ import conpty
 
 let exe = getEnv("WINDD_EXE")
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s13_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
+proc scratch(name: string): string = scratchPath("s13", name)
 
 proc run(args: openArray[string]; intervalMs = ""): ChildRun =
   if intervalMs.len > 0:

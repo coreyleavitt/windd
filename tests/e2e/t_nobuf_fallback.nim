@@ -25,29 +25,13 @@ proc pattern(n: int; seed = 0): string =
   for i in 0 ..< n:
     result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) and 0xFF)
 
-type Run = object
-  code: int
-  output: string
-  trace: seq[string]
+proc scratch(name: string): string = scratchPath("s19", name)
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s19_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
-
-proc run(program: string; args: openArray[string]): Run =
+proc run(program: string; args: openArray[string]): ChildRun =
   let traceFile = scratch("trace.txt")
   let c = runWindd(program, args, env = {"WINDD_TRACE": traceFile}, merge = true)
-  result.output = c.output
-  result.code = c.code
-  if fileExists(traceFile):
-    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
-    removeFile(traceFile)
-
-proc field(line, key: string): string =
-  for part in line.splitWhitespace:
-    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
+  result = c
+  result.trace = readTrace(traceFile)
 
 proc hasBuffering(line: string): bool =
   ## The kernel's own FileModeInformation says the cache is in play.
@@ -55,19 +39,19 @@ proc hasBuffering(line: string): bool =
   doAssert v.startsWith("0x"), "no mode in: " & line
   (parseHexInt(v) and fileNoIntermediateBuffering) == 0
 
-proc openLine(r: Run; role: string): string =
+proc openLine(r: ChildRun; role: string): string =
   let ls = r.trace.filterIt(it.startsWith("open role=" & role))
   doAssert ls.len == 1, "open lines for " & role & ": " & $ls
   ls[0]
 
-proc noticeLines(r: Run): seq[string] =
+proc noticeLines(r: ChildRun): seq[string] =
   r.output.splitLines.filterIt("was opened buffered" in it)
 
 proc notice(role, spelling: string): string =
   "windd: " & role & " " & spelling & " was opened buffered (the filesystem " &
     "refused unbuffered I/O: " & reason & ")"
 
-proc checkBuffered(r: Run; role: string; buffered: bool) =
+proc checkBuffered(r: ChildRun; role: string; buffered: bool) =
   ## Helper procs cannot `check`; this raises instead.
   let line = r.openLine(role)
   doAssert field(line, "buffered") == (if buffered: "1" else: "0"),
@@ -75,7 +59,7 @@ proc checkBuffered(r: Run; role: string; buffered: bool) =
   doAssert hasBuffering(line) == buffered,
            role & " mode DWORD disagrees with buffered in: " & line
 
-proc summaryAfterNotice(r: Run): bool =
+proc summaryAfterNotice(r: ChildRun): bool =
   let n = r.output.find("was opened buffered")
   let s = r.output.find("records in")
   n >= 0 and s > n
@@ -533,7 +517,7 @@ suite "the file unit query is part of establishing the unbuffered path (F5)":
       removeFile(src)
       removeFile(dst)
 
-proc copiedBytes(r: Run): int =
+proc copiedBytes(r: ChildRun): int =
   ## N from the summary's "N bytes (" line; -1 when there is none.
   for l in r.output.splitLines:
     let i = l.find(" bytes (")

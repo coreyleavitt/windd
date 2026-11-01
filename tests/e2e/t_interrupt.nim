@@ -49,11 +49,7 @@ const
   ctrlBreak = 1'u32
   waitMs = 60000
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s18_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
+proc scratch(name: string): string = scratchPath("s18", name)
 
 proc sourceByte(i: int): byte =
   if i < patLen: byte((i * 7 + i div 4093) mod 251) else: 0'u8

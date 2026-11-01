@@ -18,39 +18,20 @@ proc pattern(n: int; seed = 0): string =
   for i in 0 ..< n:
     result[i] = char(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) and 0xFF)
 
-type Run = object
-  code: int
-  output: string     # stdout and stderr together
-  trace: seq[string]
+proc scratch(name: string): string = scratchPath("s3", name)
 
-var counter = 0
-
-proc scratch(name: string): string =
-  inc counter
-  track(getTempDir() / ("windd_s3_" & $getCurrentProcessId() & "_" & $counter & "_" & name))
-
-proc run(args: openArray[string]): Run =
+proc run(args: openArray[string]): ChildRun =
   let traceFile = scratch("trace.txt")
   let c = runWindd(exe, args, env = {"WINDD_TRACE": traceFile}, merge = true)
-  result.output = c.output
-  result.code = c.code
-  if fileExists(traceFile):
-    result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
-    removeFile(traceFile)
-
-proc field(line, key: string): string =
-  for part in line.splitWhitespace:
-    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
+  result = c
+  result.trace = readTrace(traceFile)
 
 proc hexField(line, key: string): int =
   let v = field(line, key)
   doAssert v.startsWith("0x"), "no hex field " & key & " in: " & line
   parseHexInt(v)
 
-proc linesOf(r: Run; prefix: string): seq[string] =
-  r.trace.filterIt(it.startsWith(prefix))
-
-proc copyFiles(src, dst: string; extra: openArray[string] = []): Run =
+proc copyFiles(src, dst: string; extra: openArray[string] = []): ChildRun =
   run(@["if=" & src, "of=" & dst] & @extra)
 
 proc sourceUnit(): int =

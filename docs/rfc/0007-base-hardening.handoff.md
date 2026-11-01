@@ -1,7 +1,7 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 implement slices   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 21 of 66 committed, through s5c at f63ed9e, plus the empty-target note fix at be6cfc7. Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). Next: s6a, s6b, s6c. The gate also runs `dev.ps1 rules`, whose time bound is close to its reading (39.7 s against 42 s), so the next slice that adds rows re-measures it.
+- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 24 of 66 committed, through s6c at b4ffda7, plus the empty-target note fix at be6cfc7. Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). Next: s7, s8, s4, s9, s10, s15. The gate also runs `dev.ps1 rules`, which read 55.9 s against its 86 s bound at s6c. The s6b gate took 9.1 min against 5.1 min for s6a, unexplained; the logs carry no stage times.
 - **Resume:** `/loop implement the next unimplemented RFC-0007 slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented. do not defer anything, come to me only if you're stuck on a decision that doesnt have a clear best in class phd level design. do research when things are unclear as well (use fable only for that or very hard slices)`
 - **Open forks:** none.
 
@@ -23,6 +23,8 @@
 - s29a: fact x holds. Three answers are deliberately discarded for s29b's conversion to replace: `awaitOverlapped`, the win32file probe and `win32handle.settled`. Two sites still convert a stop with `cancelledByStop`: the probe and `ioctlFailure`. devquery's alias is now `DeviceAnswer`, which goes in s29b. Close F85 in s12a using the row's new wording.
 - s5a: `helpText` is `let`, not `const`: a module that builds a const by calling its own procs crashes the compiler on the harness's "rule removed" mutant, because the raise runs at compile time.
 - s5b: stdlib `parseInt` raises ValueError and fails the sweep in a pure module; `spelling.classify` folds digits by hand.
+- s6a/s6b: in `t_compile_rules`, `firstProcBody` skips hook procs, because Nim only warns when `=destroy` raises, and "rule removed" copies carry only an appended, unreferenced mutant proc, because an inserted raise can break a method override whose base states `raises: []`. Fact g: `{.nodiscard.}` is an invalid pragma in 2.2.10, and a dropped non-void Result is already a compile error.
+- s6c: fact w holds: a bare proc-type field and a lambda assigned to it inherit the push, so a test's `OpenHooks` lambda that can raise needs a guard like t_target_pin's `raceStep`. The fields carry no `gcsafe`, because no rule holds it and no gcsafe caller needs it; the compiler would refuse the call if one did. `win32io` in devquery.nim looks unused and warns, but it supplies the `pending` and `wake` overloads stopwait's generic `awaitOrStop` resolves, so it stays. A Defect between an open and the end of `openHandle` or `openDevice` leaks the handle until exit 6, and a CREATE_NEW target stays on disk, as exit 6 says it may.
 - s20b: e2e helpers are `ChildRun`, `field`, `linesOf`, `readTrace` and `scratchPath` in tests/support.
 - s0c: trace goldens are stored masked in tests/golden/trace/. Regenerate only through `pwsh -NoProfile -File dev.ps1 test tests/support/trace_golden_regen.nim`, and a slice that changes trace text amends the RFC-0001 Trace contract in the same commit.
 

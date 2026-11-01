@@ -3,7 +3,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[endpoint, win32io]
+import windd/[endpoint, stopwait, win32io]
 import ../support/manualendpoint
 
 const

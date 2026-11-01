@@ -13,7 +13,7 @@
 ## every wait is bounded, so a regression fails red instead of hanging.
 
 import std/[atomics, os, unittest]
-import windd/[interrupt, stop, wide, win32, win32io]
+import windd/[interrupt, stop, stopwait, wide, win32, win32io]
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc ConnectNamedPipe(h: pointer; ov: pointer): int32 {.importc.}

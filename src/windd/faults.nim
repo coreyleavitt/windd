@@ -14,7 +14,7 @@
 ##  - the buffer allocator is the engine's own injection point.
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, interrupt, nobuf, stop, tracewriter, wide, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, interrupt, nobuf, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
 
 type
   Fault* = enum

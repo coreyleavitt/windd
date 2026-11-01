@@ -8,7 +8,7 @@
 
 import std/[os, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, stop, win32, win32file, win32io]
+import windd/[alignedbuf, endpoint, stop, stopwait, win32, win32file, win32io]
 import ../support/scratch
 
 const

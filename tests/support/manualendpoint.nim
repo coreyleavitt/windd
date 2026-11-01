@@ -2,7 +2,7 @@
 ## test fixture, never linked into the exe. `start` returns stPending with a
 ## real manual-reset event as the record's wake; `complete(io, n)` settles the
 ## record and signals the event, so a test chooses the completion order and
-## drives the executor's waitAny / poll / finish against it. `cancel` completes
+## drives stopwait's waitAny and the record's poll / finish against it. `cancel` completes
 ## a pending record the way CancelIoEx does, with ERROR_OPERATION_ABORTED.
 ##
 ## Two observation seams for executor tests: `onStart` runs at the end of every
@@ -24,7 +24,7 @@ type
     onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
     cancelFails*: bool      # cancel is refused: the record completes with its data
     cancelCode*: uint32     # the error a cancel settles the record with; 0 is ERROR_OPERATION_ABORTED
-    blindPoll*: bool        # poll reports false for a pending record even once it has completed
+    blindPoll*: bool        # the next poll reports false even if the record has completed; one shot
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc;
@@ -79,7 +79,10 @@ method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
 
 method poll*(e: ManualEndpoint; io: Io): bool =
   e.log.add "poll"
-  not e.blindPoll and (io.state == ioSettled or ManualIo(io).completed)
+  if e.blindPoll:
+    e.blindPoll = false
+    return false
+  io.state == ioSettled or ManualIo(io).completed
 
 method finish*(e: ManualEndpoint; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res

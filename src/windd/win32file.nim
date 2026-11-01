@@ -2,7 +2,7 @@
 ## The I/O itself is win32io's.
 
 import std/options
-import alignedbuf, devdesc, endpoint, interrupt, nobuf, openplan, probe, stop, wide, win32,
+import alignedbuf, devdesc, endpoint, interrupt, nobuf, openplan, probe, stop, stopwait, wide, win32,
        win32error, win32handle, win32io
 
 export openplan
@@ -267,13 +267,16 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   var code = hooks.refuseProbe(spelling)
   if code == 0:
     let ph = if probeWrite: h else: hooks.probeHandle(spelling, h)
-    discard startWin32Io(ph, role, spelling, io, if probeWrite: ioWrite else: ioRead,
-                         0, unit, pb.data)
     # The write probe is shielded (never cancelled); the read probe waits on
     # the stop too, and a read the stop cancelled is the stop. A read that
     # completed before the stop is its result.
-    let r = if probeWrite: finishWin32Io(ph, role, spelling, io)
-            else: finishWin32IoUnlessStopped(ph, role, spelling, io, stop)
+    let op = overlappedOp(ph, io)
+    settling(op, not probeWrite,
+             startWin32Io(ph, role, spelling, io, if probeWrite: ioWrite else: ioRead,
+                          0, unit, pb.data) == stPending):
+      if probeWrite: discard finishWin32Io(ph, role, spelling, io)
+      else: discard awaitOrStop(op, stop)
+    let r = finishWin32Io(ph, role, spelling, io)
     if r.isErr:
       if stop.cancelledByStop(r.error.code):
         return err(fatal(stoppedAt(role, spelling)))

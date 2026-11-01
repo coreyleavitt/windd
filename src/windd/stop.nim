@@ -17,6 +17,13 @@ type
     flag: ptr Atomic[bool]   # nil: no stop can ever be requested
     wake: Waitable           # a manual-reset event set after the flag, or nil
 
+  Stopped* = object
+    ## A stop is not an error: it carries nothing, because the code that asked
+    ## already knows where it was.
+
+  Answer*[T] = Result[T, Stopped]
+    ## What a wait or a question comes back with: the answer, or the stop.
+
 proc noStop*(): StopSignal = StopSignal()
   ## No interrupt: `stopped` is always false and nothing wakes a wait.
 

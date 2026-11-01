@@ -129,13 +129,13 @@ suite "the engine's single exit":
     check o.stopped
     check src.log == @["start", "poll", "cancel", "finish"]
 
-  test "a wait the OS refuses falls through to finish: the read completes, no stop (F88)":
+  test "a wait the OS refuses becomes a poll: the read completes, no stop (F88)":
     # The source's record has no usable wake (a nil handle), so waitAny reports
     # waitFailed. A stop exists and is never set: the failed wait must not be
     # taken for the stop's index, and the read must still be finished.
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
-    src.blindPoll = true                    # poll says pending, so the engine waits
+    src.blindPoll = true                    # the first poll says pending, so the engine waits
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
     src.onStart = proc (e: ManualEndpoint; io: Io) =

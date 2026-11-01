@@ -31,7 +31,7 @@ type
 
   Waitable* = distinct pointer
     ## What an executor waits on for one pending transfer: a Win32 event handle
-    ## (win32io.waitAny), nil when the record settles inside start.
+    ## (stopwait.waitAny), nil when the record settles inside start.
 
   Started* = enum
     stDone      ## settled inside start: poll is true, finish returns at once

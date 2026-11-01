@@ -7,7 +7,7 @@
 ## result".
 
 import std/unittest
-import windd/[cli, errors, interrupt, stop, win32, win32io]
+import windd/[cli, errors, interrupt, stop, stopwait, win32, win32io]
 
 proc installed(): uint32 = 0
   ## The test set the interrupt up itself (initInterrupt); runCli installs none.

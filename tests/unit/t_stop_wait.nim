@@ -5,11 +5,14 @@
 ## overlapped operation; a real pending DeviceIoControl (an oplock request, via
 ## `devquery.ioctl`) is driven in t_stop_device. Everything is signalled before
 ## the wait but the flag-only case, which completes its operation from a thread.
+##
+## RFC-0007 s29a: stopwait's four guarantees, each driven through `awaitOrStop`
+## and `settling`, with an operation the test scripts and against the same pipe.
 
-import std/[os, unittest]
+import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, errors, stop, wide, win32]
-import ../support/teststop
+import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32io]
+import ../support/[manualendpoint, teststop]
 
 const cancelled = ERROR_OPERATION_ABORTED
 
@@ -102,4 +105,179 @@ suite "awaitOverlapped":
     joinThread(poker)
     check r.isOk
     if r.isOk: check r.get == 1
+    p.close()
+
+# An operation the test scripts: what it answers, and what was asked of it. It
+# stays pending until something settles it, unless `pollsLeft` says otherwise.
+type Scripted = ref object
+  isPending: bool
+  pollsLeft: int           # negative: pending until settled; else polls until it completes
+  wakeOn: Waitable
+  answers: Settled
+  log: seq[string]
+
+proc scripted(answers = sdOk; isPending = true; wakeOn = Waitable(nil); pollsLeft = -1): Scripted =
+  Scripted(isPending: isPending, wakeOn: wakeOn, answers: answers, pollsLeft: pollsLeft)
+
+proc pending(s: Scripted): bool =
+  if s.pollsLeft == 0: s.isPending = false
+  if s.pollsLeft > 0: dec s.pollsLeft
+  s.isPending
+
+proc wake(s: Scripted): Waitable = s.wakeOn
+
+proc cancel(s: Scripted) = s.log.add "cancel"
+
+proc settle(s: Scripted): Settled =
+  s.log.add "settle"
+  s.isPending = false
+  s.answers
+
+proc unsignalled(): Waitable = Waitable(createEventW(nil, 1, 0, nil))
+
+suite "awaitOrStop guarantee 1: never a wait on what already polls complete":
+  test "a stop up does not outrank an operation that has finished":
+    # Its wake never signals: a wait on it could only end on the stop.
+    let s = scripted(isPending = false, wakeOn = unsignalled())
+    let ts = newTestStop()
+    ts.trigger()
+    check awaitOrStop(s, ts.sig).isOk
+    check s.log == @["settle"]
+
+suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays stop-aware":
+  test "a refused wait, then the transfer completes: settled uncancelled, no stop (F88)":
+    let s = scripted(pollsLeft = 3)                # a nil wake: the OS refuses the wait
+    let ts = newTestStop()
+    check awaitOrStop(s, ts.sig).isOk
+    check s.log == @["settle"]
+    check not s.isPending
+
+  test "a refused wait and a stop set from a thread: cancelled, settled, err(Stopped)":
+    let s = scripted(sdCancelled)
+    var ts = newTestStop()
+    var presser: Thread[ptr TestStop]
+    createThread(presser, proc (t: ptr TestStop) {.thread.} =
+      sleep(100)
+      t[].trigger(), addr ts)
+    let r = awaitOrStop(s, ts.sig)
+    joinThread(presser)
+    check r.isErr
+    check s.log == @["cancel", "settle"]
+    check not s.isPending
+
+  test "the same through an endpoint's record, whose wake the OS refuses":
+    let e = newManualEndpoint()
+    let io = e.newIo().get
+    discard e.start(io, ioRead, 0, 512, nil)
+    io.setWake(Waitable(nil))
+    var ts = newTestStop()
+    var presser: Thread[ptr TestStop]
+    createThread(presser, proc (t: ptr TestStop) {.thread.} =
+      sleep(100)
+      t[].trigger(), addr ts)
+    let r = awaitOrStop((Endpoint(e), io), ts.sig)
+    joinThread(presser)
+    check r.isErr
+    check e.log[^2 .. ^1] == @["cancel", "finish"]
+    check io.state == ioSettled
+
+  test "a signal with no wake settles plainly, even with its flag up":
+    for ts in [newTestStop(withWake = false), nil]:
+      let s = scripted()
+      if ts != nil: ts.trigger()
+      check awaitOrStop(s, if ts != nil: ts.sig else: noStop()).isOk
+      check s.log == @["settle"]
+      check not s.isPending
+
+  test "a refused wait with a stop whose own wake is refused settles plainly":
+    var flag: Atomic[bool]
+    let closed = createEventW(nil, 1, 0, nil)
+    discard closeHandle(closed)
+    let s = scripted()
+    check awaitOrStop(s, initStop(addr flag, Waitable(closed))).isOk
+    check s.log == @["settle"]
+
+suite "awaitOrStop guarantee 3: err(Stopped) is a stop that won over a settled operation":
+  test "what the stop's cancel settled as decides the answer":
+    for (settled, stopped) in [(sdOk, true), (sdCancelled, true), (sdFailed, false)]:
+      let s = scripted(settled, wakeOn = unsignalled())
+      let ts = newTestStop()
+      ts.trigger()
+      check awaitOrStop(s, ts.sig).isErr == stopped
+      check s.log == @["cancel", "settle"]
+
+  test "with no stop every settled answer is ok, for the caller's finish to read":
+    for settled in Settled:
+      let s = scripted(settled, wakeOn = Waitable(createEventW(nil, 1, 1, nil)))
+      let ts = newTestStop()
+      check awaitOrStop(s, ts.sig).isOk
+      check s.log == @["settle"]
+
+  test "a real read cancelled by the stop is err(Stopped), and settled":
+    var p: Pending
+    check p.open(r"\\.\pipe\windd-s29a-stopwait-1")
+    let ts = newTestStop()
+    ts.trigger()
+    check pending((p.server, addr p.ov))
+    check awaitOrStop((p.server, addr p.ov), ts.sig).isErr
+    check not pending((p.server, addr p.ov))
+    p.close()
+
+  test "a real 995 nobody asked for is ok: it is no stop":
+    var p: Pending
+    check p.open(r"\\.\pipe\windd-s29a-stopwait-2")
+    discard cancelIoEx(p.server, addr p.ov)
+    let ts = newTestStop()
+    check awaitOrStop((p.server, addr p.ov), ts.sig).isOk
+    check settle((p.server, addr p.ov)) == sdCancelled
+    p.close()
+
+suite "settling guarantee 4: the kernel never writes to memory a Defect has unwound":
+  proc raisedThrough(s: Scripted; cancels: bool): bool =
+    try:
+      settling(s, cancels, true):
+        raise newException(AssertionDefect, "test defect")
+    except AssertionDefect:
+      result = true
+
+  test "a Defect between the issue and the settle still settles":
+    let s = scripted()
+    check s.raisedThrough(true)
+    check s.log == @["cancel", "settle"]
+    check not s.isPending
+
+  test "what is never cancelled is settled uncancelled":
+    let s = scripted()
+    check s.raisedThrough(false)
+    check s.log == @["settle"]
+
+  test "an operation the OS never held is not asked anything":
+    # A call refused before the kernel took it can leave its status word saying
+    # pending; a settle would then wait for ever.
+    let s = scripted()
+    var ran = false
+    settling(s, true, false):
+      ran = true
+    check not ran
+    check s.log.len == 0
+
+  test "an operation that settled normally is not settled twice":
+    let s = scripted()
+    settling(s, true, true):
+      discard settle(s)
+    check s.log == @["settle"]
+
+  test "a Defect over a real pending read leaves it settled, aborted":
+    var p: Pending
+    check p.open(r"\\.\pipe\windd-s29a-stopwait-3")
+    let op = (p.server, addr p.ov)
+    var raised = false
+    try:
+      settling(op, true, true):
+        raise newException(AssertionDefect, "test defect")
+    except AssertionDefect:
+      raised = true
+    check raised
+    check not pending(op)
+    check settle(op) == sdCancelled
     p.close()

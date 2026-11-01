@@ -26,7 +26,7 @@
 ## no stop, is an ordinary error.
 
 import std/options
-import alignedbuf, endpoint, outcome, plan, stop, wide, win32, win32io
+import alignedbuf, endpoint, outcome, plan, stop, stopwait, wide
 export outcome
 
 type
@@ -56,28 +56,6 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   if io.state != ioPending: return
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
-
-type Awaited = tuple[res: IoResult, interrupted: bool]
-
-proc awaitRead(e: Endpoint; io: Io; st: Started; stop: StopSignal): Awaited =
-  ## Wait for a started read, or for the stop event, whichever comes first.
-  ## A stop cancels the read and finishes it, so the record is settled either
-  ## way; `interrupted` says the stop won and the read settled as the cancel
-  ## intends (cancelled, or completed despite it). A read the cancel found
-  ## already failed on its own (a code other than ERROR_OPERATION_ABORTED) is
-  ## not interrupted: its error is the outcome, a genuine I/O error is never
-  ## hidden by a stop.
-  ## A read that already polls complete is finished without waiting. A failed
-  ## wait (waitFailed) falls through to `finish`, which waits on the record
-  ## itself.
-  if st == stPending and stop.hasWake and not e.poll(io):
-    let wakes = [io.wake, stop.waitable]
-    if waitAny(wakes, INFINITE) == 1:
-      e.cancel(io)
-      let res = e.finish(io)
-      let ownFailure = res.isErr and not stop.cancelledByStop(res.error.code)
-      return (res, not ownFailure)
-  (e.finish(io), false)
 
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
@@ -144,39 +122,39 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
 
       # 1. A staged source read goes out first: it lands in the stage, which
       # the target reads below never touch, so the two overlap.
-      var srcStarted = stDone
       if staged:
-        srcStarted = src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
+        discard src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
 
       # 2. The target sectors that keep existing bytes.
       var leave = false
       for r in t.targetReads:
-        let st = dst.start(dstIo, ioRead, t.dstOff + r.at, r.len, w.at(r.at))
-        let got = awaitRead(dst, dstIo, st, stop)
-        if got.interrupted:
+        discard dst.start(dstIo, ioRead, t.dstOff + r.at, r.len, w.at(r.at))
+        if awaitOrStop((dst, dstIo), stop).isErr:
           result.stopped = true      # the stop won the wait and the engine cancelled the read
           leave = true
-        elif got.res.isErr:
-          result.error = some(got.res.error)
-          leave = true
-        elif got.res.get < r.need:
-          result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
-                                         msg: targetShorterMsg))
-          leave = true
+        else:
+          let got = dst.finish(dstIo)
+          if got.isErr:
+            result.error = some(got.error)
+            leave = true
+          elif got.get < r.need:
+            result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
+                                           msg: targetShorterMsg))
+            leave = true
         if leave: break
       if leave: break
 
       # 3. The source window.
       if not staged:
-        srcStarted = src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
-      let read = awaitRead(src, srcIo, srcStarted, stop)
-      if read.interrupted:
+        discard src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
+      if awaitOrStop((src, srcIo), stop).isErr:
         result.stopped = true        # the engine cancelled this read: whatever it settled as
         break
-      if read.res.isErr:
-        result.error = some(read.res.error)
+      let read = src.finish(srcIo)
+      if read.isErr:
+        result.error = some(read.error)
         break
-      if read.res.get < t.srcSkip + t.payload:
+      if read.get < t.srcSkip + t.payload:
         result.error = some(WinddError(op: opRead, role: rSrc, offset: t.srcOff,
                                        msg: sourceShorterMsg))
         break

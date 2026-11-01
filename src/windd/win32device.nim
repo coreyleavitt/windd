@@ -42,25 +42,25 @@ proc deviceKind*(spec: SpecKind; isCdrom, extentsAnswered,
   elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
   else: DeviceClass(kind: dkVolume, evidence: evNone)
 
-proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): Answer[bool] =
+proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): DeviceAnswer[bool] =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
   ## spans the length. A refused query is "no"; a stopped one is the stop.
   var p: array[256, byte]
   let r = ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len, stop)
   if r.isErr:
-    return if r.error.kind == ekStopped: Answer[bool].err(r.error) else: Answer[bool].ok(false)
+    return if r.error.kind == ekStopped: DeviceAnswer[bool].err(r.error) else: DeviceAnswer[bool].ok(false)
   let span = parsePartitionInfo(p, r.get)
-  Answer[bool].ok(span.isSome and span.get.off == 0 and span.get.len == length)
+  DeviceAnswer[bool].ok(span.isSome and span.get.off == 0 and span.get.len == length)
 
-proc volumeExtentsAnswered(h: Handle; stop: StopSignal): Answer[bool] =
+proc volumeExtentsAnswered(h: Handle; stop: StopSignal): DeviceAnswer[bool] =
   ## The volume stack answers the extents ioctl; a disk refuses it
   ## (ERROR_INVALID_FUNCTION). A spanned volume has more extents than the
   ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume. A
   ## stopped query is the stop.
   var buf: array[8 + 24, byte]
   let r = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
-  if r.isErr and r.error.kind == ekStopped: return Answer[bool].err(r.error)
-  Answer[bool].ok(r.isOk or r.error.code == ERROR_MORE_DATA)
+  if r.isErr and r.error.kind == ekStopped: return DeviceAnswer[bool].err(r.error)
+  DeviceAnswer[bool].ok(r.isOk or r.error.code == ERROR_MORE_DATA)
 
 proc queryFailure(e: WinddError; spelling, context: string): WinddError =
   ## A device query that failed during the open, as the open's error: the

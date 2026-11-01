@@ -5,7 +5,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, errors, stop, wide, win32, win32error
+import endpoint, errors, stop, stopwait, wide, win32, win32error
 
 type
   HandleKind* = enum
@@ -27,32 +27,51 @@ proc ntCode*(status: int32): uint32 =
   ## cancelled request (so `cancelledByStop` can see it), else the NTSTATUS.
   if status == STATUS_CANCELLED: 995'u32 else: uint32(status)
 
+# The stop-aware wait's adapter for an Nt request on an overlapped handle: the
+# file object is what signals, and the IOSB is what answers.
+
+type NtRequest = (Handle, ptr IoStatusBlock)
+
+proc iosbStatus(p: NtRequest): int32 =
+  cast[int32](cast[uint](p[1].status) and 0xFFFFFFFF'u)
+
+proc pending(p: NtRequest): bool =
+  ## The zero-timeout wait makes a handle the OS refuses to wait on not pending:
+  ## nothing could ever say it finished, so a stop-aware poll would have no end.
+  iosbStatus(p) == STATUS_PENDING and waitForSingleObject(p[0], 0) == WAIT_TIMEOUT
+
+proc wake(p: NtRequest): Waitable = Waitable(p[0])
+
+proc cancel(p: NtRequest) = discard cancelIoEx(p[0], nil)
+
+proc answer(p: NtRequest): int32 =
+  ## The rule of F71 and F101: a pending status is never read as the answer. An
+  ## IOSB still pending once the wait is over means the wait was refused.
+  let status = iosbStatus(p)
+  if status == STATUS_PENDING: STATUS_INVALID_HANDLE else: status
+
+proc settle(p: NtRequest): Settled =
+  if iosbStatus(p) == STATUS_PENDING:
+    discard waitForSingleObject(p[0], INFINITE)
+  let status = answer(p)
+  if status == STATUS_CANCELLED: sdCancelled
+  elif ntOk(status): sdOk
+  else: sdFailed
+
 proc settled*(h: Handle; iosb: var IoStatusBlock; status: int32;
               stop: StopSignal): int32 =
   ## An Nt query on an overlapped handle may answer STATUS_PENDING: the
   ## request completes later and signals the file object. Wait for it, then
   ## read the status the kernel left in the IOSB. A synchronous handle never
-  ## answers pending, so this is the identity there. With a stop signal the
-  ## wait also wakes on the stop: the request is then cancelled (CancelIoEx)
-  ## and still waited for, because the IOSB must not be read, nor its owner
-  ## return, while the request is pending. A wait the OS refuses (a bad
-  ## handle) settles nothing: if the IOSB still says pending, the answer is
-  ## STATUS_INVALID_HANDLE, a failure, never the pending status read as success.
+  ## answers pending, so this is the identity there. The IOSB must not be read,
+  ## nor its owner return, while the request is pending, so a stop cancels the
+  ## request and still waits for it. The caller decides what a cancelled status
+  ## means, so the wait's own answer is not consulted.
   if status != STATUS_PENDING: return status
-  var waited: bool
-  if stop.hasWake:
-    var hs = [h, Handle(stop.waitable)]
-    let r = waitForMultipleObjects(2, addr hs[0], 0, INFINITE)
-    if r == WAIT_OBJECT_0 + 1:
-      discard cancelIoEx(h, nil)
-      waited = waitForSingleObject(h, INFINITE) == WAIT_OBJECT_0
-    else:
-      waited = r == WAIT_OBJECT_0
-  else:
-    waited = waitForSingleObject(h, INFINITE) == WAIT_OBJECT_0
-  let final = cast[int32](cast[uint](iosb.status) and 0xFFFFFFFF'u)
-  if not waited and final == STATUS_PENDING: return STATUS_INVALID_HANDLE
-  final
+  let request = (h, addr iosb)
+  settling(request, true, true):
+    discard awaitOrStop(request, stop)
+  answer(request)
 
 proc ntQueryFile*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
                   cls: int32; stop: StopSignal): int32 =

@@ -8,12 +8,12 @@
 ## it goes. `start` re-arms the record and never blocks on the handle; `poll`
 ## reads the kernel's status without blocking; `finish` waits for the
 ## completion and reads the byte count from GetOverlappedResult; `cancel` is
-## CancelIoEx. The executor owns the wait: `waitAny` over the records' wakes.
+## CancelIoEx. The wait is stopwait's, over the records' wakes.
 ##
 ## A record must not be destroyed while its transfer is pending: the kernel
 ## holds pointers into it and into the caller's buffer until the completion.
 
-import endpoint, stop, win32, win32error
+import endpoint, stopwait, win32, win32error
 
 type
   OsHandle* = object
@@ -97,47 +97,27 @@ proc cancelWin32Io*(h: Handle; io: Io) =
   let w = Win32Io(io)
   discard cancelIoEx(h, addr w.ov)
 
-const waitFailed* = -2   ## waitAny's value for a wait the OS refused (bad handle)
+# The stop-aware wait's adapter for a caller with a handle and no executor: the
+# device queries, and the file open's probe through `overlappedOp`. Asked only
+# of an operation the OS holds (`settling`): a call refused before the kernel
+# took it can leave `internal` saying pending for good.
 
-proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
-  ## Block until one of the records' events is signalled or `ms` elapses
-  ## (INFINITE waits forever). Returns the lowest signalled index, or -1 on
-  ## timeout, or `waitFailed` when the OS refuses the wait (a closed or nil
-  ## handle): a value, not a raise, so a drain can fall back to `finish`. At
-  ## most MAXIMUM_WAIT_OBJECTS (64) wakes (a caller-contract assertion).
-  doAssert wakes.len <= MAXIMUM_WAIT_OBJECTS, "waitAny: more than 64 wakes"
-  if wakes.len == 0:
-    return -1
-  let r = waitForMultipleObjects(DWORD(wakes.len), cast[ptr Handle](unsafeAddr wakes[0]),
-                                 0, ms)
-  if r == WAIT_TIMEOUT:
-    return -1
-  if r >= DWORD(wakes.len):
-    return waitFailed
-  int(r - WAIT_OBJECT_0)
+proc overlappedOp*(h: Handle; io: Io): (Handle, ptr Overlapped) =
+  ## A record's transfer on `h`, as the wait sees it.
+  (h, addr Win32Io(io).ov)
 
-proc cancelOnStop*(h: Handle; ov: ptr Overlapped; stop: StopSignal) =
-  ## Wait for the pending operation `ov` (its event is `ov.hEvent`) or for the
-  ## stop, whichever comes first; a stop cancels the operation (CancelIoEx) and
-  ## returns, leaving the caller to wait for it (GetOverlappedResult with wait),
-  ## because the OVERLAPPED and the buffers must stay live until the kernel lets
-  ## go. A signal that cannot wake a wait (`noStop`, a flag alone) is not waited
-  ## on. The one stop-aware wait of a caller that has a handle and no executor:
-  ## the device queries and the file open's read probe both use it.
-  if stop.hasWake:
-    let wakes = [Waitable(ov.hEvent), stop.waitable]
-    if waitAny(wakes, INFINITE) == 1:
-      discard cancelIoEx(h, ov)
+proc pending*(p: (Handle, ptr Overlapped)): bool =
+  p[1].internal == uint(STATUS_PENDING)
 
-proc finishWin32IoUnlessStopped*(h: Handle; role: Role; spelling: string; io: Io;
-                                 stop: StopSignal): Result[int, WinddError] =
-  ## `finishWin32Io` for a caller with no executor: a stop cancels the transfer
-  ## first, so the finish returns promptly (ERROR_OPERATION_ABORTED, unless the
-  ## transfer had completed) and the record is settled either way. A transfer
-  ## that already polls complete is finished without waiting.
-  if io.state == ioPending and not pollWin32Io(io):
-    cancelOnStop(h, addr Win32Io(io).ov, stop)
-  finishWin32Io(h, role, spelling, io)
+proc wake*(p: (Handle, ptr Overlapped)): Waitable = Waitable(p[1].hEvent)
+
+proc cancel*(p: (Handle, ptr Overlapped)) = discard cancelIoEx(p[0], p[1])
+
+proc settle*(p: (Handle, ptr Overlapped)): Settled =
+  var n: DWORD
+  if getOverlappedResult(p[0], p[1], addr n, 1) != 0: sdOk
+  elif getLastError() == ERROR_OPERATION_ABORTED: sdCancelled
+  else: sdFailed
 
 type
   OverlappedEndpoint* = ref object of Endpoint

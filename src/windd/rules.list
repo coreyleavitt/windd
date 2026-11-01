@@ -16,6 +16,7 @@ tags | openinfo.nim | - | push | getenv | can have an unlisted effect: ReadEnvEf
 raises | tracewriter.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | operands.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | operands.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | stopwait.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | alignedbuf.nim | - | - | - | -
 pending | devdesc.nim | - | - | - | -
 pending | devquery.nim | - | - | - | -

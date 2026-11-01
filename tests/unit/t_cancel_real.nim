@@ -5,7 +5,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[endpoint, wide, win32, win32io]
+import windd/[endpoint, stopwait, wide, win32, win32io]
 
 const
   cancelled = ERROR_OPERATION_ABORTED

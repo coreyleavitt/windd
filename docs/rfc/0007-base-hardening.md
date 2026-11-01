@@ -174,7 +174,7 @@ body  = "A declared mechanical sweep, same shape as s6a. Modules: win32.nim, wid
 [[slice]]
 id    = "s6c"
 title = "{.push raises: [].} on the handle and device adapters: win32file, win32device, win32handle, win32inventory, probe, openplan, faults"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "A declared mechanical sweep, same shape as s6a. Modules: win32file.nim, win32device.nim, win32handle.nim, win32inventory.nim, probe.nim, openplan.nim, faults.nim. openplan.nim is raises-only here: it imports win32 for constants (openplan.nim:8), and s14a moves that import to win32types and adds its tags and poison rows. The proc-typed fields of `OpenHooks` (win32file.nim:23-49, eight fields with no pragma) and the closures `faultHooks` builds for them (faults.nim:166-204, with the `try ... except OSError, IOError` at :177-180) are typed `{.raises: [], gcsafe.}`; fact w probes first whether a bare proc-type field inherits the push. faults.nim compiles only under -d:winddNobufSeam, so its rules.list row carries that define in the `defines` column and its `nim check` uses it; the row is added in this commit. Every module except cli.nim and windd.nim now carries the push. The gate also runs tests/e2e/t_internal_error.nim. Needs: s1, s2b, s6b, s29b, s31. Gate: tests/unit/t_compile_rules.nim."
 
@@ -1488,7 +1488,7 @@ removed fact leaves its letter unused.
 | r | `Owned[K]` generic `=destroy` resolves the per-kind `release` (mixin), with both sentinels (NULL and -1) in one fixture | s12a | one non-generic owner per kind, same API |
 | s | Borrowed `<`, `==`, `min`, `max`, `div` and `mod` for distinct `Pos[S]`/`Unit` mixing with int; a `static` enum phantom parameter on a distinct generic | s22a (`Unit`), s22c (`Pos[S]`) | inline operator bodies; the spike rule in C2 if the phantom fails |
 | t | The line a `raises`/`tags` violation message reports falls inside the inserted mutant's line range, so the harness can bind a message to its mutant by line | s1: holds; the line is the raise's or the call's own, inside the mutant, and the text carries the mutant's id through its string literal, so the harness binds by both | bind by the mutant's unique proc name in the message text only |
-| w | A bare proc-type field (not `{.closure.}`) inherits the module's `{.push raises: [].}`, or needs `raises: [], gcsafe` written on the field type | s6c | write the pragmas on every proc-type field |
+| w | A bare proc-type field (not `{.closure.}`) inherits the module's `{.push raises: [].}`, or needs `raises: [], gcsafe` written on the field type | s6c: inherits `raises: []` (gcsafe not probed; no rule holds it) (probed in Nim 2.2.10 with nim check: under the push a bare proc-type field rejects a raising proc, a call through it passes in a raises: [] proc, and without the push that call is refused; a lambda assigned to it inherits the push too, so a test lambda that can raise needs a wrapper) | no pragma written on the fields |
 | x | A generic under `{.push raises: [].}` whose body calls mixin symbols is effect-checked per instantiation, and the adapters' procs infer empty effects before s6a and s6b push them | s29a | three non-generic overloads sharing a body template |
 
 (`i`, the `requiresInit`-on-a-case-object fact, is dropped: s9 no longer

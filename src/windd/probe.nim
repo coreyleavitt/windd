@@ -5,6 +5,9 @@
 import std/[options, strutils]
 import vendor/results
 import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32handle
+
+{.push raises: [].}
+
 export probetypes
 
 proc ntError(what: string; status: int32): WinddError =

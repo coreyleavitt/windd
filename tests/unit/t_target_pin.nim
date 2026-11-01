@@ -11,14 +11,20 @@ proc fresh(name: string): string =
   ## any junction or link in it (never followed).
   scratchDir("windd-f54", name)
 
-proc raceHooks(onOpen: proc ()): OpenHooks =
+template raceStep(body: untyped) =
+  ## A hook states `raises: []`, so a race step that fails (a file call raising)
+  ## fails the test here, loudly, rather than propagating through the open.
+  try: body
+  except CatchableError as e: doAssert false, "race step failed: " & e.msg
+
+proc raceHooks(onOpen: proc () {.raises: [CatchableError].}): OpenHooks =
   ## The real hooks, with `onOpen` run before the first data open only.
   var hooks = realHooks()
   var fired = false
   hooks.beforeOpen = proc (spelling: string; role: Role) =
     if role == rDst and not fired:
       fired = true
-      onOpen()
+      raceStep: onOpen()
   hooks
 
 proc pinOf(path: string): TargetPin =
@@ -188,7 +194,7 @@ suite "the buffered reopen keeps the pin (F54)":
     var opens = 0
     hooks.beforeOpen = proc (spelling: string; role: Role) =
       inc opens
-      if opens == 2:
+      if opens == 2: raceStep:
         moveFile(path, dir / "mine.bin")
         writeFile(path, "THEIRS")
     let r = openPinned(path, hooks)
@@ -224,7 +230,7 @@ suite "an open that created the target says so (R4a, F91)":
     var opens = 0
     hooks.beforeOpen = proc (spelling: string; role: Role) =
       inc opens
-      if opens == 2:
+      if opens == 2: raceStep:
         moveFile(path, dir / "mine.bin")
         writeFile(path, "THEIRS")
     let r = openRaw(path, hooks, noStop())
@@ -391,13 +397,13 @@ suite "a refused open is not an open that ran (the open table's attempted)":
   ## CreateFileW never ran, so its code says nothing about the leaf. Only an
   ## access-denied code still asks whether the file is read-only.
 
-  proc refusing(code: uint32; onFirstOpen: proc () = nil): OpenHooks =
+  proc refusing(code: uint32; onFirstOpen: proc () {.raises: [CatchableError].} = nil): OpenHooks =
     result = realHooks()
     var opens = 0
     result.refuseOpen = proc (s: string): uint32 = code
     result.beforeOpen = proc (s: string; role: Role) =
       inc opens
-      if opens == 1 and onFirstOpen != nil: onFirstOpen()
+      if opens == 1 and onFirstOpen != nil: raceStep: onFirstOpen()
 
   test "a leaf that appeared, the unbuffered open refused: the reopen is what reports the change":
     let path = fresh("refusedappeared") / "t.bin"
@@ -408,7 +414,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
       87'u32
     hooks.beforeOpen = proc (s: string; role: Role) =
       inc opens
-      if opens == 1: writeFile(path, "KEEP")
+      if opens == 1: raceStep: writeFile(path, "KEEP")
     let r = openPinned(path, hooks)
     check opens == 2                # an attempted open would have reported it at the first
     check refusals == 1             # a buffered open is never refused

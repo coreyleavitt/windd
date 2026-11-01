@@ -8,6 +8,8 @@
 import std/options
 import devdesc, devquery, endpoint, setback, spelling, stop, wide, win32, win32error, win32handle, win32io
 
+{.push raises: [].}
+
 export openinfo.Evidence
 
 type

@@ -16,6 +16,8 @@
 import std/[atomics, os, strutils]
 import alignedbuf, endpoint, nobuf, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
 
+{.push raises: [].}
+
 type
   Fault* = enum
     fNoBuf = ".nobuf."          ## the unbuffered open is refused (87)

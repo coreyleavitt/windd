@@ -37,6 +37,8 @@ import std/[algorithm, options, strutils]
 import vendor/results
 import devdesc, devquery, inventory, wide, win32, win32io
 
+{.push raises: [].}
+
 const
   fileDeviceDisk = 7'u32
   maxExtents = 4096

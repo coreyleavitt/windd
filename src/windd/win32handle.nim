@@ -7,6 +7,8 @@ import std/[options, strutils]
 import vendor/results
 import endpoint, errors, stop, stopwait, wide, win32, win32error
 
+{.push raises: [].}
+
 type
   HandleKind* = enum
     hkFileObject     ## a file: size, attributes and identity must all answer

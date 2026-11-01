@@ -8,6 +8,8 @@ import std/[options, strutils]
 import vendor/results
 import errors, identity, openinfo, probetypes, win32
 
+{.push raises: [].}
+
 type
   ExpectKind* = enum
     exNothing       ## a source, or conv=excl of a probed file: nothing to hold it to

@@ -5,6 +5,8 @@ import std/options
 import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, setback, stop, stopwait, wide, win32,
        win32error, win32handle, win32io
 
+{.push raises: [].}
+
 export openplan
 
 type

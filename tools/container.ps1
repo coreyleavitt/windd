@@ -35,6 +35,9 @@ function Resolve-Version {
 $version = Resolve-Version
 Write-Host "windd version $($version.Str)"
 $versionDef = "-d:winddVersion=$($version.Str)"
+# The flags of the real build, in one place: t_compile_rules reads them from the
+# environment, so a nim check that passes there passes the build.
+$buildFlags = @('--hints:off', '-d:release', $versionDef)
 
 function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]] $extra = @()) {
   $res = "$cache\windd.res"
@@ -44,7 +47,7 @@ function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]]
   if ($LASTEXITCODE -ne 0) { Write-Host 'RC FAILED'; exit 1 }
   # cl.exe links the exe; everything after /link goes to link.exe, and
   # /MANIFEST:NO keeps it from adding a second manifest next to the .res one.
-  & nim c --hints:off -d:release $versionDef @extra "--nimcache:$cache" "-o:$out" `
+  & nim c @buildFlags @extra "--nimcache:$cache" "-o:$out" `
     "--passL:/link $res /MANIFEST:NO" src\windd.nim
   if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED'; exit 1 }
 }
@@ -75,6 +78,7 @@ if (-not $tests) { Write-Host 'no tests matched'; exit 1 }
 
 $env:WINDD_EXE = $exe
 $env:WINDD_SEAM_EXE = $seamExe
+$env:WINDD_BUILD_FLAGS = $buildFlags -join ' '
 $env:TEMP = "$scratch\tmp"
 $env:TMP = "$scratch\tmp"
 

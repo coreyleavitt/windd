@@ -20,6 +20,11 @@ endpoints, safe device writes (lock/dismount/guards), dd-compatible operands.
   `importc`, no winim).
 - Pure logic (operand parsing, guards, progress math, formatting) stays free
   of I/O so it is unit-testable in the container.
+- Every `src/windd` module has rows in `src/windd/rules.list` (or is in
+  `t_compile_rules`' exempt list), which state the rules the compiler holds on
+  it; `t_compile_rules` proves them by mutating copies of the real sources, and
+  `dev.ps1 rules` runs every row. A new module is classified in the slice that
+  creates it.
 - Design and locked decisions: see `docs/rfc/`.
 
 ## Compact Instructions

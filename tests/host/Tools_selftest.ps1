@@ -52,6 +52,37 @@ try {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 
+# ---- Get-AddedRuleRows --------------------------------------------------------
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-rules-' + [guid]::NewGuid().ToString('N'))
+try {
+  $r = New-Repo $tmp $null
+  $list = Join-Path $r 'src\windd\rules.list'
+  New-Item -ItemType Directory -Force (Split-Path $list) | Out-Null
+  function Commit-List { & git -C $r add -A; & git -C $r -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m rows }
+  Set-Content $list 'pending | a.nim | - | - | - | -'
+  Check 'rules: an untracked list has no row to name' (Get-AddedRuleRows $r) ''
+  Commit-List
+  Check 'rules: a clean tree names its commit''s rows' (Get-AddedRuleRows $r) 'pending:a.nim'
+  Set-Content $list @('raises | a.nim | - | push | raise | can raise', 'tags | a.nim | - | push | getenv | can have')
+  Check 'rules: a dirty edit names the rows it adds, not those it removes' (Get-AddedRuleRows $r) 'raises:a.nim;tags:a.nim'
+  Commit-List
+  & git -C $r -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m other
+  Check 'rules: a commit that leaves the list alone adds no row' (Get-AddedRuleRows $r) ''
+  $bare = Join-Path ([IO.Path]::GetTempPath()) ('windd-norepo-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory $bare | Out-Null
+  Check 'rules: no repository gives none' (Get-AddedRuleRows $bare) ''
+  Remove-Item -Recurse -Force $bare
+} finally {
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-rules-' + [guid]::NewGuid().ToString('N'))
+try {
+  $r = New-Repo $tmp $null
+  Check 'rules: a first commit has no parent, so no row' (Get-AddedRuleRows $r) ''
+} finally {
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+
 # ---- Get-GateTimeoutMinutes ---------------------------------------------------
 Check 'timeout: unset gives the default' (Get-GateTimeoutMinutes '') 45
 Check 'timeout: 7' (Get-GateTimeoutMinutes '7') 7

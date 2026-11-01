@@ -3,6 +3,8 @@
 #   pwsh dev.ps1 build              build bin\windd.exe in the container
 #   pwsh dev.ps1 test <path>...     build windd.exe, then compile and run each
 #                                   test file (a directory means its t_*.nim)
+#   pwsh dev.ps1 rules              t_compile_rules alone, every rules.list row
+#                                   (the Definition-of-done sweep)
 #
 # Everything runs in one Windows container per invocation, built FROM
 # ghcr.io/coreyleavitt/nim:2.2.10-windows. The engine is chosen by asking each
@@ -25,10 +27,18 @@ $image = 'windd-dev'
 
 function Fail([string] $msg) { [Console]::Error.WriteLine("dev.ps1: $msg"); exit 1 }
 
-if ($Command -notin @('build', 'test')) {
-  Fail "usage: dev.ps1 build | dev.ps1 test <path>..."
+if ($Command -notin @('build', 'test', 'rules')) {
+  Fail "usage: dev.ps1 build | dev.ps1 test <path>... | dev.ps1 rules"
 }
 if ($Command -eq 'test' -and $Paths.Count -eq 0) { Fail 'test needs at least one path' }
+if ($Command -eq 'rules') {
+  if ($Paths.Count -gt 0) { Fail 'rules takes no path' }
+  $Command = 'test'
+  $Paths = @(Join-Path $repo 'tests\unit\t_compile_rules.nim')
+  $env:WINDD_RULES_FULL = '1'
+  # Twice the measured full sweep (RFC-0007 s1 records the measurement).
+  $env:WINDD_TEST_TIMEOUT_SEC = '42'
+}
 
 if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {
   Fail 'docker is not on PATH; install Docker Desktop and switch it to Windows containers'
@@ -84,9 +94,11 @@ $name = "windd-run-$PID"
 $psi = [Diagnostics.ProcessStartInfo]::new('docker')
 $psi.UseShellExecute = $false
 $testLimit = @(if ($env:WINDD_TEST_TIMEOUT_SEC) { '-e'; "WINDD_TEST_TIMEOUT_SEC=$($env:WINDD_TEST_TIMEOUT_SEC)" })
+$rulesMode = @(if ($env:WINDD_RULES_FULL) { '-e'; "WINDD_RULES_FULL=$($env:WINDD_RULES_FULL)" })
 foreach ($a in @('-H', $engine, 'run', '--rm', '--name', $name, '-m', '8g',
                  '-e', "WINDD_VERSION_STR=$($version.Str)",
-                 '-e', "WINDD_VERSION_QUAD=$($version.Quad)") + $testLimit +
+                 '-e', "WINDD_VERSION_QUAD=$($version.Quad)",
+                 '-e', "WINDD_RULES_ADDED=$(Get-AddedRuleRows $repo)") + $testLimit + $rulesMode +
                @('-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
                  $image, 'powershell', '-NoProfile', '-File', 'C:\app\tools\container.ps1',
                  $Command) + $rel) { $psi.ArgumentList.Add($a) }

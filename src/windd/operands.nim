@@ -14,6 +14,8 @@ import std/[options, strutils]
 import vendor/results
 import plan
 
+{.push raises: [], tags: [].}
+
 type
   SizeError* = enum seInvalid, seOverflow
 

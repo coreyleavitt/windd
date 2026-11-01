@@ -1,0 +1,567 @@
+## The rule table's proof (RFC-0007 "The harness and the rule table"): the
+## compiler, not convention, holds the rules in src/windd/rules.list. Every run
+## lints the table against the tree and checks each module's unmutated copy; then
+## it mutates copies of the real sources, and each mutant must be rejected for the
+## expected reason on the mutant's own lines. A rule's own removal turns its
+## mutants green, so a rejection cannot be an accident of something else.
+##
+## Row grammar: `rule | module | defines | lint | mutation | expected-message`,
+## with `-` for an empty column.
+##   rule      `pending` (not yet classified: a positive control only) or the
+##             pragma name the row holds (`raises`, `tags`).
+##   module    a file name in src/windd.
+##   defines   space-separated names, each passed as -d:<name>.
+##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
+##             declaration, and no `{.pop.}` in the file.
+##   mutation  `raise`: a raise inserted into the first non-generic proc with a
+##             block body, and one in an appended proc. `getenv`: an appended
+##             proc calling a stdlib proc with an effect tag.
+##   expected  text the compiler's message must contain.
+##
+## WINDD_RULES_FULL=1 runs every row. Otherwise: the rows this change added
+## (WINDD_RULES_ADDED, from dev.ps1) and the first row of each rule.
+
+import std/[cpuinfo, monotimes, os, sequtils, sets, strutils, tables, times, unittest]
+import ../support/[scratch, spawn]
+
+const
+  # The modules that are not in the table, each with its reason in the RFC: the
+  # shell, the entry point, and code this project does not own.
+  exempt = ["windd/cli.nim", "windd.nim", "vendor/results.nim"]
+  # One nim check of one module takes about a second; this bound only has to tell
+  # a hung compiler from a slow one, under four at a time in an 8 GB container.
+  checkTimeoutMs = 120_000
+  mutantMark = "cfMutant"
+
+type
+  Row = object
+    rule, module: string
+    defines: seq[string]
+    lint, mutation, expected: string
+
+  Mutant = object
+    id, expected: string
+    first, last: int          # 1-based lines of the mutated file, inclusive
+
+  Job = object
+    label, program: string
+    args: seq[string]
+
+  Message = object
+    file: string
+    line: int
+    text: string
+
+# ---- The table ----------------------------------------------------------------
+
+proc parseRows(text: string; rows: var seq[Row]): seq[string] =
+  ## The rows of `text`, and what is wrong with it. `#` starts a comment line.
+  var seen = initHashSet[string]()
+  for n, raw in text.splitLines.toSeq:
+    let line = raw.strip
+    if line.len == 0 or line.startsWith('#'): continue
+    let cols = line.split('|')
+    if cols.len != 6:
+      result.add "line " & $(n + 1) & ": " & $cols.len & " columns, the grammar has 6: " & line
+      continue
+    proc col(i: int): string =
+      let c = cols[i].strip
+      if c == "-": "" else: c
+    let row = Row(rule: col(0), module: col(1), defines: col(2).splitWhitespace,
+                  lint: col(3), mutation: col(4), expected: col(5))
+    let at = "line " & $(n + 1) & ": "
+    if row.rule.len == 0 or row.module.len == 0:
+      result.add at & "a row names a rule and a module"
+    if row.rule == "pending":
+      if row.lint.len + row.mutation.len + row.expected.len > 0:
+        result.add at & "a pending row has no lint, mutation or expected message"
+    else:
+      if row.lint notin ["push"]: result.add at & "unknown lint '" & row.lint & "'"
+      if row.mutation notin ["raise", "getenv"]:
+        result.add at & "unknown mutation '" & row.mutation & "'"
+      if row.expected.len == 0: result.add at & "a real row names its expected message"
+    let key = row.rule & " " & row.module
+    if key in seen: result.add at & "duplicate row: " & key
+    seen.incl key
+    rows.add row
+
+proc completenessProblems(rows: seq[Row]; sources: seq[string]): seq[string] =
+  ## `sources`: every .nim under src/, relative to it, with forward slashes.
+  var classified = initHashSet[string]()
+  var real, pending = initHashSet[string]()
+  for r in rows:
+    let path = "windd/" & r.module
+    classified.incl path
+    if r.rule == "pending": pending.incl r.module else: real.incl r.module
+    if path notin sources: result.add "listed but not in src/: " & r.module
+    if path in exempt: result.add "exempt but listed: " & r.module
+  for m in real * pending: result.add m & " has a pending row beside real ones"
+  for s in sources:
+    if s notin classified and s notin exempt:
+      result.add s & " is not classified: add its rows to rules.list"
+  for e in exempt:
+    if e notin sources: result.add "exempt but gone: " & e
+
+proc selectRows(rows: seq[Row]; full: bool; added: HashSet[string]): seq[Row] =
+  ## The rows whose mutations this run proves, in table order.
+  var ruleSeen = initHashSet[string]()
+  for r in rows:
+    if r.rule == "pending": continue
+    let canary = r.rule notin ruleSeen
+    ruleSeen.incl r.rule
+    if full or canary or (r.rule & ":" & r.module) in added:
+      result.add r
+
+# ---- The push lint ------------------------------------------------------------
+
+proc code(line: string): string =
+  ## `line` without its comment. Good enough for the pragma and proc lines read
+  ## here: none of them has a # inside a string.
+  let at = line.find('#')
+  if at >= 0: line[0 ..< at] else: line
+
+proc pushProblem(source, rule: string): string =
+  ## Why `source` does not carry `rule` as the push lint requires, or "".
+  var pushed = false
+  var declared = false
+  for n, raw in source.splitLines.toSeq:
+    let line = raw.code
+    if "{.pop.}" in line: return "{.pop.} at line " & $(n + 1)
+    if declared or line.strip.len == 0 or line[0] in {' ', '\t'}: continue
+    if line.startsWith("import ") or line.startsWith("from ") or line.startsWith("export "):
+      continue
+    if line.startsWith("{.push "):
+      if (rule & ": []") in line: pushed = true
+      continue
+    declared = true
+    if not pushed:
+      return "no {.push " & rule & ": [].} before the first declaration, line " & $(n + 1)
+  if not pushed: return "no {.push " & rule & ": [].} in the file"
+
+proc withoutRule(source, rule: string): string =
+  ## `source` with `rule`'s clause gone from its push line (the line itself when
+  ## nothing else is left on it): what a slice removing the rule would leave.
+  var kept: seq[string]
+  for raw in source.splitLines:
+    if raw.startsWith("{.push "):
+      var clauses = raw.strip[len("{.push ") .. ^3].split(", ")
+      clauses.keepItIf(not it.startsWith(rule & ":"))
+      if clauses.len > 0: kept.add "{.push " & clauses.join(", ") & ".}"
+    else:
+      kept.add raw
+  kept.join("\n")
+
+# ---- The mutations ------------------------------------------------------------
+
+proc firstProcBody(lines: seq[string]): int =
+  ## The index of the first body line of the first proc the compiler effect-checks
+  ## on its own, or -1. A generic is checked per instantiation, so a raise in one
+  ## nothing instantiates would be accepted, and a forward declaration or a body on
+  ## the signature line has no place to insert a line.
+  var i = 0
+  while i < lines.len:
+    let line = lines[i]
+    if line.startsWith("proc ") or line.startsWith("func "):
+      let open = line.find({'(', '[', ':', '='}, 5)
+      if open < 0 or line[open] != '[':
+        var j = i
+        while j < lines.len:
+          let c = lines[j].code.strip(leading = false)
+          if c.endsWith("="): return j + 1
+          if j + 1 >= lines.len: break
+          let next = lines[j + 1]
+          if next.strip.len == 0 or next[0] notin {' ', '\t'}: break
+          inc j
+        i = j
+    inc i
+  -1
+
+proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
+  let at = firstProcBody(lines)
+  doAssert at >= 0, "no proc with a block body to mutate"
+  var body = at
+  while body < lines.len and lines[body].strip.len == 0: inc body
+  let indent = lines[body].len - lines[body].strip(trailing = false).len
+  # `if true`: a bare raise would make the real body unreachable, itself an error.
+  lines.insert(repeat(' ', indent) & "if true: raise newException(IOError, \"" & id & "\")", at)
+  for m in mutants.mitems:
+    if m.first > at:
+      inc m.first
+      inc m.last
+  mutants.add Mutant(id: id, expected: expected, first: at + 1, last: at + 1)
+
+proc appendLines(lines: var seq[string]; add: openArray[string]; id: string;
+                 mutants: var seq[Mutant]; expected: string) =
+  lines.add ""
+  let first = lines.len + 1
+  for l in add: lines.add l
+  mutants.add Mutant(id: id, expected: expected, first: first, last: lines.len)
+
+proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant]): string =
+  ## `source` with every row's mutants in it. The ids make one nim check able to
+  ## prove them all: each message names its own mutant.
+  var lines = source.splitLines
+  for r in rows:
+    let stem = mutantMark & capitalizeAscii(r.rule)
+    case r.mutation
+    of "raise":
+      insertRaise(lines, stem & "Inserted", mutants, r.expected)
+      let id = stem & "Appended"
+      appendLines(lines, ["proc " & id & "*() =", "  raise newException(IOError, \"" & id & "\")"],
+                  id, mutants, r.expected)
+    of "getenv":
+      let id = stem & "Getenv"
+      # echo carries no tag, so it would pass; getEnv's ReadEnvEffect does not.
+      appendLines(lines, ["import std/envvars", "proc " & id & "*(): string =",
+                          "  getEnv(\"" & id & "\")"], id, mutants, r.expected)
+    else:
+      doAssert false, "unknown mutation " & r.mutation
+  lines.join("\n")
+
+# ---- Reading the compiler -----------------------------------------------------
+
+proc errorsOf(output: string): seq[Message] =
+  ## The `Error:` lines of a nim run. One with no location keeps line 0, so it
+  ## binds to no mutant.
+  for line in output.splitLines:
+    let at = line.find(" Error: ")
+    if at < 0:
+      if line.startsWith("Error: "): result.add Message(text: line)
+      continue
+    var m = Message(text: line[at + 1 .. ^1])
+    let open = line.rfind('(', last = at)
+    let comma = line.find(',', open + 1)
+    if open > 0 and comma > 0:
+      m.file = line[0 ..< open]
+      try: m.line = parseInt(line[open + 1 ..< comma])
+      except ValueError: discard
+    result.add m
+
+proc rejectionProblems(run: ChildRun; file: string; mutants: seq[Mutant]): seq[string] =
+  ## What keeps `run` from proving `mutants` rejected in `file`, for the expected
+  ## reason and on the mutant's own lines. A message that binds to no mutant is a
+  ## problem too: the copy was then rejected for something else.
+  if run.timedOut: return @["nim check timed out"]
+  if run.code == 0: return @["nim check accepted the mutants: " & run.outp]
+  let errors = errorsOf(run.outp)
+  var bound = newSeq[bool](errors.len)
+  for m in mutants:
+    var hit = false
+    for i, e in errors:
+      if e.file.extractFilename == file and e.line in m.first .. m.last and m.id in e.text:
+        bound[i] = true
+        if m.expected in e.text: hit = true
+    if not hit:
+      result.add m.id & ": no message with '" & m.expected & "' on lines " &
+                 $m.first & ".." & $m.last & " of " & file
+  for i, e in errors:
+    if not bound[i]:
+      result.add "a message no mutant explains: " & e.file & "(" & $e.line & ") " & e.text
+  if result.len > 0: result.add "compiler output:\n" & run.outp
+
+# ---- Running ------------------------------------------------------------------
+
+proc runAll(jobs: seq[Job]; timeoutMs = checkTimeoutMs): seq[ChildRun] =
+  ## Every job, at most four at a time (the container has 8 GB). The deadline is
+  ## kept here and not by waitForExit(timeout): on Windows that kills the child at
+  ## the timeout and returns 0, a hang that reads as a pass (fact k).
+  let limit = min(countProcessors(), 4)
+  result.setLen(jobs.len)
+  var active: seq[(int, Child)]
+  var next = 0
+  while next < jobs.len or active.len > 0:
+    while next < jobs.len and active.len < limit:
+      active.add (next, spawn(jobs[next].program, jobs[next].args, merge = true))
+      inc next
+    var i = 0
+    while i < active.len:
+      let (index, child) = active[i]
+      if not child.running or child.elapsedMs >= timeoutMs:
+        result[index] = child.finish(0)
+        active.del(i)
+      else:
+        inc i
+    sleep(5)
+
+let
+  repo = currentSourcePath().parentDir.parentDir.parentDir
+  nim = findExe("nim")
+  buildFlags = getEnv("WINDD_BUILD_FLAGS").splitWhitespace
+
+proc copyTree(name: string): string =
+  ## The whole src/ tree and nim.cfg in a fresh directory: siblings import and the
+  ## project config applies by parent lookup, exactly as in the checkout.
+  result = scratchPath("rules", name)
+  copyDir(repo / "src", result / "src")
+  copyFile(repo / "nim.cfg", result / "nim.cfg")
+
+proc checkJob(label, tree, module: string; defines: seq[string]): Job =
+  result = Job(label: label, program: nim,
+               args: @["check", "--errorMax:0", "--nimcache:" & tree / "nimcache"] & buildFlags)
+  for d in defines: result.args.add "-d:" & d
+  result.args.add tree / "src" / "windd" / module
+
+proc sourceFiles(): seq[string] =
+  for f in walkDirRec(repo / "src"):
+    if f.endsWith(".nim"):
+      result.add f.relativePath(repo / "src").replace('\\', '/')
+
+proc loadRows(): seq[Row] =
+  let problems = parseRows(readFile(repo / "src" / "windd" / "rules.list"), result)
+  if problems.len > 0:
+    raise newException(ValueError, "rules.list:\n" & problems.join("\n"))
+
+proc addedRows(): HashSet[string] =
+  for key in getEnv("WINDD_RULES_ADDED").split(';'):
+    if key.len > 0: result.incl key
+
+# ---- Vectors for the machinery itself: a harness that cannot fail proves nothing.
+
+const row1 = "raises | plan.nim | - | push | raise | can raise"
+
+proc parsed(text: string): seq[string] =
+  var rows: seq[Row]
+  parseRows(text, rows)
+
+suite "the table's grammar":
+  test "a good row and a pending row parse":
+    var rows: seq[Row]
+    check parseRows(row1 & "\r\n# comment\r\n\r\npending | faults.nim | winddNobufSeam | - | - | -\r\n", rows).len == 0
+    check rows.len == 2
+    check rows[0].expected == "can raise"
+    check rows[1].defines == @["winddNobufSeam"]
+
+  test "a wrong column count, unknown words and a duplicate are refused":
+    check parsed("raises | plan.nim | - | push | raise").len == 1
+    check parsed("raises | plan.nim | - | nope | raise | x").len == 1
+    check parsed("raises | plan.nim | - | push | nope | x").len == 1
+    check parsed("raises | plan.nim | - | push | raise | -").len == 1
+    check parsed("pending | plan.nim | - | push | - | -").len == 1
+    check parsed(row1 & "\n" & row1).len == 1
+
+suite "the completeness lint":
+  let sources = @["windd.nim", "vendor/results.nim", "windd/cli.nim", "windd/plan.nim"]
+  let planRow = Row(rule: "pending", module: "plan.nim")
+
+  test "every source classified or exempt holds":
+    check completenessProblems(@[planRow], sources).len == 0
+
+  test "an unclassified module fails":
+    check completenessProblems(@[], sources).len == 1
+
+  test "a listed module that is gone fails":
+    check completenessProblems(@[planRow, Row(rule: "pending", module: "gone.nim")], sources).len == 1
+
+  test "an exempt module listed fails":
+    check completenessProblems(@[planRow, Row(rule: "pending", module: "cli.nim")], sources).len == 1
+
+  test "a pending row beside a real one fails":
+    check completenessProblems(@[planRow, Row(rule: "raises", module: "plan.nim")], sources).len == 1
+
+suite "the push lint":
+  const good = "## doc\nimport std/os\nimport a,\n  b\n{.push raises: [], tags: [].}\nproc f() = discard\n"
+
+  test "a push before the first declaration holds, per rule":
+    check pushProblem(good, "raises") == ""
+    check pushProblem(good, "tags") == ""
+
+  test "another rule's push does not count":
+    check pushProblem("{.push raises: [].}\nproc f() = discard\n", "tags") != ""
+
+  test "a push after a declaration fails":
+    check pushProblem("import a\nconst x = 1\n{.push raises: [].}\n", "raises") != ""
+
+  test "no push at all fails":
+    check pushProblem("import a\n", "raises") != ""
+
+  test "a pop anywhere fails, a pop in a comment does not":
+    check pushProblem(good & "{.pop.}\n", "raises") != ""
+    check pushProblem(good & "# {.pop.}\n", "raises") == ""
+
+  test "a commented-out push does not count":
+    check pushProblem("# {.push raises: [].}\nproc f() = discard\n", "raises") != ""
+
+  test "removing a rule leaves the others":
+    check pushProblem(withoutRule(good, "raises"), "raises") != ""
+    check pushProblem(withoutRule(good, "raises"), "tags") == ""
+    check "{.push" notin withoutRule("{.push raises: [].}\nproc f() = discard\n", "raises")
+
+suite "the raise's target":
+  proc target(s: string): int = firstProcBody(s.splitLines)
+
+  test "a block body":
+    check target("proc f(): int =\n  1\n") == 1
+
+  test "a signature over two lines":
+    check target("proc f(a: int;\n       b: int): int =\n  1\n") == 2
+
+  test "a trailing comment on the signature":
+    check target("func f() = # why\n  discard\n") == 1
+
+  test "a generic, a forward declaration and a one-line body are passed over":
+    check target("proc g[T](a: T) =\n  discard\nproc h()\nproc i() = discard\nproc j() =\n  discard\n") == 5
+
+  test "a default value in the signature is not its end":
+    check target("proc f(a = 1;\n       b = 2) =\n  discard\n") == 2
+
+  test "no proc with a block body":
+    check target("template t() =\n  discard\nproc i() = discard\n") == -1
+
+suite "binding a message to a mutant":
+  const file = "plan.nim"
+  let m = @[Mutant(id: "cfMutantA", expected: "can raise", first: 10, last: 11)]
+
+  proc run(code: int; outp: string; timedOut = false): ChildRun =
+    ChildRun(code: code, outp: outp, timedOut: timedOut)
+
+  test "the expected text on the mutant's line, naming it, holds":
+    let r = run(1, "C:\\x\\plan.nim(9, 1) template/generic instantiation from here\r\n" &
+                   "C:\\x\\plan.nim(10, 3) Error: (msg: \"cfMutantA\") can raise an unlisted\r\n")
+    check rejectionProblems(r, file, m).len == 0
+
+  test "an accepted mutant fails":
+    check rejectionProblems(run(0, ""), file, m).len > 0
+
+  test "a timeout fails, whatever the exit code":
+    check rejectionProblems(run(0, "", timedOut = true), file, m).len > 0
+
+  test "the expected text on another line fails":
+    check rejectionProblems(run(1, "C:\\x\\plan.nim(12, 3) Error: cfMutantA can raise\n"), file, m).len > 0
+
+  test "another message on the mutant's line fails":
+    check rejectionProblems(run(1, "C:\\x\\plan.nim(10, 3) Error: cfMutantA undeclared\n"), file, m).len > 0
+
+  test "a message in another file fails":
+    check rejectionProblems(run(1, "C:\\x\\admit.nim(10, 3) Error: cfMutantA can raise\n"), file, m).len > 0
+
+  test "a rejection for an unrelated reason as well fails":
+    let r = run(1, "C:\\x\\plan.nim(10, 3) Error: cfMutantA can raise\n" &
+                   "C:\\x\\plan.nim(3, 1) Error: undeclared identifier\n")
+    check rejectionProblems(r, file, m).len > 0
+
+  test "a crash with no message fails":
+    check rejectionProblems(run(1, "SIGSEGV"), file, m).len > 0
+
+suite "which rows run":
+  let rows = @[Row(rule: "pending", module: "a.nim"),
+               Row(rule: "raises", module: "b.nim"), Row(rule: "tags", module: "b.nim"),
+               Row(rule: "raises", module: "c.nim"), Row(rule: "tags", module: "c.nim"),
+               Row(rule: "raises", module: "d.nim")]
+
+  proc keys(r: seq[Row]): seq[string] =
+    for x in r: result.add x.rule & ":" & x.module
+
+  test "a gate run takes one canary per rule":
+    check selectRows(rows, false, initHashSet[string]()).keys == @["raises:b.nim", "tags:b.nim"]
+
+  test "and the rows this change added":
+    check selectRows(rows, false, ["raises:d.nim", "pending:a.nim"].toHashSet).keys ==
+      @["raises:b.nim", "tags:b.nim", "raises:d.nim"]
+
+  test "a full run takes every real row":
+    check selectRows(rows, true, initHashSet[string]()).len == 5
+
+suite "the runner":
+  test "a child past the deadline is killed and reads as timed out":
+    let started = getMonoTime()
+    let r = runAll(@[Job(label: "hang", program: findExe("ping"),
+                         args: @["-n", "30", "127.0.0.1"])], timeoutMs = 200)
+    check r[0].timedOut
+    check (getMonoTime() - started).inSeconds < 20
+
+# ---- The rules, on the real tree ------------------------------------------------
+
+suite "the rules hold on the real sources":
+  test "the build flags came from the container script":
+    check buildFlags.len > 0
+
+  let rows = loadRows()
+  let full = getEnv("WINDD_RULES_FULL") == "1"
+  let chosen = selectRows(rows, full, addedRows())
+  let started = getMonoTime()
+
+  test "every source module is classified or exempt":
+    let problems = completenessProblems(rows, sourceFiles())
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "every real row's lint holds":
+    for r in rows:
+      if r.lint == "push":
+        let why = pushProblem(readFile(repo / "src" / "windd" / r.module), r.rule)
+        if why.len > 0: echo r.module, ": ", why
+        check why.len == 0
+
+  # Every module and defines pair once on the unmutated copy, every chosen module
+  # with its mutants, and each chosen row with its own rule gone: one batch, so
+  # the concurrency is shared.
+  var jobs: seq[Job]
+  var expected = initOrderedTable[int, tuple[file: string; mutants: seq[Mutant]]]()
+  var mustPass = initHashSet[int]()
+
+  let pristine = copyTree("pristine")
+  var controls = initHashSet[string]()
+  for r in rows:
+    let key = r.module & " " & r.defines.join(" ")
+    if key notin controls:
+      controls.incl key
+      mustPass.incl jobs.len
+      jobs.add checkJob("positive control: " & key, pristine, r.module, r.defines)
+
+  var byModule = initOrderedTable[string, seq[Row]]()
+  for r in chosen:
+    byModule.mgetOrPut(r.module & " " & r.defines.join(" "), @[]).add r
+
+  for key, group in byModule:
+    let module = group[0].module
+    let source = readFile(repo / "src" / "windd" / module)
+    block mutated:
+      let tree = copyTree("mutated")
+      var mutants: seq[Mutant]
+      writeFile(tree / "src" / "windd" / module, mutate(source, group, mutants))
+      expected[jobs.len] = (module, mutants)
+      jobs.add checkJob("mutants: " & key, tree, module, group[0].defines)
+    for r in group:
+      let tree = copyTree("removed")
+      var mutants: seq[Mutant]
+      writeFile(tree / "src" / "windd" / module, mutate(withoutRule(source, r.rule), @[r], mutants))
+      mustPass.incl jobs.len
+      jobs.add checkJob("rule " & r.rule & " removed: " & key, tree, module, r.defines)
+
+  # The compiler facts the table leans on, in the batch as well: facts b and o by
+  # nim check, fact j by the exe it has to behave as.
+  let facts = repo / "tests" / "compilefail"
+  for fixture in ["cf_defects_pass_raises.nim", "cf_tags_blind_spots.nim"]:
+    mustPass.incl jobs.len
+    jobs.add Job(label: "fact: " & fixture, program: nim,
+                 args: @["check", "--errorMax:0", "--nimcache:" & scratchPath("rules", "nc")] &
+                       buildFlags & @[facts / fixture])
+  let defectExe = scratchPath("rules", "cf_defect_through_raises.exe")
+  mustPass.incl jobs.len
+  jobs.add Job(label: "fact: build cf_defect_through_raises", program: nim,
+               args: @["c", "--nimcache:" & scratchPath("rules", "nc"), "-o:" & defectExe] &
+                     buildFlags & @[facts / "cf_defect_through_raises.nim"])
+
+  let runs = runAll(jobs)
+
+  test "every unmutated module and fact fixture passes, and every mutant passes once its rule is gone":
+    for i in 0 ..< jobs.len:
+      if i in mustPass and (runs[i].timedOut or runs[i].code != 0):
+        echo jobs[i].label, " failed:\n", runs[i].outp
+        fail()
+
+  test "a Defect through raises: [] frames reaches except, with nothing run after it (fact j)":
+    let r = runWindd(defectExe, merge = true)
+    echo r.outp
+    check r.code == 0
+    check "FACT-J: HELD" in r.outp
+
+  test "every mutant is rejected for the expected reason":
+    for i, e in expected:
+      let problems = rejectionProblems(runs[i], e.file, e.mutants)
+      if problems.len > 0:
+        echo jobs[i].label, ":\n", problems.join("\n")
+        fail()
+
+  echo "rules: ", (if full: "full" else: "gate"), " run, ", chosen.len, " of ", rows.len,
+       " rows, ", jobs.len, " nim checks in ", (getMonoTime() - started).inMilliseconds, " ms"

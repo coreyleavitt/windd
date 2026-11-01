@@ -4,6 +4,8 @@ import std/options
 import vendor/results
 import endpoint
 
+{.push raises: [], tags: [].}
+
 const defaultTransfer = 1024 * 1024
 
 type

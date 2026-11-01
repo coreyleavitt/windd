@@ -1,0 +1,45 @@
+# The rule table: which rule holds on which module, and how t_compile_rules
+# proves it (the grammar is documented at the top of that test). Every module in
+# this directory has a row or is in the test's exempt list; a new module is
+# classified in the slice that creates it. A `pending` row is a module no slice
+# has classified yet: it gets a positive control and nothing else.
+#
+# rule | module | defines | lint | mutation | expected-message
+raises | plan.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | plan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | admit.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | admit.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | operands.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | operands.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+pending | alignedbuf.nim | - | - | - | -
+pending | devdesc.nim | - | - | - | -
+pending | devquery.nim | - | - | - | -
+pending | endpoint.nim | - | - | - | -
+pending | engine.nim | - | - | - | -
+pending | errors.nim | - | - | - | -
+pending | faults.nim | winddNobufSeam | - | - | -
+pending | help.nim | - | - | - | -
+pending | identity.nim | - | - | - | -
+pending | interrupt.nim | - | - | - | -
+pending | inventory.nim | - | - | - | -
+pending | nobuf.nim | - | - | - | -
+pending | nullendpoint.nim | - | - | - | -
+pending | openplan.nim | - | - | - | -
+pending | outcome.nim | - | - | - | -
+pending | output.nim | - | - | - | -
+pending | probe.nim | - | - | - | -
+pending | progress.nim | - | - | - | -
+pending | seam.nim | - | - | - | -
+pending | spelling.nim | - | - | - | -
+pending | stop.nim | - | - | - | -
+pending | summary.nim | - | - | - | -
+pending | trace.nim | - | - | - | -
+pending | version.nim | - | - | - | -
+pending | wide.nim | - | - | - | -
+pending | win32.nim | - | - | - | -
+pending | win32device.nim | - | - | - | -
+pending | win32error.nim | - | - | - | -
+pending | win32file.nim | - | - | - | -
+pending | win32handle.nim | - | - | - | -
+pending | win32inventory.nim | - | - | - | -
+pending | win32io.nim | - | - | - | -

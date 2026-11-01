@@ -6,6 +6,8 @@
 import vendor/results
 import endpoint, errors, spelling
 
+{.push raises: [], tags: [].}
+
 type
   SrcRoute* = enum
     srFile      ## openFile: a file, present or yet to be created

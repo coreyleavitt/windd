@@ -19,6 +19,30 @@
 #       message: the lock is held or was created by a run at another privilege
 #       level, and the DACL is left alone (fail closed).
 
+#   Get-AddedRuleRows <repo>   -> 'rule:module;...': the src/windd/rules.list rows
+#       this change added, for t_compile_rules' gate mode. The change is the
+#       uncommitted edit when there is one, else HEAD's own commit, so a clean
+#       worktree at a sha certifies that sha's rows. Asked here because git
+#       works on the host in a checkout and a worktree alike, and not in the
+#       container. No history to compare with (a first commit, a shallow clone)
+#       gives '': the gate still runs its canaries.
+
+function Get-AddedRuleRows([string] $Repo) {
+  $list = 'src/windd/rules.list'
+  $diff = @(& git -C $Repo diff --unified=0 HEAD -- $list 2>$null)
+  if ($LASTEXITCODE -ne 0) { return '' }
+  if (-not ($diff -match '^\+')) {
+    $diff = @(& git -C $Repo diff --unified=0 'HEAD~1' HEAD -- $list 2>$null)
+    if ($LASTEXITCODE -ne 0) { return '' }
+  }
+  $keys = foreach ($line in $diff) {
+    if ($line -notmatch '^\+' -or $line -match '^\+\+\+') { continue }
+    $cols = $line.Substring(1).Split('|')
+    if ($cols.Count -eq 6) { "$($cols[0].Trim()):$($cols[1].Trim())" }
+  }
+  @($keys) -join ';'
+}
+
 function Enter-GateLock([string] $Name = 'Global\windd-dev-container') {
   try { $m = [Threading.Mutex]::new($false, $Name) }
   catch [UnauthorizedAccessException] {

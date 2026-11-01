@@ -242,3 +242,61 @@ suite "returned beyond the buffer":
     check parseGeometryEx(b, 1000).diskSize.isNone
     check parseDriveLayout(b, 1000).len == 0
     check parseDiskExtents(b, 1000).get.extents.len == 0
+
+suite "one byte short of each field":
+  # The end of each field the decoders read, from the SDK structures: a reply
+  # that stops one byte before it has not returned the field.
+  test "STORAGE_DEVICE_DESCRIPTOR: nothing decodes until BusType (ends @32) is returned":
+    var b = header(96, 96)
+    put32(b, 12, 40)
+    put32(b, 28, 7)
+    for fieldEnd in [11, 16, 20, 28]:            # RemovableMedia, the offsets, then BusType
+      check parseDeviceDescriptor(b, fieldEnd - 1).isNone
+    check parseDeviceDescriptor(b, 31).isNone
+    check parseDeviceDescriptor(b, 32).get.bus == btUsb
+  test "STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR: BytesPerLogicalSector ends @20, BytesPerPhysicalSector @24":
+    var b = header(28, 28)
+    put32(b, 16, 512)
+    put32(b, 20, 4096)
+    check parseAccessAlignment(b, 19).logicalSector.isNone
+    check parseAccessAlignment(b, 20).logicalSector == some(512'u32)
+    check parseAccessAlignment(b, 23).physicalSector.isNone
+    check parseAccessAlignment(b, 24).physicalSector == some(4096'u32)
+  test "STORAGE_ADAPTER_DESCRIPTOR: MaximumTransferLength ends @12, MaximumPhysicalPages @16":
+    var b = header(32, 32)
+    put32(b, 8, 262144)
+    put32(b, 12, 33)
+    check parseAdapterDescriptor(b, 11).maxTransferLength.isNone
+    check parseAdapterDescriptor(b, 12).maxTransferLength == some(262144'u32)
+    check parseAdapterDescriptor(b, 15).maxPhysicalPages.isNone
+    check parseAdapterDescriptor(b, 16).maxPhysicalPages == some(33'u32)
+  test "DISK_GEOMETRY_EX: BytesPerSector ends @24, DiskSize @32":
+    var b = newSeq[byte](64)
+    put32(b, 20, 512)
+    put64(b, 24, 1_000_000)
+    check parseGeometryEx(b, 23).bytesPerSector.isNone
+    check parseGeometryEx(b, 24).bytesPerSector == some(512'u32)
+    check parseGeometryEx(b, 31).diskSize.isNone
+    check parseGeometryEx(b, 32).diskSize == some(1_000_000'i64)
+  test "STORAGE_DEVICE_NUMBER: PartitionNumber ends @12":
+    var b = newSeq[byte](12)
+    put32(b, 0, 7)
+    put32(b, 4, 3)
+    put32(b, 8, 5)
+    for cut in [0, 3, 4, 7, 8, 11]:
+      check parseDeviceNumber(b, cut).isNone
+    check parseDeviceNumber(b, 12).get.partitionNumber == 5
+
+suite "a device-reported Size never widens the limit":
+  test "a Size past the buffer is bounded by the bytes returned":
+    var b = header(40, 0xFFFFFFFF'u32)
+    put32(b, 8, 262144)
+    put32(b, 12, 33)
+    let l = parseAdapterDescriptor(b, 12)
+    check l.maxTransferLength == some(262144'u32)
+    check l.maxPhysicalPages.isNone
+  test "a Size past the buffer, a returned count past the buffer":
+    var b = header(40, 0xFFFFFFFF'u32)
+    put32(b, 28, 7)
+    check parseDeviceDescriptor(b, 100000).get.bus == btUsb
+    check parseDeviceDescriptor(b, 31).isNone

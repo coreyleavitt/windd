@@ -39,7 +39,9 @@ raises | help.nim | - | push | raise | can raise an unlisted exception: ref IOEr
 tags | help.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | devdesc.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | devdesc.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | devdesc.nim | - | func:deviceTypeClass,isCdromType,u32At,i64At,isUnit,validBytes,declaredBytes,u32Within,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,parseDeviceNumber,deviceMaxTransfer | effect | can have side effects
+raises | layout.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | layout.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | devdesc.nim | - | func:deviceTypeClass,isCdromType,u32At,i64At,isUnit,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,parseDeviceNumber,deviceMaxTransfer | effect | can have side effects
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | spelling.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -83,6 +85,7 @@ poison | summary.nim | winddPure | pure | import | impure import in a pure modul
 poison | progress.nim | winddPure | pure | import | impure import in a pure module
 poison | help.nim | winddPure | pure | import | impure import in a pure module
 poison | devdesc.nim | winddPure | pure | import | impure import in a pure module
+poison | layout.nim | winddPure | pure | import | impure import in a pure module
 poison | inventory.nim | winddPure | pure | import | impure import in a pure module
 poison | spelling.nim | winddPure | pure | import | impure import in a pure module
 poison | trace.nim | winddPure | pure | import | impure import in a pure module
@@ -131,6 +134,8 @@ strict | help.nim | - | strict:strictDefs | strict | [Uninit]
 strict | help.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | devdesc.nim | - | strict:strictDefs | strict | [Uninit]
 strict | devdesc.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | layout.nim | - | strict:strictDefs | strict | [Uninit]
+strict | layout.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | inventory.nim | - | strict:strictDefs | strict | [Uninit]
 strict | inventory.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | spelling.nim | - | strict:strictDefs | strict | [Uninit]

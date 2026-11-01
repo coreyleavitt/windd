@@ -216,7 +216,7 @@ body  = "First commit is a survey: run `nim --warning:list` and `--hint:list` in
 [[slice]]
 id    = "s15"
 title = "devdesc reads fixed-header fields by name from a declared object; minimum lengths derive from the struct"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devdesc.nim"
 body  = "`present(limit, T, f)` and `read(b, T, f)` templates over offsetOf, for the five fixed-header descriptors only; no descriptor macro. The templates live in a new pure layout.nim (devdesc does not import win32, so this slice is independent of the Win32 block); reads use copyMem into typed fields (buffers are unaligned), and BOOLEAN and bitfield members are read as bytes. This slice is the FIRST prober of fact e (`offsetOf` over a typedesc template parameter); s14d reuses the outcome. layout.nim joins rules.list (raises and tags) in this commit. Modules: devdesc.nim, layout.nim, rules.list. Every existing t_devdesc vector passes unchanged; a new vector truncates each descriptor one byte short of each field and asserts the field is absent (Option), never 0. Needs: s7, s5b. Gate: tests/unit/t_devdesc.nim."
 
@@ -1473,7 +1473,7 @@ removed fact leaves its letter unused.
 | b | `raises: []` ignores Defects | s1: holds (`tests/compilefail/cf_defects_pass_raises.nim`) | `except Exception` stays only at the shell; the rule is unchanged |
 | c | `checkMethodEffects` enforces an explicit base `raises` on overrides | evidenced by R1h: the base methods carry `{.base, raises: [], gcsafe.}` (`endpoint.nim:155-185`) | n/a |
 | d | `{.borrow.}` on generic distinct types | s12a (then s22c) | inline bodies |
-| e | `offsetOf` over a typedesc template parameter | s15 (first); s14d reuses it | per-struct asserts, no generic template |
+| e | `offsetOf` over a typedesc template parameter | s15 (first); s14d reuses it. Holds: `template off(T: typedesc; f: untyped): int = offsetOf(T, f)` and `sizeof(default(T).f)` / `typeof(default(T).f)` compile in the project image and give the declared offsets and types, for byte, uint32 and uint64 members; `layout.nim`'s `present` and `read` are built on them | per-struct asserts, no generic template |
 | f | `requiresInit` on private-field objects inside `Result` (`Progress`) | s9: holds on the type, `The Progress type requires the following fields to be initialized: ...` for `Progress()` and for a constructor that omits a field (`initProgress` now names `shown: 0`); no `Result` carries a `Progress`, so that case never arises | `Option`-free ctor helpers; drop the pragma on that type |
 | g | `{.nodiscard.}` on a `Result` alias | s6b: does not exist in Nim 2.2.10 (`invalid pragma: nodiscard` on an alias, an object type and a proc alike) | n/a: the compiler already refuses a dropped non-void value (`expression has to be used`), so a `Result` needs no pragma |
 | h | `strictCaseObjects` accepts an `and` guard chain | s10: does not hold. `if o.k and o.a > 0` is `field access outside of valid case branch: o.a`, and an `if o.k:` over a bool discriminant does not prove either; plan.nim's `src.identity.kind == idKnown and ... sameFile(src.identity.file, ...)` fails the same way. A `case` on the kind proves the field in its branch, so `identity.sameIdentity` nests two cases (a func in the identity row) | nest the guards |

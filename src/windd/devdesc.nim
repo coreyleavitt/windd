@@ -10,7 +10,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import inventory
+import inventory, layout
 
 {.push raises: [], tags: [].}
 
@@ -61,16 +61,49 @@ func isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
 func validBytes(b: openArray[byte]; returned: int): int =
   max(0, min(b.len, returned))
 
+# The fixed-header descriptors are declared as the SDK lays them out, and a
+# field is read by name (layout.nim): where it ends is the least a reply must
+# reach for it to be present. BOOLEAN members are bytes. Only the members a
+# decoder reads, and those before them, are declared.
+type
+  StorageDescriptorHeader = object
+    version, size: uint32
+  StorageDeviceDescriptorRaw = object
+    header: StorageDescriptorHeader
+    deviceType, deviceTypeModifier, removableMedia, commandQueueing: byte
+    vendorIdOffset, productIdOffset, productRevisionOffset, serialNumberOffset: uint32
+    busType: uint32
+  StorageAccessAlignmentRaw = object
+    header: StorageDescriptorHeader
+    bytesPerCacheLine, bytesOffsetForCacheAlignment: uint32
+    bytesPerLogicalSector, bytesPerPhysicalSector: uint32
+  StorageAdapterRaw = object
+    header: StorageDescriptorHeader
+    maximumTransferLength, maximumPhysicalPages: uint32
+  DiskGeometryExRaw = object
+    cylinders: uint64
+    mediaType, tracksPerCylinder, sectorsPerTrack, bytesPerSector: uint32
+    diskSize: uint64
+  StorageDeviceNumberRaw = object
+    deviceType, deviceNumber, partitionNumber: uint32
+
+template optField(b: openArray[byte]; limit: int; T: typedesc; f: untyped): untyped =
+  ## The field `f` of `T` when it lies inside `limit`, else none.
+  if present(limit, T, f): some(read(b, T, f)) else: none(typeof(default(T).f))
+
 func declaredBytes(b: openArray[byte]; returned: int): int =
   ## The bytes of a STORAGE_DESCRIPTOR_HEADER-led reply that are the
-  ## descriptor: the returned count, further bounded by the header's Size
-  ## (@4). A reply too short to hold the header has none.
+  ## descriptor: the returned count, further bounded by the header's Size. A
+  ## reply too short to hold the header has none. Never more than the bytes
+  ## returned, whatever Size claims.
   let n = validBytes(b, returned)
-  if n < 8: return 0
-  min(n, int(min(u32At(b, 4), uint32(high(int32)))))
+  if not present(n, StorageDescriptorHeader, size): return 0
+  min(n, int(min(read(b, StorageDescriptorHeader, size), uint32(high(int32)))))
 
-func u32Within(b: openArray[byte]; limit, off: int): Option[uint32] =
-  if off + 4 <= limit: some(u32At(b, off)) else: none(uint32)
+func stringOffset(v: uint32): int =
+  ## A string offset a driver reported, as an index; one past int32 is already
+  ## past any buffer, so it saturates there.
+  int(min(v, uint32(high(int32))))
 
 # ---- STORAGE_DEVICE_DESCRIPTOR ----
 
@@ -99,12 +132,13 @@ func parseDeviceDescriptor*(b: openArray[byte]; returned: int): Option[DeviceDes
   ## the reply reaches BusType; the strings are read only from the bytes the
   ## descriptor declares.
   let limit = declaredBytes(b, returned)
-  if limit < 32: return none(DeviceDescriptor)
-  var d = DeviceDescriptor(removable: b[10] != 0)
-  d.vendor = asciiAt(b, limit, int(min(u32At(b, 12), uint32(high(int32)))))
-  d.product = asciiAt(b, limit, int(min(u32At(b, 16), uint32(high(int32)))))
-  d.serial = asciiAt(b, limit, int(min(u32At(b, 24), uint32(high(int32)))))
-  let bus = u32At(b, 28)
+  # busType is the last member read, and the members before it end sooner.
+  if not present(limit, StorageDeviceDescriptorRaw, busType): return none(DeviceDescriptor)
+  var d = DeviceDescriptor(removable: read(b, StorageDeviceDescriptorRaw, removableMedia) != 0)
+  d.vendor = asciiAt(b, limit, stringOffset(read(b, StorageDeviceDescriptorRaw, vendorIdOffset)))
+  d.product = asciiAt(b, limit, stringOffset(read(b, StorageDeviceDescriptorRaw, productIdOffset)))
+  d.serial = asciiAt(b, limit, stringOffset(read(b, StorageDeviceDescriptorRaw, serialNumberOffset)))
+  let bus = read(b, StorageDeviceDescriptorRaw, busType)
   d.bus = if bus <= uint32(high(BusType)): BusType(bus) else: btUnknown
   some(d)
 
@@ -119,8 +153,8 @@ func parseAccessAlignment*(b: openArray[byte]; returned: int): AccessAlignment =
   ## @12, BytesPerLogicalSector @16, BytesPerPhysicalSector @20,
   ## BytesOffsetForSectorAlignment @24.
   let limit = declaredBytes(b, returned)
-  AccessAlignment(logicalSector: u32Within(b, limit, 16),
-                  physicalSector: u32Within(b, limit, 20))
+  AccessAlignment(logicalSector: optField(b, limit, StorageAccessAlignmentRaw, bytesPerLogicalSector),
+                  physicalSector: optField(b, limit, StorageAccessAlignmentRaw, bytesPerPhysicalSector))
 
 # ---- STORAGE_ADAPTER_DESCRIPTOR ----
 
@@ -132,8 +166,8 @@ func parseAdapterDescriptor*(b: openArray[byte]; returned: int): AdapterLimits =
   ## Version @0, Size @4, MaximumTransferLength @8, MaximumPhysicalPages @12,
   ## AlignmentMask @16, AdapterUsesPio @20, ...
   let limit = declaredBytes(b, returned)
-  AdapterLimits(maxTransferLength: u32Within(b, limit, 8),
-                maxPhysicalPages: u32Within(b, limit, 12))
+  AdapterLimits(maxTransferLength: optField(b, limit, StorageAdapterRaw, maximumTransferLength),
+                maxPhysicalPages: optField(b, limit, StorageAdapterRaw, maximumPhysicalPages))
 
 # ---- DISK_GEOMETRY_EX ----
 
@@ -147,8 +181,11 @@ func parseGeometryEx*(b: openArray[byte]; returned: int): GeometryEx =
   ## SectorsPerTrack @16, BytesPerSector @20; 24 bytes), then DiskSize @24.
   result = default(GeometryEx)
   let n = validBytes(b, returned)
-  if n >= 24: result.bytesPerSector = some(u32At(b, 20))
-  if n >= 32: result.diskSize = some(i64At(b, 24))
+  result.bytesPerSector = optField(b, n, DiskGeometryExRaw, bytesPerSector)
+  if present(n, DiskGeometryExRaw, diskSize):
+    # A size with the top bit set is corrupt, not negative (i64At).
+    let u = read(b, DiskGeometryExRaw, diskSize)
+    result.diskSize = some(if u > uint64(high(int64)): high(int64) else: int64(u))
 
 # ---- PARTITION_INFORMATION_EX, DRIVE_LAYOUT_INFORMATION_EX ----
 
@@ -216,9 +253,11 @@ type
 
 func parseDeviceNumber*(b: openArray[byte]; returned: int): Option[DeviceNumber] =
   ## DeviceType @0, DeviceNumber @4, PartitionNumber @8.
-  if validBytes(b, returned) < 12: none(DeviceNumber)
-  else: some(DeviceNumber(deviceType: u32At(b, 0), deviceNumber: u32At(b, 4),
-                          partitionNumber: u32At(b, 8)))
+  let n = validBytes(b, returned)
+  if not present(n, StorageDeviceNumberRaw, partitionNumber): none(DeviceNumber)
+  else: some(DeviceNumber(deviceType: read(b, StorageDeviceNumberRaw, deviceType),
+                          deviceNumber: read(b, StorageDeviceNumberRaw, deviceNumber),
+                          partitionNumber: read(b, StorageDeviceNumberRaw, partitionNumber)))
 
 func deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
   ## The largest single ReadFile for a device: the adapter's

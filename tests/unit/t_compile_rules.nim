@@ -98,7 +98,7 @@ const
   # test cannot be left off; a test importing endpoint (no tags row) may be listed too.
   pureTests = ["t_compose.nim", "t_devdesc.nim", "t_elevation_hint.nim",
                "t_errors_render.nim", "t_identity.nim", "t_inventory_render.nim",
-               "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_progress.nim",
+               "t_layout.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_progress.nim",
                "t_spelling.nim", "t_summary_render.nim", "t_volume_map.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"

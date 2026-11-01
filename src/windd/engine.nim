@@ -28,7 +28,7 @@
 include "warnings.inc"
 
 import std/options
-import alignedbuf, endpoint, outcome, plan, stop, stopwait, wide
+import alignedbuf, endpoint, outcome, plan, stop, stopwait
 export outcome
 
 {.push raises: [].}
@@ -44,13 +44,18 @@ type
 const
   targetShorterMsg = "target shorter than planned (changed during the copy?)"
 
-proc allocFailure(size: int; code: uint32): WinddError =
+proc allocFailure(size: int; why: Cause): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
-  ## open-class failure (exit 2), with the way out in the hint.
-  let text = messageFor(code)
-  WinddError(op: opAlloc,
-             cause: win32Cause(Win32Code(code), $size & " bytes requested" &
-                                     (if text.len > 0: ": " & text else: "")),
+  ## open-class failure (exit 2), with the way out in the hint. The code stays
+  ## beside windd's words; the system's text is already in `why`.
+  let words = $size & " bytes requested" &
+              (if why.text.len > 0: ": " & why.text else: "")
+  let cause =
+    case why.origin
+    of oWin32: win32Cause(why.code, words)
+    of oOwn: ownCause(words)
+    of oNt: Cause(origin: oNt, status: why.status, text: words)
+  WinddError(op: opAlloc, cause: cause,
              hint: "use a smaller bs= or --transfer-size=")
 
 proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =

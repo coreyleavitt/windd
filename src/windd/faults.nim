@@ -239,5 +239,5 @@ proc faultAlloc*(dst: string): BufAlloc =
   ## The engine's buffer allocator, failing as VirtualAlloc does under a commit
   ## limit when the target's spelling says so.
   if fAllocFail in parseFaults(dst):
-    return proc (size: int): AllocResult = AllocResult.err(uint32(errNotEnoughMemory))
+    return proc (size: int): AllocResult = AllocResult.err(systemCause(uint32(errNotEnoughMemory)))
   newAlignedBuf

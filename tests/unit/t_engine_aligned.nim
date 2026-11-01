@@ -284,15 +284,15 @@ suite "engine allocation (F1)":
   ## A window the machine cannot commit (bs=4G on a commit-limited box) is an
   ## error value before any I/O, never a raised defect. The allocator is
   ## injected, so no machine has to be exhausted.
-  proc failing(onCall: int; code: uint32; sizes: ref seq[int]): BufAlloc =
+  proc failing(onCall: int; code: Win32Code; sizes: ref seq[int]): BufAlloc =
     ## The onCall-th allocation fails with `code`; the others succeed.
     var calls = 0
     result = proc (size: int): AllocResult =
       inc calls
       sizes[].add size
-      if calls == onCall: AllocResult.err(code) else: newAlignedBuf(size)
+      if calls == onCall: AllocResult.err(win32Cause(code)) else: newAlignedBuf(size)
 
-  proc attempt(onCall: int; code: uint32; srcOff = 0'i64):
+  proc attempt(onCall: int; code: Win32Code; srcOff = 0'i64):
       tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int]] =
     let src = newMemEndpoint(pattern(64 * 1024), 4096, role = rSrc)
     let dst = newMemEndpoint(pattern(128 * 1024), 4096, role = rDst)
@@ -302,7 +302,7 @@ suite "engine allocation (F1)":
     (copy(p, src, dst, nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)
 
   test "a window that cannot be allocated is an opAlloc error, nothing written":
-    let r = attempt(1, 8)
+    let r = attempt(1, Win32Code(8))
     check r.o.error.isSome
     check r.o.error.get.op == opAlloc
     check r.o.error.get.cause.code == errNotEnoughMemory
@@ -314,12 +314,12 @@ suite "engine allocation (F1)":
     check r.dst.contents == pattern(128 * 1024)      # not even truncated
 
   test "an aligned copy that keeps nothing allocates the window alone (F63)":
-    let r = attempt(0, 0)          # no allocation fails
+    let r = attempt(0, Win32Code(0))          # no allocation fails
     check r.o.error.isNone
     check r.sizes[] == @[32768]
 
   test "a stage buffer that cannot be allocated is the same error, with its size":
-    let r = attempt(2, 1455, srcOff = 512)    # a shifted source stages
+    let r = attempt(2, Win32Code(1455), srcOff = 512)    # a shifted source stages
     check r.o.error.isSome
     check r.o.error.get.op == opAlloc
     check r.o.error.get.cause.code == Win32Code(1455)
@@ -329,7 +329,7 @@ suite "engine allocation (F1)":
     check r.dst.contents == pattern(128 * 1024)
 
   test "it renders as a normal windd error and exits 2":
-    let r = attempt(1, 8)
+    let r = attempt(1, Win32Code(8))
     let text = $r.o.error.get
     check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
     check "(error 8)" in text

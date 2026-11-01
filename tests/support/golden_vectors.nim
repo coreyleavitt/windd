@@ -16,7 +16,7 @@
 import std/[options, os, osproc, strutils, times]
 import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands, setback,
-              outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32]
+              outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32, win32error]
 import windd/cli {.all.}
 import windd/engine {.all.}
 import windd/nullendpoint
@@ -249,7 +249,7 @@ proc codedVectors(): seq[Vector] =
   let unit = fileUnit(Handle(nil), rDst, "out.bin", hooks)
   doAssert unit.isErr
   result.add ("error-open-unusable-sector-size", complained(unit.error, "out.bin"))
-  result.add ("error-alloc-failure", complained(allocFailure(1048576, 8), ""))
+  result.add ("error-alloc-failure", complained(allocFailure(1048576, systemCause(8)), ""))
   var bytes: array[1024, byte]
   let aligned = cast[ptr UncheckedArray[byte]](addr bytes[0])
   let unaligned = cast[ptr UncheckedArray[byte]](

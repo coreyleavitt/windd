@@ -19,11 +19,13 @@ proc `==`*(a, b: NtStatus): bool {.borrow.}
 
 const
   errAccessDenied* = Win32Code(5)
+  errHandleEof* = Win32Code(38)
   errNotEnoughMemory* = Win32Code(8)
   errLockViolation* = Win32Code(33)
   errNotSupported* = Win32Code(50)
   errInvalidParameter* = Win32Code(87)
   errOperationAborted* = Win32Code(995)
+  errIoPending* = Win32Code(997)
   errIoDevice* = Win32Code(1117)
 
   STATUS_PENDING* = NtStatus(0x103'u32)

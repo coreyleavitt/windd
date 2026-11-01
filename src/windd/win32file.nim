@@ -307,8 +307,9 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ##    which is an open failure (exit 2) and never a silent success.
   let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
   if pbr.isErr:
-    return failed(fatal(inContext(pbr.error, opOpen, role, 0, spelling,
-                                  "allocating the probe buffer")))
+    return failed(fatal(WinddError(op: opOpen, role: role, endpoint: spelling,
+                                   context: "allocating the probe buffer",
+                                   cause: pbr.error)))
   let pb = pbr.get
   if size == 0:
     hooks.beforeProbe(spelling, h)

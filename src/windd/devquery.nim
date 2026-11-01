@@ -17,14 +17,14 @@ import win32io
 
 {.push raises: [].}
 
-proc ioctlFailure(stop: StopSignal; code: uint32): Asked[int] =
+proc ioctlFailure(stop: StopSignal; code: Win32Code): Asked[int] =
   ## One failed call, classified where it failed: cancelled while the stop is
   ## set is the stop's doing; anything else, 995 included, is the device's. The
   ## failure is open-class, carrying the Win32 code read at the call and never
   ## later; endpoint is the caller's to stamp (the queries are the device
   ## source's).
-  if stop.aborted(win32Cause(Win32Code(code))): err(Stopped())
-  else: failed(inContext(code, opOpen, rSrc, 0))
+  if stop.aborted(win32Cause(code)): err(Stopped())
+  else: failed(inContext(uint32(code), opOpen, rSrc, 0))
 
 proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
                       returned: ptr DWORD): Asked[int] =
@@ -37,7 +37,7 @@ proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
   let waited = awaitOrStop((h, ov), stop)
   if getOverlappedResult(h, ov, returned, 1) != 0:
     return answered(int(returned[]))
-  let code = getLastError()
+  let code = lastError()
   if waited.isErr: return err(Stopped())
   ioctlFailure(stop, code)
 
@@ -55,17 +55,17 @@ proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
   # most of which complete at once and would never see the stop.
   if stop.stopped: return err(Stopped())
   let ev = createEventW(nil, 1, 0, nil)
-  if ev == nil: return ioctlFailure(stop, getLastError())
+  if ev == nil: return ioctlFailure(stop, lastError())
   defer: discard closeHandle(ev)
   var ov = Overlapped(hEvent: ev)
   var returned: DWORD
   var done = false
-  var failure = 0'u32
+  var failure = Win32Code(0)
   settling((h, addr ov), true, (block:
       done = deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
                              addr returned, addr ov) != 0
-      if not done: failure = getLastError()
-      failure == ERROR_IO_PENDING)):
+      if not done: failure = lastError()
+      failure == errIoPending)):
     return awaitOverlapped(h, addr ov, stop, addr returned)
   if done: answered(int(returned))
   else: ioctlFailure(stop, failure)
@@ -93,7 +93,7 @@ proc sectorSize*(h: Handle; stop: StopSignal): Answer[Option[int]] =
   var storage: FileStorageInfo
   let got = getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                          DWORD(sizeof storage)) != 0
-  if not got and stop.aborted(win32Cause(Win32Code(getLastError()))):
+  if not got and stop.aborted(win32Cause(lastError())):
     return err(Stopped())
   if got and isUnit(storage.logicalBytesPerSector):
     return ok(some(int(storage.logicalBytesPerSector)))

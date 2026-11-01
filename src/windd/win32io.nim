@@ -39,7 +39,7 @@ proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil:
     return Result[Io, WinddError].err(
-      inContext(getLastError(), opAlloc, role, 0, spelling, "creating the transfer event"))
+      inContext(uint32(lastError()), opAlloc, role, 0, spelling, "creating the transfer event"))
   let w = Win32Io(ev: OsHandle(h: ev))
   w.ov.hEvent = ev
   w.setWake(Waitable(ev))
@@ -60,14 +60,14 @@ proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind
     else: writeFile(h, buf, DWORD(len), nil, addr w.ov)
   if done != 0:
     return stDone                    # completed at issue; finish reads the count
-  let code = getLastError()
-  if code == ERROR_IO_PENDING:
+  let code = lastError()
+  if code == errIoPending:
     return stPending
   # Refused at issue: settled now, so finish has nothing to wait for.
-  if code == ERROR_HANDLE_EOF:
+  if code == errHandleEof:
     io.settle(IoResult.ok(0))
   else:
-    io.settle(IoResult.err(inContext(code, if kind == ioRead: opRead else: opWrite,
+    io.settle(IoResult.err(inContext(uint32(code), if kind == ioRead: opRead else: opWrite,
                                      role, off, spelling)))
   stDone
 
@@ -79,13 +79,13 @@ proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int
   if io.state == ioSettled: return io.res
   let w = Win32Io(io)
   var n: DWORD
-  var code = 0'u32
+  var code = Win32Code(0)
   if getOverlappedResult(h, addr w.ov, addr n, 1) == 0:
-    code = getLastError()
-  if code == ERROR_HANDLE_EOF:
+    code = lastError()
+  if code == errHandleEof:
     return io.settle(IoResult.ok(0))
-  if code != 0:
-    return io.settle(IoResult.err(inContext(code, if io.kind == ioRead: opRead else: opWrite,
+  if code != Win32Code(0):
+    return io.settle(IoResult.err(inContext(uint32(code), if io.kind == ioRead: opRead else: opWrite,
                                             role, io.off, spelling)))
   io.settle(IoResult.ok(int(n)))
 
@@ -120,7 +120,7 @@ proc cancel*(p: (Handle, ptr Overlapped)) = discard cancelIoEx(p[0], p[1])
 proc settle*(p: (Handle, ptr Overlapped)): Settled =
   var n: DWORD
   if getOverlappedResult(p[0], p[1], addr n, 1) != 0: sdOk
-  elif getLastError() == ERROR_OPERATION_ABORTED: sdCancelled
+  elif lastError() == errOperationAborted: sdCancelled
   else: sdFailed
 
 type

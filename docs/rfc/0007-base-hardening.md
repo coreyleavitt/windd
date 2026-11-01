@@ -251,7 +251,7 @@ body  = "New pure leaf wincodes.nim (in rules.list in this commit): `Win32Code =
 [[slice]]
 id    = "s11c1"
 title = "Cause through the I/O layer: win32io, devquery, alignedbuf, engine, and R1h's literals in them"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_aligned.nim"
 body  = "A declared mechanical sweep. devquery's `IoctlResult` (devquery.nim:11) and win32io already carry WinddError; what is still code-typed is alignedbuf's `AllocResult` (alignedbuf.nim:15, `Result[AlignedBuf, uint32]`) and `BufAlloc` (:19), engine's `allocFailure(code: uint32)` (engine.nim:43): these become `Cause` at their public surface (s11a1 has already re-signed stop.nim's `aborted`). R1h's literals move to wincodes in these modules: ERROR_IO_PENDING, ERROR_HANDLE_EOF and STATUS_PENDING at win32io.nim:60, :63, :72 and :81, ERROR_IO_PENDING at devquery.nim:60, and the 995 at stop.nim:13 (ERROR_NOT_FOUND's site is gone; the constant at win32.nim:113 is unused and goes with the rest in s11c3). Modules: win32io.nim, devquery.nim, alignedbuf.nim, engine.nim, stop.nim, tests/unit/t_engine_aligned.nim. Needs: s11b. Gate: tests/unit/t_engine_aligned.nim."
 

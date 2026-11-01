@@ -52,7 +52,7 @@ type
     case succeeded*: bool
     of true: discard
     of false:
-      code*: uint32
+      code*: Win32Code
       attempted*: bool
         ## CreateFileW really ran. False for a `refuseOpen` hook, whose code says
         ## nothing about the leaf: the seam's `.swap.` and `.nobuf.` path relies
@@ -78,7 +78,7 @@ type
     case kind*: VerdictKind
     of vAccept, vChanged, vDangling, vStreamOnLink: discard
     of vReadOnly, vFailed:
-      code*: uint32
+      code*: Win32Code
 
   StepKind* = enum sNeed, sVerdict
 
@@ -157,7 +157,7 @@ proc openFlags*(plan: OpenPlan; buffered: bool): uint32 =
 
 proc opened*(): OpenOutcome = OpenOutcome(succeeded: true)
 
-proc failed*(code: uint32; attempted: bool): OpenOutcome =
+proc failed*(code: Win32Code; attempted: bool): OpenOutcome =
   OpenOutcome(succeeded: false, code: code, attempted: attempted)
 
 const noAttributes = 0xFFFFFFFF'u32   ## GetFileAttributesW: nothing answers at that name
@@ -195,16 +195,16 @@ proc next*(plan: OpenPlan; f: OpenFacts): Step =
         # a symlink with "exists"), its being there is the answer.
         if f.leafAttrs.isNone: return asks(nLeafAttrs)
         let attrs = f.leafAttrs.get
-        if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != noAttributes:
+        if code in [errFileExists, errAlreadyExists] or attrs != noAttributes:
           # A link the probe followed to nothing is not a leaf that appeared.
           if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
             if f.reprobed.isNone: return asks(nReprobe)
             if f.reprobed.get == okAbsent: return says(vDangling)
           return says(vChanged)
       of exPinned:
-        if code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]: return says(vChanged)
+        if code in [errFileNotFound, errPathNotFound]: return says(vChanged)
       of exNothing, exLeafAppeared: discard
-    if plan.role == rDst and code == ERROR_ACCESS_DENIED:
+    if plan.role == rDst and code == errAccessDenied:
       # Say what is wrong rather than "access denied", which suggests elevation.
       if f.leafAttrs.isNone: return asks(nLeafAttrs)
       if f.leafAttrs.get.has(FILE_ATTRIBUTE_READONLY):

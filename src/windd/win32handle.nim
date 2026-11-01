@@ -114,10 +114,10 @@ proc queryIdentity*(h: Handle; stop: StopSignal): Answer[Option[FileIdentity]] =
                                 stream: stream, source: idFileId)))
   # A query the stop cancelled is the stop; it is not "FileIdInfo unsupported",
   # which would fall through to the weaker index identity.
-  if stop.aborted(win32Cause(Win32Code(getLastError()))): return err(Stopped())
+  if stop.aborted(win32Cause(lastError())): return err(Stopped())
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
-    if stop.aborted(win32Cause(Win32Code(getLastError()))): return err(Stopped())
+    if stop.aborted(win32Cause(lastError())): return err(Stopped())
     return ok(none(FileIdentity))
   ok(some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream)))
 
@@ -137,17 +137,17 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
                                              DWORD(sizeof basic)) != 0
   if basicOk:
     r.attrs = basic.fileAttributes
-  elif stop.aborted(win32Cause(Win32Code(getLastError()))):
+  elif stop.aborted(win32Cause(lastError())):
     return err(Stopped())
   case kind
   of hkDeviceObject:
     discard
   of hkFileObject:
     if not basicOk:
-      return failed(inContext(getLastError(), opOpen, role, 0, spelling))
+      return failed(inContext(lastError(), opOpen, role, 0, spelling))
     var size: int64
     if getFileSizeEx(h, addr size) == 0:
-      return failed(inContext(getLastError(), opOpen, role, 0, spelling))
+      return failed(inContext(lastError(), opOpen, role, 0, spelling))
     r.size = some(size)
     let id = ?queryIdentity(h, stop)
     r.identity = if id.isSome: known(id.get) else: unverifiable()

@@ -66,7 +66,7 @@ proc realHooks*(): OpenHooks =
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
       if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                       DWORD(sizeof storage)) == 0:
-        getLastError()
+        uint32(lastError())
       else: 0'u32,
     beforeOpen: proc (spelling: string; role: Role) = discard,
     beforeProbe: proc (spelling: string; h: Handle) = discard)
@@ -100,7 +100,8 @@ proc fileUnit(h: Handle; role: Role; spelling: string;
   var storage: FileStorageInfo
   let code = hooks.storage(spelling, h, storage)
   if code != 0:
-    return err(inContext(code, opOpen, role, 0, spelling, "querying the sector size"))
+    return err(inContext(Win32Code(code), opOpen, role, 0, spelling,
+                         "querying the sector size"))
   if not isUnit(storage.logicalBytesPerSector):
     return err(WinddError(op: opOpen, role: role, endpoint: spelling,
                           cause: win32Cause(errInvalidParameter,
@@ -162,7 +163,7 @@ proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
                              "junction; windd does not create a stream on a link"))
   of vReadOnly:
     failed(atPhase(WinddError(op: opOpen, role: role, endpoint: spelling,
-                              cause: win32Cause(Win32Code(v.code), "the file is read-only")), phOpen))
+                              cause: win32Cause(v.code, "the file is read-only")), phOpen))
   of vFailed:
     failed(atPhase(inContext(v.code, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
 
@@ -196,12 +197,12 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
       of nOpen:
         let refused = if buffering == bfBuffered: 0'u32 else: hooks.refuseOpen(spelling)
         if refused != 0:
-          facts.outcome = some(failed(refused, attempted = false))
+          facts.outcome = some(failed(Win32Code(refused), attempted = false))
         else:
           h = createFileW(addr w[0], plan.access, plan.share, nil, plan.createDisposition,
                           openFlags(plan, buffering == bfBuffered), nil)
           facts.outcome = some(if h != invalidHandleValue: opened()
-                               else: failed(getLastError(), attempted = true))
+                               else: failed(lastError(), attempted = true))
       of nLeafAttrs:
         facts.leafAttrs = some(getFileAttributesW(addr w[0]))
       of nReprobe:
@@ -263,8 +264,8 @@ proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int
         return err(Stopped())
       return failed(atPhase(r.error, phProbe))
   if code != 0:
-    return failed(atPhase(inContext(code, if kind == ioWrite: opWrite else: opRead, role, 0,
-                                    spelling), phProbe))
+    return failed(atPhase(inContext(Win32Code(code), if kind == ioWrite: opWrite else: opRead,
+                                    role, 0, spelling), phProbe))
   answered()
 
 proc probeRead(h: Handle; role: Role; spelling: string; unit: int;
@@ -284,7 +285,7 @@ proc probeWrite(h: Handle; role: Role; spelling: string; unit: int;
     var eof = FileEndOfFileInfo(endOfFile: 0)
     if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
                                   DWORD(sizeof eof)) == 0:
-      return failed(fatal(inContext(getLastError(), opOpen, role, 0, spelling,
+      return failed(fatal(inContext(lastError(), opOpen, role, 0, spelling,
                                     "could not restore the empty target after the write probe")))
     return answered()
 
@@ -307,15 +308,14 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ##    which is an open failure (exit 2) and never a silent success.
   let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
   if pbr.isErr:
-    return failed(fatal(WinddError(op: opOpen, role: role, endpoint: spelling,
-                                   context: "allocating the probe buffer",
-                                   cause: pbr.error)))
+    return failed(fatal(inContext(pbr.error, opOpen, role, 0, spelling,
+                                  "allocating the probe buffer")))
   let pb = pbr.get
   if size == 0:
     hooks.beforeProbe(spelling, h)
     var now: int64
     if getFileSizeEx(h, addr now) == 0:
-      return failed(fatal(inContext(getLastError(), opOpen, role, 0, spelling)))
+      return failed(fatal(inContext(lastError(), opOpen, role, 0, spelling)))
     if now == 0: return probeWrite(h, role, spelling, unit, pb.data, hooks, stop)
   probeRead(h, role, spelling, unit, pb.data, hooks, stop)
 
@@ -333,7 +333,7 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   let rb = hooks.readback(spelling, hi)
   if rb != 0:
     if stop.aborted(win32Cause(Win32Code(rb))): return err(Stopped())
-    return failed(fatal(inContext(rb, opOpen, role, 0, spelling)))
+    return failed(fatal(inContext(Win32Code(rb), opOpen, role, 0, spelling)))
   through(settle(afterInfo(plan, hi.identity), role, spelling))     # step 4
   # From here the handle is known, so a refusal carries what it was: the pin
   # for the buffered reopen of what this run opened or created.
@@ -445,10 +445,10 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)
   if setFileInformationByHandle(e.fh.h, FileEndOfFileInfoClass, addr info,
                                 DWORD(sizeof info)) == 0:
-    return VoidResult.err(inContext(getLastError(), opSetEof, e.role, n, e.spelling))
+    return VoidResult.err(inContext(lastError(), opSetEof, e.role, n, e.spelling))
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
   if flushFileBuffers(e.fh.h) == 0:
-    return VoidResult.err(inContext(getLastError(), opFlush, e.role, 0, e.spelling))
+    return VoidResult.err(inContext(lastError(), opFlush, e.role, 0, e.spelling))
   VoidResult.ok()

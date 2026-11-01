@@ -39,7 +39,7 @@ proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil:
     return Result[Io, WinddError].err(
-      inContext(uint32(lastError()), opAlloc, role, 0, spelling, "creating the transfer event"))
+      inContext(lastError(), opAlloc, role, 0, spelling, "creating the transfer event"))
   let w = Win32Io(ev: OsHandle(h: ev))
   w.ov.hEvent = ev
   w.setWake(Waitable(ev))
@@ -67,7 +67,7 @@ proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind
   if code == errHandleEof:
     io.settle(IoResult.ok(0))
   else:
-    io.settle(IoResult.err(inContext(uint32(code), if kind == ioRead: opRead else: opWrite,
+    io.settle(IoResult.err(inContext(code, if kind == ioRead: opRead else: opWrite,
                                      role, off, spelling)))
   stDone
 
@@ -85,7 +85,7 @@ proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int
   if code == errHandleEof:
     return io.settle(IoResult.ok(0))
   if code != Win32Code(0):
-    return io.settle(IoResult.err(inContext(uint32(code), if io.kind == ioRead: opRead else: opWrite,
+    return io.settle(IoResult.err(inContext(code, if io.kind == ioRead: opRead else: opWrite,
                                             role, io.off, spelling)))
   io.settle(IoResult.ok(int(n)))
 

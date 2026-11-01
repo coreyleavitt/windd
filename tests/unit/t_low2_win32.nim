@@ -131,7 +131,7 @@ suite "queryIdentity keeps the stream of a very long name (F35, F70)":
     let w = toWide(file & ":Str")
     let h = createFileW(addr w[0], GENERIC_READ or GENERIC_WRITE, 0, nil, CREATE_NEW,
                         FILE_ATTRIBUTE_NORMAL, nil)
-    doAssert h != invalidHandleValue, "could not create the stream (error " & $getLastError() & ")"
+    doAssert h != invalidHandleValue, "could not create the stream (error " & $lastError() & ")"
     doAssert (file.len - 4) > 1100
     let id = queryIdentity(h, noStop())
     discard closeHandle(h)

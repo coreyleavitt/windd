@@ -265,7 +265,7 @@ body  = "win32inventory.nim's `listError` and `problemText` (win32inventory.nim:
 [[slice]]
 id    = "s11c3"
 title = "Cause through the open path: probe, wide, win32file, win32device, win32handle; the old constants and the getLastError alias deleted"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "probe.nim:86 (ERROR_FILE_NOT_FOUND/ERROR_PATH_NOT_FOUND), wide.nim:59-69 (`fullPath`'s DWORD code; getLastError at :64 and :68) and :73-81 (`messageFor`; `commandLineArgs` at :38-57 returns `Result[_, int]` whose error is an argument position, not a code, and does not change), the open table's code compares (win32file.nim:187, :195, :197 today; in openplan.nim after s31), win32device.nim:63 (ERROR_MORE_DATA) and :81, win32handle.nim:21-23 (`ntOk`), and the remaining `getLastError` callers, interrupt.nim:120, :122, :136 and :142 (returned as a uint32 to cli.nim:273-279) and faults.nim:70 and :74, move to Cause and wincodes. This is the last user of the win32.nim ERROR_* and STATUS_* constants and of the transitional `getLastError` alias, so both are deleted here. Modules: probe.nim, wide.nim, win32file.nim, openplan.nim, win32device.nim, win32handle.nim, interrupt.nim, faults.nim, cli.nim, win32.nim. Needs: s11c1, s11c2. Gate: tests/unit/t_errors_render.nim."
 

@@ -16,7 +16,8 @@
 
 import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, setback, stop, wide, win32, win32device, win32handle]
+import windd/[devquery, endpoint, setback, stop, wide, win32, win32device, win32error, win32handle,
+               wincodes]
 import ../support/[scratch, teststop]
 
 const
@@ -47,7 +48,7 @@ proc requestOplock(h: Handle; ov: ptr Overlapped): bool =
   var output: array[24, byte]
   var n: DWORD
   deviceIoControl(h, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24,
-                  addr n, ov) == 0 and getLastError() == ERROR_IO_PENDING
+                  addr n, ov) == 0 and lastError() == errIoPending
 
 proc runMain(r: ptr Run) {.thread.} =
   case r.what

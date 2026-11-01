@@ -18,22 +18,27 @@ proc `$`*(a: Win32Code): string {.borrow.}
 proc `==`*(a, b: NtStatus): bool {.borrow.}
 
 const
+  errSuccess* = Win32Code(0)
   errInvalidFunction* = Win32Code(1)
   errFileNotFound* = Win32Code(2)
   errPathNotFound* = Win32Code(3)
   errAccessDenied* = Win32Code(5)
+  errInvalidHandle* = Win32Code(6)
   errHandleEof* = Win32Code(38)
   errNotEnoughMemory* = Win32Code(8)
   errNoMoreFiles* = Win32Code(18)
   errLockViolation* = Win32Code(33)
   errNotSupported* = Win32Code(50)
+  errFileExists* = Win32Code(80)
   errInvalidParameter* = Win32Code(87)
   errInsufficientBuffer* = Win32Code(122)
+  errAlreadyExists* = Win32Code(183)
   errMoreData* = Win32Code(234)
   errNoMoreItems* = Win32Code(259)
   errOperationAborted* = Win32Code(995)
   errIoPending* = Win32Code(997)
   errIoDevice* = Win32Code(1117)
+  errNotFound* = Win32Code(1168)
 
   STATUS_PENDING* = NtStatus(0x103'u32)
   STATUS_BUFFER_OVERFLOW* = NtStatus(0x80000005'u32)

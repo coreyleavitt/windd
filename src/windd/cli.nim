@@ -241,8 +241,8 @@ proc runCopy(a: Operands; phase: var Phase): int =
   code
 
 proc runCli*(args: seq[string]; phase: var Phase;
-             installStop: proc (): uint32 = installInterrupt): int =
-  ## `installStop` sets up Ctrl+C handling and returns 0 or the Win32 error
+             installStop: proc (): Win32Code = installInterrupt): int =
+  ## `installStop` sets up Ctrl+C handling and returns errSuccess or the Win32 error
   ## that stopped it. Only a copy needs it: --help, --version and `list`
   ## neither start work a stop could cut short nor leave a target to finish,
   ## so they run, and take the system's default Ctrl+C, even where it fails.
@@ -278,7 +278,7 @@ proc runCli*(args: seq[string]; phase: var Phase;
   of aCopy:
     phase = phBeforeCopy
     let installed = installStop()
-    if installed != 0:
+    if installed != errSuccess:
       # A run that cannot be stopped does not start: nothing has been touched.
       say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", systemCause(installed)))
       return exitCode(ecOpen)

@@ -73,11 +73,11 @@ proc blockInSyncCall(announce: string): uint32 =
   let name = toWide(r"\\.\pipe\windd-blockopen-" & $getCurrentProcessId())
   let pipe = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
                               PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
-  if pipe == invalidHandleValue: return getLastError()
+  if pipe == invalidHandleValue: return uint32(lastError())
   defer: discard closeHandle(pipe)
   faultTrace announce
   if connectNamedPipe(pipe, nil) != 0: return uint32(errInvalidParameter)   # cannot happen: no client
-  getLastError()
+  uint32(lastError())
 
 var hungPipes: Atomic[int]
 
@@ -158,7 +158,7 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
     # What says the drain reached this slot: nothing else watches a record whose
     # transfer never existed.
     faultTrace "fault hang finished"
-    return io.settle(IoResult.err(inContext(ERROR_OPERATION_ABORTED, opRead, e.role, io.off,
+    return io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
                                             e.spelling)))
   # The transfer completes first so its resources are released; its outcome is
   # then replaced. A refusal past the first transfer has the shape of an
@@ -175,14 +175,14 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off > 0):
     # The injected error becomes the record's outcome, so a second finish
     # returns it too (the Io contract).
-    return io.settle(IoResult.err(inContext(uint32(errInvalidParameter),
+    return io.settle(IoResult.err(inContext(errInvalidParameter,
                                             if io.kind == ioRead: opRead else: opWrite,
                                             e.role, io.off, e.spelling)))
   real
 
 method flush*(e: FaultEndpoint): Result[void, WinddError] =
   if fFlushFail in e.faults and e.role == rDst:
-    return VoidResult.err(inContext(uint32(errIoDevice), opFlush, e.role, 0, e.spelling))
+    return VoidResult.err(inContext(errIoDevice, opFlush, e.role, 0, e.spelling))
   if fOverflowDefect in e.faults and e.role == rDst:
     # Printed so the sum is used; with --overflowChecks:off it wraps and the
     # flush goes on, which is how t_internal_error proves the cfg's line is live.
@@ -239,5 +239,5 @@ proc faultAlloc*(dst: string): BufAlloc =
   ## The engine's buffer allocator, failing as VirtualAlloc does under a commit
   ## limit when the target's spelling says so.
   if fAllocFail in parseFaults(dst):
-    return proc (size: int): AllocResult = AllocResult.err(systemCause(uint32(errNotEnoughMemory)))
+    return proc (size: int): AllocResult = AllocResult.err(systemCause(errNotEnoughMemory))
   newAlignedBuf

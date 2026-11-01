@@ -60,7 +60,7 @@ proc openZero*(path: string): ZeroOpen =
   ZeroOpen(oh: OsHandle(h: h), cause: cause)
 
 proc listError(code: Win32Code; what: string): ListFailure =
-  ListFailure(step: what, cause: systemCause(uint32(code)))
+  ListFailure(step: what, cause: systemCause(code))
 
 proc problemText(step: string; c: Cause): string =
   ## "reading extents: Access is denied (error 5)", as the other errors read.

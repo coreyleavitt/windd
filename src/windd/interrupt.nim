@@ -28,7 +28,7 @@
 include "warnings.inc"
 
 import std/atomics
-import endpoint, stop, win32
+import endpoint, stop, win32, win32error, wincodes
 
 {.push raises: [].}
 
@@ -111,41 +111,42 @@ proc handleCtrl*(ctrlType: DWORD): bool =
 proc handler(ctrlType: DWORD): int32 {.stdcall.} =
   if handleCtrl(ctrlType): 1 else: 0
 
-proc initInterrupt*(target: Handle): uint32 {.discardable.} =
+proc initInterrupt*(target: Handle): Win32Code {.discardable.} =
   ## Make the flag and the events, and adopt `target`: a real handle to the
   ## thread CancelSynchronousIo should reach (GetCurrentThread is only a
   ## pseudo-handle, valid on the calling thread alone; the caller duplicates
-  ## it). Owned from here and closed by interruptDone. Returns 0, or the Win32
+  ## it). Owned from here and closed by interruptDone. Returns errSuccess, or the Win32
   ## error of the first event that could not be made: without both events the
   ## stop cannot wake a wait, which is a failure to install.
   state.flag.store(false)
   state.handling.store(false)
   state.rounds.store(0)
   state.finished = createEventW(nil, 1, 0, nil)
-  if state.finished == nil: result = getLastError()
+  result = errSuccess
+  if state.finished == nil: result = lastError()
   state.stopEvent = createEventW(nil, 1, 0, nil)
-  if state.stopEvent == nil and result == 0: result = getLastError()
+  if state.stopEvent == nil and result == errSuccess: result = lastError()
   state.mainThread = target
   initRegion(state.region)
 
-proc installInterruptFor*(thread: Handle): uint32 =
+proc installInterruptFor*(thread: Handle): Win32Code =
   ## Install the handler for `thread`, the thread CancelSynchronousIo will
-  ## reach: duplicated here into a real handle. Returns 0, or the Win32 error
+  ## reach: duplicated here into a real handle. Returns errSuccess, or the Win32 error
   ## of the step that failed (the duplicate, an event, the registration); the
   ## caller reports it, since a run that cannot be stopped must not start.
   var self: Handle
   let me = getCurrentProcess()
   if duplicateHandle(me, thread, me, addr self, 0, 0, DUPLICATE_SAME_ACCESS) == 0:
-    return getLastError()
+    return lastError()
   let made = initInterrupt(self)
-  if made != 0: return made
+  if made != errSuccess: return made
   # A process started in a new process group has Ctrl+C disabled; clear that
   # first, then register the handler.
   discard setConsoleCtrlHandler(nil, 0)
-  if setConsoleCtrlHandler(handler, 1) == 0: return getLastError()
-  0
+  if setConsoleCtrlHandler(handler, 1) == 0: return lastError()
+  errSuccess
 
-proc installInterrupt*(): uint32 =
+proc installInterrupt*(): Win32Code =
   ## Call on the main thread; see `installInterruptFor`.
   installInterruptFor(getCurrentThread())
 

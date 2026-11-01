@@ -9,10 +9,10 @@ import errors, wide, win32
 
 {.push raises: [].}
 
-proc systemCause*(code: DWORD): Cause =
+proc systemCause*(code: Win32Code): Cause =
   ## A Win32 code with the system's text, resolved here and read from the Cause
   ## from then on.
-  win32Cause(Win32Code(code), messageFor(code))
+  win32Cause(code, messageFor(code))
 
 proc lastError*(): Win32Code =
   ## The calling thread's last error. Call it first after the failed call: every
@@ -23,14 +23,19 @@ proc lastCause*(): Cause =
   ## The last error as a Cause, with the system's text. GetLastError is read
   ## before FormatMessageW runs (it is the argument of `systemCause`, evaluated
   ## before its body), so the lookup cannot change the code it reports.
-  systemCause(getLastErrorRaw())
+  systemCause(lastError())
 
-proc inContext*(code: DWORD; op: IoOp; role: Role; off: int64; spelling = "";
+proc inContext*(cause: Cause; op: IoOp; role: Role; off: int64; spelling = "";
                 context = ""): WinddError =
-  ## The lift of a failed call's code into the error of what it was part of.
-  ## `context` qualifies the reason (what was being done when it failed).
+  ## The lift of a failure into the error of what it was part of. `context`
+  ## qualifies the reason (what was being done when it failed).
   WinddError(op: op, role: role, endpoint: spelling, at: off, context: context,
-             cause: systemCause(code))
+             cause: cause)
+
+proc inContext*(code: Win32Code; op: IoOp; role: Role; off: int64; spelling = "";
+                context = ""): WinddError =
+  ## The same lift for a failed call's code, which takes the system's text.
+  inContext(systemCause(code), op, role, off, spelling, context)
 
 proc processIsElevated*(): bool =
   ## TokenElevation of this process's token. If the token cannot be opened or
@@ -67,6 +72,6 @@ proc hintedOnDevice*(e: WinddError; elevated: Elevated = processIsElevated): Win
   let hint = elevationHintFor(e.cause, true, elevated)
   if hint.isSome: result.hint = hint.get
 
-proc deviceOpenFailure*(role: Role; spelling: string; code: DWORD): WinddError =
+proc deviceOpenFailure*(role: Role; spelling: string; code: Win32Code): WinddError =
   ## CreateFileW refused a device endpoint.
   hintedOnDevice(inContext(code, opOpen, role, 0, spelling))

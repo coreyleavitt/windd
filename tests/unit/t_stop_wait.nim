@@ -12,10 +12,10 @@
 
 import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32handle, win32io]
+import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32error, win32handle, win32io, wincodes]
 import ../support/[manualendpoint, teststop]
 
-const cancelled = ERROR_OPERATION_ABORTED
+const cancelled = errOperationAborted
 
 type Pending = object
   server, client, ev: Handle
@@ -33,7 +33,7 @@ proc open(p: var Pending; name: string): bool =
   p.ev = createEventW(nil, 1, 0, nil)
   p.ov = Overlapped(hEvent: p.ev)
   readFile(p.server, addr p.buf[0], 16, nil, addr p.ov) == 0 and
-    getLastError() == ERROR_IO_PENDING
+    lastError() == errIoPending
 
 proc poke(p: Pending) =
   var one = [byte 9]
@@ -52,7 +52,7 @@ suite "awaitOverlapped":
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
     check r.isErr                            # the stop, from where the wait cancelled it
     discard getOverlappedResult(p.server, addr p.ov, addr p.got, 0)
-    check getLastError() == cancelled      # settled as aborted, not still pending
+    check lastError() == cancelled      # settled as aborted, not still pending
     p.close()
 
   test "a 995 nobody asked for is an ordinary error, not a stop":
@@ -64,7 +64,7 @@ suite "awaitOverlapped":
     check r.isOk
     check r.get.isErr
     if r.isOk and r.get.isErr:
-      check r.get.error.cause.code == Win32Code(cancelled)
+      check r.get.error.cause.code == cancelled
     p.close()
 
   test "a completion beats a stop that is also signalled":

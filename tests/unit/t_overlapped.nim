@@ -8,14 +8,14 @@
 
 import std/[os, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, stop, stopwait, win32, win32file, win32io]
+import windd/[alignedbuf, endpoint, stop, stopwait, win32, win32file, win32io, wincodes]
 import ../support/scratch
 
 const
   MiB = 1 shl 20
   nRec = 8
   fileMiB = 16
-  cancelled = ERROR_OPERATION_ABORTED
+  cancelled = errOperationAborted
 
 proc patternByte(i: int64): byte =
   ## Non-repeating bytes: each index hashed, so a shifted read cannot match.
@@ -116,7 +116,7 @@ suite "N overlapped records on one handle":
     discard r.src.start(r.ios[0], ioRead, 0, MiB, r.bufs[0].data)
     r.src.cancel(r.ios[0])
     let c = r.src.finish(r.ios[0])
-    check c.isOk or c.error.cause.code == Win32Code(cancelled)
+    check c.isOk or c.error.cause.code == cancelled
     discard r.src.start(r.ios[0], ioRead, 3 * int64(MiB), MiB, r.bufs[0].data)
     let again = r.src.finish(r.ios[0])
     check again.isOk

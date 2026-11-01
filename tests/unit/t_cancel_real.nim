@@ -5,10 +5,10 @@
 
 import std/unittest
 import vendor/results
-import windd/[endpoint, stopwait, wide, win32, win32io]
+import windd/[endpoint, stopwait, wide, win32, win32io, wincodes]
 
 const
-  cancelled = ERROR_OPERATION_ABORTED
+  cancelled = errOperationAborted
   timeoutMs = 5000'u32
 
 type Pipe = object
@@ -50,7 +50,7 @@ suite "the real Win32 cancel":
     let r = finishWin32Io(p.server.h, rSrc, "pipe", p.io)
     check woke == 0
     check r.isErr
-    if r.isErr: check r.error.cause.code == Win32Code(cancelled)
+    if r.isErr: check r.error.cause.code == cancelled
     # The same record starts again and completes normally.
     check p.startRead() == stPending
     p.poke()

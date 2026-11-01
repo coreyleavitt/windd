@@ -72,8 +72,8 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
   let h = createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
                       nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nil)
   if h == invalidHandleValue:
-    let code = getLastError()
-    if code == ERROR_FILE_NOT_FOUND or code == ERROR_PATH_NOT_FOUND:
+    let code = lastError()
+    if code == errFileNotFound or code == errPathNotFound:
       return answered(Probed(kind: okAbsent))
     return failed(inContext(code, opOpen, role, 0))
   defer: discard closeHandle(h)

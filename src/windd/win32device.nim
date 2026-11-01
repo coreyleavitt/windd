@@ -62,7 +62,7 @@ proc volumeExtentsAnswered(h: Handle; stop: StopSignal): Answer[bool] =
   ## stopped query is the stop.
   var buf: array[8 + 24, byte]
   let r = ?ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
-  ok(r.isOk or r.error.cause.isWin32(Win32Code(ERROR_MORE_DATA)))
+  ok(r.isOk or r.error.cause.isWin32(errMoreData))
 
 proc queryFailure(e: WinddError; spelling, context: string): WinddError =
   ## A device query that failed during the open, as the open's error: the
@@ -79,7 +79,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING, nil)
   if h == invalidHandleValue:
     # openDevice is only ever reached for device endpoints.
-    return failed(deviceOpenFailure(rSrc, spelling, getLastError()))
+    return failed(deviceOpenFailure(rSrc, spelling, lastError()))
   var owned = OsHandle(h: h)   # closed by any failure below; the endpoint is made at the end
 
   var length: int64

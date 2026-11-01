@@ -13,7 +13,7 @@
 ## every wait is bounded, so a regression fails red instead of hanging.
 
 import std/[atomics, os, unittest]
-import windd/[interrupt, stop, stopwait, wide, win32, win32io]
+import windd/[interrupt, stop, stopwait, wide, win32, win32io, wincodes]
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc ConnectNamedPipe(h: pointer; ov: pointer): int32 {.importc.}
@@ -101,7 +101,7 @@ proc blockedMain(b: ptr Blocked) {.thread.} =
   discard setEvent(b.ready)
   # A server end with no client: a synchronous ConnectNamedPipe waits for one.
   let r = ConnectNamedPipe(b.pipe, nil)
-  b.code.store(if r == 0: getLastError() else: 0)
+  b.code.store(if r == 0: getLastErrorRaw() else: 0)
   b.returned.store(int(r) + 1)
   discard setEvent(b.done)
 
@@ -171,7 +171,7 @@ suite "CancelSynchronousIo":
     var returned: int
     check pressedAgainstBlocked(inRegion, 20, 250, code, returned)
     check returned == 1                           # ConnectNamedPipe returned FALSE
-    check code == ERROR_OPERATION_ABORTED
+    check code == uint32(errOperationAborted)
 
   test "outside the region the press cancels nothing":
     var code: uint32
@@ -200,7 +200,7 @@ suite "installing the handler (R3c, F77)":
   test "a thread handle that cannot be duplicated is an install failure, reported by code":
     # The success path is proved through windd.exe (t_interrupt): its cancel
     # reaches the main thread only through the duplicate installInterrupt made.
-    check installInterruptFor(nil) == ERROR_INVALID_HANDLE
+    check installInterruptFor(nil) == errInvalidHandle
     interruptDone()
 
 suite "the press repeats its cancel (R4a, F89)":
@@ -244,7 +244,7 @@ suite "the press repeats its cancel (R4a, F89)":
     for h in [b.ready, b.done, b.handle, b.pipe]: discard closeHandle(h)
     check heldBack                              # the shield held
     check released                              # a later cancel reached the call
-    check code == ERROR_OPERATION_ABORTED
+    check code == uint32(errOperationAborted)
 
   test "CTRL_CLOSE_EVENT stops waiting for the main thread after the bound, and is handled":
     initInterrupt(ownThreadHandle())

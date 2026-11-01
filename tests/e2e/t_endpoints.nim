@@ -122,7 +122,7 @@ suite "device targets are refused by the probe":
       let l = toWide(link)
       let t = toWide(target)
       if createSymbolicLinkW(addr l[0], addr t[0], 0) == 0:
-        echo "CreateSymbolicLinkW(", target, ") failed: ", getLastError()
+        echo "CreateSymbolicLinkW(", target, ") failed: ", getLastErrorRaw()
         continue
       let r = run(@["if=" & src, "of=" & link])
       echo "symlink -> ", target, ": code ", r.code, " ", r.linesOf("probe")
@@ -328,7 +328,7 @@ suite "regular targets":
     # is elevated, so it must succeed. Failing here, not skipping, is what keeps
     # the vector from passing without having run (F21).
     let made = createSymbolicLinkW(addr l[0], addr t[0], 0) != 0
-    if not made: echo "CreateSymbolicLinkW failed, error ", getLastError()
+    if not made: echo "CreateSymbolicLinkW failed, error ", getLastErrorRaw()
     require made
     let r = run(@["if=" & src, "of=" & link])
     check r.code == 0

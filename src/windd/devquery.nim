@@ -24,7 +24,7 @@ proc ioctlFailure(stop: StopSignal; code: Win32Code): Asked[int] =
   ## later; endpoint is the caller's to stamp (the queries are the device
   ## source's).
   if stop.aborted(win32Cause(code)): err(Stopped())
-  else: failed(inContext(uint32(code), opOpen, rSrc, 0))
+  else: failed(inContext(code, opOpen, rSrc, 0))
 
 proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
                       returned: ptr DWORD): Asked[int] =

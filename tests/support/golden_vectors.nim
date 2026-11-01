@@ -62,7 +62,7 @@ proc childMain*() =
   of "stopped-plain": discard stoppedBeforeCopy("out.bin", false)
   of "stopped-created": discard stoppedBeforeCopy("out.bin", true)
   of "install-failure":
-    proc failing(): uint32 = 5
+    proc failing(): Win32Code = errAccessDenied
     var phase = phNoCopy
     discard runCli(@["if=in.bin", "of=out.bin"], phase, failing)
   else: quit "unknown golden child mode: " & mode, 99
@@ -249,7 +249,7 @@ proc codedVectors(): seq[Vector] =
   let unit = fileUnit(Handle(nil), rDst, "out.bin", hooks)
   doAssert unit.isErr
   result.add ("error-open-unusable-sector-size", complained(unit.error, "out.bin"))
-  result.add ("error-alloc-failure", complained(allocFailure(1048576, systemCause(8)), ""))
+  result.add ("error-alloc-failure", complained(allocFailure(1048576, systemCause(errNotEnoughMemory)), ""))
   var bytes: array[1024, byte]
   let aligned = cast[ptr UncheckedArray[byte]](addr bytes[0])
   let unaligned = cast[ptr UncheckedArray[byte]](

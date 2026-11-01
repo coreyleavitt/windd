@@ -128,10 +128,10 @@ const
   linkAttrs = plainAttrs or FILE_ATTRIBUTE_REPARSE_POINT
   readOnlyLinkAttrs = readOnlyAttrs or FILE_ATTRIBUTE_REPARSE_POINT
   leaves = [noAttrs, plainAttrs, readOnlyAttrs, linkAttrs, readOnlyLinkAttrs]
-  codes = [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS,          # a leaf is there
-           ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,       # no leaf is there
-           ERROR_ACCESS_DENIED,                              # the read-only question
-           87'u32, 32'u32]                                   # says nothing of the leaf
+  codes = [errFileExists, errAlreadyExists,                  # a leaf is there
+           errFileNotFound, errPathNotFound,                 # no leaf is there
+           errAccessDenied,                                  # the read-only question
+           Win32Code(87), Win32Code(32)]                     # says nothing of the leaf
 
 type
   Script = object
@@ -165,7 +165,7 @@ proc run(plan: OpenPlan; s: Script): Trace =
       of nLeafAttrs: f.leafAttrs = some(s.leaf)
       of nReprobe: f.reprobed = some(s.reprobed)
 
-proc failedScript(code: uint32; attempted: bool; leaf = noAttrs;
+proc failedScript(code: Win32Code; attempted: bool; leaf = noAttrs;
                   reprobed = okFile): Script =
   Script(leaf: leaf, reprobed: reprobed, outcome: failed(code, attempted))
 
@@ -173,8 +173,8 @@ proc accept(): string = $Verdict(kind: vAccept)
 proc changed(): string = $Verdict(kind: vChanged)
 proc dangling(): string = $Verdict(kind: vDangling)
 proc onLink(): string = $Verdict(kind: vStreamOnLink)
-proc readOnly(code: uint32): string = $Verdict(kind: vReadOnly, code: code)
-proc plain(code: uint32): string = $Verdict(kind: vFailed, code: code)
+proc readOnly(code: Win32Code): string = $Verdict(kind: vReadOnly, code: code)
+proc plain(code: Win32Code): string = $Verdict(kind: vFailed, code: code)
 
 proc planOf(k: ExpectKind): OpenPlan =
   ## A target plan expecting `k`.
@@ -202,7 +202,7 @@ proc formerBranches(plan: OpenPlan; s: Script): Trace =
   if plan.role == rDst and s.outcome.attempted:
     if plan.expect.kind == exNoLeaf:
       let attrs = leaf(result.asked)
-      if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != noAttrs:
+      if code in [errFileExists, errAlreadyExists] or attrs != noAttrs:
         if attrs != noAttrs and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
           result.asked.add nReprobe
           if s.reprobed == okAbsent:
@@ -210,10 +210,10 @@ proc formerBranches(plan: OpenPlan; s: Script): Trace =
             return
         result.verdict = changed()
         return
-    if plan.expect.kind == exPinned and code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+    if plan.expect.kind == exPinned and code in [errFileNotFound, errPathNotFound]:
       result.verdict = changed()
       return
-  if plan.role == rDst and code == ERROR_ACCESS_DENIED:
+  if plan.role == rDst and code == errAccessDenied:
     let attrs = leaf(result.asked)
     if attrs != noAttrs and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
       result.verdict = readOnly(code)
@@ -256,76 +256,76 @@ suite "the steps of an open (F96)":
 
   test "no leaf expected, the create failed: the leaf being there is the answer, whatever the code":
     let plan = planOf(exNoLeaf)
-    for code in [ERROR_ACCESS_DENIED, 87'u32]:
+    for code in [errAccessDenied, Win32Code(87)]:
       let t = run(plan, failedScript(code, true, plainAttrs))
       check t.asked == @[nOpen, nLeafAttrs]
       check t.verdict == changed()
     # "exists" with no leaf left to see: it was there
-    let gone = run(plan, failedScript(ERROR_FILE_EXISTS, true, noAttrs))
+    let gone = run(plan, failedScript(errFileExists, true, noAttrs))
     check gone.asked == @[nOpen, nLeafAttrs]
     check gone.verdict == changed()
     # a read-only leaf that appeared is a change, not a read-only target
-    check run(plan, failedScript(ERROR_ACCESS_DENIED, true, readOnlyAttrs)).verdict == changed()
+    check run(plan, failedScript(errAccessDenied, true, readOnlyAttrs)).verdict == changed()
 
   test "no leaf expected, no leaf there: the create's own failure":
-    let t = run(planOf(exNoLeaf), failedScript(ERROR_PATH_NOT_FOUND, true, noAttrs))
+    let t = run(planOf(exNoLeaf), failedScript(errPathNotFound, true, noAttrs))
     check t.asked == @[nOpen, nLeafAttrs]
-    check t.verdict == plain(ERROR_PATH_NOT_FOUND)
+    check t.verdict == plain(errPathNotFound)
 
   test "the leaf is asked about once":
-    let t = run(planOf(exNoLeaf), failedScript(ERROR_ACCESS_DENIED, true, noAttrs))
+    let t = run(planOf(exNoLeaf), failedScript(errAccessDenied, true, noAttrs))
     check t.asked == @[nOpen, nLeafAttrs]
-    check t.verdict == plain(ERROR_ACCESS_DENIED)
+    check t.verdict == plain(errAccessDenied)
 
   test "a link at the leaf: the reprobe tells a dangling one from one that appeared":
     let plan = planOf(exNoLeaf)
-    let dead = run(plan, failedScript(ERROR_FILE_EXISTS, true, linkAttrs, okAbsent))
+    let dead = run(plan, failedScript(errFileExists, true, linkAttrs, okAbsent))
     check dead.asked == @[nOpen, nLeafAttrs, nReprobe]
     check dead.verdict == dangling()
-    let live = run(plan, failedScript(ERROR_FILE_EXISTS, true, linkAttrs, okFile))
+    let live = run(plan, failedScript(errFileExists, true, linkAttrs, okFile))
     check live.asked == @[nOpen, nLeafAttrs, nReprobe]
     check live.verdict == changed()
 
   test "a pinned file: not found is a change, nothing else is, and the leaf is not asked about":
     let plan = planOf(exPinned)
-    for code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+    for code in [errFileNotFound, errPathNotFound]:
       let t = run(plan, failedScript(code, true))
       check t.asked == @[nOpen]
       check t.verdict == changed()
-    let t = run(plan, failedScript(32'u32, true))
+    let t = run(plan, failedScript(Win32Code(32), true))
     check t.asked == @[nOpen]
-    check t.verdict == plain(32'u32)
+    check t.verdict == plain(Win32Code(32))
 
   test "access denied asks whether the target is read-only":
     for k in [exNothing, exPinned, exLeafAppeared]:   # exNoLeaf: only a refused open gets this far
-      let t = run(planOf(k), failedScript(ERROR_ACCESS_DENIED, true, readOnlyAttrs))
+      let t = run(planOf(k), failedScript(errAccessDenied, true, readOnlyAttrs))
       check t.asked == @[nOpen, nLeafAttrs]
-      check t.verdict == readOnly(ERROR_ACCESS_DENIED)
-      let w = run(planOf(k), failedScript(ERROR_ACCESS_DENIED, true, plainAttrs))
-      check w.verdict == plain(ERROR_ACCESS_DENIED)
+      check t.verdict == readOnly(errAccessDenied)
+      let w = run(planOf(k), failedScript(errAccessDenied, true, plainAttrs))
+      check w.verdict == plain(errAccessDenied)
 
 suite "an open a hook refused was not attempted":
   ## Its code says nothing of the leaf, so the seam's `.swap.` and `.nobuf.` path
   ## keeps which open reports a change.
   test "no leaf expected: the leaf is not asked about, and the refusal stands":
-    let t = run(planOf(exNoLeaf), failedScript(87'u32, false, plainAttrs))
+    let t = run(planOf(exNoLeaf), failedScript(Win32Code(87), false, plainAttrs))
     check t.asked == @[nOpen]
-    check t.verdict == plain(87'u32)
-    let e = run(planOf(exNoLeaf), failedScript(ERROR_FILE_EXISTS, false, linkAttrs, okAbsent))
+    check t.verdict == plain(Win32Code(87))
+    let e = run(planOf(exNoLeaf), failedScript(errFileExists, false, linkAttrs, okAbsent))
     check e.asked == @[nOpen]
-    check e.verdict == plain(ERROR_FILE_EXISTS)
+    check e.verdict == plain(errFileExists)
 
   test "a pinned file: a refusal that says not found is not a removed file":
-    for code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+    for code in [errFileNotFound, errPathNotFound]:
       let t = run(planOf(exPinned), failedScript(code, false))
       check t.asked == @[nOpen]
       check t.verdict == plain(code)
 
   test "access denied still asks, in every target plan, and a read-only leaf is the answer":
     for k in ExpectKind:
-      let t = run(planOf(k), failedScript(ERROR_ACCESS_DENIED, false, readOnlyLinkAttrs))
+      let t = run(planOf(k), failedScript(errAccessDenied, false, readOnlyLinkAttrs))
       check t.asked == @[nOpen, nLeafAttrs]
-      check t.verdict == readOnly(ERROR_ACCESS_DENIED)
+      check t.verdict == readOnly(errAccessDenied)
 
 suite "a new stream on a link (F87)":
   test "the file that holds it is asked about first, and a link refuses before the open":

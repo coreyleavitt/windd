@@ -24,9 +24,6 @@ proc virtualFree*(address: pointer; size: csize_t; freeType: DWORD): int32
 
 proc getLastErrorRaw*(): DWORD {.importc: "GetLastError".}
 
-proc getLastError*(): DWORD = getLastErrorRaw()
-  ## The layers read the code as a DWORD until each moves to `win32error.lastError`.
-
 proc getStdHandle*(which: DWORD): Handle {.importc: "GetStdHandle".}
 
 proc getConsoleMode*(h: Handle; mode: ptr DWORD): int32

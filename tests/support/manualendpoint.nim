@@ -3,7 +3,7 @@
 ## real manual-reset event as the record's wake; `complete(io, n)` settles the
 ## record and signals the event, so a test chooses the completion order and
 ## drives stopwait's waitAny and the record's poll / finish against it. `cancel` completes
-## a pending record the way CancelIoEx does, with ERROR_OPERATION_ABORTED.
+## a pending record the way CancelIoEx does, with errOperationAborted.
 ##
 ## Two observation seams for executor tests: `onStart` runs at the end of every
 ## start (a test completes, fails or abandons the record there, or raises a
@@ -12,7 +12,7 @@
 ## early faults instead of passing silently.
 
 import std/options
-import windd/[endpoint, win32, win32io]
+import windd/[endpoint, win32, win32error, win32io, wincodes]
 
 type
   ManualIo* = ref object of Io
@@ -23,7 +23,7 @@ type
   ManualEndpoint* = ref object of Endpoint
     onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
     cancelFails*: bool      # cancel is refused: the record completes with its data
-    cancelCode*: uint32     # the error a cancel settles the record with; 0 is ERROR_OPERATION_ABORTED
+    cancelCode*: uint32     # the error a cancel settles the record with; 0 is errOperationAborted
     blindPoll*: bool        # the next poll reports false even if the record has completed; one shot
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
@@ -62,7 +62,7 @@ method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil:
     return Result[Io, WinddError].err(WinddError(op: opAlloc, role: e.role,
-                                                 cause: win32Cause(Win32Code(getLastError()))))
+                                                 cause: win32Cause(lastError())))
   let m = ManualIo(ev: OsHandle(h: ev))
   m.setWake(Waitable(ev))
   Result[Io, WinddError].ok(Io(m))
@@ -100,7 +100,7 @@ method cancel*(e: ManualEndpoint; io: Io) =
     m.outcome = IoResult.ok(io.len)
     discard setEvent(m.ev.h)
     return
+  let code = if e.cancelCode != 0: Win32Code(e.cancelCode) else: errOperationAborted
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
-                                      cause: win32Cause(Win32Code(if e.cancelCode != 0: e.cancelCode
-                                                        else: ERROR_OPERATION_ABORTED))))
+                                      cause: win32Cause(code)))
   discard setEvent(m.ev.h)

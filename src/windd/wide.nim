@@ -64,17 +64,17 @@ proc commandLineArgs*(): Result[seq[string], int] =
   discard localFree(argv)
   if bad > 0: err(bad) else: ok(args)
 
-proc fullPath*(path: string): Result[string, DWORD] =
+proc fullPath*(path: string): Result[string, Win32Code] =
   ## GetFullPathNameW: a pure string function, no handle is opened. The error
   ## is the Win32 code.
   let w = toWide(path)
   let need = getFullPathNameW(addr w[0], 0, nil, nil)
   if need == 0:
-    return err(getLastError())
+    return err(Win32Code(getLastErrorRaw()))
   var buf = newSeq[uint16](int(need) + 1)
   let n = getFullPathNameW(addr w[0], DWORD(buf.len), addr buf[0], nil)
   if n == 0 or int(n) >= buf.len:
-    return err(getLastError())
+    return err(Win32Code(getLastErrorRaw()))
   ok(fromWide(buf.toOpenArray(0, int(n) - 1)))
 
 proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
@@ -103,7 +103,7 @@ proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
       full = d
     else:
       let sep = if d.get.endsWith("\\") or d.get.endsWith("/"): "" else: "\\"
-      full = Result[string, DWORD].ok(d.get & sep & leaf)
+      full = Result[string, Win32Code].ok(d.get & sep & leaf)
   if full.isErr:
     return err(Refusal(msg: spelling & ": not a valid path (error " & $full.error & ")"))
   ok(qualify(spec, full.get))
@@ -116,12 +116,12 @@ proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =
 
 const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
 
-proc messageFor*(code: DWORD): string =
+proc messageFor*(code: Win32Code): string =
   ## FormatMessageW (the wide API, converted to UTF-8) in the neutral
   ## language, tidied: no trailing CRLF, no final period. Empty when the
   ## system has no text for the code; the rendered error still carries
   ## "(error N)".
   var buf: array[2048, uint16]
   let n = formatMessageW(FORMAT_MESSAGE_FROM_SYSTEM or FORMAT_MESSAGE_IGNORE_INSERTS,
-                         nil, code, langNeutralDefault, addr buf[0], DWORD(buf.len), nil)
+                         nil, DWORD(code), langNeutralDefault, addr buf[0], DWORD(buf.len), nil)
   tidyMessage(fromWide(buf.toOpenArray(0, int(n) - 1)))

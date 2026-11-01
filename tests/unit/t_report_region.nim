@@ -17,10 +17,10 @@
 ## cancel is aimed at), with the handler's logic driven through `handleCtrl`.
 
 import std/[atomics, os, strutils, unittest]
-import windd/[cli, errors, interrupt, wide, win32]
+import windd/[cli, errors, interrupt, wide, win32, wincodes]
 import ../support/scratch
 
-proc installed(): uint32 = 0
+proc installed(): Win32Code = errSuccess
   ## The test drives the handler itself (handleCtrl); runCli installs none.
 
 {.push stdcall, dynlib: "kernel32.dll".}

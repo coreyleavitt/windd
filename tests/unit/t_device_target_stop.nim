@@ -7,9 +7,9 @@
 ## result".
 
 import std/unittest
-import windd/[cli, errors, interrupt, stop, stopwait, win32, win32io]
+import windd/[cli, errors, interrupt, stop, stopwait, win32, win32io, wincodes]
 
-proc installed(): uint32 = 0
+proc installed(): Win32Code = errSuccess
   ## The test set the interrupt up itself (initInterrupt); runCli installs none.
 
 type Press = object

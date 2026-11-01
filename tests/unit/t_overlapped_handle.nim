@@ -6,7 +6,7 @@
 
 import std/[os, options, unittest]
 import vendor/results
-import windd/[alignedbuf, devquery, endpoint, probe, stop, wide, win32, win32device,
+import windd/[admit, alignedbuf, devquery, endpoint, probe, stop, wide, win32, win32device,
               win32file]
 import ../support/scratch
 
@@ -21,7 +21,7 @@ proc scratchFile(name: string): string =
 
 proc openDst(path, spelling: string): Result[Win32File, WinddError] =
   ## A target is opened as its probe saw it.
-  let r = openTargetFile(path, spelling, targetPin(probe(path, rDst, noStop()).get),
+  let r = openTargetFile(path, spelling, admitTarget(spelling, probe(path, rDst, noStop()).get).get.pin,
                          stop = noStop())
   if r.isOk: ok(r.get) else: err(r.error.err)
 

@@ -12,7 +12,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import plan
+import plan, probetypes
 
 {.push raises: [], tags: [].}
 
@@ -344,11 +344,15 @@ proc mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
 
 type CopyPolicy* = object
   ## What the operands ask of the endpoints, apart from the plan.
-  excl*, nocreat*, writeThrough*, flush*: bool
+  disposition*: TargetDisposition
+  writeThrough*, flush*: bool
   srcDirect*, dstDirect*: bool   ## iflag=direct / oflag=direct: no buffered fallback
 
 proc policy*(o: Operands): CopyPolicy =
-  CopyPolicy(excl: cvExcl in o.conv, nocreat: cvNocreat in o.conv,
+  # The parse has refused conv=excl with conv=nocreat, so the order here decides nothing.
+  CopyPolicy(disposition: if cvExcl in o.conv: tdCreateNew
+                          elif cvNocreat in o.conv: tdExisting
+                          else: tdAlways,
              writeThrough: o.oflag * {ofSync, ofDsync} != {},
              flush: o.conv * {cvFsync, cvFdatasync} != {},
              srcDirect: ifDirect in o.iflag, dstDirect: ofDirect in o.oflag)

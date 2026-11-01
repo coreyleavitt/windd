@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, identity, probe, stop, win32, win32error, win32file, win32handle]
+import windd/[admit, endpoint, errors, identity, probe, stop, win32, win32error, win32file, win32handle]
 import ../support/[scratch, teststop]
 
 proc fresh(name: string): string =
@@ -21,11 +21,15 @@ proc raceHooks(onOpen: proc ()): OpenHooks =
       onOpen()
   hooks
 
-proc openPinned(path: string; hooks: OpenHooks;
-                disposition = tdAlways): Result[Win32File, WinddError] =
+proc pinOf(path: string): TargetPin =
+  ## What admission hands the open for the target at `path`.
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  let r = openTargetFile(path, path, targetPin(p.get), disposition = disposition, hooks = hooks,
+  admitTarget(path, p.get).get.pin
+
+proc openPinned(path: string; hooks: OpenHooks;
+                disposition = tdAlways): Result[Win32File, WinddError] =
+  let r = openTargetFile(path, path, pinOf(path), disposition = disposition, hooks = hooks,
                          stop = noStop())
   if r.isOk: ok(r.get) else: err(r.error.err)
 
@@ -132,7 +136,7 @@ suite "a probed file is opened as it is, never recreated (F54)":
   test "a probed file with no identity is refused, and the message says why":
     let path = fresh("noid") / "t.bin"
     writeFile(path, "DATA")
-    let r = openTargetFile(path, path, targetPin(Probed(kind: okFile)), stop = noStop())
+    let r = openTargetFile(path, path, TargetPin(seen: pkUnidentified), stop = noStop())
     check r.isErr
     check r.error.err.kind == ekTargetRefused     # nothing changed: the file's identity cannot be read
     check failureClass(r.error.err) == ecUsage
@@ -145,7 +149,7 @@ suite "a probed file is opened as it is, never recreated (F54)":
   test "conv=excl needs no identity: an existing target with an unreadable one collides (exit 2)":
     let path = fresh("noidexcl") / "t.bin"
     writeFile(path, "DATA")
-    let r = openTargetFile(path, path, targetPin(Probed(kind: okFile)), disposition = tdCreateNew,
+    let r = openTargetFile(path, path, TargetPin(seen: pkUnidentified), disposition = tdCreateNew,
                            stop = noStop())
     check r.isErr
     check r.error.err.kind == ekIo
@@ -197,9 +201,7 @@ suite "an open that created the target says so (R4a, F91)":
   ## made it, however the open then failed.
 
   proc openRaw(path: string; hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =
-    let p = probe(path, rDst, noStop())
-    doAssert p.isOk
-    openTargetFile(path, path, targetPin(p.get), hooks = hooks, stop = stop)
+    openTargetFile(path, path, pinOf(path), hooks = hooks, stop = stop)
 
   test "a stop that aborts the open after CREATE_NEW is a stop, and created":
     let path = fresh("stopcreated") / "t.bin"
@@ -289,9 +291,7 @@ suite "the buffered reopen of a file whose identity was never read (F105)":
     hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
     hooks.readback = proc (spelling: string; info: var HandleInfo) =
       info.identity = Identity(kind: idUnverifiable)
-    let p = probe(path, rDst, noStop())
-    doAssert p.isOk
-    let r = openTargetFile(path, path, targetPin(p.get), hooks = hooks, stop = noStop())
+    let r = openTargetFile(path, path, pinOf(path), hooks = hooks, stop = noStop())
     check r.isErr
     check r.error.err.kind == ekTargetRefused
     check failureClass(r.error.err) == ecUsage
@@ -369,3 +369,249 @@ suite "of=link:stream does not create a stream on the link object (F87)":
     check r.isErr and r.error.kind == ekTargetRefused
     check not fileExists(link & ":s")
     check not fileExists(victim & ":s")
+
+suite "a refused open is not an open that ran (the open table's attempted)":
+  ## A refuseOpen hook stands in for a filesystem's refusal of unbuffered I/O:
+  ## CreateFileW never ran, so its code says nothing about the leaf. Only an
+  ## access-denied code still asks whether the file is read-only.
+
+  proc refusing(code: uint32; onFirstOpen: proc () = nil): OpenHooks =
+    result = realHooks()
+    var opens = 0
+    result.refuseOpen = proc (s: string): uint32 = code
+    result.beforeOpen = proc (s: string; role: Role) =
+      inc opens
+      if opens == 1 and onFirstOpen != nil: onFirstOpen()
+
+  test "a leaf that appeared, the unbuffered open refused: the reopen is what reports the change":
+    let path = fresh("refusedappeared") / "t.bin"
+    var opens, refusals = 0
+    var hooks = realHooks()
+    hooks.refuseOpen = proc (s: string): uint32 =
+      inc refusals
+      87'u32
+    hooks.beforeOpen = proc (s: string; role: Role) =
+      inc opens
+      if opens == 1: writeFile(path, "KEEP")
+    let r = openPinned(path, hooks)
+    check opens == 2                # an attempted open would have reported it at the first
+    check refusals == 1             # a buffered open is never refused
+    check r.isChanged
+    check readFile(path) == "KEEP"
+
+  test "the same under oflag=direct: the refusal is the answer, not a changed target":
+    let path = fresh("refuseddirect") / "t.bin"
+    let r = openTargetFile(path, path, pinOf(path), stop = noStop(),
+                           opts = FileOptions(direct: true),
+                           hooks = refusing(87'u32, proc () = writeFile(path, "KEEP")))
+    check r.isErr
+    check r.error.err.kind == ekIo
+    check r.error.err.code == 87'u32
+    check "oflag=direct" in r.error.err.msg
+    check readFile(path) == "KEEP"
+
+  test "a pinned file, a refusal that says not found: reported as it is, the file is there":
+    let path = fresh("refusedgone") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, refusing(ERROR_FILE_NOT_FOUND))
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code == ERROR_FILE_NOT_FOUND
+    check readFile(path) == "DATA"
+
+  test "a leaf that appeared read-only, the open refused with access denied: read-only, not changed":
+    let path = fresh("refusedro") / "t.bin"
+    let r = openPinned(path, refusing(ERROR_ACCESS_DENIED, proc () =
+      writeFile(path, "KEEP")
+      setFilePermissions(path, {fpUserRead})))
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code == ERROR_ACCESS_DENIED
+    check "the file is read-only" in $r.error
+
+  test "a pinned file, access denied: read-only only if the file is":
+    let path = fresh("refusedpinned") / "t.bin"
+    writeFile(path, "DATA")
+    let plain = openPinned(path, refusing(ERROR_ACCESS_DENIED))
+    check plain.isErr
+    check plain.error.code == ERROR_ACCESS_DENIED
+    check "read-only" notin $plain.error
+    setFilePermissions(path, {fpUserRead})
+    let ro = openPinned(path, refusing(ERROR_ACCESS_DENIED))
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    check ro.isErr
+    check ro.error.code == ERROR_ACCESS_DENIED
+    check "the file is read-only" in $ro.error
+
+  test "conv=excl of a probed file, access denied: nothing expected, read-only still said":
+    let path = fresh("refusedexcl") / "t.bin"
+    writeFile(path, "DATA")
+    setFilePermissions(path, {fpUserRead})
+    let r = openPinned(path, refusing(ERROR_ACCESS_DENIED), tdCreateNew)
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    check r.isErr
+    check "the file is read-only" in $r.error
+
+  test "a source, access denied: never asks about the leaf, whatever the file is":
+    let path = fresh("refusedsrc") / "t.bin"
+    writeFile(path, "DATA")
+    setFilePermissions(path, {fpUserRead})
+    let r = openSourceFile(path, path, stop = noStop(), hooks = refusing(ERROR_ACCESS_DENIED))
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code == ERROR_ACCESS_DENIED
+    check "read-only" notin $r.error
+
+suite "the open table, for what no other test reaches (F96)":
+  test "a source that is absent is a plain failure, not a changed target":
+    let path = fresh("srcabsent") / "t.bin"
+    let r = openSourceFile(path, path, stop = noStop(), hooks = realHooks())
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code == ERROR_FILE_NOT_FOUND
+
+  test "conv=nocreat, absent and still absent: the open's own failure, nothing created":
+    let path = fresh("nocreatabsent") / "t.bin"
+    let r = openTargetFile(path, path, pinOf(path), stop = noStop(), disposition = tdExisting)
+    check r.isErr
+    check r.error.err.kind == ekIo
+    check r.error.err.code == ERROR_FILE_NOT_FOUND
+    check not r.error.created
+    check not fileExists(path)
+
+  test "conv=nocreat, absent at the probe, a file there now: any handle is a leaf that appeared":
+    let path = fresh("nocreatappeared") / "t.bin"
+    let r = openTargetFile(path, path, pinOf(path), stop = noStop(), disposition = tdExisting,
+                           hooks = raceHooks(proc () = writeFile(path, "KEEP")))
+    check r.isErr
+    check r.error.err.kind == ekTargetChanged
+    check not r.error.created
+    check readFile(path) == "KEEP"
+
+  test "conv=nocreat, absent at the probe, a read-only file there now: read-only, no handle to judge":
+    let path = fresh("nocreatro") / "t.bin"
+    let r = openTargetFile(path, path, pinOf(path), stop = noStop(), disposition = tdExisting,
+                           hooks = raceHooks(proc () =
+                             writeFile(path, "KEEP")
+                             setFilePermissions(path, {fpUserRead})))
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    check r.isErr
+    check r.error.err.kind == ekIo
+    check r.error.err.code == ERROR_ACCESS_DENIED
+    check "the file is read-only" in $r.error.err
+
+  test "conv=excl of a probed file that is still there collides, with no pin to report it changed":
+    let path = fresh("exclcollides") / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, realHooks(), tdCreateNew)
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
+    check readFile(path) == "DATA"
+
+  test "a pinned file whose directory went: path not found is a changed target too":
+    let dir = fresh("pinnedparent")
+    let sub = dir / "sub"
+    createDir(sub)
+    let path = sub / "t.bin"
+    writeFile(path, "DATA")
+    let r = openPinned(path, raceHooks(proc () = removeDir(sub)))
+    check r.isChanged
+
+  test "a pinned file whose handle has no identity cannot be that file":
+    let path = fresh("pinnednoid") / "t.bin"
+    writeFile(path, "DATA")
+    var hooks = realHooks()
+    hooks.readback = proc (s: string; info: var HandleInfo) =
+      info.identity = Identity(kind: idUnverifiable)
+    let r = openPinned(path, hooks)
+    check r.isChanged
+    check readFile(path) == "DATA"
+
+  test "absent at the probe, a directory there now: changed, whatever code the create gave":
+    let path = fresh("createdir") / "t.bin"
+    let r = openPinned(path, raceHooks(proc () = createDir(path)))
+    check r.isChanged
+
+  test "absent at the probe, a read-only directory there now: changed, not read-only":
+    let path = fresh("createrodir") / "t.bin"
+    let r = openPinned(path, raceHooks(proc () =
+      createDir(path)
+      doAssert execCmdEx("cmd /c attrib +r \"" & path & "\"").exitCode == 0))
+    discard execCmdEx("cmd /c attrib -r \"" & path & "\"")
+    check r.isChanged
+
+  test "absent at the probe and its directory gone: the create's own failure, not a change":
+    let dir = fresh("createparent")
+    let sub = dir / "sub"
+    createDir(sub)
+    let path = sub / "t.bin"
+    let r = openPinned(path, raceHooks(proc () = removeDir(sub)))
+    check r.isErr
+    check r.error.kind == ekIo
+    check r.error.code == ERROR_PATH_NOT_FOUND
+
+suite "a new stream asks about its file before anything else (F87, F96)":
+  test "on a plain file it is created, and the file keeps its data":
+    let path = fresh("streamplain") / "f"
+    writeFile(path, "DATA")
+    let r = openPinned(path & ":s", realHooks())
+    check r.isOk
+    check readFile(path) == "DATA"
+
+  test "on a file that does not exist the create makes both":
+    let path = fresh("streamabsent") / "f"
+    let r = openPinned(path & ":s", realHooks())
+    check r.isOk
+    check fileExists(path)
+
+  test "a link made in the window before the open is seen, and the open is never asked":
+    let dir = fresh("streamwindow")
+    let link = dir / "ln"
+    let victim = dir / "victim.bin"
+    writeFile(victim, "V")
+    var refusals = 0
+    var hooks = raceHooks(proc () =
+      let (o, c) = execCmdEx("cmd /c mklink \"" & link & "\" \"" & victim & "\"")
+      doAssert c == 0, "mklink failed (privilege?): " & o)
+    hooks.refuseOpen = proc (s: string): uint32 =
+      inc refusals
+      0'u32
+    let r = openPinned(link & ":s", hooks)
+    check r.isErr
+    check r.error.kind == ekTargetRefused
+    check "new stream of a symbolic link" in $r.error
+    check refusals == 0
+    check not fileExists(victim & ":s")
+
+suite "oflag=sync reaches every open of a target (F96)":
+  const fileWriteThrough = 0x02'u32       # FileModeInformation: the kernel's own evidence
+
+  proc opened(path: string; writeThrough: bool; hooks: OpenHooks): Win32File =
+    openTargetFile(path, path, pinOf(path), stop = noStop(),
+                   writeThrough = writeThrough, hooks = hooks).get
+
+  test "off by default":
+    let f = opened(fresh("wtoff") / "t.bin", false, realHooks())
+    check (f.facts.mode and fileWriteThrough) == 0
+
+  test "the first open":
+    let f = opened(fresh("wtfirst") / "t.bin", true, realHooks())
+    check not f.facts.buffered
+    check (f.facts.mode and fileWriteThrough) != 0
+
+  test "the reopen after the open was refused, which repeats the plan":
+    var hooks = realHooks()
+    hooks.refuseOpen = proc (s: string): uint32 = 87'u32
+    let f = opened(fresh("wtopen") / "t.bin", true, hooks)
+    check f.facts.buffered
+    check (f.facts.mode and fileWriteThrough) != 0
+
+  test "the reopen after the probe was refused, which pins a new plan":
+    var hooks = realHooks()
+    hooks.refuseProbe = proc (s: string): uint32 = 87'u32
+    let f = opened(fresh("wtprobe") / "t.bin", true, hooks)
+    check f.facts.buffered
+    check (f.facts.mode and fileWriteThrough) != 0

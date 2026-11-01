@@ -1,6 +1,7 @@
-## What the probe found an operand to be. Pure data, split from probe.nim so the
-## planner-side modules (admit, openplan, trace) name the kinds without
-## reaching the Win32 queries that produce them.
+## What the probe found an operand to be, and what a target's open takes from
+## that and from conv=. Pure data, split from probe.nim so the planner-side
+## modules (admit, operands, openplan, trace) name the kinds without reaching
+## the Win32 queries that produce them.
 
 import std/options
 import identity
@@ -21,3 +22,27 @@ type
     id*: Option[FileIdentity]    ## probe() on okFile only; none when neither query
                                  ## answers. reclassify leaves it none: the caller
                                  ## has the handle's identity from queryHandleInfo.
+
+  TargetDisposition* = enum
+    tdAlways      ## the default and conv=notrunc
+    tdCreateNew   ## conv=excl: an existing target fails
+    tdExisting    ## conv=nocreat: an absent target fails
+
+  PinKind* = enum
+    pkAbsent        ## the probe found nothing at the leaf
+    pkIdentified    ## the probe found a file and read its identity
+    pkUnidentified  ## the probe found a file and could not read its identity
+
+  TargetPin* = object
+    ## What the probe saw of a target, narrowed to what the open can use.
+    case seen*: PinKind
+    of pkAbsent, pkUnidentified: discard
+    of pkIdentified:
+      id*: FileIdentity    ## the file the open must turn out to be
+
+proc targetPin*(id: Option[FileIdentity]): TargetPin =
+  ## What the probe saw of a file at the leaf. Total: whether a file that could
+  ## not be identified may be opened is the plan's decision, which knows the
+  ## disposition.
+  if id.isSome: TargetPin(seen: pkIdentified, id: id.get)
+  else: TargetPin(seen: pkUnidentified)

@@ -66,9 +66,7 @@ proc realHooks*(): OpenHooks =
 
 type
   FileOptions* = object
-    ## What an open adds to the role and the conv= disposition. Named fields,
-    ## so two flags of the same type cannot be swapped at a call.
-    writeThrough*: bool   ## oflag=sync/dsync: FILE_FLAG_WRITE_THROUGH
+    ## How an open takes a refusal of unbuffered I/O.
     direct*: bool         ## iflag/oflag=direct: an unbuffered open the filesystem
                           ## refuses is the answer, not a reason to reopen buffered
 
@@ -145,62 +143,57 @@ proc danglingLink(role: Role; spelling: string): OpenFailure =
                    msg: "the target is a symbolic link or junction whose target " &
                         "does not exist; windd does not create a file through a link"))
 
-proc openHandle(path, spelling: string; plan: OpenPlan;
-                opts: FileOptions; buffering: Buffering; hooks: OpenHooks;
-                stop: StopSignal): OpenStep[Handle] =
-  ## Step 1: CreateFileW, as the plan says. A failure is phOpen: the only step
-  ## whose failure the filesystem's refusal can be.
+proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
+  ## A verdict, in the failure it reports.
+  case v.kind
+  of vAccept: ok()
+  of vChanged: err(changed(role))
+  of vDangling: err(danglingLink(role, spelling))
+  of vStreamOnLink:
+    err(fatal(WinddError(kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
+                         msg: "the target names a new stream of a symbolic link or junction; " &
+                              "windd does not create a stream on a link")))
+  of vReadOnly:
+    err(refusal(WinddError(op: opOpen, role: role, endpoint: spelling,
+                           code: v.code, msg: "the file is read-only"), phOpen))
+  of vFailed:
+    err(refusal(win32Error(opOpen, role, 0, v.code, spelling), phOpen))   # a file open never carries the elevation hint
+
+proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
+                hooks: OpenHooks; stop: StopSignal): OpenStep[Handle] =
+  ## Step 1: CreateFileW and what its failure means, in the order `next` asks. A
+  ## failure is phOpen: the only step whose failure the filesystem's refusal can
+  ## be.
   let w = toWide(path)
-  let role = plan.role
-  let flags = plan.flags or
-              (if buffering == bfBuffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
-              (if opts.writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
   var h = invalidHandleValue
-  hooks.beforeOpen(spelling, role)
-  if plan.existsMeansChanged:
-    # A new stream named through a link (`of=link:s`). The creating open does
-    # not follow a reparse point at the leaf, so it would make the stream on
-    # the link object itself, where an existing `link:s` is followed to the
-    # file the link names. Refused before anything is created.
-    let base = streamBase(path)
-    if base.isSome:
-      let bw = toWide(base.get)
-      let attrs = getFileAttributesW(addr bw[0])
-      if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
-        return err(fatal(WinddError(
-          kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
-          msg: "the target names a new stream of a symbolic link or junction; " &
-               "windd does not create a stream on a link")))
-  let refused = if buffering == bfBuffered: 0'u32 else: hooks.refuseOpen(spelling)
-  if refused == 0:
-    h = createFileW(addr w[0], plan.access, plan.share, nil, plan.createDisposition,
-                    flags, nil)
-  if h != invalidHandleValue:
-    return ok(h)
-  let code = if refused != 0: refused else: getLastError()
-  if role == rDst and refused == 0:
-    if plan.existsMeansChanged:
-      # Whatever code a leaf that was absent at the probe and is not now gives
-      # (a directory or junction refuses a create with access denied, a file or
-      # a symlink with "exists"), its being there is the answer.
-      let attrs = getFileAttributesW(addr w[0])
-      if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != 0xFFFFFFFF'u32:
-        # A link the probe followed to nothing is not a leaf that appeared.
-        if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
-          let again = hooks.reprobe(path, role, stop)
-          if again.isErr: return err(fatal(again.error))   # a stop, or what failed
-          if again.get.kind == okAbsent:
-            return err(danglingLink(role, spelling))
-        return err(changed(role))
-    if plan.absentMeansChanged and code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
-      return err(changed(role))
-  if role == rDst and code == ERROR_ACCESS_DENIED:
-    # Say what is wrong rather than "access denied", which suggests elevation.
-    let attrs = getFileAttributesW(addr w[0])
-    if attrs != 0xFFFFFFFF'u32 and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
-      return err(refusal(WinddError(op: opOpen, role: role, endpoint: spelling,
-                                    code: code, msg: "the file is read-only"), phOpen))
-  err(refusal(win32Error(opOpen, role, 0, code, spelling), phOpen))   # a file open never carries the elevation hint
+  var facts = OpenFacts(streamFile: streamBase(path))
+  hooks.beforeOpen(spelling, plan.role)
+  while true:
+    let step = next(plan, facts)
+    case step.kind
+    of sVerdict:
+      ? settle(step.verdict, plan.role, spelling)
+      return ok(h)
+    of sNeed:
+      case step.need
+      of nBaseAttrs:
+        let bw = toWide(facts.streamFile.get)
+        facts.baseAttrs = some(getFileAttributesW(addr bw[0]))
+      of nOpen:
+        let refused = if buffering == bfBuffered: 0'u32 else: hooks.refuseOpen(spelling)
+        if refused != 0:
+          facts.outcome = some(failed(refused, attempted = false))
+        else:
+          h = createFileW(addr w[0], plan.access, plan.share, nil, plan.createDisposition,
+                          openFlags(plan, buffering == bfBuffered), nil)
+          facts.outcome = some(if h != invalidHandleValue: opened()
+                               else: failed(getLastError(), attempted = true))
+      of nLeafAttrs:
+        facts.leafAttrs = some(getFileAttributesW(addr w[0]))
+      of nReprobe:
+        let again = hooks.reprobe(path, plan.role, stop)
+        if again.isErr: return err(fatal(again.error))   # a stop, or what failed
+        facts.reprobed = some(again.get.kind)
 
 proc verifyIsFile(h: Handle; role: Role; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified
@@ -219,18 +212,6 @@ proc readInfo(h: Handle; role: Role; spelling: string;
   let info = queryHandleInfo(h, role, spelling, hkFileObject, stop)
   if info.isErr: return err(fatal(info.error))
   ok(info.get)
-
-proc verifyPinned(hi: HandleInfo; role: Role; expect: FileIdentity): OpenStep[void] =
-  ## Step 4, targets that existed: "the very file the probe saw": sameFile, not
-  ## exact equality. The probe and the handle are two opens of one path, but a
-  ## provider may answer the identity query differently for them (FileIdInfo
-  ## for one, the 64-bit index for the other); sameFile is exact for ids of one
-  ## source and compares only what both sources can say across sources, and it
-  ## includes the stream. The handle follows links, so this is also what sees
-  ## a symlink or junction swapped in at the leaf.
-  if hi.identity.kind != idKnown or not sameFile(hi.identity.file, expect):
-    return err(changed(role))
-  ok()
 
 proc chooseUnit(h: Handle; role: Role; spelling: string;
                 buffered: bool; hooks: OpenHooks): OpenStep[int] =
@@ -319,10 +300,7 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   if role == rDst: ? verifyIsFile(h, role, stop)
   var hi = ?readInfo(h, role, spelling, stop)
   hooks.readback(spelling, hi)
-  # A handle at a leaf the probe saw absent, from an open that does not create:
-  # it has appeared since.
-  if plan.openedMeansChanged: return err(changed(role))
-  if plan.expect.isSome: ? verifyPinned(hi, role, plan.expect.get)
+  ? settle(afterInfo(plan, hi.identity), role, spelling)     # step 4
   # From here the handle is known, so a refusal carries what it was: the pin
   # for the buffered reopen of what this run opened or created.
   let opened = if hi.identity.kind == idKnown: some(hi.identity.file)
@@ -351,12 +329,12 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
     buffered: buffered, bufferedWhy: bufferedWhy,
     created: plan.createDisposition == CREATE_NEW)))
 
-proc openOnce(path, spelling: string; plan: OpenPlan; opts: FileOptions;
+proc openOnce(path, spelling: string; plan: OpenPlan;
               buffering: Buffering; bufferedWhy: string; hooks: OpenHooks;
               stop: StopSignal): OpenStep[Win32File] =
   ## Step 1, then the rest. A failure after the handle exists says whether the
   ## handle had created the file.
-  let h = ?openHandle(path, spelling, plan, opts, buffering, hooks, stop)
+  let h = ?openHandle(path, spelling, plan, buffering, hooks, stop)
   let r = adopt(h, spelling, plan, buffering == bfBuffered, bufferedWhy, hooks, stop)
   if r.isOk: return r
   var f = r.error
@@ -369,7 +347,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
   let role = plan.role
-  let first = openOnce(path, spelling, plan, opts, bfUnbuffered, "", hooks, stop)
+  let first = openOnce(path, spelling, plan, bfUnbuffered, "", hooks, stop)
   if first.isOk: return ok(first.get)
   let refused = first.error
   let madeIt = refused.created
@@ -395,11 +373,8 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                                  "it cannot be checked on the buffered reopen")
       e.endpoint = spelling
       return err(OpenError(created: madeIt, err: e))
-    # An identified pin always plans.
-    let pinned = targetPlan(tdExisting, TargetPin(seen: pkIdentified, id: refused.opened.get))
-    if pinned.isErr: return err(OpenError(created: madeIt, err: pinned.error))
-    again = pinned.get
-  let second = openOnce(path, spelling, again, opts, bfBuffered, refused.err.msg,
+    again = reopenPinned(plan, refused.opened.get)
+  let second = openOnce(path, spelling, again, bfBuffered, refused.err.msg,
                         hooks, stop)
   if second.isErr: return err(OpenError(err: second.error.err, created: madeIt))
   let f = second.get
@@ -422,12 +397,12 @@ proc openSourceFile*(path, spelling: string; stop: StopSignal;
   err(r.error.err)      # a source open creates nothing
 
 proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
-                     disposition = tdAlways; opts = FileOptions();
+                     disposition = tdAlways; writeThrough = false; opts = FileOptions();
                      hooks = realHooks()): Result[Win32File, OpenError] =
-  ## `pin` is what the probe saw (`targetPin`); it has no default, so a target
-  ## is never opened as if nothing were known of it. A file the probe could not
-  ## identify is refused here (ekTargetRefused) unless conv=excl.
-  let plan = targetPlan(disposition, pin)
+  ## `pin` is what the probe saw (admission's route); it has no default, so a
+  ## target is never opened as if nothing were known of it. A file the probe
+  ## could not identify is refused here (ekTargetRefused) unless conv=excl.
+  let plan = targetPlan(disposition, pin, writeThrough)
   if plan.isErr:
     var e = plan.error
     e.endpoint = spelling

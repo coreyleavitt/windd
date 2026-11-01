@@ -3,7 +3,7 @@
 
 import std/[options, unittest]
 import vendor/results
-import windd/[operands, plan]
+import windd/[operands, plan, probetypes]
 
 const
   KiB = 1024'i64
@@ -260,15 +260,16 @@ suite "units":
 suite "policy":
   test "operands that act on the open and the end":
     let p = policy(okOf("conv=excl", "oflag=sync", "conv=fsync", "status=noxfer"))
-    check p.excl
-    check not p.nocreat
+    check p.disposition == tdCreateNew
     check p.writeThrough
     check p.flush
     check policy(okOf("oflag=dsync")).writeThrough
     check policy(okOf("conv=fdatasync")).flush
-    check policy(okOf("conv=nocreat")).nocreat
+    check policy(okOf("conv=nocreat")).disposition == tdExisting
+    check policy(okOf("conv=notrunc")).disposition == tdAlways
     let d = policy(okOf())
-    check not d.excl and not d.nocreat and not d.writeThrough and not d.flush
+    check d.disposition == tdAlways
+    check not d.writeThrough and not d.flush
     check not d.srcDirect and not d.dstDirect
 
   test "direct is carried per role":

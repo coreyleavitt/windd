@@ -80,8 +80,8 @@ proc spellingVectors(): seq[Vector] =
 proc admitVectors(): seq[Vector] =
   template src(name, spelling: string; kind: ObjectKind) =
     result.add ("refusal-admit-source-" & name, usageLine(admitSource(spelling, kind).error.msg))
-  template dst(name, spelling: string; kind: ObjectKind) =
-    result.add ("refusal-admit-target-" & name, usageLine(admitTarget(spelling, kind).error.msg))
+  template dst(name, spelling: string; found: ObjectKind) =
+    result.add ("refusal-admit-target-" & name, usageLine(admitTarget(spelling, Probed(kind: found)).error.msg))
   src("null", "nul", okNull)
   src("directory", "C:\\data", okDirectory)
   src("pipe", "\\\\.\\pipe\\p", okPipe)
@@ -170,7 +170,7 @@ proc operandsVectors(): seq[Vector] =
 # ---- errors outside those modules -----------------------------------------
 
 proc errorVectors(): seq[Vector] =
-  let unread = targetPlan(tdAlways, TargetPin(seen: pkUnidentified))
+  let unread = targetPlan(tdAlways, TargetPin(seen: pkUnidentified), writeThrough = false)
   doAssert unread.isErr
   result.add ("error-identity-unreadable", complained(unread.error, "out.bin"))
   result.add ("error-interrupted-while-opening", complained(stoppedAt(rSrc), "in.bin"))
@@ -209,7 +209,7 @@ proc openVectors(): seq[Vector] =
   writeFile(ro, "x")
   setFilePermissions(ro, {fpUserRead})
   let spec = resolveOperand(ro).get
-  let pin = targetPin(probe(spec.path, rDst, noStop()).get)
+  let pin = admitTarget(spec.path, probe(spec.path, rDst, noStop()).get).get.pin
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr

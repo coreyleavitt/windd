@@ -101,21 +101,20 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
     if f.isErr: return err(f.error)
     ok(decorate(f.get))
 
-proc openTarget(route: DstRoute; spec: OpenSpec; probed: Probed; pol: CopyPolicy;
+proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
                 src: Endpoint; stop: StopSignal): Result[Endpoint, OpenError] =
   ## The blocking call only; the caller reports.
-  case route
+  case route.kind
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
     ok(Endpoint(newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
   of dsFile:
-    let disp = if pol.excl: tdCreateNew elif pol.nocreat: tdExisting else: tdAlways
     # A probed file with no identity is refused by the open, before any handle,
     # unless conv=excl (which never adopts it).
-    let f = openTargetFile(spec.path, spec.spelling, targetPin(probed), stop = stop,
-                           disposition = disp,
-                           opts = FileOptions(writeThrough: pol.writeThrough,
-                                              direct: pol.dstDirect),
+    let f = openTargetFile(spec.path, spec.spelling, route.pin, stop = stop,
+                           disposition = pol.disposition,
+                           writeThrough = pol.writeThrough,
+                           opts = FileOptions(direct: pol.dstDirect),
                            hooks = fileHooks())
     if f.isErr: return err(f.error)
     ok(decorate(f.get))
@@ -150,7 +149,7 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
   if srcRoute.isErr: return err(halt(usageFail(srcRoute.error.msg)))
   let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
   if dp.isErr: return err(halt(reportProbe(dp.error, ds)))
-  let dstRoute = admitTarget(a.dst, dp.get.kind)
+  let dstRoute = admitTarget(a.dst, dp.get)
   if dstRoute.isErr: return err(halt(usageFail(dstRoute.error.msg)))
 
   # Open. The source line is traced as soon as the source is open, so a target
@@ -160,7 +159,7 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
   let src = so.get
   tr.traceOpen(src)
   let to = blockingStep(stop, a.dst,
-                        openTarget(dstRoute.get, ds, dp.get, pol, src, stop))
+                        openTarget(dstRoute.get, ds, pol, src, stop))
   if to.isErr: return err(halt(reportTargetOpen(to.error, ds.spelling)))
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.

@@ -1,12 +1,13 @@
-## F80: how a file endpoint is opened is a pure decision, so the whole matrix
-## (role x conv= disposition x what the probe saw) is a table. Pure.
+## F80, F96: how a file endpoint is opened is a pure decision, so the whole
+## matrix (role x conv= disposition x what the probe saw) is a table, and so is
+## the open itself: what it asks, in what order, and what the answers mean. Pure.
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, openplan, probe, win32]
+import windd/[endpoint, errors, identity, openplan, probetypes, win32]
 
-proc someId(): FileIdentity =
-  FileIdentity(volume: 1, source: idFileId)
+proc someId(stream = ""): FileIdentity =
+  FileIdentity(volume: 1, source: idFileId, stream: stream)
 
 const reparse = FILE_FLAG_OPEN_REPARSE_POINT
 
@@ -15,7 +16,7 @@ type Row = object
   seen: PinKind
   refused: bool           ## no plan: a file that cannot be identified cannot be adopted (F94)
   create: bool            ## CREATE_NEW (else OPEN_EXISTING)
-  absentMeansChanged, existsMeansChanged, openedMeansChanged: bool
+  expect: ExpectKind
 
 proc pinOf(k: PinKind): TargetPin =
   case k
@@ -25,17 +26,17 @@ proc pinOf(k: PinKind): TargetPin =
 
 const matrix = [
   # default / conv=notrunc: created where absent, opened as it is where a file
-  Row(disposition: tdAlways, seen: pkAbsent, create: true, existsMeansChanged: true),
-  Row(disposition: tdAlways, seen: pkIdentified, create: false, absentMeansChanged: true),
+  Row(disposition: tdAlways, seen: pkAbsent, create: true, expect: exNoLeaf),
+  Row(disposition: tdAlways, seen: pkIdentified, create: false, expect: exPinned),
   Row(disposition: tdAlways, seen: pkUnidentified, refused: true),
   # conv=excl: always CREATE_NEW; a file there is the user's answer, not a race,
   # and it needs no identity because it never adopts the file (F94)
-  Row(disposition: tdCreateNew, seen: pkAbsent, create: true, existsMeansChanged: true),
-  Row(disposition: tdCreateNew, seen: pkIdentified, create: true),
-  Row(disposition: tdCreateNew, seen: pkUnidentified, create: true),
+  Row(disposition: tdCreateNew, seen: pkAbsent, create: true, expect: exNoLeaf),
+  Row(disposition: tdCreateNew, seen: pkIdentified, create: true, expect: exNothing),
+  Row(disposition: tdCreateNew, seen: pkUnidentified, create: true, expect: exNothing),
   # conv=nocreat: always OPEN_EXISTING; an absent leaf that opens has appeared
-  Row(disposition: tdExisting, seen: pkAbsent, create: false, openedMeansChanged: true),
-  Row(disposition: tdExisting, seen: pkIdentified, create: false, absentMeansChanged: true),
+  Row(disposition: tdExisting, seen: pkAbsent, create: false, expect: exLeafAppeared),
+  Row(disposition: tdExisting, seen: pkIdentified, create: false, expect: exPinned),
   Row(disposition: tdExisting, seen: pkUnidentified, refused: true),
 ]
 
@@ -52,7 +53,7 @@ suite "the target open plan":
     check cells == matrix.len
     for row in matrix:
       let cell = $row.disposition & " seen=" & $row.seen
-      let r = targetPlan(row.disposition, pinOf(row.seen))
+      let r = targetPlan(row.disposition, pinOf(row.seen), writeThrough = false)
       check (cell, r.isErr) == (cell, row.refused)
       if row.refused:
         check r.error.kind == ekTargetRefused
@@ -66,15 +67,12 @@ suite "the target open plan":
       check p.share == FILE_SHARE_READ
       check (cell, (p.flags and reparse) != 0) == (cell, row.create)
       check (p.flags and FILE_FLAG_OVERLAPPED) != 0
-      check (cell, p.absentMeansChanged) == (cell, row.absentMeansChanged)
-      check (cell, p.existsMeansChanged) == (cell, row.existsMeansChanged)
-      check (cell, p.openedMeansChanged) == (cell, row.openedMeansChanged)
       # conv=excl adopts nothing, so it has no identity to verify (F87, F101)
-      check (cell, p.expect.isSome) == (cell, row.seen == pkIdentified and not row.create)
+      check (cell, p.expect.kind) == (cell, row.expect)
 
   test "the identity to verify is the pinned one":
-    let p = targetPlan(tdAlways, pinOf(pkIdentified)).get
-    check p.expect.get.volume == 1
+    let p = targetPlan(tdAlways, pinOf(pkIdentified), writeThrough = false).get
+    check p.expect.id.volume == 1
 
   test "a source is read-only, shares everything, follows links, and decides nothing":
     let p = sourcePlan()
@@ -83,23 +81,41 @@ suite "the target open plan":
     check p.share == (FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE)
     check p.createDisposition == OPEN_EXISTING
     check (p.flags and reparse) == 0
-    check p.expect.isNone
-    check not (p.absentMeansChanged or p.existsMeansChanged or p.openedMeansChanged)
+    check p.expect.kind == exNothing
+    check not p.writeThrough
+
+  test "the open's flags add buffering and write-through to the plan's":
+    for wt in [false, true]:
+      let p = targetPlan(tdAlways, pinOf(pkAbsent), writeThrough = wt).get
+      let w = if wt: FILE_FLAG_WRITE_THROUGH else: 0'u32
+      check openFlags(p, buffered = false) == (p.flags or FILE_FLAG_NO_BUFFERING or w)
+      check openFlags(p, buffered = true) == (p.flags or w)
+
+  test "the reopen after a refused probe opens what this run opened, write-through kept":
+    for wt in [false, true]:
+      for seen in [pkAbsent, pkIdentified]:
+        let first = targetPlan(tdAlways, pinOf(seen), writeThrough = wt).get
+        let again = reopenPinned(first, someId("s"))
+        let same = targetPlan(tdExisting, TargetPin(seen: pkIdentified, id: someId("s")),
+                              writeThrough = wt).get
+        check again.createDisposition == OPEN_EXISTING
+        check again.expect.kind == exPinned
+        check again.expect.id.stream == "s"
+        check again.writeThrough == wt
+        check (again.role, again.access, again.share, again.flags) ==
+              (same.role, same.access, same.share, same.flags)
 
 suite "the pin of a probed target":
-  test "absent pins absence":
-    check targetPin(Probed(kind: okAbsent)).seen == pkAbsent
-
   test "a file pins its identity":
-    let pin = targetPin(Probed(kind: okFile, id: some(someId())))
+    let pin = targetPin(some(someId()))
     check pin.seen == pkIdentified
     check pin.id.volume == 1
 
   test "a file the probe could not identify says so":
-    check targetPin(Probed(kind: okFile)).seen == pkUnidentified
+    check targetPin(none(FileIdentity)).seen == pkUnidentified
 
   test "the refusal of an unidentified file names the reason, and is not a changed target (F94)":
-    let r = targetPlan(tdAlways, pinOf(pkUnidentified))
+    let r = targetPlan(tdAlways, pinOf(pkUnidentified), writeThrough = false)
     check r.isErr
     check r.error.kind == ekTargetRefused
     check "identity" in $r.error
@@ -108,6 +124,253 @@ suite "the pin of a probed target":
     var e = r.error
     e.endpoint = "C:\\out.img"
     check ($e).startsWith("opening target C:\\out.img: ")
+
+# ---- the open's steps ------------------------------------------------------
+
+const
+  noAttrs = 0xFFFFFFFF'u32       ## GetFileAttributesW: nothing answers at that name
+  plainAttrs = 0x20'u32          ## FILE_ATTRIBUTE_ARCHIVE
+  readOnlyAttrs = plainAttrs or FILE_ATTRIBUTE_READONLY
+  linkAttrs = plainAttrs or FILE_ATTRIBUTE_REPARSE_POINT
+  readOnlyLinkAttrs = readOnlyAttrs or FILE_ATTRIBUTE_REPARSE_POINT
+  leaves = [noAttrs, plainAttrs, readOnlyAttrs, linkAttrs, readOnlyLinkAttrs]
+  codes = [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS,          # a leaf is there
+           ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,       # no leaf is there
+           ERROR_ACCESS_DENIED,                              # the read-only question
+           87'u32, 32'u32]                                   # says nothing of the leaf
+
+type
+  Script = object
+    ## What the filesystem answers each ask with.
+    stream: bool                 ## the path names a stream of a file
+    base: uint32
+    outcome: OpenOutcome
+    leaf: uint32
+    reprobed: ObjectKind
+
+  Trace = object
+    asked: seq[Need]
+    verdict: string              ## `$Verdict`: a case object has no ==
+
+proc run(plan: OpenPlan; s: Script): Trace =
+  ## The loop win32file runs, against a script. Each answer is asked for once
+  ## at most, or the open would not end.
+  var f = OpenFacts(streamFile: if s.stream: some("f") else: none(string))
+  while true:
+    let step = next(plan, f)
+    case step.kind
+    of sVerdict:
+      result.verdict = $step.verdict
+      return
+    of sNeed:
+      doAssert step.need notin result.asked, "asked again: " & $step.need
+      result.asked.add step.need
+      case step.need
+      of nBaseAttrs: f.baseAttrs = some(s.base)
+      of nOpen: f.outcome = some(s.outcome)
+      of nLeafAttrs: f.leafAttrs = some(s.leaf)
+      of nReprobe: f.reprobed = some(s.reprobed)
+
+proc failedScript(code: uint32; attempted: bool; leaf = noAttrs;
+                  reprobed = okFile): Script =
+  Script(leaf: leaf, reprobed: reprobed, outcome: failed(code, attempted))
+
+proc accept(): string = $Verdict(kind: vAccept)
+proc changed(): string = $Verdict(kind: vChanged)
+proc dangling(): string = $Verdict(kind: vDangling)
+proc onLink(): string = $Verdict(kind: vStreamOnLink)
+proc readOnly(code: uint32): string = $Verdict(kind: vReadOnly, code: code)
+proc plain(code: uint32): string = $Verdict(kind: vFailed, code: code)
+
+proc planOf(k: ExpectKind): OpenPlan =
+  ## A target plan expecting `k`.
+  let (d, pin) = case k
+    of exNothing: (tdCreateNew, pinOf(pkIdentified))
+    of exPinned: (tdAlways, pinOf(pkIdentified))
+    of exNoLeaf: (tdAlways, pinOf(pkAbsent))
+    of exLeafAppeared: (tdExisting, pinOf(pkAbsent))
+  result = targetPlan(d, pin, writeThrough = false).get
+  doAssert result.expect.kind == k
+
+proc formerBranches(plan: OpenPlan; s: Script): Trace =
+  ## The branches of the open as they stood before it became a table, kept here
+  ## as the oracle for the sweep below. `asked` is what those branches asked,
+  ## with one difference: the leaf is asked about once and the answer kept (they
+  ## asked again when a create was denied and the first answer found no leaf).
+  let code = s.outcome.code
+  result.asked = @[nOpen]
+  var askedLeaf = false
+  proc leaf(asked: var seq[Need]): uint32 =
+    if not askedLeaf:
+      askedLeaf = true
+      asked.add nLeafAttrs
+    s.leaf
+  if plan.role == rDst and s.outcome.attempted:
+    if plan.expect.kind == exNoLeaf:
+      let attrs = leaf(result.asked)
+      if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != noAttrs:
+        if attrs != noAttrs and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+          result.asked.add nReprobe
+          if s.reprobed == okAbsent:
+            result.verdict = dangling()
+            return
+        result.verdict = changed()
+        return
+    if plan.expect.kind == exPinned and code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+      result.verdict = changed()
+      return
+  if plan.role == rDst and code == ERROR_ACCESS_DENIED:
+    let attrs = leaf(result.asked)
+    if attrs != noAttrs and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
+      result.verdict = readOnly(code)
+      return
+  result.verdict = plain(code)
+
+suite "the steps of an open (F96)":
+  test "every plan x code class x attempted x leaf x reprobe":
+    var plans = @[sourcePlan()]
+    for k in ExpectKind: plans.add planOf(k)
+    var cells = 0
+    for plan in plans:
+      for code in codes:
+        for attempted in [true, false]:
+          for leaf in leaves:
+            for reprobed in [okAbsent, okFile]:
+              inc cells
+              let s = failedScript(code, attempted, leaf, reprobed)
+              let cell = $plan.role & " " & $plan.expect.kind & " code=" & $code &
+                         " attempted=" & $attempted & " leaf=" & $leaf & " " & $reprobed
+              let got = run(plan, s)
+              let want = formerBranches(plan, s)
+              check (cell, got.asked) == (cell, want.asked)
+              check (cell, got.verdict) == (cell, want.verdict)
+    check cells == plans.len * codes.len * 2 * leaves.len * 2
+
+  test "a handle is accepted at once, whatever is expected: its checks come after":
+    for plan in [sourcePlan(), planOf(exNothing), planOf(exPinned), planOf(exNoLeaf),
+                 planOf(exLeafAppeared)]:
+      let t = run(plan, Script(outcome: opened()))
+      check t.asked == @[nOpen]
+      check t.verdict == accept()
+
+  test "a source open never asks about the leaf":
+    for code in codes:
+      for attempted in [true, false]:
+        let t = run(sourcePlan(), failedScript(code, attempted, readOnlyLinkAttrs))
+        check t.asked == @[nOpen]
+        check t.verdict == plain(code)
+
+  test "no leaf expected, the create failed: the leaf being there is the answer, whatever the code":
+    let plan = planOf(exNoLeaf)
+    for code in [ERROR_ACCESS_DENIED, 87'u32]:
+      let t = run(plan, failedScript(code, true, plainAttrs))
+      check t.asked == @[nOpen, nLeafAttrs]
+      check t.verdict == changed()
+    # "exists" with no leaf left to see: it was there
+    let gone = run(plan, failedScript(ERROR_FILE_EXISTS, true, noAttrs))
+    check gone.asked == @[nOpen, nLeafAttrs]
+    check gone.verdict == changed()
+    # a read-only leaf that appeared is a change, not a read-only target
+    check run(plan, failedScript(ERROR_ACCESS_DENIED, true, readOnlyAttrs)).verdict == changed()
+
+  test "no leaf expected, no leaf there: the create's own failure":
+    let t = run(planOf(exNoLeaf), failedScript(ERROR_PATH_NOT_FOUND, true, noAttrs))
+    check t.asked == @[nOpen, nLeafAttrs]
+    check t.verdict == plain(ERROR_PATH_NOT_FOUND)
+
+  test "the leaf is asked about once":
+    let t = run(planOf(exNoLeaf), failedScript(ERROR_ACCESS_DENIED, true, noAttrs))
+    check t.asked == @[nOpen, nLeafAttrs]
+    check t.verdict == plain(ERROR_ACCESS_DENIED)
+
+  test "a link at the leaf: the reprobe tells a dangling one from one that appeared":
+    let plan = planOf(exNoLeaf)
+    let dead = run(plan, failedScript(ERROR_FILE_EXISTS, true, linkAttrs, okAbsent))
+    check dead.asked == @[nOpen, nLeafAttrs, nReprobe]
+    check dead.verdict == dangling()
+    let live = run(plan, failedScript(ERROR_FILE_EXISTS, true, linkAttrs, okFile))
+    check live.asked == @[nOpen, nLeafAttrs, nReprobe]
+    check live.verdict == changed()
+
+  test "a pinned file: not found is a change, nothing else is, and the leaf is not asked about":
+    let plan = planOf(exPinned)
+    for code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+      let t = run(plan, failedScript(code, true))
+      check t.asked == @[nOpen]
+      check t.verdict == changed()
+    let t = run(plan, failedScript(32'u32, true))
+    check t.asked == @[nOpen]
+    check t.verdict == plain(32'u32)
+
+  test "access denied asks whether the target is read-only":
+    for k in [exNothing, exPinned, exLeafAppeared]:   # exNoLeaf: only a refused open gets this far
+      let t = run(planOf(k), failedScript(ERROR_ACCESS_DENIED, true, readOnlyAttrs))
+      check t.asked == @[nOpen, nLeafAttrs]
+      check t.verdict == readOnly(ERROR_ACCESS_DENIED)
+      let w = run(planOf(k), failedScript(ERROR_ACCESS_DENIED, true, plainAttrs))
+      check w.verdict == plain(ERROR_ACCESS_DENIED)
+
+suite "an open a hook refused was not attempted":
+  ## Its code says nothing of the leaf, so the seam's `.swap.` and `.nobuf.` path
+  ## keeps which open reports a change.
+  test "no leaf expected: the leaf is not asked about, and the refusal stands":
+    let t = run(planOf(exNoLeaf), failedScript(87'u32, false, plainAttrs))
+    check t.asked == @[nOpen]
+    check t.verdict == plain(87'u32)
+    let e = run(planOf(exNoLeaf), failedScript(ERROR_FILE_EXISTS, false, linkAttrs, okAbsent))
+    check e.asked == @[nOpen]
+    check e.verdict == plain(ERROR_FILE_EXISTS)
+
+  test "a pinned file: a refusal that says not found is not a removed file":
+    for code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]:
+      let t = run(planOf(exPinned), failedScript(code, false))
+      check t.asked == @[nOpen]
+      check t.verdict == plain(code)
+
+  test "access denied still asks, in every target plan, and a read-only leaf is the answer":
+    for k in ExpectKind:
+      let t = run(planOf(k), failedScript(ERROR_ACCESS_DENIED, false, readOnlyLinkAttrs))
+      check t.asked == @[nOpen, nLeafAttrs]
+      check t.verdict == readOnly(ERROR_ACCESS_DENIED)
+
+suite "a new stream on a link (F87)":
+  test "the file that holds it is asked about first, and a link refuses before the open":
+    for attrs in [linkAttrs, readOnlyLinkAttrs]:
+      let t = run(planOf(exNoLeaf), Script(stream: true, base: attrs, outcome: opened()))
+      check t.asked == @[nBaseAttrs]
+      check t.verdict == onLink()
+
+  test "a file that is no link, or no file at all, goes on to the open":
+    for attrs in [noAttrs, plainAttrs, readOnlyAttrs]:
+      let t = run(planOf(exNoLeaf), Script(stream: true, base: attrs, outcome: opened()))
+      check t.asked == @[nBaseAttrs, nOpen]
+      check t.verdict == accept()
+
+  test "no stream, or a plan that expects a leaf: the question does not arise":
+    let bare = run(planOf(exNoLeaf), Script(base: linkAttrs, outcome: opened()))
+    check bare.asked == @[nOpen]
+    for plan in [sourcePlan(), planOf(exNothing), planOf(exPinned), planOf(exLeafAppeared)]:
+      let t = run(plan, Script(stream: true, base: linkAttrs, outcome: opened()))
+      check t.asked == @[nOpen]
+      check t.verdict == accept()
+
+suite "the checks on a handle, after its information is read":
+  let known1 = known(someId())
+
+  test "nothing expected, or no leaf expected: nothing to check":
+    for plan in [sourcePlan(), planOf(exNothing), planOf(exNoLeaf)]:
+      check $afterInfo(plan, known1) == accept()
+      check $afterInfo(plan, unverifiable()) == accept()
+
+  test "a handle where no leaf should be is a leaf that appeared":
+    check $afterInfo(planOf(exLeafAppeared), known1) == changed()
+    check $afterInfo(planOf(exLeafAppeared), unverifiable()) == changed()
+
+  test "a pinned file must turn out to be that file":
+    check $afterInfo(planOf(exPinned), known1) == accept()
+    check $afterInfo(planOf(exPinned), known(FileIdentity(volume: 2, source: idFileId))) == changed()
+    check $afterInfo(planOf(exPinned), known(someId("other"))) == changed()   # the stream counts
+    check $afterInfo(planOf(exPinned), unverifiable()) == changed()
 
 suite "the file that holds a named stream (F87)":
   test "a stream leaf gives its file; an ordinary path gives none":

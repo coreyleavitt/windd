@@ -12,9 +12,14 @@ type
   SrcRoute* = enum
     srFile      ## openFile: a file, present or yet to be created
     srDevice    ## openDevice: a disk or volume, read-only
-  DstRoute* = enum
-    dsFile      ## openFile: a file, present or yet to be created
+  DstKind* = enum
     dsNull      ## the null endpoint
+    dsFile      ## openFile: a file, present or yet to be created
+  DstRoute* = object
+    case kind*: DstKind
+    of dsNull: discard
+    of dsFile:
+      pin*: TargetPin   ## what the probe saw, which the open is held to
 
 proc deviceTarget(spelling: string): string =
   "device targets are not supported (planned: RFC-0002, safe device writes): " & spelling
@@ -45,14 +50,15 @@ proc admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusa
   of okDirectory: err(Refusal(msg: "source is a directory: " & spelling))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))
 
-proc admitTarget*(spelling: string; probed: ObjectKind): Result[DstRoute, Refusal] =
+proc admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
   ## The decision on a path-spelled target, by what its probe found (a
   ## spelling `refusedBySpelling` never reaches here: it has
   ## `deviceTargetRefusal`). A device behind a path spelling is refused with
   ## the same text.
-  case probed
-  of okFile, okAbsent: ok(dsFile)
-  of okNull: ok(dsNull)
+  case probed.kind
+  of okFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
+  of okAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
+  of okNull: ok(DstRoute(kind: dsNull))
   of okStorageDevice: err(Refusal(msg: deviceTarget(spelling)))
   of okDirectory: err(Refusal(msg: "target is a directory: " & spelling))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))

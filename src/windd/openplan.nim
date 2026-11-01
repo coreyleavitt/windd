@@ -1,50 +1,86 @@
 ## The decision of how a file endpoint is opened, apart from opening it
-## (RFC-0001 Endpoints, "Opening"). Pure: no handle, no path, so the whole
-## matrix (role x conv= disposition x what the probe saw) is a table test.
-## win32file executes the plan.
+## (RFC-0001 Endpoints, "Opening"). Pure: no handle, so the whole matrix (role x
+## conv= disposition x what the probe saw) is a table test, and so is the open
+## itself: `next` says what to ask, in what order, and what the answers mean.
+## win32file makes the calls.
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, errors, probetypes, win32
+import endpoint, errors, identity, probetypes, win32
 
 type
-  TargetDisposition* = enum
-    tdAlways      ## the default and conv=notrunc
-    tdCreateNew   ## conv=excl: an existing target fails
-    tdExisting    ## conv=nocreat: an absent target fails
+  ExpectKind* = enum
+    exNothing       ## a source, or conv=excl of a probed file: nothing to hold it to
+    exPinned        ## OPEN_EXISTING of a probed file: a leaf not found has been
+                    ## removed, and the handle must turn out to be that very file
+    exNoLeaf        ## CREATE_NEW where the probe saw nothing: a leaf there now has
+                    ## appeared (a link at it is told apart by the reprobe)
+    exLeafAppeared  ## OPEN_EXISTING where the probe saw nothing: any handle is a
+                    ## leaf that has appeared
 
-  PinKind* = enum
-    pkAbsent        ## the probe found nothing at the leaf
-    pkIdentified    ## the probe found a file and read its identity
-    pkUnidentified  ## the probe found a file and could not read its identity
-
-  TargetPin* = object
-    ## What the probe saw of a target, narrowed to what the open can use.
-    case seen*: PinKind
-    of pkAbsent, pkUnidentified: discard
-    of pkIdentified:
-      id*: FileIdentity    ## the file the open must turn out to be
+  Expect* = object
+    case kind*: ExpectKind
+    of exNothing, exNoLeaf, exLeafAppeared: discard
+    of exPinned:
+      id*: FileIdentity
 
   OpenPlan* = object
     role*: Role
     access*, share*: uint32
     createDisposition*: uint32
     flags*: uint32
-      ## The flags independent of buffering and write-through, which the open
+      ## The flags independent of buffering and write-through, which `openFlags`
       ## adds. FILE_FLAG_OPEN_REPARSE_POINT is set for every creating target
       ## open: CREATE_NEW through a dangling link would create the link's
       ## target, so the name itself must collide instead.
-    expect*: Option[FileIdentity]
-      ## The identity the opened handle must have; none for a source and for a
-      ## target the probe saw absent.
-    absentMeansChanged*: bool
-      ## The open of a pinned file: a leaf that is not found has been removed.
-    existsMeansChanged*: bool
-      ## The creating open of a target the probe saw absent: a leaf that is
-      ## there now has appeared (a link at it is told apart by the opener).
-    openedMeansChanged*: bool
-      ## OPEN_EXISTING of a target the probe saw absent: a handle at all
-      ## means the leaf has appeared.
+    writeThrough*: bool    ## oflag=sync/dsync
+    expect*: Expect
+
+  Need* = enum
+    ## What the open asks of the filesystem next.
+    nBaseAttrs    ## the attributes of the file that holds a named stream
+    nOpen         ## CreateFileW, or the hook that refuses it
+    nLeafAttrs    ## the attributes of the leaf itself
+    nReprobe      ## the probe again: a dangling link, or a leaf that appeared?
+
+  OpenOutcome* = object
+    case succeeded*: bool
+    of true: discard
+    of false:
+      code*: uint32
+      attempted*: bool
+        ## CreateFileW really ran. False for a `refuseOpen` hook, whose code says
+        ## nothing about the leaf: the seam's `.swap.` and `.nobuf.` path relies
+        ## on that for which open reports a change.
+
+  OpenFacts* = object
+    ## What the open knows so far: an Option per answer, none until asked.
+    streamFile*: Option[string]    ## `streamBase` of the path; not an answer, set first
+    baseAttrs*: Option[uint32]
+    outcome*: Option[OpenOutcome]
+    leafAttrs*: Option[uint32]
+    reprobed*: Option[ObjectKind]
+
+  VerdictKind* = enum
+    vAccept
+    vChanged        ## not what the probe saw
+    vDangling       ## the leaf the probe saw absent is a link to nothing
+    vStreamOnLink   ## a new stream named through a link
+    vReadOnly       ## a refusal in phOpen with the open's code, not a target refusal
+    vFailed         ## the open's own failure
+
+  Verdict* = object
+    case kind*: VerdictKind
+    of vAccept, vChanged, vDangling, vStreamOnLink: discard
+    of vReadOnly, vFailed:
+      code*: uint32
+
+  StepKind* = enum sNeed, sVerdict
+
+  Step* = object
+    case kind*: StepKind
+    of sNeed: need*: Need
+    of sVerdict: verdict*: Verdict
 
 proc identityUnreadable*(why: string): WinddError =
   ## A file whose identity cannot be read cannot be checked to be the file the
@@ -64,19 +100,6 @@ proc streamBase*(path: string): Option[string] =
   if colon <= lead + 1: none(string)          # no colon, or a leaf that starts with one
   else: some(path[0 ..< colon])
 
-proc targetPin*(p: Probed): TargetPin =
-  ## What the probe saw of a file target (kind okFile or okAbsent; admission
-  ## has refused every other kind). Total: whether a file that could not be
-  ## identified may be opened is the plan's decision, which knows the
-  ## disposition.
-  case p.kind
-  of okAbsent: TargetPin(seen: pkAbsent)
-  of okFile:
-    if p.id.isSome: TargetPin(seen: pkIdentified, id: p.id.get)
-    else: TargetPin(seen: pkUnidentified)
-  else:
-    raiseAssert "a file target is probed as a file or absent"
-
 const baseFlags = FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED
 
 proc sourcePlan*(): OpenPlan =
@@ -84,7 +107,14 @@ proc sourcePlan*(): OpenPlan =
            share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
-proc targetPlan*(disposition: TargetDisposition; pin: TargetPin
+proc writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
+  OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
+           share: FILE_SHARE_READ,
+           createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
+           flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT else: 0'u32),
+           writeThrough: writeThrough, expect: expect)
+
+proc targetPlan*(disposition: TargetDisposition; pin: TargetPin; writeThrough: bool
                 ): Result[OpenPlan, WinddError] =
   ## A target is never truncated and is opened as the probe saw it: absent
   ## means created (CREATE_NEW, so anything that has appeared since is
@@ -101,23 +131,97 @@ proc targetPlan*(disposition: TargetDisposition; pin: TargetPin
     of tdAlways: pin.seen == pkAbsent
     of tdCreateNew: true
     of tdExisting: false
-  var plan = OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
-                      share: FILE_SHARE_READ,
-                      createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
-                      flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT
-                                           else: 0'u32))
-  case pin.seen
-  of pkIdentified:
-    # A creating open (conv=excl) adopts nothing: it makes the file or collides
-    # with one, so there is no probed file for the handle to turn out to be. (A
-    # pin here would call a file this very open created "target changed" when
-    # the probed one was deleted in between, and leave it behind empty.)
-    if not create:
-      plan.expect = some(pin.id)
-      plan.absentMeansChanged = true
-  of pkUnidentified:
-    discard         # conv=excl only: nothing to compare, nothing to adopt
-  of pkAbsent:
-    plan.existsMeansChanged = create
-    plan.openedMeansChanged = not create
-  ok(plan)
+  let expect = case pin.seen
+    of pkIdentified:
+      # A creating open (conv=excl) adopts nothing: it makes the file or collides
+      # with one, so there is no probed file for the handle to turn out to be. (A
+      # pin here would call a file this very open created "target changed" when
+      # the probed one was deleted in between, and leave it behind empty.)
+      if create: Expect(kind: exNothing) else: Expect(kind: exPinned, id: pin.id)
+    of pkUnidentified:
+      Expect(kind: exNothing)       # conv=excl only: nothing to compare, nothing to adopt
+    of pkAbsent:
+      if create: Expect(kind: exNoLeaf) else: Expect(kind: exLeafAppeared)
+  ok(writePlan(create, expect, writeThrough))
+
+proc reopenPinned*(plan: OpenPlan; id: FileIdentity): OpenPlan =
+  ## The buffered reopen after the open-time probe was refused: the file as it
+  ## now is, whatever disposition asked for, held to the handle this run opened.
+  writePlan(false, Expect(kind: exPinned, id: id), plan.writeThrough)
+
+proc openFlags*(plan: OpenPlan; buffered: bool): uint32 =
+  plan.flags or (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
+    (if plan.writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
+
+proc opened*(): OpenOutcome = OpenOutcome(succeeded: true)
+
+proc failed*(code: uint32; attempted: bool): OpenOutcome =
+  OpenOutcome(succeeded: false, code: code, attempted: attempted)
+
+const noAttributes = 0xFFFFFFFF'u32   ## GetFileAttributesW: nothing answers at that name
+
+proc has(attrs, bit: uint32): bool =
+  attrs != noAttributes and (attrs and bit) != 0
+
+proc asks(n: Need): Step = Step(kind: sNeed, need: n)
+
+proc says(k: range[vAccept .. vStreamOnLink]): Step =
+  Step(kind: sVerdict, verdict: Verdict(kind: k))
+
+proc next*(plan: OpenPlan; f: OpenFacts): Step =
+  ## The open's next ask, or its verdict. win32file's loop answers each ask in
+  ## `f` and calls again, so the decisions and their order are all here.
+  if f.outcome.isNone:
+    # A new stream named through a link (`of=link:s`). The creating open does
+    # not follow a reparse point at the leaf, so it would make the stream on
+    # the link object itself, where an existing `link:s` is followed to the
+    # file the link names. Refused before anything is created.
+    if plan.expect.kind == exNoLeaf and f.streamFile.isSome:
+      if f.baseAttrs.isNone: return asks(nBaseAttrs)
+      if f.baseAttrs.get.has(FILE_ATTRIBUTE_REPARSE_POINT): return says(vStreamOnLink)
+    return asks(nOpen)
+  let outcome = f.outcome.get
+  if outcome.succeeded: return says(vAccept)
+  let code = outcome.code
+  if outcome.attempted:
+    case plan.expect.kind
+    of exNoLeaf:
+      # Whatever code a leaf that was absent at the probe and is not now gives
+      # (a directory or junction refuses a create with access denied, a file or
+      # a symlink with "exists"), its being there is the answer.
+      if f.leafAttrs.isNone: return asks(nLeafAttrs)
+      let attrs = f.leafAttrs.get
+      if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != noAttributes:
+        # A link the probe followed to nothing is not a leaf that appeared.
+        if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
+          if f.reprobed.isNone: return asks(nReprobe)
+          if f.reprobed.get == okAbsent: return says(vDangling)
+        return says(vChanged)
+    of exPinned:
+      if code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]: return says(vChanged)
+    of exNothing, exLeafAppeared: discard
+  if plan.role == rDst and code == ERROR_ACCESS_DENIED:
+    # Say what is wrong rather than "access denied", which suggests elevation.
+    if f.leafAttrs.isNone: return asks(nLeafAttrs)
+    if f.leafAttrs.get.has(FILE_ATTRIBUTE_READONLY):
+      return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly, code: code))
+  Step(kind: sVerdict, verdict: Verdict(kind: vFailed, code: code))
+
+proc afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
+  ## The checks on a handle, once it is known to be a file and its information
+  ## has been read (those failures come first).
+  case plan.expect.kind
+  of exNothing, exNoLeaf: Verdict(kind: vAccept)
+  of exLeafAppeared: Verdict(kind: vChanged)   # opened at all: it has appeared since
+  of exPinned:
+    # "The very file the probe saw": sameFile, not exact equality. The probe and
+    # the handle are two opens of one path, but a provider may answer the
+    # identity query differently for them (FileIdInfo for one, the 64-bit index
+    # for the other); sameFile is exact for ids of one source and compares only
+    # what both sources can say across sources, and it includes the stream. The
+    # handle follows links, so this is also what sees a symlink or junction
+    # swapped in at the leaf.
+    if identity.kind == idKnown and sameFile(identity.file, plan.expect.id):
+      Verdict(kind: vAccept)
+    else:
+      Verdict(kind: vChanged)

@@ -2,21 +2,24 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, probetypes, spelling]
+import windd/[admit, endpoint, errors, identity, probetypes, spelling]
 
 const
   devTarget = "device targets are not supported (planned: RFC-0002, safe device writes): X"
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams): X"
+
+proc admitted(k: ObjectKind): Result[DstRoute, Refusal] =
+  admitTarget("X", Probed(kind: k))
 
 proc srcRouteOf(k: ObjectKind): SrcRoute =
   let r = admitSource("X", k)
   doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
   r.get
 
-proc dstRouteOf(k: ObjectKind): DstRoute =
-  let r = admitTarget("X", k)
+proc dstRouteOf(k: ObjectKind): DstKind =
+  let r = admitted(k)
   doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
-  r.get
+  r.get.kind
 
 proc srcRefusalOf(k: ObjectKind): string =
   let r = admitSource("X", k)
@@ -24,8 +27,8 @@ proc srcRefusalOf(k: ObjectKind): string =
   r.error.msg
 
 proc dstRefusalOf(k: ObjectKind): string =
-  let r = admitTarget("X", k)
-  doAssert r.isErr, "admitted as " & $r.get
+  let r = admitted(k)
+  doAssert r.isErr, "admitted as " & $r.get.kind
   r.error.msg
 
 suite "source admission":
@@ -48,6 +51,14 @@ suite "target admission":
     check dstRefusalOf(okPipe) == streams
     check dstRefusalOf(okCharDevice) == streams
 
+  test "a file route carries the pin of what the probe saw":
+    check admitted(okAbsent).get.pin.seen == pkAbsent
+    check admitted(okFile).get.pin.seen == pkUnidentified
+    let id = FileIdentity(volume: 7, source: idFileId)
+    let pin = admitTarget("X", Probed(kind: okFile, id: some(id))).get.pin
+    check pin.seen == pkIdentified
+    check pin.id.volume == 7
+
   test "the spelling alone refuses a disk: or vol: target, with or without a probe":
     check refusedBySpelling(esDisk) and refusedBySpelling(esVolume)
     check not refusedBySpelling(esPath)
@@ -59,5 +70,5 @@ suite "target admission":
     check dstRefusalOf(okStorageDevice) == devTarget
 
   test "refusals name the spelling the caller gave":
-    let r = admitTarget("C:\\some dir", okDirectory)
+    let r = admitTarget("C:\\some dir", Probed(kind: okDirectory))
     check r.error.msg.endsWith(": C:\\some dir")

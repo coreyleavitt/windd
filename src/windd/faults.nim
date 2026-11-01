@@ -33,6 +33,10 @@ type
 
     fSwap = ".swap."            ## immediately before the target's data open (once) the file at the target is moved aside to <spelling>.swapped (if there is one) and a new one holding "THEIRS" put in its place: an existing target changes identity, an absent one appears
     fHangProbe = ".hangprobe." ## the source's open-time read probe never completes by itself; only a stop ends it (a source that stalls at the first read)
+    # The three Defects exit 6's message tells apart, one per phase it claims.
+    fIndexDefect = ".indexdefect."       ## the first finish settles its record, then an IndexDefect (during the copy)
+    fOverflowDefect = ".overflowdefect." ## a target's final flush computes an int64 overflow (after the copy returned)
+    fAssertDefect = ".assertdefect."     ## the sector-size query, after the handle exists, fails a doAssert (before the copy; a target is already created)
 
   FaultSpec* = set[Fault]
 
@@ -42,7 +46,7 @@ func allMarkers(): array[Fault, string] =
 const
   markers* = allMarkers()
     ## Every marker, derived from the enum, for tests that must cover all.
-  runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang}
+  runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang, fIndexDefect, fOverflowDefect}
   stallBoundMs = 60000
   swapContent* = "THEIRS"
   errIoDevice = 1117'u32
@@ -92,9 +96,22 @@ proc parseFaults*(spelling: string): FaultSpec =
   for f in Fault:
     if $f in spelling: result.incl f
 
+# Real checks on runtime values, so the compiler can fold none of them away and
+# what they raise is what a bug would: each stands behind `raises: []`, as the
+# frames a real Defect crosses do (RFC-0007 fact j).
+
+proc indexPastEnd(spelling: string): int {.raises: [].} =
+  let slots = newSeq[int](spelling.len)
+  slots[spelling.len]
+
+proc overflowedSum(spelling: string): int64 {.raises: [].} =
+  result = high(int64) - int64(spelling.len)
+  result += int64(spelling.len) + 1
+
 type FaultEndpoint* = ref object of Endpoint
   inner: Endpoint
   faults: FaultSpec
+  indexDefectSpent: bool
 
 proc withFaults*(ep: Endpoint): Endpoint =
   ## `ep` itself when its spelling carries no run-time fault; otherwise a
@@ -136,6 +153,9 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   if fHang in e.faults:
     if io.state == ioSettled: return io.res
     discard waitForSingleObject(Handle(io.wake), INFINITE)
+    # What says the drain reached this slot: nothing else watches a record whose
+    # transfer never existed.
+    faultTrace "fault hang finished"
     return io.settle(IoResult.err(win32Error(opRead, e.role, io.off, ERROR_OPERATION_ABORTED,
                                              e.spelling)))
   # The transfer completes first so its resources are released; its outcome is
@@ -143,6 +163,13 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   # alignment bug, which must stay exit 3; ".ioref." refuses every transfer of
   # an unbuffered handle.
   let real = e.inner.finish(io)
+  # One shot, its record already settled: a finish the drain re-enters returns
+  # the settled result, so it cannot raise again out of the finally and skip the
+  # other slot.
+  if fIndexDefect in e.faults and not e.indexDefectSpent:
+    e.indexDefectSpent = true
+    faultTrace "fault indexdefect raising"
+    discard indexPastEnd(e.spelling)
   if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off > 0):
     # The injected error becomes the record's outcome, so a second finish
     # returns it too (the Io contract).
@@ -157,6 +184,10 @@ method setEof*(e: FaultEndpoint; n: int64): Result[void, WinddError] =
 method flush*(e: FaultEndpoint): Result[void, WinddError] =
   if fFlushFail in e.faults and e.role == rDst:
     return VoidResult.err(win32Error(opFlush, e.role, 0, errIoDevice, e.spelling))
+  if fOverflowDefect in e.faults and e.role == rDst:
+    # Printed so the sum is used; with --overflowChecks:off it wraps and the
+    # flush goes on, which is how t_internal_error proves the cfg's line is live.
+    faultTrace "fault overflowdefect wrapped to " & $overflowedSum(e.spelling)
   e.inner.flush()
 
 proc faultHooks*(): OpenHooks =
@@ -200,6 +231,7 @@ proc faultHooks*(): OpenHooks =
       let fs = parseFaults(spelling)
       if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")
       if fUnitFail in fs: return errorInvalidParameter
+      if fAssertDefect in fs: doAssert spelling.len == 0, "fault assertdefect"
       result = real.storage(spelling, h, storage)
       if result == 0 and fUnitZero in fs: storage.logicalBytesPerSector = 0)
 

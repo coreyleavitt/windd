@@ -3,13 +3,24 @@
 import vendor/results
 import windd/[cli, errors, interrupt, output, wide]
 
+proc usageExit(position: int): int =
+  say(sErr, "windd: " & badArgumentMsg(position))
+  exitCode(ecUsage)
+
 when isMainModule:
   # Ctrl+C handling is installed by runCli, for the one action that needs it.
-  let args = commandLineArgs()
-  if args.isErr:
-    say(sErr, "windd: " & badArgumentMsg(args.error))
-    interruptDone()
-    quit exitCode(ecUsage)
-  let code = runCli(args.get)
+  var code = exitCode(ecInternal)
+  var phase = phNoCopy
+  # Total: whatever reaches here, a Defect or a CatchableError that escaped the
+  # shell, is exit 6, and the handler thread is still released.
+  try:
+    let args = commandLineArgs()
+    code = if args.isErr: usageExit(args.error) else: runCli(args.get, phase)
+  except Exception as e:
+    try:
+      say(sErr, internalErrorMessage(e.msg, phase))
+    except Exception:
+      discard       # the message is best effort; the exit code is not
+    code = exitCode(ecInternal)
   interruptDone()
   quit code

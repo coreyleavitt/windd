@@ -12,8 +12,17 @@
 # (max-min)/median and IQR/median, so a reader can see what the figure can
 # resolve.
 #
-# s2b re-runs this against the same sha built with and without the check lines
-# and records the delta; the Definition of done re-runs it at the certified sha.
+# A single invocation resolves 2 to 4% (IQR/median), and machine drift between
+# sessions is larger, so two builds are only ever compared in one session:
+# -Against names the other exe (dev.ps1 test bench/build_unchecked.nim leaves one
+# with every check line overridden off), and -Rounds pairs of invocations run
+# back to back, the order swapping each round so drift falls on both alike. The
+# figure is the median of each build's invocation medians, and the delta beside
+# it is the cost of bin\windd.exe over the other. The Definition of done runs the
+# certified sha against a build of the baseline's commit in a worktree: -OtherTree
+# says the other exe is meant to name another commit. No figure from another
+# session compares with one from this one: the same exe read 1,864 and 1,759
+# Mcycles an hour apart.
 #
 # Exits non-zero if any run fails (non-zero exit, or a byte count that is not
 # the file's size). Needs no elevation. Requires bin\windd.exe (dev.ps1 build),
@@ -21,6 +30,13 @@
 # and is removed on every exit path.
 #
 #   pwsh -NoProfile -File bench\checks.ps1
+#   pwsh -NoProfile -File bench\checks.ps1 -Against bin\unchecked\windd.exe -Rounds 6
+#   pwsh -NoProfile -File bench\checks.ps1 -Against <worktree>\bin\windd.exe -OtherTree
+param(
+  [string] $Against = '',
+  [int] $Rounds = 6,
+  [switch] $OtherTree
+)
 $ErrorActionPreference = 'Stop'
 
 $N = 15              # runs per measurement; the figure is their median
@@ -54,6 +70,13 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-bench-' + [guid]::NewGuid().
 $failed = $false
 try {
   $version = Assert-WinddBuild -Exe $exe -Repo $repo
+  if ($Against) {
+    $other = (Resolve-Path -LiteralPath $Against).Path
+    if (-not $OtherTree) {
+      $otherVersion = Assert-WinddBuild -Exe $other -Repo $repo
+      if ($otherVersion -ne $version) { throw "the two builds are of different trees: $version, $otherVersion" }
+    }
+  }
   [IO.Directory]::CreateDirectory($tmp) | Out-Null
   $src = Join-Path $tmp 'src.bin'
 
@@ -66,8 +89,8 @@ try {
   $size = (Get-Item -LiteralPath $src).Length
   $iterations = $size / $BlockSize
 
-  function Invoke-Copy {
-    $psi = [Diagnostics.ProcessStartInfo]::new($exe)
+  function Invoke-Copy([string] $program) {
+    $psi = [Diagnostics.ProcessStartInfo]::new($program)
     foreach ($a in @("if=$src", 'of=nul', "bs=$BlockSize")) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardError = $true
@@ -91,14 +114,37 @@ try {
     } finally { $p.Dispose() }
   }
 
-  Invoke-Copy | Out-Null   # warm the file cache; not measured
-  $runs = [double[]] @(1..$N | ForEach-Object { Invoke-Copy })
-  $sorted = [double[]] ($runs | Sort-Object)
-  $median = Get-Quantile $sorted 0.5
-  $range = ($sorted[-1] - $sorted[0]) / $median
-  $iqr = ((Get-Quantile $sorted 0.75) - (Get-Quantile $sorted 0.25)) / $median
-  Write-Host ("runs (Mcycles): " + (($runs | ForEach-Object { '{0:N0}' -f ($_ / 1e6) }) -join ' '))
-  Write-Host ("CHECKS-BENCH: median {0:N0} Mcycles, (max-min)/median {1:P1}, IQR/median {2:P1}" -f ($median / 1e6), $range, $iqr)
+  function Measure-Invocation([string] $program, [string] $label) {
+    # One invocation: N runs of one exe. Prints its line, returns its median.
+    $runs = [double[]] @(1..$N | ForEach-Object { Invoke-Copy $program })
+    $sorted = [double[]] ($runs | Sort-Object)
+    $median = Get-Quantile $sorted 0.5
+    $range = ($sorted[-1] - $sorted[0]) / $median
+    $iqr = ((Get-Quantile $sorted 0.75) - (Get-Quantile $sorted 0.25)) / $median
+    Write-Host ("runs (Mcycles): " + (($runs | ForEach-Object { '{0:N0}' -f ($_ / 1e6) }) -join ' '))
+    Write-Host ("CHECKS-BENCH:{0} median {1:N0} Mcycles, (max-min)/median {2:P1}, IQR/median {3:P1}" -f $label, ($median / 1e6), $range, $iqr)
+    $median
+  }
+
+  Invoke-Copy $exe | Out-Null   # warm the file cache; not measured
+  if ($Against) {
+    $shipped = @(); $unshipped = @()
+    for ($round = 1; $round -le $Rounds; $round++) {
+      $pair = if ($round % 2) { @('shipped', 'against') } else { @('against', 'shipped') }
+      foreach ($which in $pair) {
+        if ($which -eq 'shipped') { $shipped += Measure-Invocation $exe " round $round shipped" }
+        else { $unshipped += Measure-Invocation $other " round $round against" }
+      }
+    }
+    $a = Get-Quantile ([double[]] ($shipped | Sort-Object)) 0.5
+    $b = Get-Quantile ([double[]] ($unshipped | Sort-Object)) 0.5
+    Write-Host ("CHECKS-BENCH: shipped {0:N0} Mcycles, against {1:N0} Mcycles (medians of {2} invocation medians)" -f ($a / 1e6), ($b / 1e6), $Rounds)
+    $spanA = (($shipped | Measure-Object -Maximum).Maximum - ($shipped | Measure-Object -Minimum).Minimum) / $a
+    $spanB = (($unshipped | Measure-Object -Maximum).Maximum - ($unshipped | Measure-Object -Minimum).Minimum) / $b
+    Write-Host ("CHECKS-BENCH: delta {0:P2}; invocation medians span {1:P2} shipped, {2:P2} against" -f (($a - $b) / $b), $spanA, $spanB)
+  } else {
+    Measure-Invocation $exe '' | Out-Null
+  }
   Write-Host ("CHECKS-BENCH: N={0}, {1:N0} iterations ({2} MiB at bs={3}), windd {4}" -f $N, $iterations, $SizeMiB, $BlockSize, $version)
 } catch {
   Write-Host "FAIL $($_.Exception.Message)"

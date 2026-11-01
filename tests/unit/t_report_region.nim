@@ -17,7 +17,7 @@
 ## cancel is aimed at), with the handler's logic driven through `handleCtrl`.
 
 import std/[atomics, os, strutils, unittest]
-import windd/[cli, interrupt, wide, win32]
+import windd/[cli, errors, interrupt, wide, win32]
 import ../support/scratch
 
 proc installed(): uint32 = 0
@@ -54,7 +54,8 @@ proc workerMain(w: ptr Worker) {.thread.} =
   discard setEvent(w.ready)
   doAssert waitForSingleObject(w.go, boundMs.uint32) == WAIT_OBJECT_0
   {.cast(gcsafe).}:
-    w.code.store(runCli(w.args, installed))
+    var phase = phNoCopy
+    w.code.store(runCli(w.args, phase, installed))
   discard setEvent(w.done)
 
 proc pressMain() {.thread.} =

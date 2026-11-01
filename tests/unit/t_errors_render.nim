@@ -18,6 +18,21 @@ suite "tidyMessage":
     check tidyMessage("") == ""
     check tidyMessage("\r\n") == ""
 
+suite "the internal error":
+  test "its class is exit 6":
+    check exitCode(ecInternal) == 6
+
+  test "each phase claims what it knows and no more about the target":
+    check internalErrorMessage("boom", phNoCopy) == "windd: internal error: boom"
+    check internalErrorMessage("boom", phBeforeCopy) ==
+      "windd: internal error before the copy started: boom; nothing was copied, " &
+      "but an empty target may have been created"
+    check internalErrorMessage("boom", phDuringCopy) ==
+      "windd: internal error during the copy: boom; the target may be partial"
+    check internalErrorMessage("boom", phAfterCopy) ==
+      "windd: internal error after the copy: boom; the copy loop had finished, " &
+      "the final flush or the summary did not"
+
 suite "rendering":
   test "a read names the operation, the endpoint, the offset and the code":
     let e = WinddError(op: opRead, role: rSrc, endpoint: "C:\\data\\in.img",

@@ -373,3 +373,11 @@ Two sonnet reviewers, read-only: product code, then tooling, host scripts and te
 | F116 | fixed (1c19fd0; t_scratch) | reviewer, Low | `tests/support/scratch.nim` `wide` decodes UTF-8 as Latin-1, so a non-ASCII temp path leaks scratch trees; `scratchDir("", n)` would register the whole temp directory for removal. |
 
 Final gate: container suite 53/53 at 1c19fd0 (gate worktree); host.yml run 41232301636 at 1c19fd0 success, all 10 host gates; host.yml run 41231159364 at affa441 success. No finding is open: 105 fixed, 6 deferred (F31 and F95-F98 to RFC-0007, F49 to RFC-0005), 3 refuted, 2 wontfix (F37, F84).
+
+## Amendments
+
+- Exit 6 joins RFC-0001's exit table (0 success, 1 refusal, 2 setup failure, 3
+  mid-copy, 4 interrupted), which keeps its text and its meanings: 6 is an internal
+  error, a Defect or a CatchableError that escaped the shell. Added by RFC-0007
+  s2b; the row and why 6 are in `docs/rfc/0007-base-hardening.md`, "Exit table
+  change".

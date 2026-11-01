@@ -168,7 +168,7 @@ proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: CopyPolicy;
   tr.traceOpen(dst)
   ok(Opened(src: src, dst: dst, created: dst.facts.created))
 
-proc runCopy(a: Operands): int =
+proc runCopy(a: Operands; phase: var Phase): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
   defer: tr.close()
   let pol = policy(a)
@@ -211,7 +211,9 @@ proc runCopy(a: Operands): int =
     obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
+  phase = phDuringCopy
   let outcome = copy(p.get, src, dst, obs, stop, allocatorFor(a.dst))
+  phase = phAfterCopy
   emit(sErr, prog.finish())
 
   # Report.
@@ -237,11 +239,14 @@ proc runCopy(a: Operands): int =
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))
   code
 
-proc runCli*(args: seq[string]; installStop: proc (): uint32 = installInterrupt): int =
+proc runCli*(args: seq[string]; phase: var Phase;
+             installStop: proc (): uint32 = installInterrupt): int =
   ## `installStop` sets up Ctrl+C handling and returns 0 or the Win32 error
   ## that stopped it. Only a copy needs it: --help, --version and `list`
   ## neither start work a stop could cut short nor leave a target to finish,
   ## so they run, and take the system's default Ctrl+C, even where it fails.
+  ## `phase` is the caller's, advanced here: it survives a Defect that unwinds
+  ## through this proc, which a return value would not.
   let parsed = parse(args)
   if parsed.isErr:
     let e = parsed.error
@@ -270,6 +275,7 @@ proc runCli*(args: seq[string]; installStop: proc (): uint32 = installInterrupt)
                       inv.unreadable))
     exitCode(ecOk)
   of aCopy:
+    phase = phBeforeCopy
     let installed = installStop()
     if installed != 0:
       # A run that cannot be stopped does not start: nothing has been touched.
@@ -277,4 +283,4 @@ proc runCli*(args: seq[string]; installStop: proc (): uint32 = installInterrupt)
       say(sErr, "windd: cannot set up Ctrl+C handling" &
                 (if why.len > 0: ": " & why else: "") & " (error " & $installed & ")")
       return exitCode(ecOpen)
-    runCopy(a)
+    runCopy(a, phase)

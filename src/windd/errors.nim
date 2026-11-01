@@ -39,6 +39,7 @@ type
     ecOpen      ## 2: a failure to set up, before any byte moves
     ecCopy      ## 3: I/O failure mid-copy, or a failed final flush
     ecStopped   ## 4: interrupted
+    ecInternal  ## 6: a Defect, or a CatchableError that escaped the shell (5 is RFC-0004's)
 
 proc exitCode*(c: ExitClass): int =
   case c
@@ -47,6 +48,32 @@ proc exitCode*(c: ExitClass): int =
   of ecOpen: 2
   of ecCopy: 3
   of ecStopped: 4
+  of ecInternal: 6
+
+type
+  Phase* = enum
+    ## How far a run got, for the one message that needs to know: the shell owns
+    ## the value and runCli advances it, so an internal error claims only what
+    ## had happened to the target.
+    phNoCopy        ## not a copy, or not known to be one yet: nothing to say about a target
+    phBeforeCopy    ## a copy, before its first transfer: an open may have created the target
+    phDuringCopy    ## inside the engine
+    phAfterCopy     ## the engine returned; the final flush and the summary are still ahead
+
+proc internalErrorMessage*(msg: string; phase: Phase): string =
+  ## What exit 6 prints: the Defect's own text and what it means for the target.
+  ## Never a stack: this is a tool's message, and the release build has none.
+  case phase
+  of phNoCopy:
+    "windd: internal error: " & msg
+  of phBeforeCopy:
+    "windd: internal error before the copy started: " & msg &
+      "; nothing was copied, but an empty target may have been created"
+  of phDuringCopy:
+    "windd: internal error during the copy: " & msg & "; the target may be partial"
+  of phAfterCopy:
+    "windd: internal error after the copy: " & msg &
+      "; the copy loop had finished, the final flush or the summary did not"
 
 proc stoppedAt*(role: Role; endpoint = ""): WinddError =
   ## An open-phase call (a probe, an open, a device query) the stop request

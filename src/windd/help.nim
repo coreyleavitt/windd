@@ -88,6 +88,7 @@ Exit codes:
      the transfer buffers (use a smaller bs=)
   3  I/O failure mid-copy; the target is exactly the confirmed prefix
   4  interrupted; the target is exactly the confirmed prefix
+  6  internal error (a bug in windd); the target may be partial
 
 Environment:
 """

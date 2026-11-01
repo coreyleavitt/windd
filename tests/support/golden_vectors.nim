@@ -54,7 +54,8 @@ proc childMain*() =
   of "stopped-created": discard stoppedBeforeCopy("out.bin", true)
   of "install-failure":
     proc failing(): uint32 = 5
-    discard runCli(@["if=in.bin", "of=out.bin"], failing)
+    var phase = phNoCopy
+    discard runCli(@["if=in.bin", "of=out.bin"], phase, failing)
   else: quit "unknown golden child mode: " & mode, 99
   quit 0
 

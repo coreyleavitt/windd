@@ -218,6 +218,86 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant]): string =
       doAssert false, "unknown mutation " & r.mutation
   lines.join("\n")
 
+# ---- The check policy (RFC-0007 s2b): pure over the text of the files ----------
+
+const
+  checkLines = ["--boundChecks:on", "--overflowChecks:on", "--rangeChecks:on",
+                "--objChecks:on", "--fieldChecks:on", "--assertions:on"]
+  # What would take a check out of the shipped exe, in the form it is compared in
+  # (`flagForm`): the whole switch, and any one line of the policy turned off.
+  forbiddenFlags = ["-d:danger", "--define:danger", "--checks:off", "--x:off", "--panics:on",
+                    "--boundchecks:off", "--overflowchecks:off", "--rangechecks:off",
+                    "--objchecks:off", "--fieldchecks:off", "--assertions:off"]
+  # The modules allowed a `{.push ...Checks: off.}`: the hot kernels s2b's bench
+  # named. None: the checks cost less than the bound (Definition of done, item 4).
+  hotKernels: array[0, string] = []
+
+proc cfgProblems(cfg: string): seq[string] =
+  ## nim.cfg carries every check line outside any `@if`, and `--stacktrace:off`
+  ## only under `@if release`.
+  var depth = 0
+  var conditions: seq[string]
+  var outside: seq[string]
+  var stacktrace = 0
+  for raw in cfg.splitLines:
+    let line = raw.code.strip
+    if line.startsWith("@if"):
+      inc depth
+      conditions.add line
+    elif line.startsWith("@end"):
+      dec depth
+      if conditions.len > 0: conditions.setLen(conditions.len - 1)
+    elif line in checkLines:
+      if depth == 0: outside.add line
+      else: result.add line & " is inside " & conditions[^1]
+    elif line == "--stacktrace:off":
+      inc stacktrace
+      if conditions != @["@if release:"]:
+        result.add "--stacktrace:off is not under @if release alone"
+  for c in checkLines:
+    if c notin outside: result.add c & " is missing from nim.cfg"
+  if stacktrace != 1: result.add "--stacktrace:off appears " & $stacktrace & " times"
+
+proc flagForm(line: string): string =
+  ## A line as the forbidden flags are spelled: no comment, lower case (Nim's
+  ## switches are not case sensitive), and `=` as `:` (Nim takes either).
+  line.code.toLowerAscii.replace('=', ':')
+
+proc forbiddenFlagProblems(name, text: string): seq[string] =
+  for raw in text.splitLines:
+    let line = raw.flagForm
+    for f in forbiddenFlags:
+      if f in line: result.add name & " sets " & f & ": " & raw.strip
+
+proc seamBuildProblems(container: string): seq[string] =
+  ## The release exe and the seam exe are the one Build function, once with no
+  ## extra flag and once with -d:winddNobufSeam alone, so nothing else can differ.
+  const
+    release = "Build"
+    seam = "Build $seamExe 'C:\\nc\\windd-seam' @('-d:winddNobufSeam')"
+  var calls: seq[string]
+  var compiles = 0
+  var noExtraByDefault = false
+  var releaseFlag = false
+  for raw in container.splitLines:
+    let line = raw.code.strip
+    if line == release or line.startsWith("Build "): calls.add line
+    if line.startsWith("function Build(") and "[string[]] $extra = @()" in line:
+      noExtraByDefault = true
+    if line.startsWith("& nim c @buildFlags @extra"): inc compiles
+    if line.startsWith("$buildFlags = ") and "'-d:release'" in line: releaseFlag = true
+  if calls != @[release, seam]: result.add "the Build calls are not the release and seam pair: " & $calls
+  if compiles != 1: result.add "Build's nim c line appears " & $compiles & " times"
+  if not noExtraByDefault: result.add "Build's $extra does not default to nothing"
+  if not releaseFlag: result.add "$buildFlags does not hold -d:release"
+
+proc checksOffProblems(module, source: string): seq[string] =
+  ## A module turning a check off in place, unless it is a named hot kernel.
+  if module in hotKernels: return
+  for n, raw in source.splitLines.toSeq:
+    if "checks:off" in raw.code.toLowerAscii.replace(" ", ""):
+      result.add module & "(" & $(n + 1) & ") turns a check off: " & raw.strip
+
 # ---- Reading the compiler -----------------------------------------------------
 
 proc errorsOf(output: string): seq[Message] =
@@ -469,7 +549,83 @@ suite "the runner":
     check r[0].timedOut
     check (getMonoTime() - started).inSeconds < 20
 
+suite "the check policy's lints":
+  const allLines = "--boundChecks:on\n--overflowChecks:on\n--rangeChecks:on\n" &
+                   "--objChecks:on\n--fieldChecks:on\n--assertions:on\n"
+  const stackOff = "@if release:\n  --stacktrace:off\n@end\n"
+
+  test "every check line outside @if and the stack trace under release holds":
+    check cfgProblems("--mm:orc\r\n" & allLines & stackOff).len == 0
+
+  test "a check line inside an @if fails":
+    check cfgProblems(allLines.replace("--rangeChecks:on\n", "") &
+                      "@if release:\n--rangeChecks:on\n@end\n" & stackOff).len == 2
+
+  test "a missing check line fails, a commented one does not count":
+    check cfgProblems(allLines.replace("--assertions:on\n", "") & stackOff).len == 1
+    check cfgProblems(allLines.replace("--assertions:on\n", "# --assertions:on\n") & stackOff).len == 1
+
+  test "the stack trace off outside release, or twice, fails":
+    check cfgProblems(allLines & "--stacktrace:off\n").len > 0
+    check cfgProblems(allLines & stackOff & stackOff).len > 0
+
+  test "a forbidden flag fails in any spelling, and not in a comment":
+    check forbiddenFlagProblems("f", "--panics:on").len == 1
+    check forbiddenFlagProblems("f", "  & nim c -d:danger x").len == 1
+    check forbiddenFlagProblems("f", "--define=danger").len == 1
+    check forbiddenFlagProblems("f", "--CHECKS:OFF").len == 1
+    check forbiddenFlagProblems("f", "--overflowChecks:off").len == 1
+    check forbiddenFlagProblems("f", "# --panics:on must stay off").len == 0
+    check forbiddenFlagProblems("f", "--checks:on\n--panics:off").len == 0
+
+  const container = "function Build([string] $out = $exe, [string] $cache = 'c', [string[]] $extra = @()) {\n" &
+                    "  & nim c @buildFlags @extra `\n}\n" &
+                    "$buildFlags = @('--hints:off', '-d:release', $versionDef)\n" &
+                    "Build\nBuild $seamExe 'C:\\nc\\windd-seam' @('-d:winddNobufSeam')\n"
+
+  test "the release and seam pair through one Build holds":
+    check seamBuildProblems(container).len == 0
+
+  test "a seam build with another flag, a third build or no release flag fails":
+    check seamBuildProblems(container.replace("@('-d:winddNobufSeam')",
+                                              "@('-d:winddNobufSeam', '--opt:none')")).len > 0
+    check seamBuildProblems(container & "Build 'x'\n").len > 0
+    check seamBuildProblems(container.replace("'-d:release', ", "")).len > 0
+    check seamBuildProblems(container.replace("[string[]] $extra = @()", "[string[]] $extra = @('--opt:none')")).len > 0
+    check seamBuildProblems(container & "& nim c @buildFlags @extra again\n").len > 0
+
+  test "a check turned off in a module fails, in either spacing, not in a comment":
+    check checksOffProblems("m.nim", "{.push boundChecks: off.}\n").len == 1
+    check checksOffProblems("m.nim", "{.push overflowChecks:off, rangeChecks:off.}\n").len == 1
+    check checksOffProblems("m.nim", "{.checks: off.}\n").len == 1
+    check checksOffProblems("m.nim", "# {.push boundChecks: off.}\n").len == 0
+    check checksOffProblems("m.nim", "{.push boundChecks: on.}\n").len == 0
+
 # ---- The rules, on the real tree ------------------------------------------------
+
+suite "the check policy holds on the real tree":
+  test "nim.cfg: every check line outside @if":
+    let problems = cfgProblems(readFile(repo / "nim.cfg"))
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "the release and seam exes differ only by -d:winddNobufSeam":
+    let problems = seamBuildProblems(readFile(repo / "tools" / "container.ps1"))
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "nothing sets -d:danger, --checks:off or --panics:on":
+    for name in ["tools/container.ps1", "dev.ps1", "nim.cfg"]:
+      let problems = forbiddenFlagProblems(name, readFile(repo / name))
+      for p in problems: echo p
+      check problems.len == 0
+
+  test "no module turns a check off but a named hot kernel":
+    for f in walkDirRec(repo / "src" / "windd"):
+      if f.endsWith(".nim"):
+        let problems = checksOffProblems(f.extractFilename, readFile(f))
+        for p in problems: echo p
+        check problems.len == 0
 
 suite "the rules hold on the real sources":
   test "the build flags came from the container script":

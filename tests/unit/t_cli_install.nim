@@ -6,9 +6,10 @@
 ## installs there (SetConsoleCtrlHandler needs no console), exit 0.
 
 import std/[os, unittest]
-import windd/cli
+import windd/[cli, errors]
 
 var calls = 0
+var phase = phNoCopy
 
 proc failing(): uint32 =
   inc calls
@@ -19,12 +20,12 @@ suite "Ctrl+C handling is installed for a copy only":
     calls = 0
 
   test "--help and --version never ask for it, and succeed when it would fail":
-    check runCli(@["--help"], failing) == 0
-    check runCli(@["--version"], failing) == 0
+    check runCli(@["--help"], phase, failing) == 0
+    check runCli(@["--version"], phase, failing) == 0
     check calls == 0
 
   test "list never asks for it":
-    discard runCli(@["list"], failing)
+    discard runCli(@["list"], phase, failing)
     check calls == 0
 
   test "a copy that cannot install it exits 2 and creates nothing":
@@ -34,7 +35,7 @@ suite "Ctrl+C handling is installed for a copy only":
     let dst = dir / "dst.bin"
     writeFile(src, "data")
     removeFile(dst)
-    check runCli(@["if=" & src, "of=" & dst], failing) == 2
+    check runCli(@["if=" & src, "of=" & dst], phase, failing) == 2
     check calls == 1
     check not fileExists(dst)
     removeDir(dir)

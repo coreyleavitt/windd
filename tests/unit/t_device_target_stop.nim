@@ -7,7 +7,7 @@
 ## result".
 
 import std/unittest
-import windd/[cli, interrupt, stop, win32, win32io]
+import windd/[cli, errors, interrupt, stop, win32, win32io]
 
 proc installed(): uint32 = 0
   ## The test set the interrupt up itself (initInterrupt); runCli installs none.
@@ -31,13 +31,15 @@ suite "a device target is refused with the same exit whenever the press lands":
       createThread(p.thread, pressMain, addr p)
       doAssert waitAny([stopSignal().waitable], 5000) == 0
       check stopSignal().stopped
-      let code = runCli(@["if=nul", "of=" & target], installed)
+      var phase = phNoCopy
+      let code = runCli(@["if=nul", "of=" & target], phase, installed)
       interruptDone()
       joinThread(p.thread)
       check code == 1
 
     test "of=" & target & " with no stop exits 1":
       initInterrupt(ownThreadHandle())
-      let code = runCli(@["if=nul", "of=" & target], installed)
+      var phase = phNoCopy
+      let code = runCli(@["if=nul", "of=" & target], phase, installed)
       interruptDone()
       check code == 1

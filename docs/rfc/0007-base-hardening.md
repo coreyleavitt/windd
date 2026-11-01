@@ -55,7 +55,7 @@ body  = "Decided: saturate, not validate. Every int64 sum, product and bound che
 [[slice]]
 id    = "s2b"
 title = "The shipped exe keeps its runtime checks, and a Defect is a reported internal error with exit 6"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_internal_error.nim"
 body  = "Evidenced before this slice: the compiler's config (C:/nim/2.2.10-patched/config/nim.cfg:72-94 in the project image) turns the checks off only under danger or quick, so -d:release already keeps them and an overflow in today's exe is an OverflowDefect that exits 1, the refusal code. This slice therefore pins a policy nothing holds and gives a Defect its own exit; it does not turn checks on. Modules: nim.cfg, src/windd.nim, src/windd/cli.nim, errors.nim, help.nim, faults.nim, tests/e2e/t_internal_error.nim (new), tests/unit/t_compile_rules.nim, bench/checks.ps1, docs/rfc/0001-review.md. nim.cfg: the five check lines (boundChecks, overflowChecks, rangeChecks, objChecks, fieldChecks) plus `--assertions:on`, unconditional, so unit builds and the exe are identical; only `--stacktrace:off` sits under `@if release`; never -d:danger; `--panics` stays unset (off); the exception mode is pinned in nim.cfg once fact j is probed. A lint in t_compile_rules asserts the check lines are not inside any `@if`, and a build-flag equivalence lint asserts the release exe and the seam exe differ only by -d:winddNobufSeam and that nothing in tools/container.ps1, dev.ps1 or nim.cfg sets -d:danger, --checks:off or --panics:on; a grep of src/windd allows a `{.push ...Checks: off.}` only on a hot kernel this slice names. src/windd.nim: the handler is total. Today windd.nim:6-15 calls `commandLineArgs()` (:8), handles its failure, calls `runCli` (:13) and runs `interruptDone()` on both paths (:11, :14); `installInterrupt` is not here but is runCli's `installStop` parameter (cli.nim:240), called for `aCopy` only (:273). One `except Exception` (a Defect or a CatchableError that escaped) wraps `commandLineArgs`, the usage branch and `runCli` together; inside it the message goes to stderr through output.nim inside a nested last-resort `try ... except Exception: discard`, then the exit code is 6 unconditionally; interruptDone() still runs. The message says where the run was: `runCli(args, phase: var Phase)` writes a local the shell owns, so there is no cli global; `Phase` has four values (phNoCopy, the initial one, so a Defect in `list` or `--help` claims nothing about a target; before the copy, set at `aCopy`, when an empty target may have been created; during; after, set where `copy` returns at cli.nim:214), so a Defect in the summary is still exit 6 but says the copy loop had finished (the final flush at :226 is still ahead), and one before the copy says a target may exist. errors.nim: ExitClass gains ecInternal, mapped to 6 in exitCode. help.nim: one exit line (the golden is regenerated and the diff is that line only). faults.nim: three seam-only Defect markers, one per phase the message claims. The first's trigger is a real IndexDefect from a bounds check on a runtime-sized seq in a transfer method, reached through at least two `raises: []` frames (engine, then an endpoint method, then faults), never a constant the compiler folds, while the other slot is pending on a `.hang.`-style record; it is one-shot (it settles its record, then raises once), so a `finish` re-entered by the drain (engine.nim:51-58) cannot skip the other slot, and 'both slots finished' is observable: without the drain's cancel and finish the process hangs and the vector's time bound goes red. The second is an int64 overflow computed from a runtime value in `flush`, which runs after `copy` returned (cli.nim:226), so the message says the copy loop had finished. The third is in the `storage` hook after CREATE_NEW, so the message says a target may exist and the empty target does. The release exe has no Defect trigger: its exit-6 liveness rests on the build-flag equivalence lint plus the seam run, and the release run asserts the help line only. Rule: the console handler thread (interrupt.nim:63-107) is outside the shell, so its body stays Defect-free by construction (it indexes nothing and allocates nothing; reviewed, and listed review-only in the property table). Rangechecks audit: list and review every narrowing conversion in src/windd alongside the offset math (int64 to uint32/DWORD at the ioctl and read/write sites in win32io, win32file, win32device, devquery and win32inventory; `uint32(unit)` at win32file.nim:348; `uint32(status)` at probe.nim:20 and win32handle.nim:28 and :118; the `uint16` UNICODE_STRING lengths at win32inventory.nim:242-243 and :250; `int32(s.len)` at wide.nim:9, :12, :16, :26-27 and :31; `DWORD(w.len - 1)` at output.nim:36), each either proven in range by an earlier check or accepted as a Defect. t_internal_error runs the release exe and the seam exe: each marker exits 6 with its phase's message and no stack. Red-when-removed: it builds the seam exe a second time with `--overflowChecks:off` on the command line (which beats the cfg) and asserts the overflow case no longer exits 6. t_internal_error is also in the gates of s6a, s6b and s6c (they push raises: [] on the frames fact j is about). Bench: bench/checks.ps1 on the SAME sha built as shipped and with the checks overridden off on the command line, which records the cost the exe keeps paying; the figure is process CPU time, median of N; a delta under 2% is acceptable; above it, local `{.push boundChecks: off.}` on the named hot kernel, never global. The RFC-0001 exit-table change is recorded as an amendment note appended to docs/rfc/0001-review.md in this same commit (heading 'Amendments', naming exit 6 and pointing at this RFC's Exit table change), not as a silent edit of 0001's table text. Fact j's probe asserts the stronger property that no statement after the raising call executes; fact l scopes the exit-6 promise. Needs: s1 (fact j), s2a, s0a, s0b. Gate: tests/e2e/t_internal_error.nim."
 
@@ -668,6 +668,20 @@ certified sha (gates never run in the live checkout):
    unrelated drift and spread up to 37% IQR, so s2b must compare its two builds
    back to back in one session. The bound is s2b's to record; it must exceed the
    spread above, not be fitted to a reading.
+   Delta (s2b, one tree, shipped against every check line off on the command line,
+   `bench/build_unchecked.nim`; 6 alternating invocations each, N = 15): 1,864
+   against 1,865 Mcycles, -0.06%, under the 2% rule and under what the bench can
+   resolve, so no kernel takes a local push. Invocation medians spanned 0.71% and
+   1.07%. The two exes differ (557,568 and 506,880 bytes), so the override took.
+   The absolute baseline does not reproduce across sessions: that session read 9%
+   above 1,707, and the same exe read 1,864 and then 1,759 an hour apart. This
+   tree against 9945ae2 in one session (4 alternating invocations each) was 1,759
+   against 1,775, -0.86%: drift, not code. So this item is run that way, and not
+   against the number: `bench/checks.ps1 -Against <worktree at 9945ae2>\bin\windd.exe
+   -OtherTree`, at least 5 rounds. Bound: the certified sha's median of medians is
+   at most 5% above 9945ae2's. That exceeds the spread above (a single invocation's
+   IQR/median to 4.2%) and the widest span of invocation medians seen in one
+   session (4.98%); the readings it is checked against were -0.06% and -0.86%.
 5. The full container gate (`dev.ps1 test`, every test file, from a
    worktree at the certified sha) is green, and `host.yml` is dispatched
    green at that sha, after the interim dispatches named in Testing.
@@ -692,7 +706,9 @@ Each later RFC names where it benefits:
   skip the unlock. Volume targets (its s4) need `EndpointSpec` (s3b1).
   Guards must key on the device number read from the opened handle, never
   the spec. Note for 0002: unlock and dismount cleanup must live in a
-  destructor or a `finally`, never straight-line code after the copy.
+  `finally` or a `defer`, never straight-line code after the copy and never in
+  a destructor alone: a Defect through `raises: []` frames skips their
+  destructors (fact l).
 - **0003 (throughput).** The ring of in-flight `Io` records does offset
   arithmetic on source and target positions concurrently; `Pos[S]` (s22c)
   and the retyped `Io.off` (s23) make a mixed-space offset a compile error.
@@ -847,7 +863,12 @@ from a bounds check on a runtime-sized seq, reached through at least two
 `raises: []` frames (engine, an endpoint method, faults), never a constant the
 compiler folds; `t_internal_error` is also in the gates of s6a-c. s2b audits
 the rangeChecks narrowing sites (int64 to uint32/DWORD conversions in
-src/windd) alongside the offset math and lists them in the commit.
+src/windd) alongside the offset math and lists them in the commit. Probed there:
+`--rangeChecks` guards a conversion to a signed type or a range only. One to an
+unsigned type (`uint32`, `DWORD`, `uint16`, `csize_t`) truncates silently, in
+every build, so such a site cannot be accepted as a Defect: it is proven in range
+or it is a bug. That is also why `uint32(status)` on an NTSTATUS reinterprets the
+bits instead of raising.
 
 Measure with `bench/checks.ps1`: process CPU time (not wall time), median of N
 runs (N stated in the script), the delta measured by building the SAME sha as
@@ -855,7 +876,7 @@ shipped and with the checks overridden off (baseline at s0b, delta at s2b), so
 the figure is the cost the exe keeps paying. A delta
 under 2% is acceptable; above it, the hot kernel gets a local
 `{.push boundChecks: off.}` (compose; 0004's hash loop), never a global
-switch. Eases 0002 (cleanup always runs) and 0004/0005 (offset math on
+switch. Eases 0002 (a `finally` always runs) and 0004/0005 (offset math on
 untrusted sizes).
 
 **A2 — `raises: []` per module (s1, s5, s6).** Every module but `cli.nim`
@@ -1458,7 +1479,7 @@ removed fact leaves its letter unused.
 | h | `strictCaseObjects` accepts an `and` guard chain | s10 (then s24) | nest the guards |
 | j | A Defect propagating through `raises: []` frames under `--mm:orc`'s default exception mode still reaches `except` in `windd.nim` (goto-exceptions may skip error checks after raise-free calls); the outcome pins the exception mode in `nim.cfg` | s1: holds. Goto exceptions under the release flags, through two or more `raises: []` frames, by index, overflow, doAssert and raise, in a plain call, a method, a closure and a try/finally: `except` is reached and no statement after the raising call runs, only the finally. The generated C tests the error flag after every Nim call, `raises: []` included. `nim.cfg` pins `--exceptions:goto`; `--panics:on` removes that test and makes a Defect fatal where it strikes, so it stays off. Held by `tests/compilefail/cf_defect_through_raises.nim` in `t_compile_rules`; fallback not needed | `--exceptions:setjmp`, or no `raises: []` in the release build |
 | k | `startProcess` with `waitForExit(timeout)` and `kill` works inside the container test runner (`execCmdEx` has no timeout) | s1: `startProcess` and `kill` work. `waitForExit(timeout)` does not fit: on Windows it kills the child at the timeout and returns 0 (a child sleeping 30 s returned 0 from `waitForExit(500)`), so a hang reads as a pass. `t_compile_rules` polls `running` against its own deadline through `tests/support/spawn.nim`, which also drains the pipes: `outputStream.readAll` returned only the child's first write. Fallback not needed | `dev.ps1` runs the compile-fail fixtures as a script step |
-| l | A Defect unwinding runs destructors (the scope of the exit-6 promise) | s2b | the promise shrinks to message, exit 6 and `interruptDone()` |
+| l | A Defect unwinding runs destructors (the scope of the exit-6 promise) | s2b: does not hold, so the fallback applies. Under the release flags, an object with `=destroy` local to a `raises: []` frame the Defect crosses was not destroyed, in a plain frame, beside a `defer`, or around a try/finally. Destruction is not reliable in such a frame either way (a frame with further calls did run its own). The `finally` body and the `defer` always ran, and the same frame raising a tracked ValueError destroyed its local. Promised: message, exit 6, `interruptDone()`, and whatever is in a `finally`, so the drain holds; a process exit closes the handles the destructors would have | the promise shrinks to message, exit 6 and `interruptDone()` |
 | m | gcsafe closure aliases that capture cli locals | evidenced at `cli.nim:209-213`: the progress closure is `raises: [], gcsafe` and captures `seen`, `prog`, `started` and `width`; no probe | n/a |
 | n | A `func` can call the vendored results constructors | s7 | a local wrapper marked `{.noSideEffect.}` |
 | o | `importc` procs without a `tags` pragma are or are not rejected under `tags: []` | s1: not rejected, and `func` does not reject them either: the compiler exempts importc from noSideEffect. A tags pragma on the importc is rejected, and `echo` carries no tag (`tests/compilefail/cf_tags_blind_spots.nim`). So `tags: []` and `func` do not prove a module avoids win32; s4's poison does. plan, admit and operands declare no importc | mark each importc used by a pure module, or move it out |

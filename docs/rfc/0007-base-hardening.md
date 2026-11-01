@@ -153,7 +153,7 @@ body  = "A declared mechanical sweep, same shape as s5a. Modules: devdesc.nim, i
 [[slice]]
 id    = "s5c"
 title = "{.push raises: [], tags: [].} on the trace formatters"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "The pure formatter half of trace.nim after s3c. Modules: trace.nim, rules.list. Output unchanged. Needs: s3c, s1. Gate: tests/unit/t_compile_rules.nim."
 

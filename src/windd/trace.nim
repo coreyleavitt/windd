@@ -7,6 +7,8 @@
 import std/[options, strutils]
 import errors, openinfo, probetypes
 
+{.push raises: [], tags: [].}
+
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
 proc roleName(role: Role): string = (if role == rSrc: "src" else: "dst")

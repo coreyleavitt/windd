@@ -62,7 +62,7 @@ proc childMain*() =
   of "stopped-plain": discard stoppedBeforeCopy("out.bin", false)
   of "stopped-created": discard stoppedBeforeCopy("out.bin", true)
   of "install-failure":
-    proc failing(): Win32Code = errAccessDenied
+    proc failing(): Result[void, Cause] = err(systemCause(errAccessDenied))
     var phase = phNoCopy
     discard runCli(@["if=in.bin", "of=out.bin"], phase, failing)
   else: quit "unknown golden child mode: " & mode, 99

@@ -7,9 +7,10 @@
 ## result".
 
 import std/unittest
-import windd/[cli, errors, interrupt, stop, stopwait, win32, win32io, wincodes]
+import vendor/results
+import windd/[cli, errors, interrupt, stop, stopwait, win32, win32io]
 
-proc installed(): Win32Code = errSuccess
+proc installed(): Result[void, Cause] = ok()
   ## The test set the interrupt up itself (initInterrupt); runCli installs none.
 
 type Press = object
@@ -18,10 +19,12 @@ type Press = object
 proc pressMain(p: ptr Press) {.thread.} =
   discard handleCtrl(CTRL_C_EVENT)
 
-proc ownThreadHandle(): Handle =
+proc ownThreadHandle(): ThreadHandle =
   let me = getCurrentProcess()
-  doAssert duplicateHandle(me, getCurrentThread(), me, addr result, 0, 0,
+  var dup: Handle
+  doAssert duplicateHandle(me, getCurrentThread(), me, addr dup, 0, 0,
                            DUPLICATE_SAME_ACCESS) != 0
+  ThreadHandle(dup)
 
 suite "a device target is refused with the same exit whenever the press lands":
   for target in ["disk:0", "vol:C"]:

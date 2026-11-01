@@ -4,7 +4,8 @@
 ## for a test to read through `isShielded`; no handler cancels on it.
 
 import std/atomics
-import windd/[endpoint, stop, win32, win32io]
+import vendor/results
+import windd/[stop, win32, win32own]
 
 const FSCTL_REQUEST_OPLOCK* = 0x00090240'u32
   ## Pends on a granted oplock until another open breaks it.
@@ -12,7 +13,7 @@ const FSCTL_REQUEST_OPLOCK* = 0x00090240'u32
 type
   TestStop* = ref object
     flag: Atomic[bool]      # a ref: the signal holds this field's address
-    ev: OsHandle
+    ev: Owned[EventHandle]
     region: Region          # likewise
     sig*: StopSignal
 
@@ -22,11 +23,12 @@ proc newTestStop*(withWake = true): TestStop =
   result.flag.store(false)
   initRegion(result.region)
   if withWake:
-    result.ev = OsHandle(h: createEventW(nil, 1, 0, nil))
-    result.sig = initStop(addr result.flag, Waitable(result.ev.h), addr result.region)
+    var made = adopt(createEventW(nil, 1, 0, nil))
+    result.ev = move(made.get)
+    result.sig = initStop(addr result.flag, waitable(borrow(result.ev)), addr result.region)
   else:
     result.sig = initStop(addr result.flag, region = addr result.region)
 
 proc trigger*(t: TestStop) =
   t.flag.store(true)
-  if t.ev.h != nil: discard setEvent(t.ev.h)
+  if held(t.ev): discard setEvent(borrow(t.ev))

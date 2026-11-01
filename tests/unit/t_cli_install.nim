@@ -6,14 +6,15 @@
 ## installs there (SetConsoleCtrlHandler needs no console), exit 0.
 
 import std/[os, unittest]
-import windd/[cli, errors, wincodes]
+import vendor/results
+import windd/[cli, errors, win32error, wincodes]
 
 var calls = 0
 var phase = phNoCopy
 
-proc failing(): Win32Code =
+proc failing(): Result[void, Cause] =
   inc calls
-  errAccessDenied
+  err(systemCause(errAccessDenied))
 
 suite "Ctrl+C handling is installed for a copy only":
   setup:

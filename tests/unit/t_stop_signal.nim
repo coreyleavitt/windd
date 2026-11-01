@@ -41,7 +41,7 @@ suite "constructing a stop signal":
     let p = getCurrentProcess()
     doAssert duplicateHandle(p, getCurrentThread(), p, addr me, 0, 0,
                              DUPLICATE_SAME_ACCESS) != 0
-    initInterrupt(me)
+    initInterrupt(ThreadHandle(me))
     check stopSignal().hasWake
     interruptDone()
 

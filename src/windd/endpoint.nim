@@ -22,20 +22,16 @@
 include "warnings.inc"
 
 import vendor/results
-import errors, identity, openinfo
+import errors, identity, openinfo, win32types
 
 {.push raises: [].}
-export results, errors, identity, openinfo
+export results, errors, identity, openinfo, win32types.Waitable
 
 type
   IoResult* = Result[int, WinddError]
   VoidResult* = Result[void, WinddError]
 
   IoKind* = enum ioRead, ioWrite
-
-  Waitable* = distinct pointer
-    ## What an executor waits on for one pending transfer: a Win32 event handle
-    ## (stopwait.waitAny), nil when the record settles inside start.
 
   Started* = enum
     stDone      ## settled inside start: poll is true, finish returns at once

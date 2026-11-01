@@ -18,7 +18,8 @@ import ../support/[manualendpoint, teststop]
 const cancelled = errOperationAborted
 
 type Pending = object
-  server, client, ev: Handle
+  server, client: Handle
+  ev: EventHandle
   ov: Overlapped
   buf: array[16, byte]
   got: DWORD
@@ -41,7 +42,7 @@ proc poke(p: Pending) =
   discard writeFile(p.client, addr one[0], 1, addr n, nil)
 
 proc close(p: Pending) =
-  for h in [p.server, p.client, p.ev]: discard closeHandle(h)
+  for h in [p.server, p.client, Handle(p.ev)]: discard closeHandle(h)
 
 suite "awaitOverlapped":
   test "a stop cancels the pending operation and reports 995 once it has settled":
@@ -120,7 +121,7 @@ suite "awaitOverlapped":
 # it, with a cancel that reaches nothing: it completes despite the cancel. A
 # hand-held OVERLAPPED and IOSB: the status word is the test's to write.
 type LateCompletion = object
-  ev: Handle
+  ev: EventHandle
   ov: Overlapped
   iosb: IoStatusBlock
   thread: Thread[ptr LateCompletion]
@@ -145,9 +146,9 @@ suite "an operation that completes despite the cancel stays a success":
     let ts = newTestStop()
     ts.trigger()
     var got: DWORD
-    let r = awaitOverlapped(l.ev, addr l.ov, ts.sig, addr got)
+    let r = awaitOverlapped(Handle(l.ev), addr l.ov, ts.sig, addr got)
     joinThread(l.thread)
-    discard closeHandle(l.ev)
+    discard closeHandle(Handle(l.ev))
     check r.isOk
     if r.isOk: check r.get.get == 1
 
@@ -156,9 +157,9 @@ suite "an operation that completes despite the cancel stays a success":
     l.startLate()
     let ts = newTestStop()
     ts.trigger()
-    let r = settled(l.ev, l.iosb, STATUS_PENDING, ts.sig)
+    let r = settled(Handle(l.ev), l.iosb, STATUS_PENDING, ts.sig)
     joinThread(l.thread)
-    discard closeHandle(l.ev)
+    discard closeHandle(Handle(l.ev))
     check r.isOk
     if r.isOk: check r.get == NtStatus(0)
 
@@ -196,7 +197,7 @@ proc settle(s: Scripted): Settled =
   s.isPending = false
   s.answers
 
-proc unsignalled(): Waitable = Waitable(createEventW(nil, 1, 0, nil))
+proc unsignalled(): Waitable = waitable(createEventW(nil, 1, 0, nil))
 
 # FSCTL_REQUEST_OPLOCK stays pending until another handle breaks the oplock, so
 # it is an ioctl the test can leave in flight (t_stop_device holds why it is not
@@ -309,9 +310,9 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
   test "a refused wait with a stop whose own wake is refused settles plainly":
     var flag: Atomic[bool]
     let closed = createEventW(nil, 1, 0, nil)
-    discard closeHandle(closed)
+    discard closeHandle(Handle(closed))
     let s = scripted()
-    check awaitOrStop(s, initStop(addr flag, Waitable(closed))).isOk
+    check awaitOrStop(s, initStop(addr flag, waitable(closed))).isOk
     check s.log == @["settle"]
 
 suite "awaitOrStop guarantee 3: err(Stopped) is a stop that won over a settled operation":
@@ -325,7 +326,7 @@ suite "awaitOrStop guarantee 3: err(Stopped) is a stop that won over a settled o
 
   test "with no stop every settled answer is ok, for the caller's finish to read":
     for settled in Settled:
-      let s = scripted(settled, wakeOn = Waitable(createEventW(nil, 1, 1, nil)))
+      let s = scripted(settled, wakeOn = waitable(createEventW(nil, 1, 1, nil)))
       let ts = newTestStop()
       check awaitOrStop(s, ts.sig).isOk
       check s.log == @["settle"]

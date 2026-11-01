@@ -12,10 +12,17 @@ type
   DWORD* = uint32
   Handle* = pointer
 
+  EventHandle* = distinct pointer   ## fails with NULL
+  ThreadHandle* = distinct pointer  ## fails with NULL
+
+  Waitable* = distinct pointer
+    ## What a wait waits on, of whatever kind: an event, or the file object
+    ## win32handle waits on beside the stop. Nil when a record settles inside start.
+
   Overlapped* {.pure.} = object
     internal*, internalHigh*: uint
     offset*, offsetHigh*: uint32
-    hEvent*: Handle
+    hEvent*: EventHandle
 
   IoStatusBlock* = object
     status*: pointer
@@ -196,6 +203,9 @@ const
 const DUPLICATE_SAME_ACCESS* = 0x2'u32
 
 # ---- console control events (interrupt) ----
+
+proc waitable*(e: EventHandle): Waitable = Waitable(e)
+  ## The explicit view of an event as what a wait takes.
 
 type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}
 

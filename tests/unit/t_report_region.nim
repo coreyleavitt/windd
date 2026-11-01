@@ -17,10 +17,11 @@
 ## cancel is aimed at), with the handler's logic driven through `handleCtrl`.
 
 import std/[atomics, os, strutils, unittest]
-import windd/[cli, errors, interrupt, wide, win32, wincodes]
+import vendor/results
+import windd/[cli, errors, interrupt, wide, win32]
 import ../support/scratch
 
-proc installed(): Win32Code = errSuccess
+proc installed(): Result[void, Cause] = ok()
   ## The test drives the handler itself (handleCtrl); runCli installs none.
 
 {.push stdcall, dynlib: "kernel32.dll".}
@@ -37,7 +38,7 @@ const
 type
   Worker = object
     args: seq[string]
-    ready, go, done: Handle
+    ready, go, done: EventHandle
     me: Handle                  # a real handle to the worker thread
     code: Atomic[int]
     thread: Thread[ptr Worker]
@@ -52,7 +53,7 @@ proc workerMain(w: ptr Worker) {.thread.} =
   doAssert duplicateHandle(proc0, getCurrentThread(), proc0, addr w.me, 0, 0,
                            DUPLICATE_SAME_ACCESS) != 0
   discard setEvent(w.ready)
-  doAssert waitForSingleObject(w.go, boundMs.uint32) == WAIT_OBJECT_0
+  doAssert waitForSingleObject(waitable(w.go), boundMs.uint32) == WAIT_OBJECT_0
   {.cast(gcsafe).}:
     var phase = phNoCopy
     w.code.store(runCli(w.args, phase, installed))
@@ -86,8 +87,8 @@ proc pressDuringReport(args: seq[string]): Report =
   w.go = createEventW(nil, 1, 0, nil)
   w.done = createEventW(nil, 1, 0, nil)
   createThread(w.thread, workerMain, addr w)
-  doAssert waitForSingleObject(w.ready, boundMs.uint32) == WAIT_OBJECT_0
-  initInterrupt(w.me)
+  doAssert waitForSingleObject(waitable(w.ready), boundMs.uint32) == WAIT_OBJECT_0
+  initInterrupt(ThreadHandle(w.me))
   discard setEvent(w.go)
 
   # The report is blocked once the pipe is full.
@@ -118,12 +119,12 @@ proc pressDuringReport(args: seq[string]): Report =
       if readFile(server, addr chunk[0], DWORD(min(n, uint32(chunk.len))),
                   addr read, nil) != 0:
         result.got += int(read)
-    elif waitForSingleObject(w.done, 0) == WAIT_OBJECT_0:
+    elif waitForSingleObject(waitable(w.done), 0) == WAIT_OBJECT_0:
       break
     else:
       sleep(1)
       waited += 1
-  result.finished = waitForSingleObject(w.done, 0) == WAIT_OBJECT_0
+  result.finished = waitForSingleObject(waitable(w.done), 0) == WAIT_OBJECT_0
   # Whatever is left after the worker returned.
   while queued(server) > 0:
     var read: DWORD
@@ -135,7 +136,7 @@ proc pressDuringReport(args: seq[string]): Report =
   if result.finished: joinThread(w.thread)
   result.code = w.code.load()
   discard SetStdHandle(stdErrorHandle, savedErr)
-  for h in [client, server, w.ready, w.go, w.done]: discard closeHandle(h)
+  for h in [client, server, Handle(w.ready), Handle(w.go), Handle(w.done)]: discard closeHandle(h)
 
 proc longDir(root: string; chars: int; create: bool): string =
   ## `\\?\<root>\ddd...\ddd...` made of 200-character components, `chars` long

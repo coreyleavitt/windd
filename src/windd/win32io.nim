@@ -15,7 +15,7 @@
 
 include "warnings.inc"
 
-import endpoint, stopwait, win32, win32error
+import endpoint, stopwait, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -25,7 +25,7 @@ type
 
   Win32Io* = ref object of Io
     ov: Overlapped
-    ev: OsHandle         # the record's own manual-reset event; ov.hEvent aliases it
+    ev: Owned[EventHandle]   # the record's own manual-reset event; ov.hEvent aliases it
 
 proc `=destroy`(f: OsHandle) =
   if f.h != nil and f.h != invalidHandleValue:
@@ -36,13 +36,13 @@ proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}
 proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   ## A record with its event. The event failing to exist is an allocation
   ## failure (exit 2), before any I/O.
-  let ev = createEventW(nil, 1, 0, nil)
-  if ev == nil:
+  var made = adopt(createEventW(nil, 1, 0, nil))
+  if made.isErr:
     return Result[Io, WinddError].err(
-      inContext(lastError(), opAlloc, role, 0, spelling, "creating the transfer event"))
-  let w = Win32Io(ev: OsHandle(h: ev))
-  w.ov.hEvent = ev
-  w.setWake(Waitable(ev))
+      inContext(made.error, opAlloc, role, 0, spelling, "creating the transfer event"))
+  let w = Win32Io(ev: move(made.get))
+  w.ov.hEvent = borrow(w.ev)
+  w.setWake(waitable(borrow(w.ev)))
   Result[Io, WinddError].ok(Io(w))
 
 proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind;
@@ -113,7 +113,7 @@ proc overlappedOp*(h: Handle; io: Io): (Handle, ptr Overlapped) =
 proc pending*(p: (Handle, ptr Overlapped)): bool =
   p[1].internal == uint(uint32(STATUS_PENDING))
 
-proc wake*(p: (Handle, ptr Overlapped)): Waitable = Waitable(p[1].hEvent)
+proc wake*(p: (Handle, ptr Overlapped)): Waitable = waitable(p[1].hEvent)
 
 proc cancel*(p: (Handle, ptr Overlapped)) = discard cancelIoEx(p[0], p[1])
 

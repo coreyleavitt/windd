@@ -24,11 +24,17 @@
 ## The handler runs on a thread the system creates and takes no argument, so
 ## what it reads is the one process global here, `state`. It touches only that
 ## object's flag, events and region, indexes nothing and allocates nothing.
+##
+## The system can start that thread at any moment until the process is gone, and
+## nothing can make it wait or tell it to stay away, so `state` outlives it: its
+## events are closed only by the system at process end, or when a later
+## `initInterrupt` replaces them (a test's, with its handler threads joined).
 
 include "warnings.inc"
 
 import std/atomics
-import endpoint, stop, win32, win32error, wincodes
+import vendor/results
+import errors, stop, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -36,10 +42,16 @@ type Interrupt = object
   flag: Atomic[bool]
   handling: Atomic[bool]   # a press is being handled; the next one is the override
   rounds: Atomic[int]      # passes the handler has made through {check region, cancel}
-  stopEvent: Handle        # manual-reset, set by the handler beside the flag
-  finished: Handle         # manual-reset, set when the main thread is done
-  mainThread: Handle       # a real handle to the thread to cancel, for CancelSynchronousIo
+  stopEvent: Owned[EventHandle]    # manual-reset, set by the handler beside the flag
+  finished: Owned[EventHandle]     # manual-reset, set when the main thread is done
+  mainThread: Owned[ThreadHandle]  # a real handle to the thread to cancel, for CancelSynchronousIo
   region: Region
+
+proc `=destroy`(s: Interrupt) =
+  ## Nothing: a global's destructor runs at the end of the main module, and a press
+  ## then would find its events closed. The fields are replaced by assignment, which
+  ## does close what they held, and the system closes the last ones.
+  discard
 
 var state: Interrupt
 
@@ -55,8 +67,8 @@ proc stopSignal*(): StopSignal =
   ## The process's stop signal: the flag and the event the handler sets. Valid
   ## once `initInterrupt` has run (`installInterrupt` does). Before it, the
   ## signal could never wake a wait, which is a caller's bug, not a value.
-  doAssert state.stopEvent != nil, "stopSignal: initInterrupt has not made the stop event"
-  initStop(addr state.flag, Waitable(state.stopEvent), addr state.region)
+  doAssert held(state.stopEvent), "stopSignal: initInterrupt has not made the stop event"
+  initStop(addr state.flag, waitable(borrow(state.stopEvent)), addr state.region)
 
 proc cancelRounds*(): int =
   ## How many times the handler has decided whether to cancel (and cancelled,
@@ -78,7 +90,7 @@ proc handleCtrl*(ctrlType: DWORD): bool =
       # and ends the process.
       if state.handling.exchange(true): return false
       state.flag.store(true)
-      if state.stopEvent != nil: discard setEvent(state.stopEvent)
+      if held(state.stopEvent): discard setEvent(borrow(state.stopEvent))
       # A blocked synchronous call (an open, probe, flush or set-end) does not
       # watch the event: abort it. The main thread then runs its normal path
       # to exit 4; a write in flight is overlapped, which this does not touch.
@@ -96,12 +108,12 @@ proc handleCtrl*(ctrlType: DWORD): bool =
       let started = getTickCount64()
       while true:
         locked(state.region):
-          if state.region.mayCancel and state.mainThread != nil:
-            discard cancelSynchronousIo(state.mainThread)
+          if state.region.mayCancel and held(state.mainThread):
+            discard cancelSynchronousIo(borrow(state.mainThread))
         discard state.rounds.fetchAdd(1)
         # No event to wait on (initInterrupt partly failed): do not spin.
-        if state.finished == nil: break
-        if waitForSingleObject(state.finished, cancelPeriodMs) != WAIT_TIMEOUT: break
+        if not held(state.finished): break
+        if waitForSingleObject(waitable(borrow(state.finished)), cancelPeriodMs) != WAIT_TIMEOUT: break
         if ctrlType == CTRL_CLOSE_EVENT and
            getTickCount64() - started >= uint64(closeWaitMs): break
       true
@@ -111,42 +123,48 @@ proc handleCtrl*(ctrlType: DWORD): bool =
 proc handler(ctrlType: DWORD): int32 {.stdcall.} =
   if handleCtrl(ctrlType): 1 else: 0
 
-proc initInterrupt*(target: Handle): Win32Code {.discardable.} =
+proc adoptInto[K](slot: var Owned[K]; raw: K; first: var Result[void, Cause]) =
+  ## `slot` holds `raw`, or nothing with `first` saying why if nothing has yet.
+  var made = adopt(raw)
+  if made.isOk:
+    slot = move(made.get)
+  else:
+    slot = Owned[K]()
+    if first.isOk: first = Result[void, Cause].err(made.error)
+
+proc initInterrupt*(target: ThreadHandle): Result[void, Cause] {.discardable.} =
   ## Make the flag and the events, and adopt `target`: a real handle to the
   ## thread CancelSynchronousIo should reach (GetCurrentThread is only a
   ## pseudo-handle, valid on the calling thread alone; the caller duplicates
-  ## it). Owned from here and closed by interruptDone. Returns errSuccess, or the Win32
-  ## error of the first event that could not be made: without both events the
-  ## stop cannot wake a wait, which is a failure to install.
+  ## it). Owned from here and closed by interruptDone. Fails with the cause of
+  ## the first that could not be made: without both events the stop cannot wake
+  ## a wait, which is a failure to install.
   state.flag.store(false)
   state.handling.store(false)
   state.rounds.store(0)
-  state.finished = createEventW(nil, 1, 0, nil)
-  result = errSuccess
-  if state.finished == nil: result = lastError()
-  state.stopEvent = createEventW(nil, 1, 0, nil)
-  if state.stopEvent == nil and result == errSuccess: result = lastError()
-  state.mainThread = target
+  result = Result[void, Cause].ok()
+  adoptInto(state.finished, createEventW(nil, 1, 0, nil), result)
+  adoptInto(state.stopEvent, createEventW(nil, 1, 0, nil), result)
+  adoptInto(state.mainThread, target, result)
   initRegion(state.region)
 
-proc installInterruptFor*(thread: Handle): Win32Code =
+proc installInterruptFor*(thread: Handle): Result[void, Cause] =
   ## Install the handler for `thread`, the thread CancelSynchronousIo will
-  ## reach: duplicated here into a real handle. Returns errSuccess, or the Win32 error
-  ## of the step that failed (the duplicate, an event, the registration); the
-  ## caller reports it, since a run that cannot be stopped must not start.
+  ## reach: duplicated here into a real handle. Fails with the cause of the step
+  ## that failed (the duplicate, an event, the registration); the caller reports
+  ## it, since a run that cannot be stopped must not start.
   var self: Handle
   let me = getCurrentProcess()
   if duplicateHandle(me, thread, me, addr self, 0, 0, DUPLICATE_SAME_ACCESS) == 0:
-    return lastError()
-  let made = initInterrupt(self)
-  if made != errSuccess: return made
+    return err(lastCause())
+  ?initInterrupt(ThreadHandle(self))
   # A process started in a new process group has Ctrl+C disabled; clear that
   # first, then register the handler.
   discard setConsoleCtrlHandler(nil, 0)
-  if setConsoleCtrlHandler(handler, 1) == 0: return lastError()
-  errSuccess
+  if setConsoleCtrlHandler(handler, 1) == 0: return err(lastCause())
+  ok()
 
-proc installInterrupt*(): Win32Code =
+proc installInterrupt*(): Result[void, Cause] =
   ## Call on the main thread; see `installInterruptFor`.
   installInterruptFor(getCurrentThread())
 
@@ -154,13 +172,12 @@ proc interruptDone*() =
   ## The main thread has finished (summary printed, target finalised): release
   ## a handler thread that is waiting, and close the thread handle. Call on
   ## every path out of main.
-  if state.finished != nil: discard setEvent(state.finished)
+  if held(state.finished): discard setEvent(borrow(state.finished))
   # The handler reads `mainThread` under the region lock and cancels on it
   # there; the handle is taken out under the same lock and closed after, so
   # a cancel that read it has finished, and none can follow, before it is
-  # closed (never against a closed or reused handle).
-  var thread: Handle
+  # closed (never against a closed or reused handle). `thread` closes it on the
+  # way out of this proc.
+  var thread: Owned[ThreadHandle]
   locked(state.region):
-    thread = state.mainThread
-    state.mainThread = nil
-  if thread != nil: discard closeHandle(thread)
+    thread = move(state.mainThread)

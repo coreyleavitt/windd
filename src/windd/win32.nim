@@ -135,20 +135,20 @@ proc duplicateHandle*(srcProcess, src, dstProcess: Handle; dst: ptr Handle;
 proc setConsoleCtrlHandler*(handler: CtrlHandler; add: int32): int32
   {.importc: "SetConsoleCtrlHandler".}
 
-proc createEventW*(attrs: pointer; manualReset, initialState: int32; name: pointer): Handle
+proc createEventW*(attrs: pointer; manualReset, initialState: int32; name: pointer): EventHandle
   {.importc: "CreateEventW".}
 
-proc setEvent*(h: Handle): int32 {.importc: "SetEvent".}
+proc setEvent*(h: EventHandle): int32 {.importc: "SetEvent".}
 
-proc resetEvent*(h: Handle): int32 {.importc: "ResetEvent".}
+proc resetEvent*(h: EventHandle): int32 {.importc: "ResetEvent".}
 
-proc waitForSingleObject*(h: Handle; ms: DWORD): DWORD
+proc waitForSingleObject*(h: Waitable; ms: DWORD): DWORD
   {.importc: "WaitForSingleObject".}
 
 proc getTickCount64*(): uint64 {.importc: "GetTickCount64".}
   ## Milliseconds since boot; allocates nothing, so a console handler may use it.
 
-proc cancelSynchronousIo*(thread: Handle): int32
+proc cancelSynchronousIo*(thread: ThreadHandle): int32
   {.importc: "CancelSynchronousIo".}
   ## Cancels a synchronous (non-overlapped) call another thread is blocked in;
   ## that call fails with ERROR_OPERATION_ABORTED. The handle needs
@@ -160,7 +160,7 @@ proc acquireSRWLockExclusive*(l: ptr SrwLock) {.importc: "AcquireSRWLockExclusiv
 
 proc releaseSRWLockExclusive*(l: ptr SrwLock) {.importc: "ReleaseSRWLockExclusive".}
 
-proc waitForMultipleObjects*(count: DWORD; handles: ptr Handle; waitAll: int32;
+proc waitForMultipleObjects*(count: DWORD; handles: ptr Waitable; waitAll: int32;
                              ms: DWORD): DWORD
   {.importc: "WaitForMultipleObjects".}
 

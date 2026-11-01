@@ -17,8 +17,8 @@ type
     path: string
     stop: StopSignal
     hung: Atomic[int]          # the pending read's handle, once made
-    ready: Handle              # set when the probe's read is about to be issued
-    done: Handle
+    ready: EventHandle         # set when the probe's read is about to be issued
+    done: EventHandle
     outcome: Atomic[int]       # 0 = opened, else SetbackKind ord + 1
     text: string               # the error as rendered; read after `done`
     thread: Thread[ptr Run]
@@ -71,20 +71,20 @@ suite "the source read probe honours the stop (F90)":
     r.ready = createEventW(nil, 1, 0, nil)
     r.done = createEventW(nil, 1, 0, nil)
     createThread(r.thread, runMain, addr r)
-    check waitForSingleObject(r.ready, boundMs) == WAIT_OBJECT_0
+    check waitForSingleObject(waitable(r.ready), boundMs) == WAIT_OBJECT_0
     ts.trigger()
-    let returned = waitForSingleObject(r.done, boundMs) == WAIT_OBJECT_0
+    let returned = waitForSingleObject(waitable(r.done), boundMs) == WAIT_OBJECT_0
     if not returned:
       # Release what the stop did not (the read may not have been issued yet
       # on the first try).
       for _ in 1 .. 10:
         discard cancelIoEx(cast[Handle](r.hung.load()), nil)
-        if waitForSingleObject(r.done, 1000) == WAIT_OBJECT_0: break
+        if waitForSingleObject(waitable(r.done), 1000) == WAIT_OBJECT_0: break
     joinThread(r.thread)
     check returned
     check r.outcome.load() == int(sbStopped) + 1
     check "interrupted" in r.text
-    for h in [r.ready, r.done]: discard closeHandle(h)
+    for h in [r.ready, r.done]: discard closeHandle(Handle(h))
 
   test "a read that completed before the stop is simply its result":
     # The probe's read goes to a pipe that already holds more than a unit, so

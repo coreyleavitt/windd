@@ -12,11 +12,11 @@
 ## early faults instead of passing silently.
 
 import std/options
-import windd/[endpoint, win32, win32error, win32io, wincodes]
+import windd/[endpoint, win32, win32own, wincodes]
 
 type
   ManualIo* = ref object of Io
-    ev: OsHandle
+    ev: Owned[EventHandle]
     completed: bool
     outcome: Result[int, WinddError]
 
@@ -47,7 +47,7 @@ proc complete*(io: Io; n: int) =
   doAssert io.state == ioPending and not m.completed, "complete: not pending"
   m.completed = true
   m.outcome = IoResult.ok(n)
-  discard setEvent(m.ev.h)
+  discard setEvent(borrow(m.ev))
 
 proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
   ## Settle a started record with a Win32 error and signal its event.
@@ -56,15 +56,15 @@ proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
   m.completed = true
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
                                       cause: win32Cause(Win32Code(code))))
-  discard setEvent(m.ev.h)
+  discard setEvent(borrow(m.ev))
 
 method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
-  let ev = createEventW(nil, 1, 0, nil)
-  if ev == nil:
+  var made = adopt(createEventW(nil, 1, 0, nil))
+  if made.isErr:
     return Result[Io, WinddError].err(WinddError(op: opAlloc, role: e.role,
-                                                 cause: win32Cause(lastError())))
-  let m = ManualIo(ev: OsHandle(h: ev))
-  m.setWake(Waitable(ev))
+                                                 cause: made.error))
+  let m = ManualIo(ev: move(made.get))
+  m.setWake(waitable(borrow(m.ev)))
   Result[Io, WinddError].ok(Io(m))
 
 method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
@@ -72,7 +72,7 @@ method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
   let m = ManualIo(io)
   io.arm(kind, off, len, buf)
   m.completed = false
-  discard resetEvent(m.ev.h)
+  discard resetEvent(borrow(m.ev))
   e.note("start", io)
   if e.onStart != nil: e.onStart(e, io)
   stPending
@@ -98,9 +98,9 @@ method cancel*(e: ManualEndpoint; io: Io) =
   m.completed = true
   if e.cancelFails:                 # CancelIoEx failed: the transfer completes anyway
     m.outcome = IoResult.ok(io.len)
-    discard setEvent(m.ev.h)
+    discard setEvent(borrow(m.ev))
     return
   let code = if e.cancelCode != 0: Win32Code(e.cancelCode) else: errOperationAborted
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
                                       cause: win32Cause(code)))
-  discard setEvent(m.ev.h)
+  discard setEvent(borrow(m.ev))

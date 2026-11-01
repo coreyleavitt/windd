@@ -18,7 +18,8 @@
 include "warnings.inc"
 
 import std/atomics
-import endpoint, errors, win32
+import vendor/results
+import errors, win32
 
 {.push raises: [].}
 

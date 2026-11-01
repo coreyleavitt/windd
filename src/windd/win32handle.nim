@@ -33,7 +33,7 @@ proc iosbStatus(p: NtRequest): NtStatus =
 proc pending(p: NtRequest): bool =
   ## The zero-timeout wait makes a handle the OS refuses to wait on not pending:
   ## nothing could ever say it finished, so a stop-aware poll would have no end.
-  iosbStatus(p) == STATUS_PENDING and waitForSingleObject(p[0], 0) == WAIT_TIMEOUT
+  iosbStatus(p) == STATUS_PENDING and waitForSingleObject(Waitable(p[0]), 0) == WAIT_TIMEOUT
 
 proc wake(p: NtRequest): Waitable = Waitable(p[0])
 
@@ -47,7 +47,7 @@ proc answer(p: NtRequest): NtStatus =
 
 proc settle(p: NtRequest): Settled =
   if iosbStatus(p) == STATUS_PENDING:
-    discard waitForSingleObject(p[0], INFINITE)
+    discard waitForSingleObject(Waitable(p[0]), INFINITE)
   let status = answer(p)
   if status == STATUS_CANCELLED: sdCancelled
   elif ntOk(status): sdOk

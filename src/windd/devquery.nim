@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, stop, stopwait, win32, win32error
+import devdesc, endpoint, errors, stop, stopwait, win32, win32error, win32own
 # Nothing here names win32io: it is imported for the `pending` and `wake` overloads
 # that stopwait's generic awaitOrStop resolves where it is instantiated, which the
 # compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
@@ -17,14 +17,14 @@ import win32io
 
 {.push raises: [].}
 
-proc ioctlFailure(stop: StopSignal; code: Win32Code): Asked[int] =
+proc ioctlFailure(stop: StopSignal; cause: Cause): Asked[int] =
   ## One failed call, classified where it failed: cancelled while the stop is
   ## set is the stop's doing; anything else, 995 included, is the device's. The
-  ## failure is open-class, carrying the Win32 code read at the call and never
+  ## failure is open-class, carrying the Cause read at the call and never
   ## later; endpoint is the caller's to stamp (the queries are the device
   ## source's).
-  if stop.aborted(win32Cause(code)): err(Stopped())
-  else: failed(inContext(code, opOpen, rSrc, 0))
+  if stop.aborted(cause): err(Stopped())
+  else: failed(inContext(cause, opOpen, rSrc, 0))
 
 proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
                       returned: ptr DWORD): Asked[int] =
@@ -39,7 +39,7 @@ proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
     return answered(int(returned[]))
   let code = lastError()
   if waited.isErr: return err(Stopped())
-  ioctlFailure(stop, code)
+  ioctlFailure(stop, systemCause(code))
 
 proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
            outBuf: pointer; outSize: int; stop: StopSignal): Asked[int] =
@@ -54,10 +54,9 @@ proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
   # Nothing is started after a stop: a device open runs a series of queries,
   # most of which complete at once and would never see the stop.
   if stop.stopped: return err(Stopped())
-  let ev = createEventW(nil, 1, 0, nil)
-  if ev == nil: return ioctlFailure(stop, lastError())
-  defer: discard closeHandle(ev)
-  var ov = Overlapped(hEvent: ev)
+  let ev = adopt(createEventW(nil, 1, 0, nil))
+  if ev.isErr: return ioctlFailure(stop, ev.error)
+  var ov = Overlapped(hEvent: borrow(ev.get))
   var returned: DWORD
   var done = false
   var failure = Win32Code(0)
@@ -68,7 +67,7 @@ proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
       failure == errIoPending)):
     return awaitOverlapped(h, addr ov, stop, addr returned)
   if done: answered(int(returned))
-  else: ioctlFailure(stop, failure)
+  else: ioctlFailure(stop, systemCause(failure))
 
 proc queryProperty*(h: Handle; propertyId: uint32; buf: var openArray[byte];
                     stop: StopSignal): Asked[int] =

@@ -103,16 +103,33 @@ const
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
-  # RFC-0007 s9: an OsHandle is not copyable. The module that tries to copy one is
+  # RFC-0007 s9, s12a: an owner is not copyable. The module that tries to copy one is
   # written into the tree beside the real sources: line 4 is the copy. The module
-  # calls the routine because the compiler generates code only for what is called.
-  copierModule = "cfOsHandleCopy.nim"
-  copierSource = "import win32io\nproc cfOsHandleControl*(): OsHandle = OsHandle(h: nil)\n" &
-                 "proc cfOsHandleCopy*(a: OsHandle): bool =\n  var b = a\n  b.h = nil\n  b.h == a.h\n" &
-                 "discard cfOsHandleCopy(cfOsHandleControl())\n"
+  # calls the routine because the compiler generates code only for what is called,
+  # and writes to `b` and reads `a` after, because otherwise the copy elides to a move.
+  ownerModule = "win32own.nim"
+  copierModule = "cfOwnedCopy.nim"
+  copierSource = "import win32, win32own\nproc cfOwnedControl*(): Owned[EventHandle] = Owned[EventHandle]()\n" &
+                 "proc cfOwnedCopy*(a: Owned[EventHandle]): bool =\n  var b = a\n  b = cfOwnedControl()\n" &
+                 "  pointer(borrow(b)) == pointer(borrow(a))\n" &
+                 "discard cfOwnedCopy(cfOwnedControl())\n"
   copierLine = 4
-  copyHook = "proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}"
-  copyText = "'=copy' is not available for type <OsHandle>; requires a copy"
+  copyHook = "proc `=copy`*[K](dst: var Owned[K]; src: Owned[K]) {.error.}"
+  copyText = "'=copy' is not available for type <Owned>; requires a copy"
+
+  # An owner's release runs in `=destroy`, where nothing can catch, and the compiler
+  # only warns about a hook that raises. A kind whose release can raise is refused, at
+  # the line of win32own.nim that calls it; the same kind with a total release is not.
+  releaserModule = "cfOwnedRelease.nim"
+  raisingRelease = "{.raises: [IOError].} =\n  raise newException(IOError, \"no\")\n"
+  totalRelease = "= discard\n"
+  releaserSource = "import vendor/results\nimport win32own\ntype Kind = distinct pointer\n" &
+                   "proc release(h: Kind) $1" &
+                   "proc failure(_: typedesc[Kind]): Kind = Kind(nil)\n" &
+                   "proc cfOwnedRelease*(): bool =\n  let r = adopt(Kind(cast[pointer](1)))\n  r.isOk\n" &
+                   "discard cfOwnedRelease()\n"
+  releaseCall = "  release(h)"
+  releaseText = "can raise an unlisted exception: IOError"
 
 type
   Row = object
@@ -387,7 +404,7 @@ proc withoutInit(source, typ: string): string =
   lines.join("\n")
 
 proc withoutCopyError(source: string): string =
-  ## `source` with OsHandle's `=copy` allowed: what a slice dropping the guard would leave.
+  ## `source` with the owner's `=copy` allowed: what a slice dropping the guard would leave.
   source.replace(copyHook, copyHook.replace(" {.error.}", " = discard"))
 
 proc withoutPoison(source: string): string =
@@ -1128,9 +1145,9 @@ suite "the init rows":
     check mutants[0].named == "The Box type"
     check lines[^1] == "proc cfMutantInitControl*(): Box = initBox(1)"
 
-  test "an OsHandle copy is allowed once the hook's error is gone, and only then":
+  test "an owner copy is allowed once the hook's error is gone, and only then":
     check copyHook in "x\n" & copyHook & "\ny"
-    check withoutCopyError("a\n" & copyHook & "\nb") == "a\nproc `=copy`(dst: var OsHandle; src: OsHandle) = discard\nb"
+    check withoutCopyError("a\n" & copyHook & "\nb") == "a\nproc `=copy`*[K](dst: var Owned[K]; src: Owned[K]) = discard\nb"
     check copierSource.splitLines[copierLine - 1] == "  var b = a"
 
 suite "binding a message to a mutant":
@@ -1507,21 +1524,33 @@ suite "the rules hold on the real sources":
                args: @["c", "--nimcache:" & scratchPath("rules", "nc"), "-o:" & defectExe] &
                      buildFlags & @[facts / "cf_defect_through_raises.nim"])
 
-  # An OsHandle copy is refused for =copy (by generation, not nim check: see generateJob), on the line that copies, and a copy of
+  # An owner copy is refused for =copy (by generation, not nim check: see generateJob), on the line that copies, and a copy of
   # the same shape is accepted once the hook's {.error.} is gone. The control in the
   # same module compiles in both, so the module cannot be rejected for its own typo.
   block copier:
     let refused = copyTree("copier")
     writeFile(refused / "src" / "windd" / copierModule, copierSource)
-    expected[jobs.len] = (copierModule, @[Mutant(id: "cfOsHandleCopy", expected: copyText,
+    expected[jobs.len] = (copierModule, @[Mutant(id: "cfOwnedCopy", expected: copyText,
                                                   first: copierLine, last: copierLine)])
-    jobs.add generateJob("OsHandle copy refused", refused, copierModule)
+    jobs.add generateJob("owner copy refused", refused, copierModule)
     let allowed = copyTree("copierRemoved")
     writeFile(allowed / "src" / "windd" / copierModule, copierSource)
-    let io = allowed / "src" / "windd" / "win32io.nim"
-    writeFile(io, withoutCopyError(readFile(io)))
+    let owner = allowed / "src" / "windd" / ownerModule
+    writeFile(owner, withoutCopyError(readFile(owner)))
     mustPass.incl jobs.len
-    jobs.add generateJob("OsHandle copy allowed once =copy is not an error", allowed, copierModule)
+    jobs.add generateJob("owner copy allowed once =copy is not an error", allowed, copierModule)
+
+  block releaser:
+    let refused = copyTree("releaser")
+    writeFile(refused / "src" / "windd" / releaserModule, releaserSource % raisingRelease)
+    let line = readFile(refused / "src" / "windd" / ownerModule).splitLines.find(releaseCall) + 1
+    expected[jobs.len] = (ownerModule, @[Mutant(id: "release", expected: releaseText,
+                                                first: line, last: line)])
+    jobs.add generateJob("a release that can raise refused", refused, releaserModule)
+    let total = copyTree("releaserTotal")
+    writeFile(total / "src" / "windd" / releaserModule, releaserSource % totalRelease)
+    mustPass.incl jobs.len
+    jobs.add generateJob("the same kind with a total release accepted", total, releaserModule)
 
   # The scope (RFC-0007 s10): a warning outside src/windd stays a warning. An unused
   # import appended to vendor/results.nim, and one in a test-like root that imports

@@ -147,14 +147,14 @@ method poll*(e: FaultEndpoint; io: Io): bool =
 
 method cancel*(e: FaultEndpoint; io: Io) =
   if fHang in e.faults:
-    if io.state == ioPending: discard setEvent(Handle(io.wake))
+    if io.state == ioPending: discard setEvent(EventHandle(io.wake))
     return
   e.inner.cancel(io)
 
 method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   if fHang in e.faults:
     if io.state == ioSettled: return io.res
-    discard waitForSingleObject(Handle(io.wake), INFINITE)
+    discard waitForSingleObject(io.wake, INFINITE)
     # What says the drain reached this slot: nothing else watches a record whose
     # transfer never existed.
     faultTrace "fault hang finished"

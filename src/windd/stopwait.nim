@@ -58,7 +58,7 @@ proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   doAssert wakes.len <= MAXIMUM_WAIT_OBJECTS, "waitAny: more than 64 wakes"
   if wakes.len == 0:
     return -1
-  let r = waitForMultipleObjects(DWORD(wakes.len), cast[ptr Handle](unsafeAddr wakes[0]),
+  let r = waitForMultipleObjects(DWORD(wakes.len), unsafeAddr wakes[0],
                                  0, ms)
   if r == WAIT_TIMEOUT:
     return -1

@@ -12,8 +12,10 @@
 ## Presses run on their own threads, as the system runs the real handler, and
 ## every wait is bounded, so a regression fails red instead of hanging.
 
-import std/[atomics, os, unittest]
-import windd/[interrupt, stop, stopwait, wide, win32, win32io, wincodes]
+import std/[atomics, importutils, os, unittest]
+import vendor/results
+import windd/[errors, stop, stopwait, wide, win32, win32io, win32own]
+import windd/interrupt {.all.}
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc ConnectNamedPipe(h: pointer; ov: pointer): int32 {.importc.}
@@ -25,7 +27,7 @@ type
   Press = object
     kind: uint32
     result: Atomic[int]     # -1 pending, 0 false, 1 true
-    done: Handle            # manual-reset, set when handleCtrl returned
+    done: EventHandle       # manual-reset, set when handleCtrl returned
     thread: Thread[ptr Press]
 
 proc pressMain(p: ptr Press) {.thread.} =
@@ -42,7 +44,7 @@ proc release(p: ptr Press) =
   ## Release a handler still waiting for the main thread, then join.
   interruptDone()
   joinThread(p.thread)
-  discard closeHandle(p.done)
+  discard closeHandle(Handle(p.done))
 
 proc ownThreadHandle(): Handle =
   let me = getCurrentProcess()
@@ -51,7 +53,7 @@ proc ownThreadHandle(): Handle =
 
 suite "the first press":
   test "sets the flag and the event, then holds until the main thread is done":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     let sig = stopSignal()
     check not sig.stopped
     check waitAny([sig.waitable], 0) == -1
@@ -59,37 +61,37 @@ suite "the first press":
     pressAsync(addr p, CTRL_C_EVENT)
     check waitAny([sig.waitable], boundMs) == 0   # the event
     check sig.stopped                             # and the flag, set first
-    check waitForSingleObject(p.done, 100) == WAIT_TIMEOUT   # still holding
+    check waitForSingleObject(waitable(p.done), 100) == WAIT_TIMEOUT   # still holding
     release(addr p)
     check p.result.load() == 1                    # handled: the process goes on to exit 4
 
   test "a press that is not a ctrl event is not handled and stops nothing":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     check not handleCtrl(5)                       # CTRL_LOGOFF_EVENT
     check not stopSignal().stopped
     interruptDone()
 
 suite "the second press":
   test "while the first is being handled returns false at once":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     var first, second: Press
     pressAsync(addr first, CTRL_C_EVENT)
     check waitAny([stopSignal().waitable], boundMs) == 0
     pressAsync(addr second, CTRL_BREAK_EVENT)
-    let answered = waitForSingleObject(second.done, boundMs)
+    let answered = waitForSingleObject(waitable(second.done), boundMs)
     check answered == WAIT_OBJECT_0               # it did not wait for the main thread
     check second.result.load() == 0               # false: the default handler ends the process
-    check waitForSingleObject(first.done, 0) == WAIT_TIMEOUT   # the first is still held
+    check waitForSingleObject(waitable(first.done), 0) == WAIT_TIMEOUT   # the first is still held
     interruptDone()
     joinThread(first.thread)
     joinThread(second.thread)
-    discard closeHandle(first.done)
-    discard closeHandle(second.done)
+    discard closeHandle(Handle(first.done))
+    discard closeHandle(Handle(second.done))
     check first.result.load() == 1
 
 type Blocked = object
-  ready: Handle           # set once the thread has published its handle
-  done: Handle            # set when the blocking call returned
+  ready: EventHandle      # set once the thread has published its handle
+  done: EventHandle       # set when the blocking call returned
   handle: Handle          # a real handle to the blocked thread, owned by the test
   pipe: Handle
   code: Atomic[uint32]    # GetLastError after the call; 0 until it returned
@@ -140,29 +142,29 @@ proc pressedAgainstBlocked(sc: Scenario; attempts, waitMs: int;
                             PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
   doAssert b.pipe != invalidHandleValue
   createThread(b.thread, blockedMain, addr b)
-  doAssert waitForSingleObject(b.ready, boundMs) == WAIT_OBJECT_0
+  doAssert waitForSingleObject(waitable(b.ready), boundMs) == WAIT_OBJECT_0
   sleep(100)                                    # let the thread reach the call
   var released = false
   for attempt in 1 .. attempts:
     let me = getCurrentProcess()
     var dup: Handle
     doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
-    initInterrupt(dup)
+    initInterrupt(ThreadHandle(dup))
     var p: Press
     during(sc, proc () =
       pressAsync(addr p, CTRL_C_EVENT)
-      released = waitForSingleObject(b.done, uint32(waitMs)) == WAIT_OBJECT_0)
+      released = waitForSingleObject(waitable(b.done), uint32(waitMs)) == WAIT_OBJECT_0)
     release(addr p)
     if released: break
   if not released:
     # Unblock the thread so it can be joined: connect a client.
     let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
     discard closeHandle(c)
-    discard waitForSingleObject(b.done, boundMs)
+    discard waitForSingleObject(waitable(b.done), boundMs)
   joinThread(b.thread)
   code = b.code.load()
   returned = b.returned.load()
-  for h in [b.ready, b.done, b.handle, b.pipe]: discard closeHandle(h)
+  for h in [Handle(b.ready), Handle(b.done), b.handle, b.pipe]: discard closeHandle(h)
   released
 
 suite "CancelSynchronousIo":
@@ -189,18 +191,57 @@ suite "CancelSynchronousIo":
     check not pressedAgainstBlocked(inShield, 5, 300, code, returned)
 
   test "the press still sets the flag and the event outside the region":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     var p: Press
     pressAsync(addr p, CTRL_C_EVENT)
     check waitAny([stopSignal().waitable], boundMs) == 0
     check stopSignal().stopped
     release(addr p)
 
+suite "what the handler reads outlives the owner":
+  ## The system can start the handler at any moment until the process is gone, so
+  ## no close may race it: the events stay open to the end, and the thread handle
+  ## goes under the region lock, where the handler reads it.
+
+  test "a press after interruptDone finds both events open, and is released at once":
+    initInterrupt(ThreadHandle(ownThreadHandle()))
+    let sig = stopSignal()
+    interruptDone()
+    check handleCtrl(CTRL_C_EVENT)
+    check waitAny([sig.waitable], 0) == 0         # set, not a closed handle (waitFailed)
+
+  test "an owner going away closes neither event, as a global's end at process exit would":
+    let ev = createEventW(nil, 1, 0, nil)
+    block:
+      privateAccess(Interrupt)
+      var s: Interrupt
+      var made = adopt(ev)
+      s.finished = move(made.get)
+    check waitForSingleObject(waitable(ev), 0) == WAIT_TIMEOUT
+    discard closeHandle(Handle(ev))
+
+  test "interruptDone closes the adopted thread handle, once":
+    let t = ownThreadHandle()
+    initInterrupt(ThreadHandle(t))
+    interruptDone()
+    check waitForSingleObject(Waitable(t), 0) == WAIT_FAILED
+    interruptDone()                               # nothing left to close
+
+  test "a later initInterrupt closes the events it replaces":
+    initInterrupt(ThreadHandle(ownThreadHandle()))
+    let replaced = stopSignal().waitable
+    initInterrupt(ThreadHandle(ownThreadHandle()))
+    check waitAny([replaced], 0) == waitFailed
+    check waitAny([stopSignal().waitable], 0) == -1
+    interruptDone()
+
 suite "installing the handler (R3c, F77)":
   test "a thread handle that cannot be duplicated is an install failure, reported by code":
     # The success path is proved through windd.exe (t_interrupt): its cancel
     # reaches the main thread only through the duplicate installInterrupt made.
-    check installInterruptFor(nil) == errInvalidHandle
+    let installed = installInterruptFor(nil)
+    check installed.isErr
+    check isWin32(installed.error, errInvalidHandle)
     interruptDone()
 
 suite "the press repeats its cancel (R4a, F89)":
@@ -218,12 +259,12 @@ suite "the press repeats its cancel (R4a, F89)":
                               PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
     doAssert b.pipe != invalidHandleValue
     createThread(b.thread, blockedMain, addr b)
-    doAssert waitForSingleObject(b.ready, boundMs) == WAIT_OBJECT_0
+    doAssert waitForSingleObject(waitable(b.ready), boundMs) == WAIT_OBJECT_0
     sleep(100)                                  # let the thread reach the call
     let me = getCurrentProcess()
     var dup: Handle
     doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
-    initInterrupt(dup)
+    initInterrupt(ThreadHandle(dup))
     let sig = stopSignal()
     var p: Press
     var heldBack, released = false
@@ -232,26 +273,26 @@ suite "the press repeats its cancel (R4a, F89)":
         pressAsync(addr p, CTRL_C_EVENT)
         check waitAny([sig.waitable], boundMs) == 0
         # Several periods of the handler's loop pass with the shield held.
-        heldBack = waitForSingleObject(b.done, 500) == WAIT_TIMEOUT
-      released = waitForSingleObject(b.done, boundMs) == WAIT_OBJECT_0
+        heldBack = waitForSingleObject(waitable(b.done), 500) == WAIT_TIMEOUT
+      released = waitForSingleObject(waitable(b.done), boundMs) == WAIT_OBJECT_0
     release(addr p)
     if not released:
       let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
       discard closeHandle(c)
-      discard waitForSingleObject(b.done, boundMs)
+      discard waitForSingleObject(waitable(b.done), boundMs)
     joinThread(b.thread)
     let code = b.code.load()
-    for h in [b.ready, b.done, b.handle, b.pipe]: discard closeHandle(h)
+    for h in [Handle(b.ready), Handle(b.done), b.handle, b.pipe]: discard closeHandle(h)
     check heldBack                              # the shield held
     check released                              # a later cancel reached the call
     check code == uint32(errOperationAborted)
 
   test "CTRL_CLOSE_EVENT stops waiting for the main thread after the bound, and is handled":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     var p: Press
     let t0 = getTickCount64()
     pressAsync(addr p, CTRL_CLOSE_EVENT)
-    check waitForSingleObject(p.done, 8000) == WAIT_OBJECT_0   # bounded, though never released
+    check waitForSingleObject(waitable(p.done), 8000) == WAIT_OBJECT_0   # bounded, though never released
     let took = getTickCount64() - t0
     check took >= 4000 and took < 8000
     check p.result.load() == 1
@@ -259,24 +300,24 @@ suite "the press repeats its cancel (R4a, F89)":
 
 suite "the handler's wait for the main thread (L4, F45)":
   test "CTRL_C_EVENT has no bound: it is still held past the CTRL_CLOSE bound":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     var p: Press
     pressAsync(addr p, CTRL_C_EVENT)
     # 5.5 s is past closeWaitMs (4.5 s); only the finished event releases it.
-    check waitForSingleObject(p.done, 5500) == WAIT_TIMEOUT
+    check waitForSingleObject(waitable(p.done), 5500) == WAIT_TIMEOUT
     release(addr p)
     check p.result.load() == 1
 
   test "CTRL_CLOSE_EVENT released by the main thread returns at once, not at the bound":
-    initInterrupt(ownThreadHandle())
+    initInterrupt(ThreadHandle(ownThreadHandle()))
     var p: Press
     pressAsync(addr p, CTRL_CLOSE_EVENT)
     check waitAny([stopSignal().waitable], boundMs) == 0
-    check waitForSingleObject(p.done, 300) == WAIT_TIMEOUT    # held while unfinished
+    check waitForSingleObject(waitable(p.done), 300) == WAIT_TIMEOUT    # held while unfinished
     let t0 = getTickCount64()
     interruptDone()
-    check waitForSingleObject(p.done, boundMs) == WAIT_OBJECT_0
+    check waitForSingleObject(waitable(p.done), boundMs) == WAIT_OBJECT_0
     check getTickCount64() - t0 < 1000                        # well under 4.5 s
     joinThread(p.thread)
-    discard closeHandle(p.done)
+    discard closeHandle(Handle(p.done))
     check p.result.load() == 1

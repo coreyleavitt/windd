@@ -75,6 +75,7 @@ raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref
 raises | win32handle.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | win32own.nim | - | push | raise | can raise an unlisted exception: ref IOError
 
 # A pure module (a tags row) reaches no Win32: nim check -d:winddPure, with win32.nim and
 # wide.nim refusing that define. The rows are exactly the tags rows' modules (t_compile_rules).

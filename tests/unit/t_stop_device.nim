@@ -33,8 +33,8 @@ type
     what: What
     file: Handle
     stop: StopSignal
-    done: Handle
-    ready: Handle                 # set once the request is pending (settled only)
+    done: EventHandle
+    ready: EventHandle            # set once the request is pending (settled only)
     outcome: Atomic[int]          # stoppedMark; ioctl: ok = 0, failed = 1; settled: the status; -1: not pending
     thread: Thread[ptr Run]
 
@@ -99,16 +99,16 @@ proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool 
   r.done = createEventW(nil, 1, 0, nil)
   r.ready = createEventW(nil, 1, 0, nil)
   createThread(r.thread, runMain, addr r)
-  doAssert waitForSingleObject(r.ready, boundMs) == WAIT_OBJECT_0
+  doAssert waitForSingleObject(waitable(r.ready), boundMs) == WAIT_OBJECT_0
   if what == wIoctl: sleep(300)                 # let the thread reach the wait
   ts.trigger()
-  result = waitForSingleObject(r.done, boundMs) == WAIT_OBJECT_0
+  result = waitForSingleObject(waitable(r.done), boundMs) == WAIT_OBJECT_0
   if not result:
     discard cancelIoEx(r.file, nil)             # release a call the stop did not
-    discard waitForSingleObject(r.done, boundMs)
+    discard waitForSingleObject(waitable(r.done), boundMs)
   joinThread(r.thread)
   outcome = r.outcome.load()
-  for h in [r.file, r.done, r.ready]: discard closeHandle(h)
+  for h in [r.file, Handle(r.done), Handle(r.ready)]: discard closeHandle(h)
 
 suite "devquery.ioctl on a pending request":
   test "a stop ends a pending DeviceIoControl as the stop":

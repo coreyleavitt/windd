@@ -20,7 +20,7 @@ body  = "Creates tests/golden/ and tests/unit/t_golden.nim (both new). Captured 
 [[slice]]
 id    = "s0b"
 title = "A checks benchmark: bench/checks.ps1 measures the process CPU cost of the copy loop with a recorded baseline"
-state = "pending"
+state = "done"
 gate  = "bench/checks.ps1"
 body  = "Creates bench/checks.ps1 (new in this slice; it is the gate: it exits non-zero if the run fails, and prints the figure). Copies a cached multi-GiB file to nul with the release exe on the host and reports process CPU time (user plus kernel), not wall time, so the figure is the CPU cost of the copy loop and not device speed. Each measurement is the median of N runs (N is stated in the script and recorded with the figure; start at N = 9). The baseline is the release exe built at s0a's commit, recorded in this RFC's Definition of done. s2b rebuilds the same sha with and without the check lines and records the delta; the decision rule is written there. Modules: bench/checks.ps1 only. Needs: none (same first-commit exe as s0a). Gate: bench/checks.ps1."
 
@@ -656,6 +656,11 @@ certified sha (gates never run in the live checkout):
    s11c2's unmapped row and s11a1's NTSTATUS text and hint.
 4. The bench (`bench/checks.ps1`) re-run at the certified sha is within the s2b
    bound of the s0b baseline (baseline and bound recorded here).
+   Baseline (s0b): median 156 ms process CPU, N = 9, 4096 MiB cached file to
+   nul at bs=1M, release exe `0.0.0-210-g9945ae2` (s0a's commit). Two further
+   runs of the same exe gave 141 and 156 ms; single runs span about 95 to 205
+   ms (process CPU time ticks at about 15.6 ms), so s2b's bound must sit above
+   that spread. The bound is s2b's to record.
 5. The full container gate (`dev.ps1 test`, every test file, from a
    worktree at the certified sha) is green, and `host.yml` is dispatched
    green at that sha, after the interim dispatches named in Testing.

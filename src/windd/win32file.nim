@@ -2,7 +2,7 @@
 ## The I/O itself is win32io's.
 
 import std/options
-import alignedbuf, devdesc, endpoint, interrupt, nobuf, openplan, probe, setback, stop, stopwait, wide, win32,
+import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, setback, stop, stopwait, wide, win32,
        win32error, win32handle, win32io
 
 export openplan
@@ -216,6 +216,55 @@ proc chooseUnit(h: Handle; role: Role; spelling: string;
   if buffered: return ok(bufferedUnit)
   err(refusal(q.error, phProbe))
 
+proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int;
+                buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
+                stop: StopSignal): OpenStep[void] =
+  ## The probe's one transfer, waited for on `stop`: a transfer the stop cancelled
+  ## is the stop, and one that completed, before the stop or despite its cancel,
+  ## is its result. A failure is the filesystem's refusal.
+  let iop = newWin32Io(role, spelling)
+  if iop.isErr: return failed(fatal(iop.error))
+  let io = iop.get
+  # Decided before any I/O, so a refused write probe leaves nothing behind.
+  var code = hooks.refuseProbe(spelling)
+  if code == 0:
+    let ph = if kind == ioWrite: h else: hooks.probeHandle(spelling, h)
+    let op = overlappedOp(ph, io)
+    var waited = Answer[void].ok()
+    settling(op, kind == ioRead,
+             startWin32Io(ph, role, spelling, io, kind, 0, unit, buf) == stPending):
+      waited = awaitOrStop(op, stop)
+    let r = finishWin32Io(ph, role, spelling, io)
+    if r.isErr:
+      if waited.isErr or stop.aborted(r.error.code):
+        return err(Stopped())
+      code = r.error.code
+  if code != 0:
+    return failed(refusal(win32Error(if kind == ioWrite: opWrite else: opRead, role, 0, code,
+                                     spelling), phProbe))
+  answered()
+
+proc probeRead(h: Handle; role: Role; spelling: string; unit: int;
+               buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
+               stop: StopSignal): OpenStep[void] =
+  ## Read the unit back. Reading writes nothing, so a stop may end it.
+  issueProbe(h, ioRead, role, spelling, unit, buf, hooks, stop)
+
+proc probeWrite(h: Handle; role: Role; spelling: string; unit: int;
+                buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
+                stop: StopSignal): OpenStep[void] =
+  ## Write the unit of zeros, then setEof(0) on the same handle. The two are one
+  ## step: a stop must not cut the restore short and leave the target non-empty,
+  ## so the shield lasts for all of it.
+  stop.shielded(quiet):
+    through(issueProbe(h, ioWrite, role, spelling, unit, buf, hooks, quiet))
+    var eof = FileEndOfFileInfo(endOfFile: 0)
+    if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
+                                  DWORD(sizeof eof)) == 0:
+      return failed(fatal(win32Error(opOpen, role, 0, getLastError(), spelling,
+                                     "could not restore the empty target after the write probe")))
+    return answered()
+
 proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
                      unit: int; hooks: OpenHooks; stop: StopSignal): OpenStep[void] =
   ## Step 6: one unit, aligned, at offset 0. Alignment is right by construction
@@ -238,51 +287,13 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
     return failed(fatal(win32Error(opOpen, role, 0, pbr.error, spelling,
                                    "allocating the probe buffer")))
   let pb = pbr.get
-  var probeWrite = size == 0
-  if probeWrite:
+  if size == 0:
     hooks.beforeProbe(spelling, h)
     var now: int64
     if getFileSizeEx(h, addr now) == 0:
       return failed(fatal(win32Error(opOpen, role, 0, getLastError(), spelling)))
-    probeWrite = now == 0
-  # The unit of zeros and its restoring set-end are one step: a stop must not
-  # cut the restore short and leave the target non-empty (the cancel is held
-  # off for as long as this scope lasts).
-  if probeWrite: enterNonCancellable()
-  defer:
-    if probeWrite: leaveNonCancellable()
-  let iop = newWin32Io(role, spelling)
-  if iop.isErr: return failed(fatal(iop.error))
-  let io = iop.get
-  # Decided before any I/O, so a refused write probe leaves nothing behind.
-  var code = hooks.refuseProbe(spelling)
-  if code == 0:
-    let ph = if probeWrite: h else: hooks.probeHandle(spelling, h)
-    # The write probe is shielded (never cancelled); the read probe waits on
-    # the stop too, and a read the stop cancelled is the stop. A read that
-    # completed, before the stop or despite its cancel, is its result.
-    let op = overlappedOp(ph, io)
-    var waited = Answer[void].ok()
-    settling(op, not probeWrite,
-             startWin32Io(ph, role, spelling, io, if probeWrite: ioWrite else: ioRead,
-                          0, unit, pb.data) == stPending):
-      if probeWrite: discard finishWin32Io(ph, role, spelling, io)
-      else: waited = awaitOrStop(op, stop)
-    let r = finishWin32Io(ph, role, spelling, io)
-    if r.isErr:
-      if waited.isErr or stop.aborted(r.error.code):
-        return err(Stopped())
-      code = r.error.code
-  if code != 0:
-    return failed(refusal(win32Error(if probeWrite: opWrite else: opRead, role, 0, code,
-                                     spelling), phProbe))
-  if probeWrite:
-    var eof = FileEndOfFileInfo(endOfFile: 0)
-    if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
-                                  DWORD(sizeof eof)) == 0:
-      return failed(fatal(win32Error(opOpen, role, 0, getLastError(), spelling,
-                                     "could not restore the empty target after the write probe")))
-  answered()
+    if now == 0: return probeWrite(h, role, spelling, unit, pb.data, hooks, stop)
+  probeRead(h, role, spelling, unit, pb.data, hooks, stop)
 
 proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
            bufferedWhy: string; madeBefore: bool; hooks: OpenHooks;

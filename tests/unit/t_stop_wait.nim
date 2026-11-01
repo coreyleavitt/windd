@@ -199,6 +199,60 @@ proc settle(s: Scripted): Settled =
 
 proc unsignalled(): Waitable = Waitable(createEventW(nil, 1, 0, nil))
 
+# FSCTL_REQUEST_OPLOCK stays pending until another handle breaks the oplock, so
+# it is an ioctl the test can leave in flight (t_stop_device holds why it is not
+# a pipe's). A break before the request reaches nothing, so the breaker repeats
+# until the answer is in.
+type Breaker = object
+  path: seq[uint16]
+  answered: Atomic[bool]
+  thread: Thread[ptr Breaker]
+
+proc breakOplock(b: ptr Breaker) {.thread.} =
+  while not b.answered.load():
+    let h = createFileW(unsafeAddr b.path[0], GENERIC_WRITE,
+                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
+    var one = [byte 9]
+    var n: DWORD
+    discard writeFile(h, addr one[0], 1, addr n, nil)
+    discard closeHandle(h)
+    sleep(50)
+
+suite "a shielded step issues its ioctls after the stop":
+  ## The cleanup a stop leaves to run (flush, IOCTL_DISK_UPDATE_PROPERTIES,
+  ## unlock) is ioctls. Both halves of the shield are in play: the call is not
+  ## refused, and its wait does not end on the stop's wake, already signalled.
+  test "an ioctl issued on `quiet` with the stop up completes":
+    const oplockInput = [byte 1, 0, 12, 0, 1, 0, 0, 0, 1, 0, 0, 0]
+      # version 1, length 12, level read, REQUEST_OPLOCK_INPUT_FLAG_REQUEST
+    let path = getTempDir() / ("windd-s30a-" & $getCurrentProcessId() & ".bin")
+    writeFile(path, newString(4096))
+    defer: removeFile(path)
+    var b: Breaker
+    b.path = toWide(path)
+    let h = createFileW(unsafeAddr b.path[0], GENERIC_READ,
+                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
+    doAssert h != invalidHandleValue
+    var input = oplockInput
+    var output: array[24, byte]
+    let ts = newTestStop()
+    ts.trigger()
+    check ioctl(h, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24, ts.sig).isErr
+      # the stop refuses it
+    var answer: Asked[int]
+    ts.sig.shielded(quiet):
+      check ts.sig.isShielded
+      createThread(b.thread, breakOplock, addr b)
+      answer = ioctl(h, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24, quiet)
+    b.answered.store(true)
+    joinThread(b.thread)
+    discard closeHandle(h)
+    check not ts.sig.isShielded
+    check answer.isOk      # not the stop
+    if answer.isOk: check answer.get.isOk
+
 suite "awaitOrStop guarantee 1: never a wait on what already polls complete":
   test "a stop up does not outrank an operation that has finished":
     # Its wake never signals: a wait on it could only end on the stop.

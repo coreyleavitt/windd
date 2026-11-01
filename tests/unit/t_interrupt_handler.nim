@@ -108,27 +108,21 @@ proc blockedMain(b: ptr Blocked) {.thread.} =
 type Scenario = enum
   inRegion          ## the main thread is inside the cancellable region
   outOfRegion       ## the main thread is in no region
-  inNonCancellable  ## inside the region, in a non-cancellable sub-step
+  inShield          ## inside the region, in a shielded step
   afterLeave        ## the region was entered and has been left again
 
-proc enter(sc: Scenario) =
+proc during(sc: Scenario; body: proc ()) =
+  ## Run `body` with the process's signal's region in the state `sc` names.
+  let sig = stopSignal()
   case sc
-  of inRegion: enterCancellable()
-  of outOfRegion: discard
-  of inNonCancellable:
-    enterCancellable()
-    enterNonCancellable()
+  of inRegion: cancellable(sig, body())
+  of outOfRegion: body()
+  of inShield:
+    cancellable(sig):
+      sig.shielded(quiet): body()
   of afterLeave:
-    enterCancellable()
-    leaveCancellable()
-
-proc leave(sc: Scenario) =
-  case sc
-  of inRegion: leaveCancellable()
-  of outOfRegion, afterLeave: discard
-  of inNonCancellable:
-    leaveNonCancellable()
-    leaveCancellable()
+    cancellable(sig): discard
+    body()
 
 proc pressedAgainstBlocked(sc: Scenario; attempts, waitMs: int;
                            code: var uint32; returned: var int): bool =
@@ -154,11 +148,10 @@ proc pressedAgainstBlocked(sc: Scenario; attempts, waitMs: int;
     var dup: Handle
     doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
     initInterrupt(dup)
-    enter(sc)
     var p: Press
-    pressAsync(addr p, CTRL_C_EVENT)
-    released = waitForSingleObject(b.done, uint32(waitMs)) == WAIT_OBJECT_0
-    leave(sc)
+    during(sc, proc () =
+      pressAsync(addr p, CTRL_C_EVENT)
+      released = waitForSingleObject(b.done, uint32(waitMs)) == WAIT_OBJECT_0)
     release(addr p)
     if released: break
   if not released:
@@ -190,10 +183,10 @@ suite "CancelSynchronousIo":
     var returned: int
     check not pressedAgainstBlocked(afterLeave, 5, 300, code, returned)
 
-  test "inside the non-cancellable sub-step (the write probe's restore) the press cancels nothing":
+  test "inside a shielded step (the write probe's restore) the press cancels nothing":
     var code: uint32
     var returned: int
-    check not pressedAgainstBlocked(inNonCancellable, 5, 300, code, returned)
+    check not pressedAgainstBlocked(inShield, 5, 300, code, returned)
 
   test "the press still sets the flag and the event outside the region":
     initInterrupt(ownThreadHandle())
@@ -231,16 +224,16 @@ suite "the press repeats its cancel (R4a, F89)":
     var dup: Handle
     doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
     initInterrupt(dup)
-    enterCancellable()
-    enterNonCancellable()
+    let sig = stopSignal()
     var p: Press
-    pressAsync(addr p, CTRL_C_EVENT)
-    check waitAny([stopSignal().waitable], boundMs) == 0
-    # Several periods of the handler's loop pass with the shield held.
-    let heldBack = waitForSingleObject(b.done, 500) == WAIT_TIMEOUT
-    leaveNonCancellable()
-    let released = waitForSingleObject(b.done, boundMs) == WAIT_OBJECT_0
-    leaveCancellable()
+    var heldBack, released = false
+    cancellable(sig):
+      sig.shielded(quiet):
+        pressAsync(addr p, CTRL_C_EVENT)
+        check waitAny([sig.waitable], boundMs) == 0
+        # Several periods of the handler's loop pass with the shield held.
+        heldBack = waitForSingleObject(b.done, 500) == WAIT_TIMEOUT
+      released = waitForSingleObject(b.done, boundMs) == WAIT_OBJECT_0
     release(addr p)
     if not released:
       let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)

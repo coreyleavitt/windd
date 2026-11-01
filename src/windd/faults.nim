@@ -14,7 +14,7 @@
 ##  - the buffer allocator is the engine's own injection point.
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, interrupt, nobuf, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, nobuf, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
 
 type
   Fault* = enum
@@ -187,8 +187,9 @@ method flush*(e: FaultEndpoint): Result[void, WinddError] =
     faultTrace "fault overflowdefect wrapped to " & $overflowedSum(e.spelling)
   e.inner.flush()
 
-proc faultHooks*(): OpenHooks =
+proc faultHooks*(stop: StopSignal): OpenHooks =
   ## The real hooks, with the open-time faults of the spelling laid over them.
+  ## `stop` is what a ".stall." wait ends on.
   let real = realHooks()
   var swapped = false
   OpenHooks(
@@ -199,7 +200,7 @@ proc faultHooks*(): OpenHooks =
         faultTrace "fault stall pending"
         # Ends when the stop arrives, so a press cannot miss it by a margin; the
         # bound only keeps a run nobody interrupts from waiting forever.
-        discard waitAny([stopSignal().waitable], stallBoundMs)
+        discard waitAny([stop.waitable], stallBoundMs)
       if fSwap in fs and role == rDst and not swapped:
         swapped = true
         try:

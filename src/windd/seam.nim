@@ -3,15 +3,15 @@
 ## not compiled at all; in the seam build (-d:winddNobufSeam) they inject the
 ## faults the operand spellings ask for.
 
-import alignedbuf, endpoint, win32file
+import alignedbuf, endpoint, stop, win32file
 
 when defined(winddNobufSeam):
   import faults
 
-  proc fileHooks*(): OpenHooks = faultHooks()
+  proc fileHooks*(stop: StopSignal): OpenHooks = faultHooks(stop)
   proc decorate*(ep: Endpoint): Endpoint = withFaults(ep)
   proc allocatorFor*(dst: string): BufAlloc = faultAlloc(dst)
 else:
-  proc fileHooks*(): OpenHooks = realHooks()
+  proc fileHooks*(stop: StopSignal): OpenHooks = realHooks()
   proc decorate*(ep: Endpoint): Endpoint = ep
   proc allocatorFor*(dst: string): BufAlloc = newAlignedBuf

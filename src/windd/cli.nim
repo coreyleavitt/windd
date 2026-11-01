@@ -77,7 +77,7 @@ template blockingStep(stop: StopSignal; target: string; call: untyped): untyped 
   ## phase ends as "interrupted before the copy started" (exit 4). For use in a
   ## proc returning Result[_, Reported]. A step not made created nothing.
   if stop.stopped: return err(halt(stoppedBeforeCopy(target, false)))
-  withCancellable(call)
+  cancellable(stop, call)
 
 proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, Setback]
                 ): Result[Probed, Setback] =
@@ -97,7 +97,7 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
   of srFile:
     let f = openSourceFile(spec.path, spec.spelling, stop = stop,
                            opts = FileOptions(direct: pol.srcDirect),
-                           hooks = fileHooks())
+                           hooks = fileHooks(stop))
     if f.isErr: return err(f.error)
     ok(decorate(f.get))
 
@@ -115,7 +115,7 @@ proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
                            disposition = pol.disposition,
                            writeThrough = pol.writeThrough,
                            opts = FileOptions(direct: pol.dstDirect),
-                           hooks = fileHooks())
+                           hooks = fileHooks(stop))
     if f.isErr: return err(f.error)
     ok(decorate(f.get))
 
@@ -139,7 +139,7 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
     # press lands (before the probe, which is then not made, or during it):
     # always exit 1, never 4. The probe is only the trace's.
     if not stop.stopped:
-      discard tracedProbe(tr, rDst, withCancellable(probe(ds.path, rDst, stop)))
+      discard tracedProbe(tr, rDst, cancellable(stop, probe(ds.path, rDst, stop)))
     return err(halt(usageFail(deviceTargetRefusal(a.dst).msg)))
 
   # Probe and admit each side, before anything is opened for I/O.

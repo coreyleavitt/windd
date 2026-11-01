@@ -27,7 +27,8 @@ proc traceTargetRefused*(path: string): bool =
   ## text with every `/` turned into `\` (`//./PhysicalDrive1`, `/\.\...`).
   ## Pure text: no Win32 call decides it. faults.nim uses this same proc.
   if path.len == 0: return false
-  isDeviceEndpoint(EndpointSpec(spelling: path, path: path.replace('/', '\\'), hint: hkPath))
+  isDeviceEndpoint(OpenSpec(spelling: path, path: path.replace('/', '\\'),
+                            spec: EndpointSpec(spelling: path, kind: esPath)))
 
 proc newTracer*(path: string): Tracer =
   ## A refused target (`traceTargetRefused`) gives a silent tracer, as no path does.

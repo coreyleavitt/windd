@@ -49,7 +49,7 @@ proc reportTargetOpen(f: OpenError; spelling: string): int =
            if f.created and f.err.kind == ekStopped: emptyTargetNote(spelling) else: "")
   exitCode(failureClass(f.err))
 
-proc reportProbe(e: WinddError; spec: EndpointSpec): int =
+proc reportProbe(e: WinddError; spec: OpenSpec): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
   ## is, so the spelling decides whether access denied carries the elevation
   ## hint (a Mount-DiskImage volume refuses the probe itself).
@@ -85,7 +85,7 @@ proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, WinddError]
   if r.isOk: tr.traceProbe(role, r.get)
   r
 
-proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
+proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
                 pol: CopyPolicy; stop: StopSignal): Result[Endpoint, WinddError] =
   ## The blocking call only; the caller reports.
   case route
@@ -101,7 +101,7 @@ proc openSource(route: SrcRoute; spec: EndpointSpec; probed: Probed;
     if f.isErr: return err(f.error)
     ok(decorate(f.get))
 
-proc openTarget(route: DstRoute; spec: EndpointSpec; probed: Probed; pol: CopyPolicy;
+proc openTarget(route: DstRoute; spec: OpenSpec; probed: Probed; pol: CopyPolicy;
                 src: Endpoint; stop: StopSignal): Result[Endpoint, OpenError] =
   ## The blocking call only; the caller reports.
   case route
@@ -124,7 +124,7 @@ type Opened = object
   src, dst: Endpoint
   created: bool    ## the open created the target (the endpoint's own fact, not the probe's guess)
 
-proc openOperands(a: Operands; ss, ds: EndpointSpec; pol: CopyPolicy;
+proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
                   tr: Tracer; stop: StopSignal): Result[Opened, Reported] =
   ## The pre-copy phase: probe, admit and open both operands. Each blocking
   ## call is its own cancellable region (`blockingStep`: a stop aborts it, and
@@ -176,9 +176,9 @@ proc runCopy(a: Operands; phase: var Phase): int =
   if reqResult.isErr: return usageFail(reqResult.error.msg)
 
   # Resolve spellings.
-  let ss = classify(a.src)
+  let ss = resolveOperand(a.src)
   if ss.isErr: return usageFail(ss.error.msg)
-  let ds = classify(a.dst)
+  let ds = resolveOperand(a.dst)
   if ds.isErr: return usageFail(ds.error.msg)
   # The pre-copy phase is the one place a Ctrl+C aborts a blocked call, one
   # call at a time (see blockingStep). A stop that lands after the last call

@@ -1,8 +1,8 @@
 ## UTF-8 <-> UTF-16 conversion for the Win32 wide-character entry points.
 
-import std/options
+import std/[options, strutils]
 import vendor/results
-import errors, win32
+import errors, spelling, win32
 
 proc toWide*(s: string): seq[uint16] =
   ## NUL-terminated.
@@ -56,17 +56,55 @@ proc commandLineArgs*(): Result[seq[string], int] =
   discard localFree(argv)
   if bad > 0: err(bad) else: ok(args)
 
-proc fullPath*(path: string): tuple[ok: bool, path: string, code: DWORD] =
-  ## GetFullPathNameW: a pure string function, no handle is opened.
+proc fullPath*(path: string): Result[string, DWORD] =
+  ## GetFullPathNameW: a pure string function, no handle is opened. The error
+  ## is the Win32 code.
   let w = toWide(path)
   let need = getFullPathNameW(addr w[0], 0, nil, nil)
   if need == 0:
-    return (false, "", getLastError())
+    return err(getLastError())
   var buf = newSeq[uint16](int(need) + 1)
   let n = getFullPathNameW(addr w[0], DWORD(buf.len), addr buf[0], nil)
   if n == 0 or int(n) >= buf.len:
-    return (false, "", getLastError())
-  (true, fromWide(buf.toOpenArray(0, int(n) - 1)), 0'u32)
+    return err(getLastError())
+  ok(fromWide(buf.toOpenArray(0, int(n) - 1)))
+
+proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
+  ## The path to open. Only an esPath operand calls GetFullPathNameW: a
+  ## device spelling needs no path call, and a malformed one was already
+  ## refused by `classify`.
+  if spec.kind != esPath: return ok(qualify(spec))
+  let spelling = spec.spelling
+  # GetFullPathNameW maps nul, NUL and C:\nul (and, on OS builds before
+  # Windows 11, nul.txt) to \\.\nul, and leaves \\.\ and \\?\ paths alone. The
+  # null-device rule is whatever the OS in use maps (RFC: "any form
+  # GetFullPathNameW maps to \\.\nul").
+  var full = fullPath(spelling)
+  # A legacy device name (com1, con, lpt1, prn, aux), bare or after a
+  # directory on the OS builds that map those too, comes back from
+  # GetFullPathNameW as \\.\NAME, the device. The RFC makes it an ordinary
+  # file: the name is rebuilt from its directory part and its leaf. nul stays
+  # the null device, and a spelling that itself says \\.\ or // is taken as
+  # typed.
+  if full.isOk and spelling.len > 0 and not spelling.startsWith("\\\\") and
+     not spelling.startsWith("//") and
+     full.get.startsWith("\\\\.\\") and full.get.toLowerAscii != "\\\\.\\nul":
+    let (dir, leaf) = splitLeaf(spelling)
+    let d = fullPath(dir)
+    if d.isErr:
+      full = d
+    else:
+      let sep = if d.get.endsWith("\\") or d.get.endsWith("/"): "" else: "\\"
+      full = Result[string, DWORD].ok(d.get & sep & leaf)
+  if full.isErr:
+    return err(Refusal(msg: spelling & ": not a valid path (error " & $full.error & ")"))
+  ok(qualify(spec, full.get))
+
+proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =
+  ## classify, then resolve: the one call for a caller that wants the path.
+  let spec = classify(spelling)
+  if spec.isErr: return err(spec.error)
+  resolve(spec.get)
 
 const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
 

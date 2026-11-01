@@ -35,15 +35,15 @@ proc rowLines(text: string): tuple[disks, vols: seq[string]] =
 
 proc isDiskSpelling(tok: string; n: int): bool =
   let r = classify(tok)
-  r.isOk and r.get.hint == hkDisk and r.get.path == "\\\\.\\PhysicalDrive" & $n
+  r.isOk and r.get.hint == hkDisk and qualify(r.get).path == "\\\\.\\PhysicalDrive" & $n
 
 proc isLetterSpelling(tok: string; letter: char): bool =
   let r = classify(tok)
-  r.isOk and r.get.hint == hkVolume and r.get.path == "\\\\.\\" & letter & ":"
+  r.isOk and r.get.hint == hkVolume and qualify(r.get).path == "\\\\.\\" & letter & ":"
 
 proc isGuidSpelling(tok, guid: string): bool =
   let r = classify(tok)
-  r.isOk and r.get.hint == hkVolume and r.get.path == "\\\\?\\Volume" & guid
+  r.isOk and r.get.hint == hkVolume and qualify(r.get).path == "\\\\?\\Volume" & guid
 
 let mib64 = 64'i64 * 1024 * 1024
 
@@ -239,7 +239,7 @@ suite "pasteability":
       vol(guidB, @[], @[(disk: 0, off: 0'i64, len: 1000'i64)])])
     let tok = rowLines(render(@[d], 200)).vols[0].firstToken
     check not tok.endsWith("\\")
-    check classify(tok).get.path == "\\\\?\\Volume" & guidB
+    check qualify(classify(tok).get).path == "\\\\?\\Volume" & guidB
 
 suite "render: golden":
   test "a lettered and a letterless volume, width 200":

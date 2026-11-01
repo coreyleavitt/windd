@@ -73,7 +73,7 @@ proc spellingVectors(): seq[Vector] =
                     ("drive-relative", "C:"),
                     # GetFullPathNameW refuses a path over 32767 characters.
                     ("invalid-path", repeat('x', 33000))]:
-    let r = classify(s)
+    let r = resolveOperand(s)
     doAssert r.isErr, name
     result.add ("refusal-spelling-" & name, usageLine(r.error.msg))
 
@@ -193,7 +193,7 @@ proc openVectors(): seq[Vector] =
   let dangling = dir / "dangling.bin"
   let (o, c) = execCmdEx("cmd /c mklink \"" & dangling & "\" \"" & dir / "gone.bin" & "\"")
   doAssert c == 0, "mklink failed (privilege?): " & o
-  let a = openAs(classify(dangling).get.path, TargetPin(seen: pkAbsent))
+  let a = openAs(resolveOperand(dangling).get.path, TargetPin(seen: pkAbsent))
   doAssert a.isErr
   result.add ("error-open-dangling-link", complained(a.error, "out.bin"))
   # A new stream named through a junction.
@@ -201,14 +201,14 @@ proc openVectors(): seq[Vector] =
   let (o2, c2) = execCmdEx("cmd /c mklink /J \"" & dir / "junction" & "\" \"" &
                            dir / "victim" & "\"")
   doAssert c2 == 0, "mklink /J failed: " & o2
-  let s = openAs(classify(dir / "junction:s").get.path, TargetPin(seen: pkAbsent))
+  let s = openAs(resolveOperand(dir / "junction:s").get.path, TargetPin(seen: pkAbsent))
   doAssert s.isErr
   result.add ("error-open-stream-on-link", complained(s.error, "out.bin"))
   # A read-only file.
   let ro = dir / "readonly.bin"
   writeFile(ro, "x")
   setFilePermissions(ro, {fpUserRead})
-  let spec = classify(ro).get
+  let spec = resolveOperand(ro).get
   let pin = targetPin(probe(spec.path, rDst, noStop()).get)
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})

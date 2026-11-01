@@ -1,49 +1,58 @@
-## s6: the pure spelling layer. No handle is opened here; GetFullPathNameW is
-## a string function, so it is allowed.
+## The pure spelling layer: classify reads the text, qualify builds the open
+## path from a resolved full path. No Win32 call is made here; the
+## GetFullPathNameW vectors are t_fullpath's.
 
 import std/[strutils, unittest]
 import vendor/results
 import windd/[errors, spelling]
 
-proc path(s: string): string =
+proc spec(s: string): EndpointSpec =
   let r = classify(s)
   doAssert r.isOk, s & ": " & (if r.isErr: r.error.msg else: "")
-  r.get.path
+  r.get
 
 proc refusal(s: string): string =
   let r = classify(s)
-  doAssert r.isErr, s & " was accepted as " & r.get.path
+  doAssert r.isErr, s & " was accepted"
   r.error.msg
 
 suite "device spellings":
-  test "disk:N maps to PhysicalDriveN with a disk hint":
-    let r = classify("disk:3")
-    check r.isOk
-    check r.get.path == "\\\\.\\PhysicalDrive3"
-    check r.get.hint == hkDisk
+  test "disk:N is a disk spec and opens PhysicalDriveN":
+    let s = spec("disk:3")
+    check s.kind == esDisk
+    check s.disk == 3
+    check s.spelling == "disk:3"
+    check qualify(s).path == "\\\\.\\PhysicalDrive3"
+    check s.hint == hkDisk
 
   test "leading zeros in disk:N are dropped from the device name":
-    check classify("disk:007").get.path == "\\\\.\\PhysicalDrive7"
-    check classify("disk:0").get.path == "\\\\.\\PhysicalDrive0"
-    check classify("disk:000").get.path == "\\\\.\\PhysicalDrive0"
-    check classify("disk:007").get.hint == hkDisk
+    check qualify(spec("disk:007")).path == "\\\\.\\PhysicalDrive7"
+    check qualify(spec("disk:0")).path == "\\\\.\\PhysicalDrive0"
+    check qualify(spec("disk:000")).path == "\\\\.\\PhysicalDrive0"
+    check spec("disk:007").disk == 7
+    check spec("disk:9999").disk == 9999
 
-  test "vol:X and vol:X: map to the drive device with a volume hint":
+  test "vol:X and vol:X: are a lettered volume and open the drive device":
     for s in ["vol:C", "vol:C:", "vol:c"]:
-      let r = classify(s)
-      check r.isOk
-      check r.get.path == "\\\\.\\" & s[4].toUpperAscii & ":"
-      check r.get.hint == hkVolume
+      let sp = spec(s)
+      check sp.kind == esVolume
+      check sp.vol.form == vfLetter
+      check sp.vol.letter == s[4].toUpperAscii
+      check qualify(sp).path == "\\\\.\\" & s[4].toUpperAscii & ":"
+      check sp.hint == hkVolume
 
-  test "vol:{GUID} maps to the Volume path":
+  test "vol:{GUID} is a GUID volume and opens the Volume path":
     let g = "{01234567-89ab-cdef-0123-456789abcdef}"
-    let r = classify("vol:" & g)
-    check r.isOk
-    check r.get.path == "\\\\?\\Volume" & g
-    check r.get.hint == hkVolume
+    let sp = spec("vol:" & g)
+    check sp.kind == esVolume
+    check sp.vol.form == vfGuid
+    check sp.vol.guid == g
+    check qualify(sp).path == "\\\\?\\Volume" & g
+    check sp.hint == hkVolume
 
   test "malformed disk: and vol: are refused":
-    for s in ["disk:", "disk:x", "disk:-1", "vol:", "vol:CD", "vol:1", "vol:{nope}"]:
+    for s in ["disk:", "disk:x", "disk:-1", "disk:10000", "vol:", "vol:CD", "vol:1",
+              "vol:{nope}"]:
       check classify(s).isErr
 
 suite "refused spellings":
@@ -56,63 +65,40 @@ suite "refused spellings":
     check "RFC-0006" in refusal("-")
 
 suite "paths":
-  test "device namespace paths are kept verbatim":
+  test "anything else is a path spec, kept as typed, with no path call":
+    for s in ["x.bin", "C:\\temp\\x.bin", "\\\\.\\C:", "//./PhysicalDrive0", "nul"]:
+      let sp = spec(s)
+      check sp.kind == esPath
+      check sp.spelling == s
+      check sp.hint == hkPath
+
+  test "qualify keeps a device-namespace full path verbatim":
     for s in ["\\\\.\\C:", "\\\\.\\PhysicalDrive0", "\\\\?\\Volume{abc}",
-              "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1"]:
-      check path(s) == s
-      check classify(s).get.hint == hkPath
+              "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1", "\\\\.\\nul"]:
+      check qualify(spec(s), s).path == s
 
-  test "forward-slash device paths are normalised by GetFullPathNameW":
-    check path("//./PhysicalDrive0") == "\\\\.\\PhysicalDrive0"
+  test "qualify gives a drive path the extended prefix":
+    check qualify(spec("x.bin"), "C:\\temp\\x.bin").path == "\\\\?\\C:\\temp\\x.bin"
 
-  test "a drive path gets the extended prefix":
-    check path("C:\\temp\\x.bin") == "\\\\?\\C:\\temp\\x.bin"
+  test "qualify gives a UNC path the UNC prefix":
+    check qualify(spec("s"), "\\\\server\\share\\f").path == "\\\\?\\UNC\\server\\share\\f"
 
-  test "a relative path becomes absolute with the prefix":
-    let p = path("x.bin")
-    check p.startsWith("\\\\?\\")
-    check p.endsWith("\\x.bin")
-
-  test "a UNC path gets the UNC prefix":
-    check path("\\\\server\\share\\f") == "\\\\?\\UNC\\server\\share\\f"
-
-  test "reserved names are ordinary files under the prefix, except nul":
-    check path("con.img").startsWith("\\\\?\\")
-    check path("com1.img").startsWith("\\\\?\\")
-
-  test "bare legacy device names are files in the current directory (F26)":
-    # GetFullPathNameW alone maps these to \\.\NAME; the RFC promises files.
-    for s in ["com1", "COM9", "con", "lpt1", "prn", "aux"]:
-      let p = path(s)
-      check p.startsWith("\\\\?\\")
-      check p.toLowerAscii.endsWith("\\" & s.toLowerAscii)
-      check not classify(s).get.isDeviceEndpoint
-    # An explicit device spelling is still the device.
-    check path("\\\\.\\com1").toLowerAscii == "\\\\.\\com1"
+  test "qualify carries the spelling and the spec":
+    let o = qualify(spec("x.bin"), "C:\\x.bin")
+    check o.spelling == "x.bin"
+    check o.spec.kind == esPath
+    check o.hint == hkPath
 
   test "a reserved leaf keeps its directory part (F67)":
-    # On OS builds that map directory-qualified legacy names, GetFullPathNameW
-    # turns C:\x\com1 into \\.\com1; the rebuilt name is the directory's full
-    # path plus the leaf, never ".\" in front of the whole spelling.
     check splitLeaf("com1") == (".\\", "com1")
     check splitLeaf("C:\\x\\com1") == ("C:\\x\\", "com1")
     check splitLeaf("x/aux") == ("x/", "aux")
     check splitLeaf("C:con") == ("C:", "con")
     check splitLeaf("com1:s") == (".\\", "com1:s")        # a stream is not a directory
-    check path("C:\\x\\com1") == "\\\\?\\C:\\x\\com1"
-    check path("C:\\x\\com1.img") == "\\\\?\\C:\\x\\com1.img"
-
-  test "every spelling of nul is the null device":
-    # Older Windows also mapped nul.txt; this build's GetFullPathNameW does
-    # not, and the layer follows whatever GetFullPathNameW yields.
-    for s in ["nul", "NUL", "Nul", "C:\\nul", "c:\\NUL"]:
-      check path(s).toLowerAscii == "\\\\.\\nul"
 
 suite "isDeviceEndpoint":
-  proc dev(s: string): bool =
-    let r = classify(s)
-    doAssert r.isOk, s
-    isDeviceEndpoint(r.get)
+  proc dev(s: string; full = ""): bool =
+    isDeviceEndpoint(qualify(spec(s), full))
 
   test "disk and vol spellings are devices":
     for s in ["disk:0", "vol:E", "vol:E:", "vol:{01234567-89ab-cdef-0123-456789abcdef}"]:
@@ -122,13 +108,16 @@ suite "isDeviceEndpoint":
     for s in ["\\\\.\\E:", "\\\\.\\PhysicalDrive3", "\\\\?\\Volume{abc}",
               "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1",
               "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1"]:
-      check dev(s)
+      check dev(s, s)
 
   test "a bare \\\\?\\X: is the volume, not a file":
     for s in ["\\\\?\\C:", "\\\\?\\c:"]:
-      check dev(s)
+      check dev(s, s)
 
   test "file paths are not devices":
-    for s in ["x.bin", "C:\\temp\\x.bin", "\\\\?\\C:\\x", "\\\\?\\c:\\x",
+    for s in ["C:\\temp\\x.bin", "\\\\?\\C:\\x", "\\\\?\\c:\\x",
               "\\\\server\\share\\f", "\\\\?\\UNC\\server\\share\\f"]:
-      check not dev(s)
+      check not dev(s, s)
+
+  test "a legacy device name resolved to a file path is not a device":
+    check not dev("com1", "C:\\work\\com1")

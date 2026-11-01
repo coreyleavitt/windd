@@ -1,7 +1,7 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 implement slices   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 16 of 66 done and pushed, through s29b (last gated sha 61de7e0). Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). s30a is in progress. Next: s30b, then the defect below, then s5a. The gate also runs `dev.ps1 rules`.
+- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 21 of 66 committed, through s5c at f63ed9e, plus the empty-target note fix at be6cfc7. Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). Next: s6a, s6b, s6c. The gate also runs `dev.ps1 rules`, whose time bound is close to its reading (39.7 s against 42 s), so the next slice that adds rows re-measures it.
 - **Resume:** `/loop implement the next unimplemented RFC-0007 slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented. do not defer anything, come to me only if you're stuck on a decision that doesnt have a clear best in class phd level design. do research when things are unclear as well (use fable only for that or very hard slices)`
 - **Open forks:** none.
 
@@ -21,6 +21,8 @@
 - s31: the leaf's attributes are asked once, where the old code asked twice on one path; output differs only if a read-only file appears between the two old calls (access denied instead of the read-only text; nothing is written either way). `settle` is the one place that maps a Verdict to an OpenFailure, and the code compares and refusal text live in `next` and `settle` for s11c3 and s17b. `TargetDisposition` lives in probetypes.nim.
 - s32: `Endpoint.facts` and `inner` are private with same-named getters; `newMemEndpoint` and `newManualEndpoint` take `length` and `caps`. `FaultEndpoint.cancel` only signals, so `poll` stays false until `finish`.
 - s29a: fact x holds. Three answers are deliberately discarded for s29b's conversion to replace: `awaitOverlapped`, the win32file probe and `win32handle.settled`. Two sites still convert a stop with `cancelledByStop`: the probe and `ioctlFailure`. devquery's alias is now `DeviceAnswer`, which goes in s29b. Close F85 in s12a using the row's new wording.
+- s5a: `helpText` is `let`, not `const`: a module that builds a const by calling its own procs crashes the compiler on the harness's "rule removed" mutant, because the raise runs at compile time.
+- s5b: stdlib `parseInt` raises ValueError and fails the sweep in a pure module; `spelling.classify` folds digits by hand.
 - s20b: e2e helpers are `ChildRun`, `field`, `linesOf`, `readTrace` and `scratchPath` in tests/support.
 - s0c: trace goldens are stored masked in tests/golden/trace/. Regenerate only through `pwsh -NoProfile -File dev.ps1 test tests/support/trace_golden_regen.nim`, and a slice that changes trace text amends the RFC-0001 Trace contract in the same commit.
 

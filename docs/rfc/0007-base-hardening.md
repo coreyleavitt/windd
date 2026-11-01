@@ -202,7 +202,7 @@ body  = "The primary purity rule is s1's `tags: []` plus func; this is the cheap
 [[slice]]
 id    = "s9"
 title = "{.requiresInit.} on Progress, and a negative test that OsHandle is not copyable"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Progress (private fields; intervalNs = 0 divides by zero in due()) gets requiresInit. Red-when-removed row: a default-constructed `Progress()` is rejected, with a positive control (`initProgress(...)` compiles) so a typo in the mutation cannot pass. A `compiles` negative test that OsHandle (win32io.nim:19, `=copy` is an error at :30) is not copyable; s12a replaces OsHandle with `Owned[K]` and moves this test onto it. requiresInit does NOT stop `CopyPlan(len: 5)` (public fields) and Transfer has no unit field, so those are not here; the zero-unit protection is s22a's `Unit`, which divides by a stored byte value so a zero unit raises DivByZeroDefect (exit 6), loudly. Not Identity, Outcome, WinddError or OpenInfo. Modules: progress.nim, tests/unit/t_compile_rules.nim, rules.list. Probe first: fact f. Needs: s5a. Gate: tests/unit/t_compile_rules.nim."
 
@@ -1474,7 +1474,7 @@ removed fact leaves its letter unused.
 | c | `checkMethodEffects` enforces an explicit base `raises` on overrides | evidenced by R1h: the base methods carry `{.base, raises: [], gcsafe.}` (`endpoint.nim:155-185`) | n/a |
 | d | `{.borrow.}` on generic distinct types | s12a (then s22c) | inline bodies |
 | e | `offsetOf` over a typedesc template parameter | s15 (first); s14d reuses it | per-struct asserts, no generic template |
-| f | `requiresInit` on private-field objects inside `Result` (`Progress`) | s9 | `Option`-free ctor helpers; drop the pragma on that type |
+| f | `requiresInit` on private-field objects inside `Result` (`Progress`) | s9: holds on the type, `The Progress type requires the following fields to be initialized: ...` for `Progress()` and for a constructor that omits a field (`initProgress` now names `shown: 0`); no `Result` carries a `Progress`, so that case never arises | `Option`-free ctor helpers; drop the pragma on that type |
 | g | `{.nodiscard.}` on a `Result` alias | s6b: does not exist in Nim 2.2.10 (`invalid pragma: nodiscard` on an alias, an object type and a proc alike) | n/a: the compiler already refuses a dropped non-void value (`expression has to be used`), so a `Result` needs no pragma |
 | h | `strictCaseObjects` accepts an `and` guard chain | s10 (then s24) | nest the guards |
 | j | A Defect propagating through `raises: []` frames under `--mm:orc`'s default exception mode still reaches `except` in `windd.nim` (goto-exceptions may skip error checks after raise-free calls); the outcome pins the exception mode in `nim.cfg` | s1: holds. Goto exceptions under the release flags, through two or more `raises: []` frames, by index, overflow, doAssert and raise, in a plain call, a method, a closure and a try/finally: `except` is reached and no statement after the raising call runs, only the finally. The generated C tests the error flag after every Nim call, `raises: []` included. `nim.cfg` pins `--exceptions:goto`; `--panics:on` removes that test and makes a Defect fatal where it strikes, so it stays off. Held by `tests/compilefail/cf_defect_through_raises.nim` in `t_compile_rules`; fallback not needed | `--exceptions:setjmp`, or no `raises: []` in the release build |

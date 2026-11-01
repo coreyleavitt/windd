@@ -10,7 +10,8 @@
 ##   rule      `pending` (not yet classified: a positive control only) or what
 ##             the row holds: a pragma name (`raises`, `tags`), `func`, or `poison`: the
 ##             module reaches no Win32 (its define is winddPure, which win32.nim and
-##             wide.nim turn into an error).
+##             wide.nim turn into an error), or `init`: a type is declared
+##             `{.requiresInit.}`, so a default-constructed one is refused.
 ##   module    a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
 ##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
@@ -21,10 +22,15 @@
 ##             and none of them is declared `proc`. `func` stops a side effect, not
 ##             an importc (the compiler exempts importc from noSideEffect), so this
 ##             row never claims a module avoids win32.
+##             `init:T=expr`: the type `T` is declared `{.requiresInit.}`; `expr` is
+##             the module's own constructor call, the positive control.
 ##   mutation  `raise`: a raise inserted into the first non-generic proc with a
 ##             block body (when there is one), and one in an appended proc.
 ##             `getenv`: an appended
 ##             proc calling a stdlib proc with an effect tag.
+##             `construct`: an appended proc returning a default-constructed `T`, and
+##             beside it a proc returning `expr`. The rule's removal strips the
+##             pragma, and both are then accepted, so a typo in either cannot pass.
 ##             `effect`: a call to a `.sideEffect` proc inserted into the body of
 ##             the first listed func with a block body. The rule's removal turns
 ##             the listed funcs back into procs, and the same call is then accepted.
@@ -49,6 +55,7 @@ const
   checkTimeoutMs = 120_000
   mutantMark = "cfMutant"
   funcLint = "func:"
+  initLint = "init:"
   # The poison (RFC-0007 s4): win32.nim and wide.nim refuse to compile under this
   # define, so a unit that reaches either, directly or through any import chain,
   # is rejected. Neither tags: [] nor func sees an importc (fact o).
@@ -66,16 +73,29 @@ const
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
+  # RFC-0007 s9: an OsHandle is not copyable. The module that tries to copy one is
+  # written into the tree beside the real sources: line 4 is the copy. The module
+  # calls the routine because the compiler generates code only for what is called.
+  copierModule = "cfOsHandleCopy.nim"
+  copierSource = "import win32io\nproc cfOsHandleControl*(): OsHandle = OsHandle(h: nil)\n" &
+                 "proc cfOsHandleCopy*(a: OsHandle): bool =\n  var b = a\n  b.h = nil\n  b.h == a.h\n" &
+                 "discard cfOsHandleCopy(cfOsHandleControl())\n"
+  copierLine = 4
+  copyHook = "proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}"
+  copyText = "'=copy' is not available for type <OsHandle>; requires a copy"
+
 type
   Row = object
     rule, module: string
     defines: seq[string]
     lint, mutation, expected: string
     funcs: seq[string]        # the routines a `func:` lint names
+    initType, initControl: string   # the type, and its constructor call, an `init:` lint names
 
   Mutant = object
     id, expected: string
     named: string             # what the message names instead of the id, when it cannot
+    followOn: string          # a second message the compiler gives for the same line, if any
     file: string              # the file the message is in, when not the mutated module's
     first, last: int          # 1-based lines of that file, inclusive
 
@@ -116,6 +136,13 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
         row.funcs = row.lint[funcLint.len .. ^1].split(',')
         if row.rule != "func" or row.funcs.anyIt(it.len == 0):
           result.add at & "a func lint belongs to a func row and names its routines"
+      elif row.lint.startsWith(initLint):
+        let spec = row.lint[initLint.len .. ^1].split('=', maxsplit = 1)
+        if spec.len != 2 or spec[0].len == 0 or spec[1].len == 0 or row.rule != "init":
+          result.add at & "an init lint belongs to an init row and is init:Type=constructor call"
+        else:
+          row.initType = spec[0]
+          row.initControl = spec[1]
       elif row.lint notin ["push", "pure"]: result.add at & "unknown lint '" & row.lint & "'"
       if (row.rule == "poison") != (row.lint == "pure"):
         result.add at & "the pure lint belongs to the poison rule, and only to it"
@@ -127,7 +154,11 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
         result.add at & "the effect mutation belongs to the func rule, and only to it"
       if (row.rule == "poison") != (row.mutation == "import"):
         result.add at & "the import mutation belongs to the poison rule, and only to it"
-      if row.mutation notin ["raise", "getenv", "effect", "import"]:
+      if (row.rule == "init") != (row.mutation == "construct"):
+        result.add at & "the construct mutation belongs to the init rule, and only to it"
+      if (row.rule == "init") != (row.initType.len > 0):
+        result.add at & "the init rule names its type in an init lint, and only it"
+      if row.mutation notin ["raise", "getenv", "effect", "import", "construct"]:
         result.add at & "unknown mutation '" & row.mutation & "'"
       if row.expected.len == 0: result.add at & "a real row names its expected message"
     let key = row.rule & " " & row.module
@@ -264,6 +295,32 @@ proc funcProblems(source: string; names: seq[string]): seq[string] =
       result.add name & " is not declared func"
     if lines.anyIt(it.declaresRoutine("proc", name)):
       result.add name & " is declared proc"
+
+proc initDeclaration(line, typ: string): bool =
+  ## Whether `line` starts the top-level declaration of `typ`, exported or not.
+  line.startsWith("type " & typ) and line.len > len("type ") + typ.len and
+    line[len("type ") + typ.len] in {'*', ' ', '{'}
+
+proc initProblem(source, typ: string): string =
+  ## Why `typ` is not declared `{.requiresInit.}` in `source`, or "".
+  for raw in source.splitLines:
+    let line = raw.code
+    if line.initDeclaration(typ):
+      if "requiresInit" in line: return ""
+      return typ & "'s declaration has no requiresInit"
+  typ & " is not declared as `type " & typ & "` at the top level"
+
+proc withoutInit(source, typ: string): string =
+  ## `source` with `typ`'s requiresInit gone: what a slice dropping the rule would leave.
+  var lines = source.splitLines
+  for l in lines.mitems:
+    if l.code.initDeclaration(typ):
+      l = l.replace(" {.requiresInit.}", "")
+  lines.join("\n")
+
+proc withoutCopyError(source: string): string =
+  ## `source` with OsHandle's `=copy` allowed: what a slice dropping the guard would leave.
+  source.replace(copyHook, copyHook.replace(" {.error.}", " = discard"))
 
 proc withoutPoison(source: string): string =
   ## `source` without its `when defined(winddPure):` block: what a slice dropping
@@ -420,6 +477,17 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
       # echo carries no tag, so it would pass; getEnv's ReadEnvEffect does not.
       appendLines(lines, ["import std/envvars", "proc " & id & "*(): string =",
                           "  getEnv(\"" & id & "\")"], id, mutants, r.expected)
+    of "construct":
+      let id = stem & "Construct"
+      appendLines(lines, ["proc " & id & "*() =", "  discard " & r.initType & "()"], id,
+                  mutants, r.expected)
+      mutants[^1].first += 1
+      # The compiler's message names the type, not the mutant.
+      mutants[^1].named = "The " & r.initType & " type"
+      # The refused constructor is then an expression with no type.
+      mutants[^1].followOn = "has no type"
+      # The control is no mutant: it must compile, and a message on it binds to nothing.
+      lines.add "proc " & stem & "Control*(): " & r.initType & " = " & r.initControl
     of "effect":
       insertEffect(lines, stem & "Effect", r.funcs, mutants, r.expected)
     of "import":
@@ -547,6 +615,9 @@ proc rejectionProblems(run: ChildRun; file: string; mutants: seq[Mutant]): seq[s
       if e.file.extractFilename == where and e.line in m.first .. m.last and names in e.text:
         bound[i] = true
         if m.expected in e.text: hit = true
+      elif m.followOn.len > 0 and e.file.extractFilename == (if m.file.len > 0: m.file else: file) and
+           e.line in m.first .. m.last and m.followOn in e.text:
+        bound[i] = true
     if not hit:
       result.add m.id & ": no message with '" & m.expected & "' on lines " &
                  $m.first & ".." & $m.last & " of " & (if m.file.len > 0: m.file else: file)
@@ -612,6 +683,14 @@ proc checkJob(label, tree, module: string; defines: seq[string]): Job =
                args: @["check", "--errorMax:0", "--nimcache:" & tree / "nimcache"] & buildFlags)
   for d in defines: result.args.add "-d:" & d
   result.args.add tree / "src" / "windd" / module
+
+proc generateJob(label, tree, module: string): Job =
+  ## Like checkJob, but through code generation without the C compiler: the compiler
+  ## places the lifetime hooks after the semantic check, so `nim check` never sees a
+  ## `=copy` that is an error.
+  result = checkJob(label, tree, module, @[])
+  result.args[0] = "c"
+  result.args.insert("--compileOnly", 1)
 
 proc sourceFiles(): seq[string] =
   for f in walkDirRec(repo / "src"):
@@ -762,6 +841,48 @@ suite "the func rows":
     check lines[mutants[0].first - 1].contains("raise newException")
     check lines[mutants[2].first - 1].startsWith("proc cfMutantFuncEffectHelper()")
 
+suite "the init rows":
+  const src = "{.push raises: [].}\ntype Box* {.requiresInit.} = object\n  n: int\ntype Boxes = int\n"
+  const row = "init | m.nim | - | init:Box=initBox(1) | construct | requires"
+
+  test "an init row parses with its type and control, and a wrong pairing is refused":
+    var rows: seq[Row]
+    check parseRows(row, rows).len == 0
+    check rows[0].initType == "Box" and rows[0].initControl == "initBox(1)"
+    check parsed("init | m.nim | - | push | construct | x").len > 0
+    check parsed("init | m.nim | - | init:Box | construct | x").len > 0
+    check parsed("init | m.nim | - | init:=f() | construct | x").len > 0
+    check parsed("init | m.nim | - | init:Box=f() | raise | x").len == 1
+    check parsed("raises | m.nim | - | init:Box=f() | raise | x").len > 0
+    check parsed("raises | m.nim | - | push | construct | x").len == 1
+
+  test "the declaration carries the pragma, and its absence is named":
+    check initProblem(src, "Box") == ""
+    check initProblem(src.replace(" {.requiresInit.}", ""), "Box").len > 0
+    check initProblem(src, "Gone").len > 0
+    check initProblem(src, "Boxe").len > 0
+    check initProblem("# type Box {.requiresInit.} = object\ntype Box = object\n", "Box").len > 0
+
+  test "removing the rule leaves the type and nothing else":
+    let back = withoutInit(src, "Box")
+    check "type Box* = object" in back and "type Boxes = int" in back
+    check "requiresInit" notin back
+
+  test "the mutant builds the default value, and the control is no mutant":
+    var mutants: seq[Mutant]
+    let lines = mutate(src, @[Row(rule: "init", module: "m.nim", mutation: "construct",
+                                  expected: "requires", initType: "Box", initControl: "initBox(1)")],
+                       mutants).splitLines
+    check mutants.len == 1
+    check lines[mutants[0].first - 1] == "  discard Box()"
+    check mutants[0].named == "The Box type"
+    check lines[^1] == "proc cfMutantInitControl*(): Box = initBox(1)"
+
+  test "an OsHandle copy is allowed once the hook's error is gone, and only then":
+    check copyHook in "x\n" & copyHook & "\ny"
+    check withoutCopyError("a\n" & copyHook & "\nb") == "a\nproc `=copy`(dst: var OsHandle; src: OsHandle) = discard\nb"
+    check copierSource.splitLines[copierLine - 1] == "  var b = a"
+
 suite "binding a message to a mutant":
   const file = "plan.nim"
   let m = @[Mutant(id: "cfMutantA", expected: "can raise", first: 10, last: 11)]
@@ -790,6 +911,14 @@ suite "binding a message to a mutant":
     let named = @[Mutant(id: "cfMutantA", named: "roundUp", expected: "side effects", first: 10, last: 12)]
     check rejectionProblems(run(1, "C:\\x\\plan.nim(11, 6) Error: 'roundUp' can have side effects\n"), file, named).len == 0
     check rejectionProblems(run(1, "C:\\x\\plan.nim(11, 6) Error: 'other' can have side effects\n"), file, named).len > 0
+
+  test "a named follow-on message on the mutant's line is explained, on that line only":
+    let f = @[Mutant(id: "cfMutantA", named: "The Box type", expected: "requires", followOn: "has no type",
+                     first: 10, last: 10)]
+    let first = "C:\\x\\plan.nim(10, 3) Error: The Box type requires the following fields\n"
+    check rejectionProblems(run(1, first & "C:\\x\\plan.nim(10, 3) Error: expression '' has no type\n"), file, f).len == 0
+    check rejectionProblems(run(1, first & "C:\\x\\plan.nim(11, 3) Error: expression '' has no type\n"), file, f).len > 0
+    check rejectionProblems(run(1, first & "C:\\x\\plan.nim(10, 3) Error: undeclared identifier\n"), file, f).len > 0
 
   test "a message in another file fails":
     check rejectionProblems(run(1, "C:\\x\\admit.nim(10, 3) Error: cfMutantA can raise\n"), file, m).len > 0
@@ -1014,6 +1143,10 @@ suite "the rules hold on the real sources":
         let problems = funcProblems(source, r.funcs)
         for p in problems: echo r.module, ": ", p
         check problems.len == 0
+      elif r.initType.len > 0:
+        let why = initProblem(source, r.initType)
+        if why.len > 0: echo r.module, ": ", why
+        check why.len == 0
 
   # Every module and defines pair once on the unmutated copy, every chosen module
   # with its mutants, and each chosen row with its own rule gone: one batch, so
@@ -1054,6 +1187,7 @@ suite "the rules hold on the real sources":
       let stripped = case r.rule
         of "func": withoutFuncs(source, r.funcs)
         of "poison": source        # the rule lives in the carriers
+        of "init": withoutInit(source, r.initType)
         else: withoutRule(source, r.rule)
       writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants, inserted = false))
       if r.rule == "poison":
@@ -1088,6 +1222,22 @@ suite "the rules hold on the real sources":
   jobs.add Job(label: "fact: build cf_defect_through_raises", program: nim,
                args: @["c", "--nimcache:" & scratchPath("rules", "nc"), "-o:" & defectExe] &
                      buildFlags & @[facts / "cf_defect_through_raises.nim"])
+
+  # An OsHandle copy is refused for =copy (by generation, not nim check: see generateJob), on the line that copies, and a copy of
+  # the same shape is accepted once the hook's {.error.} is gone. The control in the
+  # same module compiles in both, so the module cannot be rejected for its own typo.
+  block copier:
+    let refused = copyTree("copier")
+    writeFile(refused / "src" / "windd" / copierModule, copierSource)
+    expected[jobs.len] = (copierModule, @[Mutant(id: "cfOsHandleCopy", expected: copyText,
+                                                  first: copierLine, last: copierLine)])
+    jobs.add generateJob("OsHandle copy refused", refused, copierModule)
+    let allowed = copyTree("copierRemoved")
+    writeFile(allowed / "src" / "windd" / copierModule, copierSource)
+    let io = allowed / "src" / "windd" / "win32io.nim"
+    writeFile(io, withoutCopyError(readFile(io)))
+    mustPass.incl jobs.len
+    jobs.add generateJob("OsHandle copy allowed once =copy is not an error", allowed, copierModule)
 
   let runs = runAll(jobs)
 

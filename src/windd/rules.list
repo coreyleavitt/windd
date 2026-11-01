@@ -86,3 +86,4 @@ poison | devdesc.nim | winddPure | pure | import | impure import in a pure modul
 poison | inventory.nim | winddPure | pure | import | impure import in a pure module
 poison | spelling.nim | winddPure | pure | import | impure import in a pure module
 poison | trace.nim | winddPure | pure | import | impure import in a pure module
+init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized

@@ -20,7 +20,7 @@ import summary
 
 {.push raises: [], tags: [].}
 
-type Progress* = object
+type Progress* {.requiresInit.} = object
   intervalNs: int64
   nextNs: int64         # elapsed at which the next line is due
   shown: int            # columns of the console line on screen (GNU progress_len)
@@ -37,7 +37,7 @@ proc intervalFromMs*(text: string): Duration =
 
 proc initProgress*(interval: Duration): Progress =
   let ns = max(interval.inNanoseconds, 1'i64)
-  Progress(intervalNs: ns, nextNs: ns)
+  Progress(intervalNs: ns, nextNs: ns, shown: 0)
 
 proc due(p: var Progress; elapsed: Duration): bool =
   let now = elapsed.inNanoseconds

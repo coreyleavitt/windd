@@ -23,7 +23,7 @@ suite "device spellings":
     check s.disk == 3
     check s.spelling == "disk:3"
     check qualify(s).path == "\\\\.\\PhysicalDrive3"
-    check s.hint == hkDisk
+    check s.kind == esDisk
 
   test "leading zeros in disk:N are dropped from the device name":
     check qualify(spec("disk:007")).path == "\\\\.\\PhysicalDrive7"
@@ -39,7 +39,7 @@ suite "device spellings":
       check sp.vol.form == vfLetter
       check sp.vol.letter == s[4].toUpperAscii
       check qualify(sp).path == "\\\\.\\" & s[4].toUpperAscii & ":"
-      check sp.hint == hkVolume
+      check sp.kind == esVolume
 
   test "vol:{GUID} is a GUID volume and opens the Volume path":
     let g = "{01234567-89ab-cdef-0123-456789abcdef}"
@@ -48,7 +48,7 @@ suite "device spellings":
     check sp.vol.form == vfGuid
     check sp.vol.guid == g
     check qualify(sp).path == "\\\\?\\Volume" & g
-    check sp.hint == hkVolume
+    check sp.kind == esVolume
 
   test "malformed disk: and vol: are refused":
     for s in ["disk:", "disk:x", "disk:-1", "disk:10000", "vol:", "vol:CD", "vol:1",
@@ -70,7 +70,6 @@ suite "paths":
       let sp = spec(s)
       check sp.kind == esPath
       check sp.spelling == s
-      check sp.hint == hkPath
 
   test "qualify keeps a device-namespace full path verbatim":
     for s in ["\\\\.\\C:", "\\\\.\\PhysicalDrive0", "\\\\?\\Volume{abc}",
@@ -87,7 +86,6 @@ suite "paths":
     let o = qualify(spec("x.bin"), "C:\\x.bin")
     check o.spelling == "x.bin"
     check o.spec.kind == esPath
-    check o.hint == hkPath
 
   test "a reserved leaf keeps its directory part (F67)":
     check splitLeaf("com1") == (".\\", "com1")

@@ -1,4 +1,4 @@
-## The admission table: role x hint x probed kind, every cell.
+## The admission table: role x spelling kind x probed kind, every cell.
 
 import std/[options, strutils, unittest]
 import vendor/results
@@ -49,8 +49,8 @@ suite "target admission":
     check dstRefusalOf(okCharDevice) == streams
 
   test "the spelling alone refuses a disk: or vol: target, with or without a probe":
-    check refusedBySpelling(hkDisk) and refusedBySpelling(hkVolume)
-    check not refusedBySpelling(hkPath)
+    check refusedBySpelling(esDisk) and refusedBySpelling(esVolume)
+    check not refusedBySpelling(esPath)
     # The refusal takes no probe result: it is the same whatever the probe of
     # the trace found, or whether it failed.
     check deviceTargetRefusal("X").msg == devTarget

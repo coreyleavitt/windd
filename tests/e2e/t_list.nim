@@ -17,15 +17,15 @@ proc run(args: openArray[string]): ChildRun = runWindd(exe, args)
 proc firstToken(line: string): string = line.strip(trailing = false).split(' ')[0]
 
 proc spellingsOk(text: string): bool =
-  ## Every disk:/vol: token classifies with the matching hint.
+  ## Every disk:/vol: token classifies with the matching kind.
   result = true
   for l in text.replace("\r\n", "\n").splitLines:
     if l.startsWith("disk:"):
       let r = classify(firstToken(l))
-      if not (r.isOk and r.get.hint == hkDisk): return false
+      if not (r.isOk and r.get.kind == esDisk): return false
     elif l.startsWith("  vol:"):
       let r = classify(firstToken(l))
-      if not (r.isOk and r.get.hint == hkVolume): return false
+      if not (r.isOk and r.get.kind == esVolume): return false
 
 suite "windd list":
   test "exits 0 with a well-formed listing on stdout and nothing on stderr":

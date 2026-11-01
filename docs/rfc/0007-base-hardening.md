@@ -76,7 +76,7 @@ body  = "spelling.classify (spelling.nim:63) becomes pure. Today `EndpointSpec` 
 [[slice]]
 id    = "s3b2"
 title = "Hint removed: admit and win32device take the EndpointSpec variant, and the hk* arms that clash with win32handle's go away"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_admit.nim"
 body  = "A declared mechanical sweep over the Hint parameter. `Hint` and its hkPath/hkDisk/hkVolume arms (spelling.nim:9-12, which clash with win32handle's hkFileObject/hkDeviceObject) are deleted together with the accessor s3b1 kept. The readers take the EndpointSpec variant instead: `refusedBySpelling(hint: Hint)` (admit.nim:20-25; `admitSource` :36 and `admitTarget` :46 already take `(spelling, probed: ObjectKind)` and do not change), `deviceKind`, `openSteps` and `openDevice` in win32device (win32device.nim:28, :73, :92, :139), cli.nim:93 (`hint = spec.hint`) and :134 (`refusedBySpelling(ds.hint)`), and trace.nim:30. Tests that spell a Hint: t_admit, t_devicecap, t_inventory_render:38-46, tests/e2e/t_list.nim:25-28. Modules: admit.nim, win32device.nim, spelling.nim, cli.nim, trace.nim, tests/unit/t_admit.nim, tests/unit/t_devicecap.nim, tests/unit/t_inventory_render.nim, tests/e2e/t_list.nim. Output byte-identical. Needs: s3b1. Gate: tests/unit/t_admit.nim."
 

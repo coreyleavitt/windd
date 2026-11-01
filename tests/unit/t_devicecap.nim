@@ -50,35 +50,35 @@ suite "deviceTypeClass":
 suite "deviceKind":
   ## Each row asserts the kind and the signal that decided it (the `evidence=`
   ## word on the device open line, RFC-0001 s28).
-  test "a spelling's hint wins over everything":
+  test "a spelling's claim wins over everything":
     for answered in [false, true]:
       for cdrom in [false, true]:
         for layout in [false, true]:
-          let d = deviceKind(hkDisk, cdrom, answered, layout)
+          let d = deviceKind(esDisk, cdrom, answered, layout)
           check d.kind == dkDisk
           check d.evidence == evHint
-          let v = deviceKind(hkVolume, cdrom, answered, layout)
+          let v = deviceKind(esVolume, cdrom, answered, layout)
           check v.kind == dkVolume
           check v.evidence == evHint
-  test "without a hint a CD-ROM is a CD-ROM, whatever the other signals say":
+  test "without a claim a CD-ROM is a CD-ROM, whatever the other signals say":
     for answered in [false, true]:
       for layout in [false, true]:
-        let d = deviceKind(hkPath, true, answered, layout)
+        let d = deviceKind(esPath, true, answered, layout)
         check d.kind == dkCdrom
         check d.evidence == evCdrom
   test "a handle the volume stack answers is a volume, superfloppy included":
-    let plain = deviceKind(hkPath, false, true, false)
+    let plain = deviceKind(esPath, false, true, false)
     check plain.kind == dkVolume
     check plain.evidence == evExtents
-    let superfloppy = deviceKind(hkPath, false, true, true)
+    let superfloppy = deviceKind(esPath, false, true, true)
     check superfloppy.kind == dkVolume
     check superfloppy.evidence == evExtents
   test "a disk needs positive evidence: refused extents and a whole-disk layout":
-    let d = deviceKind(hkPath, false, false, true)
+    let d = deviceKind(esPath, false, false, true)
     check d.kind == dkDisk
     check d.evidence == evLayout
   test "neither signal (a container's overlay C:) is a volume, on no evidence":
-    let d = deviceKind(hkPath, false, false, false)
+    let d = deviceKind(esPath, false, false, false)
     check d.kind == dkVolume
     check d.evidence == evNone
   test "evidence words are the trace contract":

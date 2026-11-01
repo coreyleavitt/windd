@@ -35,15 +35,15 @@ proc rowLines(text: string): tuple[disks, vols: seq[string]] =
 
 proc isDiskSpelling(tok: string; n: int): bool =
   let r = classify(tok)
-  r.isOk and r.get.hint == hkDisk and qualify(r.get).path == "\\\\.\\PhysicalDrive" & $n
+  r.isOk and r.get.kind == esDisk and qualify(r.get).path == "\\\\.\\PhysicalDrive" & $n
 
 proc isLetterSpelling(tok: string; letter: char): bool =
   let r = classify(tok)
-  r.isOk and r.get.hint == hkVolume and qualify(r.get).path == "\\\\.\\" & letter & ":"
+  r.isOk and r.get.kind == esVolume and qualify(r.get).path == "\\\\.\\" & letter & ":"
 
 proc isGuidSpelling(tok, guid: string): bool =
   let r = classify(tok)
-  r.isOk and r.get.hint == hkVolume and qualify(r.get).path == "\\\\?\\Volume" & guid
+  r.isOk and r.get.kind == esVolume and qualify(r.get).path == "\\\\?\\Volume" & guid
 
 let mib64 = 64'i64 * 1024 * 1024
 

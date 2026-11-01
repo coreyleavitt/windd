@@ -12,8 +12,8 @@ export endpoint.Evidence
 
 type
   DeviceKind* = enum
-    ## What the device turned out to be. spelling.Hint is what the operand
-    ## claimed (hkPath claims nothing); the two differ in meaning, so the
+    ## What the device turned out to be. spelling.SpecKind is what the operand
+    ## claimed (esPath claims nothing); the two differ in meaning, so the
     ## spelling's claim is never converted into a kind.
     dkDisk, dkVolume, dkCdrom
 
@@ -25,18 +25,18 @@ type
     ## A device on an overlapped handle. Everything it is (kind, evidence,
     ## mode, attrs) lives in `facts`.
 
-proc deviceKind*(hint: Hint; isCdrom, extentsAnswered,
+proc deviceKind*(spec: SpecKind; isCdrom, extentsAnswered,
                  wholeDiskLayout: bool): DeviceClass =
   ## What a device is, and which signal decided it. A disk only on positive
   ## evidence, because the mistakes cost differently: a disk taken for a
   ## volume costs one FSCTL that fails harmlessly; a volume taken for a disk
-  ## loses its trailing sectors (exit 3). So: the spelling's hint wins; else a
+  ## loses its trailing sectors (exit 3). So: the spelling's claim wins; else a
   ## CD-ROM; else a handle the volume stack answers
   ## (IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS) is a volume; else a whole-disk
   ## partition layout is a disk; else, with neither signal (a container's
   ## overlay C:), a volume.
-  if hint == hkDisk: DeviceClass(kind: dkDisk, evidence: evHint)
-  elif hint == hkVolume: DeviceClass(kind: dkVolume, evidence: evHint)
+  if spec == esDisk: DeviceClass(kind: dkDisk, evidence: evHint)
+  elif spec == esVolume: DeviceClass(kind: dkVolume, evidence: evHint)
   elif isCdrom: DeviceClass(kind: dkCdrom, evidence: evCdrom)
   elif extentsAnswered: DeviceClass(kind: dkVolume, evidence: evExtents)
   elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
@@ -70,7 +70,7 @@ proc queryFailure(e: WinddError; spelling, context: string): WinddError =
   if e.kind == ekIo and context.len > 0:
     result.msg = if e.msg.len > 0: context & ": " & e.msg else: context
 
-proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
+proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Result[Win32Device, WinddError] =
   let w = toWide(path)
   let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
@@ -89,7 +89,7 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
     return err(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
                           msg: "reading the device length: the reply was truncated"))
 
-  let probing = hint == hkPath and not isCdromType(deviceType)
+  let probing = spec == esPath and not isCdromType(deviceType)
   var answered = false
   var wholeDisk = false
   if probing:
@@ -100,7 +100,7 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
       let layout = isWholeDiskLayout(h, length, stop)
       if layout.isErr: return err(queryFailure(layout.error, spelling, ""))
       wholeDisk = layout.get
-  let cls = deviceKind(hint, isCdromType(deviceType), answered, wholeDisk)
+  let cls = deviceKind(spec, isCdromType(deviceType), answered, wholeDisk)
 
   if cls.kind == dkVolume:
     # Without this, reads stop at the file system's idea of the volume's end
@@ -136,14 +136,14 @@ proc openSteps(path, spelling: string; hint: Hint; deviceType: uint32;
     caps: {cRead}, mode: info.get.mode, attrs: info.get.attrs,
     evidence: some(cls.evidence))))
 
-proc openDevice*(path, spelling: string; stop: StopSignal; hint = hkPath;
+proc openDevice*(path, spelling: string; stop: StopSignal; spec = esPath;
                  deviceType = 0'u32): Result[Win32Device, WinddError] =
-  ## `path` is the spelling layer's output. `hint` is what the spelling said
+  ## `path` is the spelling layer's output. `spec` is what the spelling said
   ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
   ## told apart by its handle. The queries are stop-aware: a stop that aborts
   ## one comes back as an ekStopped error (a refused query is an answer, a
   ## stopped one is not), and `observed` converts the open's own cancelled
   ## calls on the way out.
-  let r = openSteps(path, spelling, hint, deviceType, stop)
+  let r = openSteps(path, spelling, spec, deviceType, stop)
   if r.isOk: return r
   err(stop.observed(r.error))

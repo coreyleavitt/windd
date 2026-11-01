@@ -8,11 +8,6 @@ import vendor/results
 import errors
 
 type
-  Hint* = enum
-    hkPath      ## anything else: the probe classifies the opened object
-    hkDisk      ## disk:N
-    hkVolume    ## vol:X, vol:{GUID}
-
   DiskNumber* = range[0 .. 9999]    ## disk:N is at most four digits
 
   VolumeForm* = enum vfLetter, vfGuid
@@ -38,15 +33,6 @@ type
     spelling*: string   ## as the caller wrote it
     path*: string       ## what to open
     spec*: EndpointSpec
-
-func hint*(spec: EndpointSpec): Hint =
-  ## Derived, for admit and win32device until s3b2 removes the Hint.
-  case spec.kind
-  of esPath: hkPath
-  of esDisk: hkDisk
-  of esVolume: hkVolume
-
-func hint*(o: OpenSpec): Hint = o.spec.hint
 
 func isGuid(s: string): bool =
   ## {8-4-4-4-12} hex digits.

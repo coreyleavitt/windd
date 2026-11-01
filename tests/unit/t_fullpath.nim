@@ -15,7 +15,7 @@ suite "resolve":
     for s in ["\\\\.\\C:", "\\\\.\\PhysicalDrive0", "\\\\?\\Volume{abc}",
               "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1"]:
       check path(s) == s
-      check resolveOperand(s).get.hint == hkPath
+      check resolveOperand(s).get.spec.kind == esPath
 
   test "forward-slash device paths are normalised by GetFullPathNameW":
     check path("//./PhysicalDrive0") == "\\\\.\\PhysicalDrive0"

@@ -90,7 +90,7 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
   ## The blocking call only; the caller reports.
   case route
   of srDevice:
-    let d = openDevice(spec.path, spec.spelling, stop = stop, hint = spec.hint,
+    let d = openDevice(spec.path, spec.spelling, stop = stop, spec = spec.spec.kind,
                        deviceType = probed.deviceType)
     if d.isErr: return err(d.error)
     ok(Endpoint(d.get))
@@ -131,7 +131,7 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
   ## is checked before it); reports, usage failures and trace lines run
   ## outside any region. err carries the exit code, the failure already
   ## reported.
-  if refusedBySpelling(ds.hint):
+  if refusedBySpelling(ds.spec.kind):
     # disk:N and vol:X are refused before the source is probed (a device
     # target is reported ahead of any source problem). Still probe the object,
     # with zero access, so the trace records what the target really is; a

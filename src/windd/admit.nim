@@ -1,5 +1,5 @@
 ## The admission decision: which opener runs for an operand, or why none does.
-## Pure: it reads what the spelling says (spelling.nim's Hint) and what the
+## Pure: it reads what the spelling says (spelling.nim's SpecKind) and what the
 ## probe found (endpoint.nim's ObjectKind), and returns the role's route or the one
 ## canonical Refusal. The CLI opens, prints and exits; it decides nothing here.
 
@@ -19,12 +19,12 @@ type
 proc deviceTarget(spelling: string): string =
   "device targets are not supported (planned: RFC-0002, safe device writes): " & spelling
 
-proc refusedBySpelling*(hint: Hint): bool =
+proc refusedBySpelling*(kind: SpecKind): bool =
   ## disk:N and vol:X are devices by their spelling, so as a target the
   ## spelling alone refuses them: the caller need not wait for a probe (it
   ## reports the refusal before it probes the source, with
   ## `deviceTargetRefusal`). A path spelling is decided by its probe.
-  hint != hkPath
+  kind != esPath
 
 proc deviceTargetRefusal*(spelling: string): Refusal =
   ## The refusal of a target a disk: or vol: spelling names, whatever a probe
@@ -36,7 +36,7 @@ proc streamsRefusal(spelling: string): Refusal =
                "(planned: RFC-0006, streams): " & spelling)
 
 proc admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal] =
-  ## `spelling` is what the user typed; refusals name it. The hint does not
+  ## `spelling` is what the user typed; refusals name it. The spelling does not
   ## matter to a source: the probe decides.
   case probed
   of okFile, okAbsent: ok(srFile)   # an absent source fails to open, exit 2

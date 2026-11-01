@@ -10,8 +10,8 @@
 import windd/win32
 
 {.push stdcall, dynlib: "kernel32".}
-proc SetFilePointerEx(h: pointer; dist: int64; newPos: ptr int64; whence: uint32): int32 {.importc.}
-proc SetEndOfFile(h: pointer): int32 {.importc.}
+proc SetFilePointerEx(h: WinFileHandle; dist: int64; newPos: ptr int64; whence: uint32): int32 {.importc.}
+proc SetEndOfFile(h: WinFileHandle): int32 {.importc.}
 proc GetLastError(): uint32 {.importc.}
 {.pop.}
 
@@ -30,7 +30,7 @@ proc extendSparse*(path: string; size: int64) =
     normal = 0x80'u32
     fsctlSetSparse = 0x000900C4'u32
   let h = createFileW(addr w[0], genericWrite, shareAll, nil, openExisting, normal, nil)
-  if h == cast[Handle](-1):
+  if pointer(h) == cast[pointer](-1):
     raise newException(CatchableError, "open " & path & " failed, error " & $GetLastError())
   defer: discard closeHandle(h)
   var returned: DWORD

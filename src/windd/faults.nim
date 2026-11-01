@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, stop, stopwait, tracewriter, wide, win32, win32error, win32own, win32file, win32io
 
 {.push raises: [].}
 
@@ -71,17 +71,17 @@ proc blockInSyncCall(announce: string): uint32 =
   ## the call returns only when something cancels it, and its error (995 when
   ## CancelSynchronousIo did) is the result, as a refused open's code.
   let name = toWide(r"\\.\pipe\windd-blockopen-" & $getCurrentProcessId())
-  let pipe = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
-                              PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
-  if pipe == invalidHandleValue: return uint32(lastError())
-  defer: discard closeHandle(pipe)
+  var made = adopt(createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
+                                    PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil))
+  if made.isErr: return uint32(failedCode(made.error))
+  let pipe = move(made.get)
   faultTrace announce
-  if connectNamedPipe(pipe, nil) != 0: return uint32(errInvalidParameter)   # cannot happen: no client
+  if connectNamedPipe(borrow(pipe), nil) != 0: return uint32(errInvalidParameter)   # cannot happen: no client
   uint32(lastError())
 
 var hungPipes: Atomic[int]
 
-proc hungReadHandle*(): Handle =
+proc hungReadHandle*(): WinFileHandle =
   ## The client end of a private pipe nobody writes to, opened overlapped: a
   ## read on it stays pending until cancelled. The server end stays open for
   ## the life of the process (the seam exe and the tests exit shortly), and the
@@ -90,7 +90,7 @@ proc hungReadHandle*(): Handle =
   let name = toWide(r"\\.\pipe\windd-hangprobe-" & $getCurrentProcessId() & "-" & $n)
   let server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
                                 PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
-  if server == invalidHandleValue: return invalidHandleValue
+  if pointer(server) == invalidHandleValue: return server
   createFileW(unsafeAddr name[0], GENERIC_READ, 0, nil, OPEN_EXISTING,
               FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
 
@@ -217,17 +217,17 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
     refuseProbe: proc (spelling: string): uint32 =
       if {fProbeFail, fIoRef} * parseFaults(spelling) != {}: uint32(errInvalidParameter)
       else: real.refuseProbe(spelling),
-    probeHandle: proc (spelling: string; h: Handle): Handle =
+    probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle =
       if fHangProbe in parseFaults(spelling):
         let hung = hungReadHandle()
-        if hung != invalidHandleValue:
+        if pointer(hung) != invalidHandleValue:
           faultTrace "fault hangprobe pending"
           return hung
       real.probeHandle(spelling, h),
     reprobe: real.reprobe,
     readback: real.readback,
     beforeProbe: real.beforeProbe,
-    storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+    storage: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)
       if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")
       if fUnitFail in fs: return uint32(errInvalidParameter)

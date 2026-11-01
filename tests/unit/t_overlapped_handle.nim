@@ -81,8 +81,8 @@ suite "queries on an overlapped handle":
       let h = createFileW(addr w[0], GENERIC_READ,
                           FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING,
                           FILE_ATTRIBUTE_NORMAL or flags, nil)
-      check h != invalidHandleValue
-      if h != invalidHandleValue:
+      check pointer(h) != invalidHandleValue
+      if pointer(h) != invalidHandleValue:
         let r = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr lengths[k],
                       sizeof lengths[k])
         discard closeHandle(h)

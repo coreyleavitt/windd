@@ -37,11 +37,11 @@ suite "constructing a stop signal":
     check "wake" notin msg                  # the old text blamed a wake that is optional
 
   test "after initInterrupt the signal has a wake":
-    var me: Handle
+    var me: ThreadHandle
     let p = getCurrentProcess()
     doAssert duplicateHandle(p, getCurrentThread(), p, addr me, 0, 0,
                              DUPLICATE_SAME_ACCESS) != 0
-    initInterrupt(ThreadHandle(me))
+    initInterrupt(me)
     check stopSignal().hasWake
     interruptDone()
 

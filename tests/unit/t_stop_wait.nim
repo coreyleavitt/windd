@@ -18,7 +18,7 @@ import ../support/[manualendpoint, teststop]
 const cancelled = errOperationAborted
 
 type Pending = object
-  server, client: Handle
+  server, client: WinFileHandle
   ev: EventHandle
   ov: Overlapped
   buf: array[16, byte]
@@ -28,9 +28,9 @@ proc open(p: var Pending; name: string): bool =
   let wname = toWide(name)
   p.server = createNamedPipeW(unsafeAddr wname[0], PIPE_ACCESS_INBOUND or FILE_FLAG_OVERLAPPED,
                               PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
-  if p.server == invalidHandleValue: return false
+  if pointer(p.server) == invalidHandleValue: return false
   p.client = createFileW(unsafeAddr wname[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
-  if p.client == invalidHandleValue: return false
+  if pointer(p.client) == invalidHandleValue: return false
   p.ev = createEventW(nil, 1, 0, nil)
   p.ov = Overlapped(hEvent: p.ev)
   readFile(p.server, addr p.buf[0], 16, nil, addr p.ov) == 0 and
@@ -42,7 +42,8 @@ proc poke(p: Pending) =
   discard writeFile(p.client, addr one[0], 1, addr n, nil)
 
 proc close(p: Pending) =
-  for h in [p.server, p.client, Handle(p.ev)]: discard closeHandle(h)
+  for h in [p.server, p.client]: discard closeHandle(h)
+  discard closeHandle(p.ev)
 
 suite "awaitOverlapped":
   test "a stop cancels the pending operation and reports 995 once it has settled":
@@ -146,9 +147,9 @@ suite "an operation that completes despite the cancel stays a success":
     let ts = newTestStop()
     ts.trigger()
     var got: DWORD
-    let r = awaitOverlapped(Handle(l.ev), addr l.ov, ts.sig, addr got)
+    let r = awaitOverlapped(WinFileHandle(l.ev), addr l.ov, ts.sig, addr got)
     joinThread(l.thread)
-    discard closeHandle(Handle(l.ev))
+    discard closeHandle(l.ev)
     check r.isOk
     if r.isOk: check r.get.get == 1
 
@@ -157,19 +158,19 @@ suite "an operation that completes despite the cancel stays a success":
     l.startLate()
     let ts = newTestStop()
     ts.trigger()
-    let r = settled(Handle(l.ev), l.iosb, STATUS_PENDING, ts.sig)
+    let r = settled(WinFileHandle(l.ev), l.iosb, STATUS_PENDING, ts.sig)
     joinThread(l.thread)
-    discard closeHandle(Handle(l.ev))
+    discard closeHandle(l.ev)
     check r.isOk
     if r.isOk: check r.get == NtStatus(0)
 
   test "settled answers the stop for a status the stop's cancel left, pending or not":
     var iosb: IoStatusBlock
     let ts = newTestStop()
-    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
+    check settled(WinFileHandle(nil), iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
     ts.trigger()
-    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).isErr
-    check settled(nil, iosb, NtStatus(0), ts.sig).get == NtStatus(0)
+    check settled(WinFileHandle(nil), iosb, STATUS_CANCELLED, ts.sig).isErr
+    check settled(WinFileHandle(nil), iosb, NtStatus(0), ts.sig).get == NtStatus(0)
 
 # An operation the test scripts: what it answers, and what was asked of it. It
 # stays pending until something settles it, unless `pollsLeft` says otherwise.
@@ -234,7 +235,7 @@ suite "a shielded step issues its ioctls after the stop":
     let h = createFileW(unsafeAddr b.path[0], GENERIC_READ,
                         FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
-    doAssert h != invalidHandleValue
+    doAssert pointer(h) != invalidHandleValue
     var input = oplockInput
     var output: array[24, byte]
     let ts = newTestStop()
@@ -310,7 +311,7 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
   test "a refused wait with a stop whose own wake is refused settles plainly":
     var flag: Atomic[bool]
     let closed = createEventW(nil, 1, 0, nil)
-    discard closeHandle(Handle(closed))
+    discard closeHandle(closed)
     let s = scripted()
     check awaitOrStop(s, initStop(addr flag, waitable(closed))).isOk
     check s.log == @["settle"]

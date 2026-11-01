@@ -25,8 +25,8 @@ proc installed(): Result[void, Cause] = ok()
   ## The test drives the handler itself (handleCtrl); runCli installs none.
 
 {.push stdcall, dynlib: "kernel32.dll".}
-proc SetStdHandle(which: uint32; h: Handle): int32 {.importc.}
-proc PeekNamedPipe(h: Handle; buf: pointer; size: uint32; read: ptr uint32;
+proc SetStdHandle(which: uint32; h: pointer): int32 {.importc.}
+proc PeekNamedPipe(h: WinFileHandle; buf: pointer; size: uint32; read: ptr uint32;
                    avail: ptr uint32; left: ptr uint32): int32 {.importc.}
 {.pop.}
 
@@ -39,7 +39,7 @@ type
   Worker = object
     args: seq[string]
     ready, go, done: EventHandle
-    me: Handle                  # a real handle to the worker thread
+    me: ThreadHandle                # a real handle to the worker thread
     code: Atomic[int]
     thread: Thread[ptr Worker]
 
@@ -62,7 +62,7 @@ proc workerMain(w: ptr Worker) {.thread.} =
 proc pressMain() {.thread.} =
   discard handleCtrl(CTRL_C_EVENT)
 
-proc queued(server: Handle): uint32 =
+proc queued(server: WinFileHandle): uint32 =
   var avail: uint32
   if PeekNamedPipe(server, nil, 0, nil, addr avail, nil) == 0: return 0
   avail
@@ -76,11 +76,11 @@ proc pressDuringReport(args: seq[string]): Report =
   let name = toWide(r"\\.\pipe\windd-r4a-report-" & $getCurrentProcessId() & "-" & $scenarios)
   let server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
                                 PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, pipeQuota, 0, nil)
-  doAssert server != invalidHandleValue
+  doAssert pointer(server) != invalidHandleValue
   let client = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
-  doAssert client != invalidHandleValue
-  let savedErr = Handle(getStdHandle(stdErrorHandle))
-  doAssert SetStdHandle(stdErrorHandle, client) != 0
+  doAssert pointer(client) != invalidHandleValue
+  let savedErr = pointer(getStdHandle(stdErrorHandle))
+  doAssert SetStdHandle(stdErrorHandle, pointer(client)) != 0
   var w: Worker
   w.args = args
   w.ready = createEventW(nil, 1, 0, nil)
@@ -136,7 +136,8 @@ proc pressDuringReport(args: seq[string]): Report =
   if result.finished: joinThread(w.thread)
   result.code = w.code.load()
   discard SetStdHandle(stdErrorHandle, savedErr)
-  for h in [client, server, Handle(w.ready), Handle(w.go), Handle(w.done)]: discard closeHandle(h)
+  for h in [client, server]: discard closeHandle(h)
+  for ev in [w.ready, w.go, w.done]: discard closeHandle(ev)
 
 proc longDir(root: string; chars: int; create: bool): string =
   ## `\\?\<root>\ddd...\ddd...` made of 200-character components, `chars` long

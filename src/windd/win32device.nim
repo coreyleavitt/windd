@@ -8,7 +8,7 @@
 include "warnings.inc"
 
 import std/options
-import devdesc, devquery, elevation, endpoint, setback, spelling, stop, wide, win32, win32error, win32handle, win32io
+import devdesc, devquery, elevation, endpoint, setback, spelling, stop, wide, win32, win32handle, win32io, win32own
 
 {.push raises: [].}
 
@@ -46,7 +46,7 @@ proc deviceKind*(spec: SpecKind; isCdrom, extentsAnswered,
   elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
   else: DeviceClass(kind: dkVolume, evidence: evNone)
 
-proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): Answer[bool] =
+proc isWholeDiskLayout(h: WinFileHandle; length: int64; stop: StopSignal): Answer[bool] =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
   ## spans the length. A refused query is "no"; a stopped one is the stop.
   var p: array[256, byte]
@@ -55,7 +55,7 @@ proc isWholeDiskLayout(h: Handle; length: int64; stop: StopSignal): Answer[bool]
   let span = parsePartitionInfo(p, r.get)
   ok(span.isSome and span.get.off == 0 and span.get.len == length)
 
-proc volumeExtentsAnswered(h: Handle; stop: StopSignal): Answer[bool] =
+proc volumeExtentsAnswered(h: WinFileHandle; stop: StopSignal): Answer[bool] =
   ## The volume stack answers the extents ioctl; a disk refuses it
   ## (ERROR_INVALID_FUNCTION). A spanned volume has more extents than the
   ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume. A
@@ -74,13 +74,14 @@ proc queryFailure(e: WinddError; spelling, context: string): WinddError =
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Asked[Win32Device] =
   let w = toWide(path)
-  let h = createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
-                      nil, OPEN_EXISTING,
-                      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING, nil)
-  if h == invalidHandleValue:
+  var made = adopt(createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                               nil, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING, nil))
+  if made.isErr:
     # openDevice is only ever reached for device endpoints.
-    return failed(deviceOpenFailure(rSrc, spelling, lastError()))
-  var owned = OsHandle(h: h)   # closed by any failure below; the endpoint is made at the end
+    return failed(deviceOpenFailure(rSrc, spelling, made.error))
+  var owned = move(made.get)   # closed by any failure below; the endpoint is made at the end
+  let h = borrow(owned)
 
   var length: int64
   let lenQuery = ?ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length, stop)

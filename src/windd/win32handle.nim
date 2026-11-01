@@ -25,7 +25,7 @@ type
 # The stop-aware wait's adapter for an Nt request on an overlapped handle: the
 # file object is what signals, and the IOSB is what answers.
 
-type NtRequest = (Handle, ptr IoStatusBlock)
+type NtRequest = (WinFileHandle, ptr IoStatusBlock)
 
 proc iosbStatus(p: NtRequest): NtStatus =
   NtStatus(uint32(cast[uint](p[1].status) and 0xFFFFFFFF'u))
@@ -53,7 +53,7 @@ proc settle(p: NtRequest): Settled =
   elif ntOk(status): sdOk
   else: sdFailed
 
-proc settled*(h: Handle; iosb: var IoStatusBlock; status: NtStatus;
+proc settled*(h: WinFileHandle; iosb: var IoStatusBlock; status: NtStatus;
               stop: StopSignal): Answer[NtStatus] =
   ## An Nt query on an overlapped handle may answer STATUS_PENDING: the
   ## request completes later and signals the file object. Wait for it, then
@@ -75,17 +75,17 @@ proc settled*(h: Handle; iosb: var IoStatusBlock; status: NtStatus;
     return err(Stopped())
   ok(final)
 
-proc ntQueryFile*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
+proc ntQueryFile*(h: WinFileHandle; iosb: var IoStatusBlock; info: pointer; length: uint32;
                   cls: int32; stop: StopSignal): Answer[NtStatus] =
   ## NtQueryInformationFile that is safe on an overlapped handle.
   settled(h, iosb, NtStatus(cast[uint32](ntQueryInformationFile(h, addr iosb, info, length, cls))), stop)
 
-proc ntQueryVolume*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
+proc ntQueryVolume*(h: WinFileHandle; iosb: var IoStatusBlock; info: pointer; length: uint32;
                     cls: int32; stop: StopSignal): Answer[NtStatus] =
   ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
   settled(h, iosb, NtStatus(cast[uint32](ntQueryVolumeInformationFile(h, addr iosb, info, length, cls))), stop)
 
-proc queryIdentity*(h: Handle; stop: StopSignal): Answer[Option[FileIdentity]] =
+proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdentity]] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
   ## the stream the handle was opened on; none when neither query answers. A
   ## query the stop aborted is the stop, not "none".
@@ -121,7 +121,7 @@ proc queryIdentity*(h: Handle; stop: StopSignal): Answer[Option[FileIdentity]] =
     return ok(none(FileIdentity))
   ok(some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream)))
 
-proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
+proc queryHandleInfo*(h: WinFileHandle; role: Role; spelling: string;
                       kind: HandleKind; stop: StopSignal): Asked[HandleInfo] =
   ## Everything an adapter wants from a fresh handle, each asked once. A
   ## failure is an open failure (exit 2); a query the stop aborted is the stop.

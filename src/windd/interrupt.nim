@@ -148,16 +148,16 @@ proc initInterrupt*(target: ThreadHandle): Result[void, Cause] {.discardable.} =
   adoptInto(state.mainThread, target, result)
   initRegion(state.region)
 
-proc installInterruptFor*(thread: Handle): Result[void, Cause] =
+proc installInterruptFor*(thread: ThreadHandle): Result[void, Cause] =
   ## Install the handler for `thread`, the thread CancelSynchronousIo will
   ## reach: duplicated here into a real handle. Fails with the cause of the step
   ## that failed (the duplicate, an event, the registration); the caller reports
   ## it, since a run that cannot be stopped must not start.
-  var self: Handle
+  var self: ThreadHandle
   let me = getCurrentProcess()
   if duplicateHandle(me, thread, me, addr self, 0, 0, DUPLICATE_SAME_ACCESS) == 0:
     return err(lastCause())
-  ?initInterrupt(ThreadHandle(self))
+  ?initInterrupt(self)
   # A process started in a new process group has Ctrl+C disabled; clear that
   # first, then register the handler.
   discard setConsoleCtrlHandler(nil, 0)

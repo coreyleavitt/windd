@@ -25,7 +25,7 @@ type
 
 proc runMain(r: ptr Run) {.thread.} =
   var hooks = realHooks()
-  hooks.probeHandle = proc (spelling: string; h: Handle): Handle =
+  hooks.probeHandle = proc (spelling: string; h: WinFileHandle): WinFileHandle =
     let hung = hungReadHandle()
     r.hung.store(cast[int](hung))
     discard setEvent(r.ready)
@@ -42,17 +42,17 @@ proc runMain(r: ptr Run) {.thread.} =
 
 var pipes = 0
 
-proc loadedPipe(server, client: var Handle): bool =
+proc loadedPipe(server, client: var WinFileHandle): bool =
   ## The client end of a private pipe (overlapped) that already holds 64 KiB,
   ## so a read of any unit on it completes at issue.
   inc pipes
   let name = toWide(r"\\.\pipe\windd-t-probestop-" & $getCurrentProcessId() & "-" & $pipes)
   server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
                             PIPE_TYPE_BYTE or PIPE_WAIT, 1, 65536, 65536, 0, nil)
-  if server == invalidHandleValue: return false
+  if pointer(server) == invalidHandleValue: return false
   client = createFileW(unsafeAddr name[0], GENERIC_READ, 0, nil, OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
-  if client == invalidHandleValue: return false
+  if pointer(client) == invalidHandleValue: return false
   var data = newString(65536)
   var n: DWORD
   writeFile(server, addr data[0], 65536, addr n, nil) != 0 and n == 65536
@@ -78,13 +78,13 @@ suite "the source read probe honours the stop (F90)":
       # Release what the stop did not (the read may not have been issued yet
       # on the first try).
       for _ in 1 .. 10:
-        discard cancelIoEx(cast[Handle](r.hung.load()), nil)
+        discard cancelIoEx(cast[WinFileHandle](r.hung.load()), nil)
         if waitForSingleObject(waitable(r.done), 1000) == WAIT_OBJECT_0: break
     joinThread(r.thread)
     check returned
     check r.outcome.load() == int(sbStopped) + 1
     check "interrupted" in r.text
-    for h in [r.ready, r.done]: discard closeHandle(Handle(h))
+    for h in [r.ready, r.done]: discard closeHandle(h)
 
   test "a read that completed before the stop is simply its result":
     # The probe's read goes to a pipe that already holds more than a unit, so
@@ -97,13 +97,13 @@ suite "the source read probe honours the stop (F90)":
     let path = dir / "done.bin"
     writeFile(path, newString(4096))
     let ts = newTestStop()
-    var server, client: Handle
+    var server, client: WinFileHandle
     doAssert loadedPipe(server, client)
     defer:
       discard closeHandle(client)
       discard closeHandle(server)
     var hooks = realHooks()
-    hooks.probeHandle = proc (spelling: string; h: Handle): Handle =
+    hooks.probeHandle = proc (spelling: string; h: WinFileHandle): WinFileHandle =
       ts.trigger()
       client
     let r = openSourceFile(path, path, hooks = hooks, stop = ts.sig)

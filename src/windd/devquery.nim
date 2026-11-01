@@ -26,7 +26,7 @@ proc ioctlFailure(stop: StopSignal; cause: Cause): Asked[int] =
   if stop.aborted(cause): err(Stopped())
   else: failed(inContext(cause, opOpen, rSrc, 0))
 
-proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
+proc awaitOverlapped*(h: WinFileHandle; ov: ptr Overlapped; stop: StopSignal;
                       returned: ptr DWORD): Asked[int] =
   ## Wait for a pending overlapped operation on `h`, or for the stop to wake
   ## the wait. It has settled when the wait returns, so the OVERLAPPED and the
@@ -41,7 +41,7 @@ proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
   if waited.isErr: return err(Stopped())
   ioctlFailure(stop, systemCause(code))
 
-proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
+proc ioctl*(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
            outBuf: pointer; outSize: int; stop: StopSignal): Asked[int] =
   ## DeviceIoControl: the bytes the driver returned, the stop, or why it failed.
   ## Works on a synchronous handle (windd list's) and on an overlapped one
@@ -69,13 +69,13 @@ proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
   if done: answered(int(returned))
   else: ioctlFailure(stop, systemCause(failure))
 
-proc queryProperty*(h: Handle; propertyId: uint32; buf: var openArray[byte];
+proc queryProperty*(h: WinFileHandle; propertyId: uint32; buf: var openArray[byte];
                     stop: StopSignal): Asked[int] =
   ## IOCTL_STORAGE_QUERY_PROPERTY, standard query; the bytes returned.
   var q = StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery)
   ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr buf[0], buf.len, stop)
 
-proc sectorSize*(h: Handle; stop: StopSignal): Answer[Option[int]] =
+proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
   ## StorageAccessAlignmentProperty's BytesPerLogicalSector; where the device
   ## (a USB bridge, or possibly a volume handle) does not answer, the drive
   ## geometry's BytesPerSector; last, the file system's logical sector size.
@@ -103,7 +103,7 @@ proc pageSize(): int =
   getSystemInfo(addr info[0])
   int(u32At(info, 4))
 
-proc adapterMaxTransfer*(h: Handle; unit: int; stop: StopSignal): Answer[int] =
+proc adapterMaxTransfer*(h: WinFileHandle; unit: int; stop: StopSignal): Answer[int] =
   ## The adapter's limits through StorageAdapterProperty; where it does not
   ## answer, or answers too short to hold a limit, that limit is unknown (the
   ## DWORD bound). The one place maxTransfer is computed: the copy path and
@@ -120,16 +120,16 @@ proc unstoppable[T](a: Answer[T]): T =
   doAssert a.isOk, "a question asked with no stop signal came back stopped"
   a.get
 
-proc ioctl*(h: Handle; code: uint32; inBuf: pointer; inSize: int;
+proc ioctl*(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
             outBuf: pointer; outSize: int): Result[int, WinddError] =
   unstoppable(ioctl(h, code, inBuf, inSize, outBuf, outSize, noStop()))
 
-proc queryProperty*(h: Handle; propertyId: uint32;
+proc queryProperty*(h: WinFileHandle; propertyId: uint32;
                     buf: var openArray[byte]): Result[int, WinddError] =
   unstoppable(queryProperty(h, propertyId, buf, noStop()))
 
-proc sectorSize*(h: Handle): Option[int] =
+proc sectorSize*(h: WinFileHandle): Option[int] =
   unstoppable(sectorSize(h, noStop()))
 
-proc adapterMaxTransfer*(h: Handle; unit: int): int =
+proc adapterMaxTransfer*(h: WinFileHandle; unit: int): int =
   unstoppable(adapterMaxTransfer(h, unit, noStop()))

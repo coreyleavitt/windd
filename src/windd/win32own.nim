@@ -1,5 +1,5 @@
 ## One owner for every kind of Win32 handle. The raw kinds (`EventHandle`,
-## `ThreadHandle`, `TokenHandle`, in win32types.nim) are borrowed views: they are what C-layout
+## `ThreadHandle`, `TokenHandle`, `WinFileHandle`, `LinkHandle`, in win32types.nim) are borrowed views: they are what C-layout
 ## fields and call arguments hold. `Owned[K]` holds the lifetime. `adopt` is the
 ## only way in and checks the kind's failure value once, `borrow` is the explicit
 ## way to the view, and the owner releases what it holds when it goes.
@@ -22,10 +22,10 @@ type
     raw: K
 
 proc release*(h: EventHandle) =
-  discard closeHandle(Handle(h))
+  discard closeHandle(h)
 
 proc release*(h: ThreadHandle) =
-  discard closeHandle(Handle(h))
+  discard closeHandle(h)
 
 proc release*(h: FindHandle) =
   discard findVolumeClose(h)
@@ -34,13 +34,23 @@ proc release*(h: DevInfo) =
   discard setupDiDestroyDeviceInfoList(h)
 
 proc release*(h: TokenHandle) =
-  discard closeHandle(Handle(h))
+  discard closeHandle(h)
+
+proc release*(h: WinFileHandle) =
+  discard closeHandle(h)
+
+proc release*(h: LinkHandle) =
+  discard closeHandle(h)
 
 proc failure*(_: typedesc[EventHandle]): EventHandle = EventHandle(nil)
 
 proc failure*(_: typedesc[ThreadHandle]): ThreadHandle = ThreadHandle(nil)
 
 proc failure*(_: typedesc[TokenHandle]): TokenHandle = TokenHandle(nil)
+
+proc failure*(_: typedesc[LinkHandle]): LinkHandle = LinkHandle(nil)
+
+proc failure*(_: typedesc[WinFileHandle]): WinFileHandle = WinFileHandle(invalidHandleValue)
 
 proc failure*(_: typedesc[FindHandle]): FindHandle = FindHandle(invalidHandleValue)
 
@@ -67,7 +77,7 @@ proc adopt*[K](raw: K): Result[Owned[K], Cause] =
     return err(lastCause())
   ok(Owned[K](raw: raw))
 
-proc borrow*[K](o: Owned[K]): K = o.raw
+proc borrow*[K](o: Owned[K]): K {.inline.} = o.raw
   ## The view, for a C-layout field or a call argument. Valid while `o` holds it.
 
 proc held*[K](o: Owned[K]): bool = pointer(o.raw) != nil

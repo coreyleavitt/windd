@@ -212,7 +212,7 @@ suite "an open that created the target says so (R4a, F91)":
     let path = fresh("stopcreated") / "t.bin"
     let ts = newTestStop()
     var hooks = realHooks()
-    hooks.storage = proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+    hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
       ts.trigger()
       995'u32                       # the cancelled call
     let r = openRaw(path, hooks, ts.sig)
@@ -259,7 +259,7 @@ suite "an open that created the target says so (R4a, F91)":
     writeFile(path, "OLD")
     let ts = newTestStop()
     var hooks = realHooks()
-    hooks.storage = proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+    hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
       ts.trigger()
       995'u32
     let r = openRaw(path, hooks, ts.sig)
@@ -357,7 +357,7 @@ suite "the write probe never writes over a file that grew (F69)":
     let path = fresh("grown") / "t.bin"
     writeFile(path, "")
     var hooks = realHooks()
-    hooks.beforeProbe = proc (spelling: string; h: Handle) =
+    hooks.beforeProbe = proc (spelling: string; h: WinFileHandle) =
       var eof = FileEndOfFileInfo(endOfFile: 8192)
       doAssert setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
                                           DWORD(sizeof eof)) != 0
@@ -370,7 +370,7 @@ suite "the write probe never writes over a file that grew (F69)":
     writeFile(path, "")
     var probed = 0
     var hooks = realHooks()
-    hooks.beforeProbe = proc (spelling: string; h: Handle) = inc probed
+    hooks.beforeProbe = proc (spelling: string; h: WinFileHandle) = inc probed
     let r = openPinned(path, hooks)
     check r.isOk
     check probed == 1

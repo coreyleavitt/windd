@@ -293,7 +293,7 @@ body  = "The process token (TokenHandle, NULL on failure; win32error.nim:15-27, 
 [[slice]]
 id    = "s12d"
 title = "FileHandle, one atomic change across its modules, last and alone; raw Handle deleted or private"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Files fail with INVALID_HANDLE_VALUE (-1). `Handle = pointer` (win32.nim:5) stops being the file handle everywhere, and `OsHandle` (s12a left it for files) is retired as `Owned[FileHandle]`: about a dozen modules change in one commit (win32, win32io, win32file, win32device, win32handle, win32inventory, devquery, probe, win32error, interrupt, faults, stop, and tests/support teststop and manualendpoint) because a half-converted tree does not compile. Last in the handle family and alone in its branch. End state: raw `Handle` is deleted or private to win32.nim, with every residual user listed in the commit: the GetCurrentProcess and GetCurrentThread pseudo-handles (win32.nim:352, :354; the latter at interrupt.nim:147) and `duplicateHandle` (:358), the SetupDiGetClassDevsW `hwnd` parameter (:297), ntOpenSymbolicLinkObject's out handle (:340, used at win32inventory.nim:247) and `ObjectAttributes.rootDirectory` (:328), `waitForMultipleObjects(handles: ptr Handle)` (:414, which win32io.nim:111 reaches by casting `ptr Waitable`), the `h: Handle` parameters of the OpenHooks closures (win32file.nim:28, :34, :38) and `hungReadHandle(): Handle` (faults.nim:78). Behaviour unchanged. Red-when-removed row completes the s12b pair: an event passed as a file is rejected. Modules: the list above, rules.list. Needs: s12b, s12c. Gate: tests/unit/t_compile_rules.nim."
 

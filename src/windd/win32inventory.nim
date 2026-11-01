@@ -37,7 +37,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, elevation, errors, inventory, wide, win32, win32error, win32io, win32own
+import devdesc, devquery, elevation, errors, inventory, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -45,19 +45,13 @@ const
   fileDeviceDisk = 7'u32
   maxExtents = 4096
 
-type ZeroOpen* = object
-  oh*: OsHandle
-  cause*: Cause     # why a failed open failed, read before anything else can change the code
-
-proc openZero*(path: string): ZeroOpen =
+proc openZero*(path: string): Result[Owned[WinFileHandle], Cause] =
   ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS. The
   ## error code is taken before this proc returns: the wide name is freed on
   ## the way out, and the caller must not read GetLastError after that.
   let w = toWide(path)
-  let h = createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
-                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
-  let cause = if h == invalidHandleValue: lastCause() else: ownCause("")
-  ZeroOpen(oh: OsHandle(h: h), cause: cause)
+  adopt(createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil))
 
 proc listError(code: Win32Code; what: string): ListFailure =
   ListFailure(step: what, cause: systemCause(code))
@@ -80,10 +74,10 @@ proc wideAt(b: openArray[byte]; off: int): string =
 proc describeDisk(n: int): DiskInfo =
   var d = DiskInfo(number: n)
   let z = openZero("\\\\.\\PhysicalDrive" & $n)
-  let h = z.oh.h
-  if h == invalidHandleValue:
-    d.problem = problemText("opening PhysicalDrive" & $n, z.cause)
+  if z.isErr:
+    d.problem = problemText("opening PhysicalDrive" & $n, z.error)
     return d
+  let h = borrow(z.get)
 
   var geo: array[256, byte]
   let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len)
@@ -167,11 +161,11 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
       continue
     let path = wideAt(detail, 4)
     let z = openZero(path)
-    if z.oh.h == invalidHandleValue:
-      bad.add Unreadable(name: path, problem: problemText("opening", z.cause))
+    if z.isErr:
+      bad.add Unreadable(name: path, problem: problemText("opening", z.error))
       continue
     var sdn: array[12, byte]
-    let sdnQuery = ioctl(z.oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
+    let sdnQuery = ioctl(borrow(z.get), IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
     if sdnQuery.isErr:
       bad.add Unreadable(name: path,
                          problem: problemText("reading the device number", sdnQuery.error.cause))
@@ -187,7 +181,7 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
 
 type Extents* = seq[tuple[disk: int, off, len: int64]]
 
-proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
+proc diskExtents(h: WinFileHandle): tuple[extents: Extents, problem: string] =
   ## IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, two calls: a buffer for one extent
   ## first; ERROR_MORE_DATA still reports NumberOfDiskExtents, then the sized
   ## buffer. No extents and no problem when the volume is not on a disk
@@ -249,17 +243,18 @@ proc symbolicLinkTarget*(name: string): Result[string, ListFailure] =
   var oa = ObjectAttributes(length: uint32(sizeof ObjectAttributes), objectName: addr us,
                             attributes: OBJ_CASE_INSENSITIVE)
   let step = "reading the link " & name
-  var h: Handle
+  var h: LinkHandle
   let opened = NtStatus(cast[uint32](ntOpenSymbolicLinkObject(addr h, SYMBOLIC_LINK_QUERY, addr oa)))
   if ntFailed(opened):
     if opened == STATUS_OBJECT_NAME_NOT_FOUND or opened == STATUS_OBJECT_PATH_NOT_FOUND:
       return ok("")
     return err(ListFailure(step: step, cause: ntCause("NtOpenSymbolicLinkObject", opened)))
-  defer: discard closeHandle(h)
+  let owner = adopt(h)    # closes the link on every way out
+  if owner.isErr: return err(ListFailure(step: step, cause: owner.error))
   var target = newSeq[uint16](1024)
   var ts = UnicodeString(maximumLength: uint16(target.len * 2), buffer: addr target[0])
   var need: uint32
-  let queried = NtStatus(cast[uint32](ntQuerySymbolicLinkObject(h, addr ts, addr need)))
+  let queried = NtStatus(cast[uint32](ntQuerySymbolicLinkObject(borrow(owner.get), addr ts, addr need)))
   if ntFailed(queried):
     return err(ListFailure(step: step, cause: ntCause("NtQuerySymbolicLinkObject", queried)))
   ok(fromWide(target.toOpenArray(0, int(ts.length div 2) - 1)))
@@ -301,14 +296,14 @@ proc partitionTable*(disks: openArray[int]): PartitionTable =
   for n in order:
     let name = "PhysicalDrive" & $n
     let z = openZero("\\\\.\\" & name)
-    if z.oh.h == invalidHandleValue:
-      result.failures.add ListFailure(step: "opening " & name, cause: z.cause)
+    if z.isErr:
+      result.failures.add ListFailure(step: "opening " & name, cause: z.error)
       continue
     var buf = newSeq[byte](48 + 144 * 128)
     var returned = -1
     var why = ownCause("the layout kept growing")
     for attempt in 0 .. 2:
-      let q = ioctl(z.oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
+      let q = ioctl(borrow(z.get), IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
       if q.isOk:
         returned = q.get
         break
@@ -370,12 +365,12 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
     let mp = mountPoints(guidPath)
     v.mountPoints = mp.points
     let z = openZero(bare)
-    if z.oh.h == invalidHandleValue:
-      let m = mapRefused(guidPath, z.cause, partitions, elevated)
+    if z.isErr:
+      let m = mapRefused(guidPath, z.error, partitions, elevated)
       v.extents = m.extents
       v.problem = m.problem
     else:
-      let ex = diskExtents(z.oh.h)
+      let ex = diskExtents(borrow(z.get))
       v.extents = ex.extents
       v.problem = ex.problem
     if v.problem.len == 0: v.problem = mp.problem

@@ -31,14 +31,14 @@ type
 
   Run = object
     what: What
-    file: Handle
+    file: WinFileHandle
     stop: StopSignal
     done: EventHandle
     ready: EventHandle            # set once the request is pending (settled only)
     outcome: Atomic[int]          # stoppedMark; ioctl: ok = 0, failed = 1; settled: the status; -1: not pending
     thread: Thread[ptr Run]
 
-proc requestOplock(h: Handle; ov: ptr Overlapped): bool =
+proc requestOplock(h: WinFileHandle; ov: ptr Overlapped): bool =
   ## Issue the oplock request; true when it is pending.
   var input: array[12, byte]
   input[0] = 1                                   # StructureVersion
@@ -80,7 +80,7 @@ proc scratchFile(name: string): seq[uint16] =
   writeFile(dir / name, newString(4096))
   toWide(dir / name)
 
-proc openForOplock(path: seq[uint16]): Handle =
+proc openForOplock(path: seq[uint16]): WinFileHandle =
   createFileW(unsafeAddr path[0], GENERIC_READ,
               FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
               FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
@@ -93,7 +93,7 @@ proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool 
   var r: Run
   let path = scratchFile(name)
   r.file = openForOplock(path)
-  doAssert r.file != invalidHandleValue
+  doAssert pointer(r.file) != invalidHandleValue
   r.what = what
   r.stop = ts.sig
   r.done = createEventW(nil, 1, 0, nil)
@@ -108,7 +108,8 @@ proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool 
     discard waitForSingleObject(waitable(r.done), boundMs)
   joinThread(r.thread)
   outcome = r.outcome.load()
-  for h in [r.file, Handle(r.done), Handle(r.ready)]: discard closeHandle(h)
+  discard closeHandle(r.file)
+  for ev in [r.done, r.ready]: discard closeHandle(ev)
 
 suite "devquery.ioctl on a pending request":
   test "a stop ends a pending DeviceIoControl as the stop":
@@ -127,7 +128,7 @@ suite "win32handle.settled on a pending request":
   test "a request someone else cancels settles as cancelled, and is no stop without one":
     let path = scratchFile("settled2.bin")
     let h = openForOplock(path)
-    check h != invalidHandleValue
+    check pointer(h) != invalidHandleValue
     var ov = Overlapped()
     check requestOplock(h, addr ov)
     discard cancelIoEx(h, nil)

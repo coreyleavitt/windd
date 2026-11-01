@@ -33,51 +33,57 @@ proc writeConsoleW*(h: StdHandle; buf: pointer; chars: DWORD; written: ptr DWORD
                     reserved: pointer): int32 {.importc: "WriteConsoleW".}
 
 proc createFileW*(name: pointer; access, share: DWORD; security: pointer;
-                  disposition, flags: DWORD; templateFile: Handle): Handle
+                  disposition, flags: DWORD; templateFile: pointer): WinFileHandle
   {.importc: "CreateFileW".}
 
-proc closeHandle*(h: Handle): int32 {.importc: "CloseHandle".}
+proc closeKernelObject(h: pointer): int32 {.importc: "CloseHandle".}
+
+proc closeHandle*[K: EventHandle | ThreadHandle | TokenHandle | WinFileHandle | LinkHandle](h: K): int32 =
+  ## CloseHandle, for the kinds it closes: the owners' `release`, and a test's raw
+  ## handle. A standard or pseudo handle is nobody's to close, and a find handle or
+  ## device list has its own call, so none of those reach here.
+  closeKernelObject(pointer(h))
 
 proc createNamedPipeW*(name: pointer; openMode, pipeMode, maxInstances, outBuf,
-                       inBuf, defaultTimeout: DWORD; security: pointer): Handle
+                       inBuf, defaultTimeout: DWORD; security: pointer): WinFileHandle
   {.importc: "CreateNamedPipeW".}
 
-proc connectNamedPipe*(h: Handle; ov: ptr Overlapped): int32
+proc connectNamedPipe*(h: WinFileHandle; ov: ptr Overlapped): int32
   {.importc: "ConnectNamedPipe".}
 
-proc readFile*(h: Handle; buf: pointer; toRead: DWORD; read: ptr DWORD;
+proc readFile*(h: WinFileHandle; buf: pointer; toRead: DWORD; read: ptr DWORD;
                ov: ptr Overlapped): int32 {.importc: "ReadFile".}
 
-proc writeFile*(h: Handle; buf: pointer; toWrite: DWORD; written: ptr DWORD;
+proc writeFile*(h: WinFileHandle; buf: pointer; toWrite: DWORD; written: ptr DWORD;
                 ov: ptr Overlapped): int32 {.importc: "WriteFile".}
 
 proc writeStdFile*(h: StdHandle; buf: pointer; toWrite: DWORD; written: ptr DWORD;
                 ov: ptr Overlapped): int32 =
   ## The same call for a standard handle, which WriteFile takes like any other.
-  writeFile(Handle(h), buf, toWrite, written, ov)
+  writeFile(WinFileHandle(h), buf, toWrite, written, ov)
 
-proc getOverlappedResult*(h: Handle; ov: ptr Overlapped; transferred: ptr DWORD;
+proc getOverlappedResult*(h: WinFileHandle; ov: ptr Overlapped; transferred: ptr DWORD;
                           wait: int32): int32
   {.importc: "GetOverlappedResult".}
 
-proc cancelIoEx*(h: Handle; ov: ptr Overlapped): int32
+proc cancelIoEx*(h: WinFileHandle; ov: ptr Overlapped): int32
   {.importc: "CancelIoEx".}
 
 proc getFullPathNameW*(name: pointer; bufLen: DWORD; buf: pointer;
                        filePart: pointer): DWORD
   {.importc: "GetFullPathNameW".}
 
-proc getFileSizeEx*(h: Handle; size: ptr int64): int32
+proc getFileSizeEx*(h: WinFileHandle; size: ptr int64): int32
   {.importc: "GetFileSizeEx".}
 
-proc getFileInformationByHandleEx*(h: Handle; cls: int32; info: pointer;
+proc getFileInformationByHandleEx*(h: WinFileHandle; cls: int32; info: pointer;
                                    size: DWORD): int32
   {.importc: "GetFileInformationByHandleEx".}
 
-proc getFileInformationByHandle*(h: Handle; info: ptr ByHandleFileInformation): int32
+proc getFileInformationByHandle*(h: WinFileHandle; info: ptr ByHandleFileInformation): int32
   {.importc: "GetFileInformationByHandle".}
 
-proc setFileInformationByHandle*(h: Handle; cls: int32; info: pointer;
+proc setFileInformationByHandle*(h: WinFileHandle; cls: int32; info: pointer;
                                  size: DWORD): int32
   {.importc: "SetFileInformationByHandle".}
 
@@ -93,7 +99,7 @@ proc wideCharToMultiByte*(codePage, flags: DWORD; wide: pointer; n: int32;
                           s: pointer; sLen: int32; defChar, usedDef: pointer): int32
   {.importc: "WideCharToMultiByte".}
 
-proc deviceIoControl*(h: Handle; code: DWORD; inBuf: pointer; inSize: DWORD;
+proc deviceIoControl*(h: WinFileHandle; code: DWORD; inBuf: pointer; inSize: DWORD;
                       outBuf: pointer; outSize: DWORD; returned: ptr DWORD;
                       ov: ptr Overlapped): int32
   {.importc: "DeviceIoControl".}
@@ -108,7 +114,7 @@ proc getCommandLineW*(): ptr UncheckedArray[uint16]
 
 proc localFree*(p: pointer): pointer {.importc: "LocalFree".}
 
-proc flushFileBuffers*(h: Handle): int32
+proc flushFileBuffers*(h: WinFileHandle): int32
   {.importc: "FlushFileBuffers".}
 
 proc getConsoleScreenBufferInfo*(h: StdHandle; info: ptr ConsoleScreenBufferInfo): int32
@@ -129,11 +135,14 @@ proc getVolumePathNamesForVolumeNameW*(volume: pointer; names: pointer; len: DWO
 proc queryDosDeviceW*(name: pointer; target: pointer; max: DWORD): DWORD
   {.importc: "QueryDosDeviceW".}
 
-proc getCurrentProcess*(): Handle {.importc: "GetCurrentProcess".}
+proc getCurrentProcess*(): ProcessHandle {.importc: "GetCurrentProcess".}
 
-proc getCurrentThread*(): Handle {.importc: "GetCurrentThread".}
+proc getCurrentThread*(): ThreadHandle {.importc: "GetCurrentThread".}
+  ## A pseudo-handle, meaningful on the calling thread alone: another thread needs
+  ## the duplicate `duplicateHandle` makes of it.
 
-proc duplicateHandle*(srcProcess, src, dstProcess: Handle; dst: ptr Handle;
+proc duplicateHandle*(srcProcess: ProcessHandle; src: ThreadHandle;
+                      dstProcess: ProcessHandle; dst: ptr ThreadHandle;
                       access: DWORD; inherit: int32; options: DWORD): int32
   {.importc: "DuplicateHandle".}
 
@@ -171,19 +180,19 @@ proc waitForMultipleObjects*(count: DWORD; handles: ptr Waitable; waitAll: int32
 
 {.push dynlib: "ntdll".}
 
-proc ntQueryVolumeInformationFile*(h: Handle; iosb: ptr IoStatusBlock; info: pointer;
+proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
                                    length: uint32; cls: int32): int32
   {.importc: "NtQueryVolumeInformationFile".}
 
-proc ntQueryInformationFile*(h: Handle; iosb: ptr IoStatusBlock; info: pointer;
+proc ntQueryInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
                              length: uint32; cls: int32): int32
   {.importc: "NtQueryInformationFile".}
 
-proc ntOpenSymbolicLinkObject*(h: ptr Handle; access: uint32;
+proc ntOpenSymbolicLinkObject*(h: ptr LinkHandle; access: uint32;
                                attrs: ptr ObjectAttributes): int32
   {.importc: "NtOpenSymbolicLinkObject".}
 
-proc ntQuerySymbolicLinkObject*(h: Handle; target: ptr UnicodeString;
+proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
                                 returned: ptr uint32): int32
   {.importc: "NtQuerySymbolicLinkObject".}
 
@@ -198,7 +207,7 @@ proc commandLineToArgvW*(cmd: pointer; argc: ptr int32): ptr UncheckedArray[ptr 
 
 {.push dynlib: "setupapi".}
 
-proc setupDiGetClassDevsW*(classGuid: pointer; enumerator: pointer; hwnd: Handle;
+proc setupDiGetClassDevsW*(classGuid: pointer; enumerator: pointer; hwnd: pointer;
                            flags: DWORD): DevInfo
   {.importc: "SetupDiGetClassDevsW".}
 
@@ -218,7 +227,7 @@ proc setupDiDestroyDeviceInfoList*(devs: DevInfo): int32
 
 {.push dynlib: "advapi32".}
 
-proc openProcessToken*(process: Handle; access: DWORD; token: ptr TokenHandle): int32
+proc openProcessToken*(process: ProcessHandle; access: DWORD; token: ptr TokenHandle): int32
   {.importc: "OpenProcessToken".}
 
 proc getTokenInformation*(token: TokenHandle; infoClass: uint32; info: pointer;

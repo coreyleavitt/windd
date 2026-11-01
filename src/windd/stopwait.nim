@@ -9,7 +9,7 @@
 ##   cancel(p)            ask the kernel to abandon it
 ##   settle(p): Settled   wait for it, however long that takes, and classify it
 ##
-## Each adapter lives where its record does: (Endpoint, Io) here, (Handle, ptr
+## Each adapter lives where its record does: (Endpoint, Io) here, (WinFileHandle, ptr
 ## Overlapped) in win32io, the file object in win32handle.
 ##
 ## The guarantees, each with its vector:

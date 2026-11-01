@@ -20,18 +20,9 @@ import endpoint, stopwait, win32, win32error, win32own
 {.push raises: [].}
 
 type
-  OsHandle* = object
-    h*: Handle
-
   Win32Io* = ref object of Io
     ov: Overlapped
     ev: Owned[EventHandle]   # the record's own manual-reset event; ov.hEvent aliases it
-
-proc `=destroy`(f: OsHandle) =
-  if f.h != nil and f.h != invalidHandleValue:
-    discard closeHandle(f.h)
-
-proc `=copy`(dst: var OsHandle; src: OsHandle) {.error.}
 
 proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   ## A record with its event. The event failing to exist is an allocation
@@ -45,7 +36,7 @@ proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   w.setWake(waitable(borrow(w.ev)))
   Result[Io, WinddError].ok(Io(w))
 
-proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind;
+proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io; kind: IoKind;
                    off: int64; len: int; buf: ptr UncheckedArray[byte]): Started =
   ## Re-arm the record (new offset, length, buffer and kind; the kernel's
   ## status words cleared; the event kept) and issue the transfer.
@@ -75,7 +66,7 @@ proc pollWin32Io*(io: Io): bool =
   ## The kernel marks the status word before it signals the event.
   io.state != ioPending or Win32Io(io).ov.internal != uint(uint32(STATUS_PENDING))
 
-proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int, WinddError] =
+proc finishWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res
   let w = Win32Io(io)
   var n: DWORD
@@ -89,7 +80,7 @@ proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int
                                             role, io.off, spelling)))
   io.settle(IoResult.ok(int(n)))
 
-proc cancelWin32Io*(h: Handle; io: Io) =
+proc cancelWin32Io*(h: WinFileHandle; io: Io) =
   ## Ask the kernel to abandon the transfer; the record still needs its finish
   ## (which then reports ERROR_OPERATION_ABORTED, unless it had already
   ## completed). Total: it never raises. A CancelIoEx failure (ERROR_NOT_FOUND
@@ -106,18 +97,18 @@ proc cancelWin32Io*(h: Handle; io: Io) =
 # of an operation the OS holds (`settling`): a call refused before the kernel
 # took it can leave `internal` saying pending for good.
 
-proc overlappedOp*(h: Handle; io: Io): (Handle, ptr Overlapped) =
+proc overlappedOp*(h: WinFileHandle; io: Io): (WinFileHandle, ptr Overlapped) =
   ## A record's transfer on `h`, as the wait sees it.
   (h, addr Win32Io(io).ov)
 
-proc pending*(p: (Handle, ptr Overlapped)): bool =
+proc pending*(p: (WinFileHandle, ptr Overlapped)): bool =
   p[1].internal == uint(uint32(STATUS_PENDING))
 
-proc wake*(p: (Handle, ptr Overlapped)): Waitable = waitable(p[1].hEvent)
+proc wake*(p: (WinFileHandle, ptr Overlapped)): Waitable = waitable(p[1].hEvent)
 
-proc cancel*(p: (Handle, ptr Overlapped)) = discard cancelIoEx(p[0], p[1])
+proc cancel*(p: (WinFileHandle, ptr Overlapped)) = discard cancelIoEx(p[0], p[1])
 
-proc settle*(p: (Handle, ptr Overlapped)): Settled =
+proc settle*(p: (WinFileHandle, ptr Overlapped)): Settled =
   var n: DWORD
   if getOverlappedResult(p[0], p[1], addr n, 1) != 0: sdOk
   elif lastError() == errOperationAborted: sdCancelled
@@ -128,20 +119,20 @@ type
     ## An endpoint that is one overlapped Win32 handle: it owns the handle and
     ## implements the transfer methods once, over the procs above. Win32File
     ## and Win32Device inherit it and add only what they are.
-    fh*: OsHandle
+    fh*: Owned[WinFileHandle]
 
 method newIo*(e: OverlappedEndpoint): Result[Io, WinddError] =
   newWin32Io(e.role, e.spelling)
 
 method start*(e: OverlappedEndpoint; io: Io; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Started =
-  startWin32Io(e.fh.h, e.role, e.spelling, io, kind, off, len, buf)
+  startWin32Io(borrow(e.fh), e.role, e.spelling, io, kind, off, len, buf)
 
 method poll*(e: OverlappedEndpoint; io: Io): bool =
   pollWin32Io(io)
 
 method finish*(e: OverlappedEndpoint; io: Io): Result[int, WinddError] =
-  finishWin32Io(e.fh.h, e.role, e.spelling, io)
+  finishWin32Io(borrow(e.fh), e.role, e.spelling, io)
 
 method cancel*(e: OverlappedEndpoint; io: Io) =
-  cancelWin32Io(e.fh.h, io)
+  cancelWin32Io(borrow(e.fh), io)

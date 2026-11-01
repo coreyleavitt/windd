@@ -25,6 +25,12 @@ proc lastCause*(): Cause =
   ## before its body), so the lookup cannot change the code it reports.
   systemCause(lastError())
 
+proc failedCode*(c: Cause): Win32Code =
+  ## The code of what `lastCause` read: a Win32 cause, by its making.
+  case c.origin
+  of oWin32: c.code
+  of oOwn, oNt: Win32Code(0)
+
 proc inContext*(cause: Cause; op: IoOp; role: Role; off: int64; spelling = "";
                 context = ""): WinddError =
   ## The lift of a failure into the error of what it was part of. `context`

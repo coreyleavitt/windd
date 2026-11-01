@@ -21,7 +21,7 @@ proc pressMain(p: ptr Press) {.thread.} =
 
 proc ownThreadHandle(): ThreadHandle =
   let me = getCurrentProcess()
-  var dup: Handle
+  var dup: ThreadHandle
   doAssert duplicateHandle(me, getCurrentThread(), me, addr dup, 0, 0,
                            DUPLICATE_SAME_ACCESS) != 0
   ThreadHandle(dup)

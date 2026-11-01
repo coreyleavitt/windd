@@ -132,28 +132,48 @@ const
   releaseText = "can raise an unlisted exception: IOError"
 
   # RFC-0007 s12b: a handle of one kind is not accepted where another is wanted. The
-  # module calls the kind-erased close with a find handle (line 3), and the file read
-  # with an event (line 5); s12c adds the process token (line 7) and a standard handle
-  # (line 9), which the process owns and windd must never close. The control closes a
-  # plain Handle. Kinds are distinct types in win32types, so the refusal is a type
-  # mismatch; with the four aliased to a plain pointer the same module compiles, which
-  # is what keeps the rejection honest. A file handle is an owned kind only from s12d,
-  # which adds its half.
+  # module calls the close with a find handle (line 3), which has its own, and the file
+  # read with an event (line 5); s12c adds the process token (line 7) and a standard
+  # handle (line 9), which the process owns and windd must never close; s12d adds the
+  # symbolic link (line 11) and the process pseudo-handle (line 12). The control closes
+  # a file. Kinds are distinct types in win32types, so the refusal is a type mismatch;
+  # with them aliased to a plain pointer the same module compiles, which is what keeps
+  # the rejection honest.
   kindsModule = "cfKinds.nim"
   kindsSource = "import win32\nlet cfKindsFind = FindHandle(nil)\n" &
                 "discard closeHandle(cfKindsFind)\n" &
                 "let cfKindsEvent = EventHandle(nil)\n" &
                 "discard readFile(cfKindsEvent, nil, 0, nil, nil)\n" &
                 "let cfKindsToken = TokenHandle(nil)\n" &
-                "discard closeHandle(cfKindsToken)\n" &
+                "discard readFile(cfKindsToken, nil, 0, nil, nil)\n" &
                 "let cfKindsStd = StdHandle(nil)\n" &
                 "discard closeHandle(cfKindsStd)\n" &
-                "discard closeHandle(Handle(nil))\n"
-  kindsLines = [3, 5, 7, 9]
+                "let cfKindsLink = LinkHandle(nil)\n" &
+                "discard readFile(cfKindsLink, nil, 0, nil, nil)\n" &
+                "discard closeHandle(getCurrentProcess())\n" &
+                "discard closeHandle(WinFileHandle(nil))\n"
+  kindsLines = [3, 5, 7, 9, 11, 12]
   kindsText = "type mismatch"
   kindsTypesModule = "win32types.nim"
   kindDistinctions = ["FindHandle* = distinct pointer", "EventHandle* = distinct pointer",
-                      "TokenHandle* = distinct pointer", "StdHandle* = distinct pointer"]
+                      "TokenHandle* = distinct pointer", "StdHandle* = distinct pointer",
+                      "WinFileHandle* = distinct pointer", "LinkHandle* = distinct pointer",
+                      "ProcessHandle* = distinct pointer"]
+
+  # RFC-0007 s12d, s12b's other half: an event is not a file, owner or view. Aliasing
+  # the event to the file in win32types leaves two `release` and two `failure` for one
+  # type in win32own, so that tree renames the event's, which this module never needs.
+  ownedKindsModule = "cfOwnedKinds.nim"
+  ownedKindsSource = "import win32, win32own\n" &
+                     "proc cfOwnedKindsFile(o: Owned[WinFileHandle]) = discard\n" &
+                     "cfOwnedKindsFile(Owned[EventHandle]())\n" &
+                     "let cfOwnedKindsEvent = Owned[EventHandle]()\n" &
+                     "discard readFile(borrow(cfOwnedKindsEvent), nil, 0, nil, nil)\n"
+  ownedKindsLines = [3, 5]
+  eventDistinction = "EventHandle* = distinct pointer"
+  eventAlias = "EventHandle* = WinFileHandle"
+  eventOwnerHooks = [("proc release*(h: EventHandle) =", "proc releaseEvent*(h: EventHandle) ="),
+                     ("proc failure*(_: typedesc[EventHandle])", "proc failureEvent*(_: typedesc[EventHandle])")]
 
 type
   Row = object
@@ -1169,6 +1189,13 @@ suite "the init rows":
     check mutants[0].named == "The Box type"
     check lines[^1] == "proc cfMutantInitControl*(): Box = initBox(1)"
 
+  test "no module but the owners' closes a handle":
+    # closeHandle stays exported because a generic owner must reach it, and Nim has no
+    # visibility narrower than a module: this holds what the compiler cannot.
+    for path in walkFiles(repo / "src" / "windd" / "*.nim"):
+      if path.extractFilename notin ["win32.nim", "win32own.nim"]:
+        check "closeHandle(" notin readFile(path)
+
   test "an owner copy is allowed once the hook's error is gone, and only then":
     check copyHook in "x\n" & copyHook & "\ny"
     check withoutCopyError("a\n" & copyHook & "\nb") == "a\nproc `=copy`*[K](dst: var Owned[K]; src: Owned[K]) = discard\nb"
@@ -1599,6 +1626,34 @@ suite "the rules hold on the real sources":
     writeFile(types, text)
     mustPass.incl jobs.len
     jobs.add checkJob("the same module compiles once the kinds are aliases", aliased, kindsModule, @[])
+
+  # The owned half: an event's owner where a file's is wanted, and its view where a
+  # file is, are each refused; with the event an alias of the file the same module
+  # compiles, so the refusal is that one distinction.
+  block ownedKinds:
+    let refused = copyTree("ownedKinds")
+    writeFile(refused / "src" / "windd" / ownedKindsModule, ownedKindsSource)
+    var found: seq[Mutant]
+    for i, line in ownedKindsLines:
+      found.add Mutant(id: "cfOwnedKinds" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (ownedKindsModule, found)
+    jobs.add checkJob("an event refused as a file, owner and view", refused, ownedKindsModule, @[])
+    let aliased = copyTree("ownedKindsAliased")
+    writeFile(aliased / "src" / "windd" / ownedKindsModule, ownedKindsSource)
+    let types = aliased / "src" / "windd" / kindsTypesModule
+    let typesText = readFile(types)
+    doAssert eventDistinction in typesText
+    writeFile(types, typesText.replace(eventDistinction, eventAlias))
+    let owner = aliased / "src" / "windd" / ownerModule
+    var ownerText = readFile(owner)
+    for (hook, renamed) in eventOwnerHooks:
+      doAssert hook in ownerText, hook
+      ownerText = ownerText.replace(hook, renamed)
+    writeFile(owner, ownerText)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same module compiles once the event is the file", aliased, ownedKindsModule, @[])
 
   # The scope (RFC-0007 s10): a warning outside src/windd stays a warning. An unused
   # import appended to vendor/results.nim, and one in a test-like root that imports

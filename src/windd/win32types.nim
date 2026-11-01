@@ -10,16 +10,22 @@ include "strict.inc"
 
 type
   DWORD* = uint32
-  Handle* = pointer
 
   EventHandle* = distinct pointer   ## fails with NULL
   ThreadHandle* = distinct pointer  ## fails with NULL
   FindHandle* = distinct pointer    ## FindFirstVolume's; fails with INVALID_HANDLE_VALUE
   DevInfo* = distinct pointer       ## SetupDiGetClassDevs's; fails with INVALID_HANDLE_VALUE
   TokenHandle* = distinct pointer   ## OpenProcessToken's out value; fails with NULL
+  WinFileHandle* = distinct pointer
+    ## CreateFileW's and CreateNamedPipeW's; fails with INVALID_HANDLE_VALUE
+  LinkHandle* = distinct pointer
+    ## NtOpenSymbolicLinkObject's out value; NULL unless the call succeeded
+  ProcessHandle* = distinct pointer
+    ## GetCurrentProcess's pseudo-handle. Borrowed: it names the caller and closes
+    ## nothing, so it has no `release` and no owner.
   StdHandle* = distinct pointer
     ## GetStdHandle's. Borrowed: the process owns it, so it has no `release` and
-    ## no owner, and cannot reach the kind-erased close.
+    ## no owner, and cannot reach the close.
 
   Waitable* = distinct pointer
     ## What a wait waits on, of whatever kind: an event, or the file object
@@ -131,7 +137,7 @@ const
   CP_UTF8* = 65001'u32
   WC_ERR_INVALID_CHARS* = 0x80'u32
 
-let invalidHandleValue* = cast[Handle](-1)
+let invalidHandleValue* = cast[pointer](-1)
 
 const
   PIPE_ACCESS_INBOUND* = 0x00000001'u32
@@ -193,7 +199,7 @@ type
 
   ObjectAttributes* = object          # OBJECT_ATTRIBUTES
     length*: uint32
-    rootDirectory*: Handle
+    rootDirectory*: pointer
     objectName*: ptr UnicodeString
     attributes*: uint32
     securityDescriptor*, securityQualityOfService*: pointer

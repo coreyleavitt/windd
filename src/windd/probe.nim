@@ -6,7 +6,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle
+import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
 
 {.push raises: [].}
 
@@ -15,7 +15,7 @@ export probetypes
 proc ntError(what: string; status: NtStatus): WinddError =
   WinddError(op: opOpen, cause: ntCause(what, status))
 
-proc filesystemObject(h: Handle; useFsAttr: bool; stop: StopSignal): Answer[Option[bool]] =
+proc filesystemObject(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Answer[Option[bool]] =
   ## Step 2: some(isDirectory) when the handle names a filesystem object, none
   ## for a raw disk, volume or partition (no file name; these queries fail). A
   ## query the stop cancelled is the stop, not "no file name".
@@ -37,7 +37,7 @@ proc filesystemObject(h: Handle; useFsAttr: bool; stop: StopSignal): Answer[Opti
     return ok(none(bool))
   ok(some(std.directory != 0))
 
-proc classifyHandle(h: Handle; useFsAttr: bool; stop: StopSignal): Asked[Probed] =
+proc classifyHandle(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Asked[Probed] =
   var iosb: IoStatusBlock
   var dev: FileFsDeviceInfo
   let s = ?ntQueryVolume(h, iosb, addr dev, uint32(sizeof dev),
@@ -55,7 +55,7 @@ proc classifyHandle(h: Handle; useFsAttr: bool; stop: StopSignal): Asked[Probed]
   if fs.get: return answered(Probed(kind: okDirectory, deviceType: t))
   answered(Probed(kind: okFile, deviceType: t))
 
-proc reclassify*(h: Handle; role: Role; stop: StopSignal): Asked[Probed] =
+proc reclassify*(h: WinFileHandle; role: Role; stop: StopSignal): Asked[Probed] =
   ## Step 2 on a handle that is already open, for a write handle about to be
   ## trusted. A write open of a volume is a filesystem DASD open, so the
   ## attribute query may now succeed; the name and standard queries still fail.
@@ -69,14 +69,15 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
   ## The probe short of its exit: what an open calls when it probes again, so
   ## that the open's own exit stays the one conversion.
   let w = toWide(path)
-  let h = createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
-                      nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nil)
-  if h == invalidHandleValue:
-    let code = lastError()
-    if code == errFileNotFound or code == errPathNotFound:
+  var made = adopt(createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                               nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nil))
+  if made.isErr:
+    let why = made.error
+    if why.isWin32(errFileNotFound) or why.isWin32(errPathNotFound):
       return answered(Probed(kind: okAbsent))
-    return failed(inContext(code, opOpen, role, 0))
-  defer: discard closeHandle(h)
+    return failed(inContext(why, opOpen, role, 0))
+  let owner = move(made.get)    # closes the probe handle on every way out
+  let h = borrow(owner)
   let r = ?classifyHandle(h, useFsAttr = true, stop = stop)
   if r.isErr:
     var e = r.error

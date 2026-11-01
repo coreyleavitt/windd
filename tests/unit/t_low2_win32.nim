@@ -2,7 +2,7 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[elevation, endpoint, errors, probe, setback, stop, wide, win32, win32error,
+import windd/[elevation, endpoint, errors, probe, setback, stop, wide, win32, win32error, win32own,
               win32handle, win32inventory]
 import ../support/teststop
 
@@ -10,36 +10,36 @@ proc createDirectoryW(name: pointer; sa: pointer): int32
   {.importc: "CreateDirectoryW", stdcall, dynlib: "kernel32.dll".}
 
 suite "openZero carries the error code of its own failure (F30, F72)":
-  test "a missing path comes back as an invalid handle with the Win32 code":
+  test "a missing path comes back as the failure, with the Win32 code":
     let z = openZero("\\\\.\\C:\\windd-no-such-dir-f30\\nope")
-    check z.oh.h == invalidHandleValue
-    check z.cause.isWin32(errFileNotFound) or z.cause.isWin32(errPathNotFound)
+    check z.isErr
+    check z.error.isWin32(errFileNotFound) or z.error.isWin32(errPathNotFound)
 
-  test "an open that succeeded carries no code":
+  test "an open that succeeded holds the handle":
     let z = openZero("\\\\.\\C:")
-    check z.oh.h != invalidHandleValue
-    check z.cause.origin == oOwn and z.cause.text == ""
+    check z.isOk
+    check held(z.get)
 
 suite "an Nt failure as its own origin (F31)":
   # A nil handle is the one failure every Nt query answers the same way: both
   # real producers, through their public doors.
   test "the handle query renders the NTSTATUS, with no Win32 code after it":
-    let r = queryHandleInfo(nil, rSrc, "in", hkDeviceObject, noStop())
+    let r = queryHandleInfo(WinFileHandle(nil), rSrc, "in", hkDeviceObject, noStop())
     check r.isOk and r.get.isErr
     check $r.get.error == "opening source in: NtQueryInformationFile failed (NTSTATUS 0xC0000008)"
 
   test "the classifier renders the NTSTATUS, with no Win32 code after it":
-    let r = reclassify(nil, rDst, noStop())
+    let r = reclassify(WinFileHandle(nil), rDst, noStop())
     check r.isOk and r.get.isErr
     check $r.get.error == "opening target: NtQueryVolumeInformationFile failed (NTSTATUS 0xC0000008)"
 
   test "a cancelled status is the stop's only when the stop is up":
     var iosb: IoStatusBlock
-    check settled(nil, iosb, STATUS_CANCELLED, noStop()).get == STATUS_CANCELLED
+    check settled(WinFileHandle(nil), iosb, STATUS_CANCELLED, noStop()).get == STATUS_CANCELLED
     let ts = newTestStop()
-    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
+    check settled(WinFileHandle(nil), iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
     ts.trigger()
-    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).isErr
+    check settled(WinFileHandle(nil), iosb, STATUS_CANCELLED, ts.sig).isErr
 
   test "the adapter's exit reads an Nt cancel like a Win32 one":
     let cancelled = WinddError(op: opOpen, role: rSrc,
@@ -95,19 +95,19 @@ suite "settled never reads a pending status as the answer (F71, F101)":
 
   test "a wait the OS refuses on a request still pending is a failure":
     var iosb = pendingIosb()
-    let st = settled(nil, iosb, STATUS_PENDING, noStop())
+    let st = settled(WinFileHandle(nil), iosb, STATUS_PENDING, noStop())
     check st.get == STATUS_INVALID_HANDLE
     check ntFailed(st.get)
 
   test "the same with a stop that can wake the wait":
     var iosb = pendingIosb()
     let ts = newTestStop()
-    let st = settled(nil, iosb, STATUS_PENDING, ts.sig)
+    let st = settled(WinFileHandle(nil), iosb, STATUS_PENDING, ts.sig)
     check st.get == STATUS_INVALID_HANDLE
 
   test "a refused wait on a request that did complete reads its status":
     var iosb = IoStatusBlock(status: cast[pointer](0'u))
-    check settled(nil, iosb, STATUS_PENDING, noStop()).get == NtStatus(0)
+    check settled(WinFileHandle(nil), iosb, STATUS_PENDING, noStop()).get == NtStatus(0)
 
 suite "queryIdentity keeps the stream of a very long name (F35, F70)":
   proc longDir(): string =
@@ -131,7 +131,7 @@ suite "queryIdentity keeps the stream of a very long name (F35, F70)":
     let w = toWide(file & ":Str")
     let h = createFileW(addr w[0], GENERIC_READ or GENERIC_WRITE, 0, nil, CREATE_NEW,
                         FILE_ATTRIBUTE_NORMAL, nil)
-    doAssert h != invalidHandleValue, "could not create the stream (error " & $lastError() & ")"
+    doAssert pointer(h) != invalidHandleValue, "could not create the stream (error " & $lastError() & ")"
     doAssert (file.len - 4) > 1100
     let id = queryIdentity(h, noStop())
     discard closeHandle(h)

@@ -53,6 +53,6 @@ proc hintedOnDevice*(e: WinddError; elevated: Elevated = processIsElevated): Win
   let hint = elevationHintFor(e.cause, true, elevated)
   if hint.isSome: result.hint = hint.get
 
-proc deviceOpenFailure*(role: Role; spelling: string; code: Win32Code): WinddError =
+proc deviceOpenFailure*(role: Role; spelling: string; cause: Cause): WinddError =
   ## CreateFileW refused a device endpoint.
-  hintedOnDevice(inContext(code, opOpen, role, 0, spelling))
+  hintedOnDevice(inContext(cause, opOpen, role, 0, spelling))

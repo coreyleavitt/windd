@@ -5,7 +5,7 @@ include "warnings.inc"
 
 import std/options
 import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, setback, stop, stopwait, wide, win32,
-       win32error, win32handle, win32io
+       win32error, win32handle, win32io, win32own
 
 {.push raises: [].}
 
@@ -29,17 +29,17 @@ type
     refuseProbe*: proc (spelling: string): uint32
       ## Before the unbuffered probe's I/O, which happens before the endpoint
       ## exists and so cannot be a decorated I/O.
-    storage*: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32
+    storage*: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32
       ## The FileStorageInfo query and the size it reports.
     beforeOpen*: proc (spelling: string; role: Role)
       ## Called immediately before each CreateFileW of a data handle: the
       ## window between the probe and the open, so a test can make the
       ## filesystem change in it deterministically.
-    beforeProbe*: proc (spelling: string; h: Handle)
+    beforeProbe*: proc (spelling: string; h: WinFileHandle)
       ## Called on the open handle of a target seen empty, immediately before
       ## the write probe asks its size again: the window between `readInfo` and
       ## the probe, so a test can grow the file in it deterministically.
-    probeHandle*: proc (spelling: string; h: Handle): Handle
+    probeHandle*: proc (spelling: string; h: WinFileHandle): WinFileHandle
       ## The handle the unbuffered probe's READ goes to: `h` itself, or (a test)
       ## another overlapped handle whose read stays pending until cancelled, so
       ## the wait on it can be shown to honour a stop. The caller owns the
@@ -58,18 +58,18 @@ type
 proc realHooks*(): OpenHooks =
   OpenHooks(
     readback: proc (spelling: string; info: var HandleInfo): uint32 = 0,
-    probeHandle: proc (spelling: string; h: Handle): Handle = h,
+    probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle = h,
     reprobe: proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
       probeSteps(path, role, stop),
     refuseOpen: proc (spelling: string): uint32 = 0,
     refuseProbe: proc (spelling: string): uint32 = 0,
-    storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+    storage: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
       if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                       DWORD(sizeof storage)) == 0:
         uint32(lastError())
       else: 0'u32,
     beforeOpen: proc (spelling: string; role: Role) = discard,
-    beforeProbe: proc (spelling: string; h: Handle) = discard)
+    beforeProbe: proc (spelling: string; h: WinFileHandle) = discard)
 
 type
   FileOptions* = object
@@ -90,7 +90,7 @@ const bufferedUnit = 512
   ## `unit=` trace field the same as for every other endpoint: the smallest
   ## logical sector any device reports, and a power of two.
 
-proc fileUnit(h: Handle; role: Role; spelling: string;
+proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
               hooks: OpenHooks): Result[int, WinddError] =
   ## FileStorageInfo.LogicalBytesPerSector, validated like a device's unit
   ## (`isUnit`: a power of two from 512 to 64 KiB). A filesystem that rejects
@@ -175,12 +175,12 @@ proc carrying(f: OpenFailure; opened: Option[FileIdentity]): OpenFailure =
   of ofRefused: discard
 
 proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
-                hooks: OpenHooks; stop: StopSignal): OpenStep[Handle] =
+                hooks: OpenHooks; stop: StopSignal;
+                owner: var Owned[WinFileHandle]): OpenStep[void] =
   ## Step 1: CreateFileW and what its failure means, in the order `next` asks. A
   ## failure is phOpen: the only step whose failure the filesystem's refusal can
-  ## be.
+  ## be. On an answer, `owner` holds the handle.
   let w = toWide(path)
-  var h = invalidHandleValue
   var facts = OpenFacts(streamFile: streamBase(path))
   hooks.beforeOpen(spelling, plan.role)
   while true:
@@ -188,7 +188,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
     case step.kind
     of sVerdict:
       through(settle(step.verdict, plan.role, spelling))
-      return answered(h)
+      return answered()
     of sNeed:
       case step.need
       of nBaseAttrs:
@@ -199,10 +199,14 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
         if refused != 0:
           facts.outcome = some(failed(Win32Code(refused), attempted = false))
         else:
-          h = createFileW(addr w[0], plan.access, plan.share, nil, plan.createDisposition,
-                          openFlags(plan, buffering == bfBuffered), nil)
-          facts.outcome = some(if h != invalidHandleValue: opened()
-                               else: failed(lastError(), attempted = true))
+          var made = adopt(createFileW(addr w[0], plan.access, plan.share, nil,
+                                       plan.createDisposition,
+                                       openFlags(plan, buffering == bfBuffered), nil))
+          if made.isOk:
+            owner = move(made.get)
+            facts.outcome = some(opened())
+          else:
+            facts.outcome = some(failed(failedCode(made.error), attempted = true))
       of nLeafAttrs:
         facts.leafAttrs = some(getFileAttributesW(addr w[0]))
       of nReprobe:
@@ -210,7 +214,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
         if again.isErr: return failed(fatal(again.error))
         facts.reprobed = some(again.get.kind)
 
-proc verifyIsFile(h: Handle; role: Role; spelling: string; stop: StopSignal): OpenStep[void] =
+proc verifyIsFile(h: WinFileHandle; role: Role; spelling: string; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified
   ## again, and must still be a file.
   let now = ?reclassify(h, role, stop)
@@ -219,7 +223,7 @@ proc verifyIsFile(h: Handle; role: Role; spelling: string; stop: StopSignal): Op
     return failed(changed(spelling))
   answered()
 
-proc readInfo(h: Handle; role: Role; spelling: string;
+proc readInfo(h: WinFileHandle; role: Role; spelling: string;
               stop: StopSignal): OpenStep[HandleInfo] =
   ## Step 3: size, attributes, mode and identity, each asked once. They do not
   ## depend on how the handle buffers, so a failure is a plain open failure the
@@ -228,7 +232,7 @@ proc readInfo(h: Handle; role: Role; spelling: string;
   if info.isErr: return failed(fatal(info.error))
   answered(info.get)
 
-proc chooseUnit(h: Handle; role: Role; spelling: string;
+proc chooseUnit(h: WinFileHandle; role: Role; spelling: string;
                 buffered: bool; hooks: OpenHooks): Result[int, OpenFailure] =
   ## Step 5: the handle's unit. No usable one means the unbuffered path cannot
   ## be established on this filesystem: the same class of refusal as a failed
@@ -240,7 +244,7 @@ proc chooseUnit(h: Handle; role: Role; spelling: string;
   if buffered: return ok(bufferedUnit)
   err(atPhase(q.error, phProbe))
 
-proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int;
+proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; unit: int;
                 buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                 stop: StopSignal): OpenStep[void] =
   ## The probe's one transfer, waited for on `stop`: a transfer the stop cancelled
@@ -268,13 +272,13 @@ proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int
                                     role, 0, spelling), phProbe))
   answered()
 
-proc probeRead(h: Handle; role: Role; spelling: string; unit: int;
+proc probeRead(h: WinFileHandle; role: Role; spelling: string; unit: int;
                buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                stop: StopSignal): OpenStep[void] =
   ## Read the unit back. Reading writes nothing, so a stop may end it.
   issueProbe(h, ioRead, role, spelling, unit, buf, hooks, stop)
 
-proc probeWrite(h: Handle; role: Role; spelling: string; unit: int;
+proc probeWrite(h: WinFileHandle; role: Role; spelling: string; unit: int;
                 buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                 stop: StopSignal): OpenStep[void] =
   ## Write the unit of zeros, then setEof(0) on the same handle. The two are one
@@ -289,7 +293,7 @@ proc probeWrite(h: Handle; role: Role; spelling: string; unit: int;
                                     "could not restore the empty target after the write probe")))
     return answered()
 
-proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
+proc probeUnbuffered(h: WinFileHandle; role: Role; spelling: string; size: int64;
                      unit: int; hooks: OpenHooks; stop: StopSignal): OpenStep[void] =
   ## Step 6: one unit, aligned, at offset 0. Alignment is right by construction
   ## here, so a failure is the filesystem's refusal and not a windd bug.
@@ -319,15 +323,14 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
     if now == 0: return probeWrite(h, role, spelling, unit, pb.data, hooks, stop)
   probeRead(h, role, spelling, unit, pb.data, hooks, stop)
 
-proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
-           bufferedWhy: string; madeBefore: bool; hooks: OpenHooks;
-           stop: StopSignal): OpenStep[Win32File] =
-  ## Steps 2 to 6 on a handle that exists. The handle is owned from here, so
-  ## any step's failure closes it; the endpoint is made once, at the end, with
-  ## all its facts. `bufferedWhy` is the refusal behind a buffered reopen;
+proc established(owner: sink Owned[WinFileHandle]; spelling: string; plan: OpenPlan;
+                 buffered: bool; bufferedWhy: string; madeBefore: bool; hooks: OpenHooks;
+                 stop: StopSignal): OpenStep[Win32File] =
+  ## Steps 2 to 6 on a handle that exists. Any step's failure closes it, before a
+  ## reopen can run; the endpoint is made once, at the end, with all its facts. `bufferedWhy` is the refusal behind a buffered reopen;
   ## `madeBefore` is that the first open of a reopen made the file.
   let role = plan.role
-  var owned = OsHandle(h: h)
+  let h = borrow(owner)
   if role == rDst: through(verifyIsFile(h, role, spelling, stop))
   var hi = through(readInfo(h, role, spelling, stop))
   let rb = hooks.readback(spelling, hi)
@@ -348,7 +351,7 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
     if pr.isErr: return failed(pr.error.carrying(opened))
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
-  let f = Win32File(fh: move owned)
+  let f = Win32File(fh: move owner)
   f.init(OpenInfo(
     role: role, spelling: spelling, kind: ekFile,
     geo: Geometry(length: some(size), unit: unit,
@@ -365,9 +368,10 @@ proc openOnce(path, spelling: string; plan: OpenPlan;
   ## Step 1, then the rest. `made` says whether the handle created the file
   ## (CREATE_NEW succeeded), whichever way the rest then ends: a stop or a
   ## failure leaves the file there.
-  let h = through(openHandle(path, spelling, plan, buffering, hooks, stop))
+  var owner: Owned[WinFileHandle]
+  through(openHandle(path, spelling, plan, buffering, hooks, stop, owner))
   made = plan.createDisposition == CREATE_NEW
-  adopt(h, spelling, plan, buffering == bfBuffered, bufferedWhy, madeBefore, hooks, stop)
+  established(move owner, spelling, plan, buffering == bfBuffered, bufferedWhy, madeBefore, hooks, stop)
 
 proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                hooks: OpenHooks; stop: StopSignal; made: var bool): OpenStep[Win32File] =
@@ -443,12 +447,12 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)
-  if setFileInformationByHandle(e.fh.h, FileEndOfFileInfoClass, addr info,
+  if setFileInformationByHandle(borrow(e.fh), FileEndOfFileInfoClass, addr info,
                                 DWORD(sizeof info)) == 0:
     return VoidResult.err(inContext(lastError(), opSetEof, e.role, n, e.spelling))
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
-  if flushFileBuffers(e.fh.h) == 0:
+  if flushFileBuffers(borrow(e.fh)) == 0:
     return VoidResult.err(inContext(lastError(), opFlush, e.role, 0, e.spelling))
   VoidResult.ok()

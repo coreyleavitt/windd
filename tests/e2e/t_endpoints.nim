@@ -21,10 +21,10 @@ proc queryDosDeviceW(name, buf: pointer; ch: uint32): uint32
   {.importc: "QueryDosDeviceW", stdcall, dynlib: "kernel32".}
 proc getVolumeNameForVolumeMountPointW(mountPoint, buf: pointer; ch: uint32): int32
   {.importc: "GetVolumeNameForVolumeMountPointW", stdcall, dynlib: "kernel32".}
-proc createMailslotW(name: pointer; maxMessage, readTimeout: uint32; sec: pointer): Handle
+proc createMailslotW(name: pointer; maxMessage, readTimeout: uint32; sec: pointer): WinFileHandle
   {.importc: "CreateMailslotW", stdcall, dynlib: "kernel32".}
 proc createNamedPipeW(name: pointer; openMode, pipeMode, maxInstances, outBuf,
-                      inBuf, timeout: uint32; sec: pointer): Handle
+                      inBuf, timeout: uint32; sec: pointer): WinFileHandle
   {.importc: "CreateNamedPipeW", stdcall, dynlib: "kernel32".}
 
 proc pattern(n: int; seed = 0): string =
@@ -215,7 +215,7 @@ suite "other refusals":
     let name = "\\\\.\\pipe\\windd-test-" & $getCurrentProcessId()
     let w = toWide(name)
     let pipe = createNamedPipeW(addr w[0], 3, 0, 1, 4096, 4096, 0, nil)
-    check pipe != invalidHandleValue
+    check pointer(pipe) != invalidHandleValue
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
     let r = run(@["if=" & src, "of=" & name])
@@ -232,7 +232,7 @@ suite "other refusals":
     let name = "\\\\.\\mailslot\\windd-test-" & $getCurrentProcessId()
     let w = toWide(name)
     let slot = createMailslotW(addr w[0], 0, 0, nil)
-    require slot != invalidHandleValue
+    require pointer(slot) != invalidHandleValue
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
     let asDst = run(@["if=" & src, "of=" & name])

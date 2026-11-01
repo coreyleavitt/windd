@@ -17,7 +17,7 @@ const
   fileUnitsAccepted = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
   dwordBound = 4294966784   # 0xFFFFFFFF rounded down to a multiple of 512
 
-proc openPlain(name: string): Handle =
+proc openPlain(name: string): WinFileHandle =
   let path = scratchDir("windd-l5-devquery", name) / "f.bin"
   writeFile(path, newString(4096))
   let w = toWide(path)
@@ -28,7 +28,7 @@ proc openPlain(name: string): Handle =
 suite "sectorSize and adapterMaxTransfer fall back when the device does not answer":
   test "a handle that answers neither device query gets the file system's sector size":
     let h = openPlain("sector")
-    doAssert h != invalidHandleValue
+    doAssert pointer(h) != invalidHandleValue
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     # The premise: the first query really is refused on this handle.
@@ -41,7 +41,7 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
 
   test "a refused adapter query is an unknown limit: the DWORD bound":
     let h = openPlain("adapter")
-    doAssert h != invalidHandleValue
+    doAssert pointer(h) != invalidHandleValue
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     check queryProperty(h, StorageAdapterProperty, buf, noStop()).get.isErr
@@ -52,7 +52,7 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
 
   test "the stop-less ioctl and property query report the refusal as themselves":
     let h = openPlain("stopless")
-    doAssert h != invalidHandleValue
+    doAssert pointer(h) != invalidHandleValue
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     check queryProperty(h, StorageAdapterProperty, buf).isErr

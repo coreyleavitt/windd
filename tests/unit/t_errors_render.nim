@@ -146,17 +146,12 @@ suite "exit classes":
     for op in [opRead, opWrite, opSetEof, opFlush]:
       check failureClass(WinddError(op: op)) == ecCopy
 
-  test "a changed target is a refusal (1), by kind and not by its words":
-    let e = WinddError(kind: ekTargetChanged, op: opOpen, role: rDst)
-    check failureClass(e) == ecUsage
-    check failureClass(WinddError(kind: ekTargetRefused, op: opOpen, role: rDst)) == ecUsage
-    check copyClass(some(e), none(WinddError), false) == ecUsage
-    check $e == "target changed while opening"
-    var named = e
-    named.endpoint = "out.img"
-    check $named == "target changed while opening: out.img"
-    # the same words on an ordinary open failure stay a set-up failure
-    check failureClass(WinddError(op: opOpen, cause: ownCause("target changed while opening"))) == ecOpen
+  test "an error value's class and text are its operation and cause, whatever the words":
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "out.img",
+                       cause: ownCause("target changed while opening"))
+    check failureClass(e) == ecOpen
+    check copyClass(some(e), none(WinddError), false) == ecOpen
+    check $e == "opening target out.img: target changed while opening"
 
   test "copyClass: 3 beats 4, a flush failure is 3":
     let fl = some(WinddError(op: opFlush, role: rDst))

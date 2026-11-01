@@ -5,12 +5,12 @@
 ## its commit.
 ##
 ## Each text is what the exe prints, framing included ("windd: ", the newline,
-## the synopsis after a usage error). The three one-line frames below
-## (`usageLine`, `parseText`, `complained`) are the exe's own, which cli.nim
+## the synopsis after a usage error). The four frames below
+## (`usageLine`, `parseText`, `complained`, `reported`) are the exe's own, which cli.nim
 ## keeps inside procs that write to the stream; the exe-side e2e tests cover
 ## that framing end to end. Five texts are produced by code that only writes:
 ## they are captured from a child process running the real procs (see
-## `childMain`). Three are produced by a real file open, in a scratch
+## `childMain`). Five are produced by a real file open, in a scratch
 ## directory, because their wording sits inline in the opener.
 
 import std/[options, os, osproc, strutils, times]
@@ -44,6 +44,12 @@ proc complained(e: WinddError; spelling: string; note = ""): string =
   var v = e
   if v.endpoint.len == 0: v.endpoint = spelling
   "windd: " & $v & note & "\n"
+
+proc reported(s: Setback; spelling: string): string =
+  ## cli.report
+  case s.kind
+  of sbStopped, sbRefused: "windd: " & $s & "\n"
+  of sbFailed: complained(s.err, spelling)
 
 # ---- children: the texts only a writer produces ---------------------------
 
@@ -173,15 +179,10 @@ proc operandsVectors(): seq[Vector] =
 # ---- errors outside those modules -----------------------------------------
 
 proc errorVectors(): seq[Vector] =
-  let unread = targetPlan(tdAlways, TargetPin(seen: pkUnidentified), writeThrough = false)
-  doAssert unread.isErr
-  result.add ("error-identity-unreadable", complained(unread.error, "out.bin"))
   result.add ("error-interrupted-while-opening", "windd: " & $Setback(kind: sbStopped) & "\n")
   result.add ("error-interrupted-created",
               "windd: " & $Setback(kind: sbStopped, created: true) &
               emptyTargetNote("out.bin") & "\n")
-  result.add ("error-target-changed",
-              complained(WinddError(kind: ekTargetChanged, op: opOpen, role: rDst), "out.bin"))
   result.add ("error-bad-argument", usageLine(badArgumentMsg(3)))
   result.add ("error-nt-status",
               complained(WinddError(op: opOpen, role: rSrc,
@@ -196,18 +197,29 @@ proc errorVectors(): seq[Vector] =
   result.add ("error-ctrlc-install-failure", fromChild("install-failure"))
 
 proc openVectors(): seq[Vector] =
-  ## The three wordings that sit inline in win32file's opener, from real opens.
+  ## The five wordings that sit inline in win32file's opener, from real opens.
   let dir = scratchDir("windd-golden", "open")
-  proc openAs(path: string; pin: TargetPin): Result[Win32File, WinddError] =
-    let r = openTargetFile(path, "out.bin", pin, noStop())
-    if r.isOk: ok(r.get) else: err(r.error.err)
+  proc openAs(path: string; pin: TargetPin; disposition = tdAlways): Result[Win32File, Setback] =
+    openTargetFile(path, "out.bin", pin, noStop(), disposition = disposition)
+  # A file the probe could not identify.
+  let unread = dir / "unread.bin"
+  writeFile(unread, "x")
+  let u = openAs(resolveOperand(unread).get.path, TargetPin(seen: pkUnidentified))
+  doAssert u.isErr
+  result.add ("error-identity-unreadable", reported(u.error, "out.bin"))
+  # A file where the probe saw nothing, under conv=nocreat.
+  let appeared = dir / "appeared.bin"
+  writeFile(appeared, "x")
+  let ap = openAs(resolveOperand(appeared).get.path, TargetPin(seen: pkAbsent), tdExisting)
+  doAssert ap.isErr
+  result.add ("error-target-changed", reported(ap.error, "out.bin"))
   # A symbolic link to nothing.
   let dangling = dir / "dangling.bin"
   let (o, c) = execCmdEx("cmd /c mklink \"" & dangling & "\" \"" & dir / "gone.bin" & "\"")
   doAssert c == 0, "mklink failed (privilege?): " & o
   let a = openAs(resolveOperand(dangling).get.path, TargetPin(seen: pkAbsent))
   doAssert a.isErr
-  result.add ("error-open-dangling-link", complained(a.error, "out.bin"))
+  result.add ("error-open-dangling-link", reported(a.error, "out.bin"))
   # A new stream named through a junction.
   createDir(dir / "victim")
   let (o2, c2) = execCmdEx("cmd /c mklink /J \"" & dir / "junction" & "\" \"" &
@@ -215,7 +227,7 @@ proc openVectors(): seq[Vector] =
   doAssert c2 == 0, "mklink /J failed: " & o2
   let s = openAs(resolveOperand(dir / "junction:s").get.path, TargetPin(seen: pkAbsent))
   doAssert s.isErr
-  result.add ("error-open-stream-on-link", complained(s.error, "out.bin"))
+  result.add ("error-open-stream-on-link", reported(s.error, "out.bin"))
   # A read-only file.
   let ro = dir / "readonly.bin"
   writeFile(ro, "x")
@@ -225,7 +237,7 @@ proc openVectors(): seq[Vector] =
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr
-  result.add ("error-open-read-only", complained(r.error, "out.bin"))
+  result.add ("error-open-read-only", reported(r.error, "out.bin"))
 
 proc codedVectors(): seq[Vector] =
   ## The texts that carry a Win32 code beside windd's own words, with no system

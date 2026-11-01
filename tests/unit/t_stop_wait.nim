@@ -64,7 +64,6 @@ suite "awaitOverlapped":
     check r.isOk
     check r.get.isErr
     if r.isOk and r.get.isErr:
-      check r.get.error.kind == ekIo
       check r.get.error.cause.code == cancelled
     p.close()
 

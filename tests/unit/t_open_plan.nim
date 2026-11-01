@@ -56,8 +56,7 @@ suite "the target open plan":
       let r = targetPlan(row.disposition, pinOf(row.seen), writeThrough = false)
       check (cell, r.isErr) == (cell, row.refused)
       if row.refused:
-        check r.error.kind == ekTargetRefused
-        check failureClass(r.error) == ecUsage
+        check "identity" in r.error
         continue
       let p = r.get
       check p.role == rDst
@@ -117,13 +116,8 @@ suite "the pin of a probed target":
   test "the refusal of an unidentified file names the reason, and is not a changed target (F94)":
     let r = targetPlan(tdAlways, pinOf(pkUnidentified), writeThrough = false)
     check r.isErr
-    check r.error.kind == ekTargetRefused
-    check "identity" in $r.error
-    check "target changed" notin $r.error
-    check failureClass(r.error) == ecUsage
-    var e = r.error
-    e.endpoint = "C:\\out.img"
-    check ($e).startsWith("opening target C:\\out.img: ")
+    check "identity" in r.error
+    check "target changed" notin r.error
 
 # ---- the open's steps ------------------------------------------------------
 

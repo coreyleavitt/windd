@@ -22,7 +22,7 @@ proc complain(e: WinddError; spelling: string; note = "") =
 proc report(s: Setback; spelling: string; note = ""): int =
   ## Print a setback of the pre-copy phase and return the exit code of its class.
   case s.kind
-  of sbStopped: say(sErr, "windd: " & $s & note)
+  of sbStopped, sbRefused: say(sErr, "windd: " & $s & note)
   of sbFailed: complain(s.err, spelling, note)
   exitCode(classOf(s))
 

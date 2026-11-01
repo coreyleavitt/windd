@@ -34,16 +34,15 @@ proc pinOf(path: string): TargetPin =
   admitTarget(path, p.get).get.pin
 
 proc openPinned(path: string; hooks: OpenHooks;
-                disposition = tdAlways): Result[Win32File, WinddError] =
-  let r = openTargetFile(path, path, pinOf(path), disposition = disposition, hooks = hooks,
-                         stop = noStop())
-  if r.isOk: ok(r.get) else: err(r.error.err)
+                disposition = tdAlways): Result[Win32File, Setback] =
+  openTargetFile(path, path, pinOf(path), disposition = disposition, hooks = hooks,
+                 stop = noStop())
 
-proc isChanged(r: Result[Win32File, WinddError]): bool =
-  r.isErr and r.error.kind == ekTargetChanged
+proc isChanged(r: Result[Win32File, Setback]): bool =
+  r.isErr and r.error.kind == sbRefused and ($r.error).startsWith("target changed while opening: ")
 
-proc isRefusedLink(r: Result[Win32File, WinddError]): bool =
-  r.isErr and r.error.kind == ekTargetRefused and failureClass(r.error) == ecUsage
+proc isRefusedLink(r: Result[Win32File, Setback]): bool =
+  r.isErr and r.error.kind == sbRefused and classOf(r.error) == ecUsage
 
 suite "an absent target is created, never adopted (F54)":
   test "absent at the probe, created before the open: target changed, the file untouched":
@@ -144,12 +143,12 @@ suite "a probed file is opened as it is, never recreated (F54)":
     writeFile(path, "DATA")
     let r = openTargetFile(path, path, TargetPin(seen: pkUnidentified), stop = noStop())
     check r.isErr
-    check r.error.err.kind == ekTargetRefused     # nothing changed: the file's identity cannot be read
-    check failureClass(r.error.err) == ecUsage
+    check r.error.kind == sbRefused     # nothing changed: the file's identity cannot be read
+    check classOf(r.error) == ecUsage
     check not r.error.created
-    check "identity" in $r.error.err
-    check "target changed" notin $r.error.err
-    check path in $r.error.err                    # the endpoint spelling is carried
+    check "identity" in $r.error
+    check "target changed" notin $r.error
+    check path in $r.error                    # the endpoint spelling is carried
     check readFile(path) == "DATA"
 
   test "conv=excl needs no identity: an existing target with an unreadable one collides (exit 2)":
@@ -158,9 +157,9 @@ suite "a probed file is opened as it is, never recreated (F54)":
     let r = openTargetFile(path, path, TargetPin(seen: pkUnidentified), disposition = tdCreateNew,
                            stop = noStop())
     check r.isErr
-    check r.error.err.kind == ekIo
+    check r.error.kind == sbFailed
     check r.error.err.cause.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
-    check failureClass(r.error.err) == ecOpen
+    check classOf(r.error) == ecOpen
     check readFile(path) == "DATA"
 
   test "conv=excl with a target absent at the probe that has appeared: target changed, as before":
@@ -235,7 +234,7 @@ suite "an open that created the target says so (R4a, F91)":
         writeFile(path, "THEIRS")
     let r = openRaw(path, hooks, noStop())
     check r.isErr
-    check r.error.err.kind == ekTargetChanged
+    check r.isChanged
     check r.error.created
 
   test "a stop after the buffered reopen created the file reports it, the first open having made nothing":
@@ -297,8 +296,8 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
       failed(inContext(5'u32, opOpen, role, 0))
     let r = openPinned(path, hooks)
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.cause.code == 5'u32
+    check r.error.kind == sbFailed
+    check r.error.err.cause.code == 5'u32
     check "target changed" notin $r.error
 
 suite "the buffered reopen of a file whose identity was never read (F105)":
@@ -315,13 +314,43 @@ suite "the buffered reopen of a file whose identity was never read (F105)":
       0'u32
     let r = openTargetFile(path, path, pinOf(path), hooks = hooks, stop = noStop())
     check r.isErr
-    check r.error.err.kind == ekTargetRefused
-    check failureClass(r.error.err) == ecUsage
-    check "identity could not be read" in $r.error.err
-    check "target changed" notin $r.error.err
-    check path in $r.error.err
+    check r.error.kind == sbRefused
+    check classOf(r.error) == ecUsage
+    check "identity could not be read" in $r.error
+    check "target changed" notin $r.error
+    check path in $r.error
     check r.error.created
     check fileExists(path) and getFileSize(path) == 0
+
+suite "a refusal ends the open":
+  test "the line names what the user typed, and the exit is 1":
+    let path = fresh("refusedline") / "t.bin"
+    let r = openTargetFile(path, "out.bin", pinOf(path), stop = noStop(),
+                           hooks = raceHooks(proc () = writeFile(path, "KEEP")))
+    check r.isErr
+    check r.error.kind == sbRefused
+    check $r.error == "target changed while opening: out.bin"
+    check exitCode(classOf(r.error)) == 1
+
+  test "a filesystem's refusal of unbuffered I/O reopens; a refusal of the target does not":
+    let path = fresh("refusednoreopen") / "t.bin"
+    var opens = 0
+    var hooks = realHooks()
+    hooks.beforeOpen = proc (spelling: string; role: Role) =
+      inc opens
+      if opens == 1: raceStep: writeFile(path, "KEEP")
+    let r = openPinned(path, hooks)
+    check r.isChanged
+    check opens == 1
+
+  test "a set stop does not make a refusal a stop":
+    let path = fresh("refusedstop") / "t.bin"
+    let ts = newTestStop()
+    ts.trigger()
+    let r = openTargetFile(path, path, pinOf(path), stop = ts.sig,
+                           hooks = raceHooks(proc () = writeFile(path, "KEEP")))
+    check r.isChanged
+    check classOf(r.error) == ecUsage
 
 suite "the write probe never writes over a file that grew (F69)":
   test "a target seen empty that grows before the probe keeps its length":
@@ -388,7 +417,7 @@ suite "of=link:stream does not create a stream on the link object (F87)":
     doAssert c == 0, "mklink failed (privilege?): " & o
     let r = openPinned(link & ":s", realHooks())
     check r.isErr
-    check r.isErr and r.error.kind == ekTargetRefused
+    check r.isErr and r.error.kind == sbRefused
     check not fileExists(link & ":s")
     check not fileExists(victim & ":s")
 
@@ -427,7 +456,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
                            opts = FileOptions(direct: true),
                            hooks = refusing(87'u32, proc () = writeFile(path, "KEEP")))
     check r.isErr
-    check r.error.err.kind == ekIo
+    check r.error.kind == sbFailed
     check r.error.err.cause.code == 87'u32
     check "oflag=direct" in reason(r.error.err)
     check readFile(path) == "KEEP"
@@ -437,8 +466,8 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     writeFile(path, "DATA")
     let r = openPinned(path, refusing(ERROR_FILE_NOT_FOUND))
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.cause.code == ERROR_FILE_NOT_FOUND
+    check r.error.kind == sbFailed
+    check r.error.err.cause.code == ERROR_FILE_NOT_FOUND
     check readFile(path) == "DATA"
 
   test "a leaf that appeared read-only, the open refused with access denied: read-only, not changed":
@@ -448,8 +477,8 @@ suite "a refused open is not an open that ran (the open table's attempted)":
       setFilePermissions(path, {fpUserRead})))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.cause.code == ERROR_ACCESS_DENIED
+    check r.error.kind == sbFailed
+    check r.error.err.cause.code == ERROR_ACCESS_DENIED
     check "the file is read-only" in $r.error
 
   test "a pinned file, access denied: read-only only if the file is":
@@ -457,13 +486,13 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     writeFile(path, "DATA")
     let plain = openPinned(path, refusing(ERROR_ACCESS_DENIED))
     check plain.isErr
-    check plain.error.cause.code == ERROR_ACCESS_DENIED
+    check plain.error.err.cause.code == ERROR_ACCESS_DENIED
     check "read-only" notin $plain.error
     setFilePermissions(path, {fpUserRead})
     let ro = openPinned(path, refusing(ERROR_ACCESS_DENIED))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check ro.isErr
-    check ro.error.cause.code == ERROR_ACCESS_DENIED
+    check ro.error.err.cause.code == ERROR_ACCESS_DENIED
     check "the file is read-only" in $ro.error
 
   test "conv=excl of a probed file, access denied: nothing expected, read-only still said":
@@ -482,7 +511,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     let r = openSourceFile(path, path, stop = noStop(), hooks = refusing(ERROR_ACCESS_DENIED))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
-    check r.error.err.kind == ekIo
+    check r.error.kind == sbFailed
     check r.error.err.cause.code == ERROR_ACCESS_DENIED
     check "read-only" notin $r.error
 
@@ -491,14 +520,14 @@ suite "the open table, for what no other test reaches (F96)":
     let path = fresh("srcabsent") / "t.bin"
     let r = openSourceFile(path, path, stop = noStop(), hooks = realHooks())
     check r.isErr
-    check r.error.err.kind == ekIo
+    check r.error.kind == sbFailed
     check r.error.err.cause.code == ERROR_FILE_NOT_FOUND
 
   test "conv=nocreat, absent and still absent: the open's own failure, nothing created":
     let path = fresh("nocreatabsent") / "t.bin"
     let r = openTargetFile(path, path, pinOf(path), stop = noStop(), disposition = tdExisting)
     check r.isErr
-    check r.error.err.kind == ekIo
+    check r.error.kind == sbFailed
     check r.error.err.cause.code == ERROR_FILE_NOT_FOUND
     check not r.error.created
     check not fileExists(path)
@@ -508,7 +537,7 @@ suite "the open table, for what no other test reaches (F96)":
     let r = openTargetFile(path, path, pinOf(path), stop = noStop(), disposition = tdExisting,
                            hooks = raceHooks(proc () = writeFile(path, "KEEP")))
     check r.isErr
-    check r.error.err.kind == ekTargetChanged
+    check r.isChanged
     check not r.error.created
     check readFile(path) == "KEEP"
 
@@ -520,17 +549,17 @@ suite "the open table, for what no other test reaches (F96)":
                              setFilePermissions(path, {fpUserRead})))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
-    check r.error.err.kind == ekIo
+    check r.error.kind == sbFailed
     check r.error.err.cause.code == ERROR_ACCESS_DENIED
-    check "the file is read-only" in $r.error.err
+    check "the file is read-only" in $r.error
 
   test "conv=excl of a probed file that is still there collides, with no pin to report it changed":
     let path = fresh("exclcollides") / "t.bin"
     writeFile(path, "DATA")
     let r = openPinned(path, realHooks(), tdCreateNew)
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.cause.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
+    check r.error.kind == sbFailed
+    check r.error.err.cause.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
     check readFile(path) == "DATA"
 
   test "a pinned file whose directory went: path not found is a changed target too":
@@ -573,8 +602,8 @@ suite "the open table, for what no other test reaches (F96)":
     let path = sub / "t.bin"
     let r = openPinned(path, raceHooks(proc () = removeDir(sub)))
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.cause.code == ERROR_PATH_NOT_FOUND
+    check r.error.kind == sbFailed
+    check r.error.err.cause.code == ERROR_PATH_NOT_FOUND
 
 suite "a new stream asks about its file before anything else (F87, F96)":
   test "on a plain file it is created, and the file keeps its data":
@@ -604,7 +633,7 @@ suite "a new stream asks about its file before anything else (F87, F96)":
       0'u32
     let r = openPinned(link & ":s", hooks)
     check r.isErr
-    check r.error.kind == ekTargetRefused
+    check r.error.kind == sbRefused
     check "new stream of a symbolic link" in $r.error
     check refusals == 0
     check not fileExists(victim & ":s")

@@ -12,11 +12,6 @@ type
   IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc
   Role* = enum rSrc, rDst
 
-  ErrorKind* = enum
-    ekIo              ## an operation failed; op and cause say how
-    ekTargetChanged   ## the target was not the object the probe saw: a refusal, not an I/O failure
-    ekTargetRefused   ## the target is something windd refuses to write (a dangling link): the cause says what; nothing was written
-
   Origin* = enum
     oOwn     ## windd's own words, with no OS code
     oWin32   ## a Win32 error code
@@ -32,7 +27,6 @@ type
     of oNt: status*: int32
 
   WinddError* = object
-    kind*: ErrorKind
     op*: IoOp
     role*: Role
     endpoint*: string   # the spelling the user gave; the CLI fills it when empty
@@ -114,12 +108,11 @@ func internalErrorMessage*(msg: string; phase: Phase): string =
       "; the copy loop had finished, the final flush or the summary did not"
 
 func failureClass*(e: WinddError): ExitClass =
-  ## The class of an error value, a function of the value alone. A target that
-  ## changed under the open, or one windd refuses, is a refusal (nothing was
-  ## written); an error before the first byte moved (an open, or the transfer
-  ## buffers) is a set-up failure; any other is an I/O failure mid-copy.
-  if e.kind in {ekTargetChanged, ekTargetRefused}: ecUsage
-  elif e.op in {opOpen, opAlloc}: ecOpen
+  ## The class of an error value, a function of the value alone. An error before
+  ## the first byte moved (an open, or the transfer buffers) is a set-up failure;
+  ## any other is an I/O failure mid-copy. A refusal is not an error value, so it
+  ## has no class here: see `setback.classOf`.
+  if e.op in {opOpen, opAlloc}: ecOpen
   else: ecCopy
 
 func copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass =
@@ -153,7 +146,6 @@ func elevationHintApplies*(c: Cause; deviceEndpoint: bool): bool =
   of oWin32: c.code == ERROR_ACCESS_DENIED
   of oNt: c.status == STATUS_ACCESS_DENIED
 
-const targetChangedMsg = "target changed while opening"
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
 
 func tidyMessage*(raw: string): string =
@@ -198,10 +190,6 @@ func `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
   ## offset where one applies, then the reason and the code. The transfer
   ## buffers belong to neither endpoint, so an allocation names none.
-  if e.kind == ekTargetChanged:
-    let why = reason(e)
-    return targetChangedMsg & (if e.endpoint.len > 0: ": " & e.endpoint else: "") &
-           (if why.len > 0: " (" & why & ")" else: "")
   result = case e.op
     of opOpen: "opening"
     of opRead: "reading"

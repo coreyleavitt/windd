@@ -25,13 +25,18 @@ suite "a stop that became a setback":
   test "a failure keeps the class of its error":
     check classOf(Setback(kind: sbFailed, err: io(opOpen, 5))) == ecOpen
     check classOf(Setback(kind: sbFailed, err: io(opWrite))) == ecCopy
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, cause: win32Cause(cancelledCode))
-    check classOf(Setback(kind: sbFailed, err: changed)) == ecUsage
+
+  test "a refusal is class 1, by its kind and not by its words":
+    check classOf(Setback(kind: sbRefused, text: "x")) == ecUsage
+    check exitCode(classOf(Setback(kind: sbRefused, text: "x", created: true))) == 1
+    let sameWords = WinddError(op: opOpen, cause: ownCause("target changed while opening"))
+    check classOf(Setback(kind: sbFailed, err: sameWords)) == ecOpen
 
   test "the text":
     check $Setback(kind: sbStopped) == interruptedWhileOpening
     check $Setback(kind: sbStopped, created: true) == "interrupted while opening"
     check $Setback(kind: sbFailed, err: io(opWrite)) == $io(opWrite)
+    check $Setback(kind: sbRefused, text: "the whole line") == "the whole line"
 
 suite "an independent 995 is an ordinary error":
   test "a 995 keeps its operation's class, with no stop in sight":
@@ -43,10 +48,6 @@ suite "an independent 995 is an ordinary error":
 
   test "a write error with code 995 renders as a write failure":
     check $io(opWrite) == "writing target at offset 0: x (error 995)"
-
-  test "a refusal is not a stop":
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, cause: win32Cause(cancelledCode))
-    check failureClass(changed) == ecUsage
 
 suite "copyClass classifies each error once":
   test "a copy error decides, whatever the flush and the early end":
@@ -127,12 +128,6 @@ suite "setback: the one conversion":
     check setback(asked(io(opWrite)), ts.sig).error.kind == sbFailed
     check setback(asked(io(opAlloc)), ts.sig).error.kind == sbFailed
     check setback(asked(io(opOpen, 5)), ts.sig).error.kind == sbFailed
-
-  test "a refusal is never converted, 995 or not":
-    let ts = newTestStop()
-    ts.trigger()
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, cause: win32Cause(cancelledCode))
-    check setback(asked(changed), ts.sig).error.kind == sbFailed
 
   test "a failure carries its error and what the exit knows of the target":
     let r = setback(asked(io(opOpen, 5)), noStop(), created = true)

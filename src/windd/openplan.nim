@@ -87,12 +87,6 @@ type
     of sNeed: need*: Need
     of sVerdict: verdict*: Verdict
 
-proc identityUnreadable*(why: string): WinddError =
-  ## A file whose identity cannot be read cannot be checked to be the file the
-  ## probe saw. Nothing changed, so it is a refusal and not "target changed"
-  ## (exit 1, nothing was written). The caller stamps the endpoint.
-  WinddError(kind: ekTargetRefused, op: opOpen, role: rDst, cause: ownCause(why))
-
 const targetNoIdentity = "the probe could not read the file's identity, " &
                          "so it cannot be checked to be the file the probe saw"
 
@@ -120,7 +114,10 @@ proc writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
            writeThrough: writeThrough, expect: expect)
 
 proc targetPlan*(disposition: TargetDisposition; pin: TargetPin; writeThrough: bool
-                ): Result[OpenPlan, WinddError] =
+                ): Result[OpenPlan, string] =
+  ## The plan, or the reason windd refuses this target, in words the adapter
+  ## renders with the spelling, which this module never sees. Nothing changed, so
+  ## the refusal of an unidentified file is not "target changed".
   ## A target is never truncated and is opened as the probe saw it: absent
   ## means created (CREATE_NEW, so anything that has appeared since is
   ## refused, not adopted), a file means opened as it is (OPEN_EXISTING, so a
@@ -131,7 +128,7 @@ proc targetPlan*(disposition: TargetDisposition; pin: TargetPin; writeThrough: b
   ## (CREATE_NEW collides with the file, which is the RFC's exit 2), so it
   ## needs no identity.
   if pin.seen == pkUnidentified and disposition != tdCreateNew:
-    return err(identityUnreadable(targetNoIdentity))
+    return err(targetNoIdentity)
   let create = case disposition
     of tdAlways: pin.seen == pkAbsent
     of tdCreateNew: true

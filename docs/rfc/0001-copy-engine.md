@@ -492,9 +492,9 @@ proc refusedBySpelling(hint: Hint): bool  # disk:/vol: target: refused by device
 # openplan.nim (pure) decides how a file is opened: sourcePlan(), and
 # targetPlan(disposition, pin) with pin a TargetPin = absent | identified(id) |
 # unidentified, built from the probe by targetPin; targetPlan refuses an
-# unidentified file (ekTargetRefused) unless the disposition is conv=excl.
-proc openSourceFile(path, spelling: string; ...): Result[Win32File, WinddError]
-proc openTargetFile(path, spelling: string; pin: TargetPin; ...): Result[Win32File, WinddError]
+# unidentified file (a refusal, sbRefused) unless the disposition is conv=excl.
+proc openSourceFile(path, spelling: string; ...): Result[Win32File, Setback]
+proc openTargetFile(path, spelling: string; pin: TargetPin; ...): Result[Win32File, Setback]
 proc openDevice(path, spelling: string; ...): Result[Win32Device, WinddError]
 
 # plan.nim  the deep pure core
@@ -608,10 +608,10 @@ proc copy(p: CopyPlan; src, dst: Endpoint; obs: Observer;
 type ExitClass = enum ecOk, ecUsage, ecOpen, ecCopy, ecStopped
 proc exitCode(c: ExitClass): int          # the only place an exit number appears
 proc failureClass(e: WinddError): ExitClass
-#               ekStopped -> ecStopped (4); ekTargetChanged and
-#               ekTargetRefused -> ecUsage (1);
 #               opOpen or opAlloc -> ecOpen (2); any other -> ecCopy (3).
-#               A function of the value: no stop flag is read.
+#               A function of the value: no stop flag is read. A stop or a
+#               refusal is not an error value: setback.classOf gives
+#               sbStopped -> ecStopped (4) and sbRefused -> ecUsage (1).
 proc copyClass(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass
 #               the copy error's class; else the flush error's (a failed flush
 #               -> ecCopy beats an interrupt); else earlyEnd -> ecStopped (4);

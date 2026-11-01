@@ -109,52 +109,69 @@ proc fileUnit(h: Handle; role: Role; spelling: string;
   ok(int(storage.logicalBytesPerSector))
 
 type
+  OpenFailureKind = enum
+    ofRefused   ## windd will not open this target: no call failed, nothing to fall back from
+    ofFailed    ## a call failed
+
   OpenFailure = object
-    ## A failed open step: the error, and the phase it happened in, which is
-    ## what `fallsBack` needs to tell a filesystem's refusal of unbuffered I/O
-    ## from a failure the buffered reopen would meet again.
-    err: WinddError
-    phase: OpenPhase
-    opened: Option[FileIdentity]
-      ## What the handle that failed was, once it had been read: the pin for a
-      ## reopen of what this run created (none while unread).
+    ## A failed open step. Of a call that failed: the error, and the phase it
+    ## happened in, which is what `fallsBack` needs to tell a filesystem's refusal
+    ## of unbuffered I/O from a failure the buffered reopen would meet again.
+    case kind: OpenFailureKind
+    of ofRefused:
+      text: string    ## the line `Setback.text` carries
+    of ofFailed:
+      err: WinddError
+      phase: OpenPhase
+      opened: Option[FileIdentity]
+        ## What the handle that failed was, once it had been read: the pin for a
+        ## reopen of what this run created (none while unread).
 
   OpenStep[T] = Answer[Result[T, OpenFailure]]
     ## One step of the open: the stop travels beside a failure, not as one.
 
-proc refusal(e: WinddError; phase: OpenPhase): OpenFailure =
-  OpenFailure(err: e, phase: phase)
+proc atPhase(e: WinddError; phase: OpenPhase): OpenFailure =
+  OpenFailure(kind: ofFailed, err: e, phase: phase)
 
 proc fatal(e: WinddError): OpenFailure =
   ## Not a refusal of unbuffered I/O: phTransfer is never absorbed.
-  OpenFailure(err: e, phase: phTransfer)
+  atPhase(e, phTransfer)
 
-proc changed(role: Role; why = ""): OpenFailure =
+proc refused(spelling, why: string): OpenFailure =
+  ## windd refuses the target, for the reason given: nothing was written. Every
+  ## refusal is of a target, and the line is the one an open failure would print.
+  OpenFailure(kind: ofRefused,
+              text: $WinddError(op: opOpen, role: rDst, endpoint: spelling, cause: ownCause(why)))
+
+proc changed(spelling: string): OpenFailure =
   ## The target is not what the probe saw: a refusal, nothing was written.
-  fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role, cause: ownCause(why)))
-
-proc danglingLink(role: Role; spelling: string): OpenFailure =
-  ## The leaf the probe saw absent is a link to nothing: not a race, and not
-  ## something to create through (that would create the link's target).
-  fatal(WinddError(kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
-                   cause: ownCause("the target is a symbolic link or junction whose target " &
-                                   "does not exist; windd does not create a file through a link")))
+  OpenFailure(kind: ofRefused, text: "target changed while opening: " & spelling)
 
 proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
   ## A verdict, in the failure it reports.
   case v.kind
   of vAccept: answered()
-  of vChanged: failed(changed(role))
-  of vDangling: failed(danglingLink(role, spelling))
+  of vChanged: failed(changed(spelling))
+  of vDangling:
+    # The leaf the probe saw absent is a link to nothing: not a race, and not
+    # something to create through (that would create the link's target).
+    failed(refused(spelling, "the target is a symbolic link or junction whose target " &
+                             "does not exist; windd does not create a file through a link"))
   of vStreamOnLink:
-    failed(fatal(WinddError(kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
-                            cause: ownCause("the target names a new stream of a symbolic link or " &
-                                            "junction; windd does not create a stream on a link"))))
+    failed(refused(spelling, "the target names a new stream of a symbolic link or " &
+                             "junction; windd does not create a stream on a link"))
   of vReadOnly:
-    failed(refusal(WinddError(op: opOpen, role: role, endpoint: spelling,
+    failed(atPhase(WinddError(op: opOpen, role: role, endpoint: spelling,
                               cause: win32Cause(v.code, "the file is read-only")), phOpen))
   of vFailed:
-    failed(refusal(inContext(v.code, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
+    failed(atPhase(inContext(v.code, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
+
+proc carrying(f: OpenFailure; opened: Option[FileIdentity]): OpenFailure =
+  ## A failure, with what its handle was. A refusal needs no pin: it never reopens.
+  result = f
+  case result.kind
+  of ofFailed: result.opened = opened
+  of ofRefused: discard
 
 proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
                 hooks: OpenHooks; stop: StopSignal): OpenStep[Handle] =
@@ -192,13 +209,13 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
         if again.isErr: return failed(fatal(again.error))
         facts.reprobed = some(again.get.kind)
 
-proc verifyIsFile(h: Handle; role: Role; stop: StopSignal): OpenStep[void] =
+proc verifyIsFile(h: Handle; role: Role; spelling: string; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified
   ## again, and must still be a file.
   let now = ?reclassify(h, role, stop)
   if now.isErr: return failed(fatal(now.error))
   if now.get.kind != okFile:
-    return failed(changed(role))
+    return failed(changed(spelling))
   answered()
 
 proc readInfo(h: Handle; role: Role; spelling: string;
@@ -220,7 +237,7 @@ proc chooseUnit(h: Handle; role: Role; spelling: string;
   let q = fileUnit(h, role, spelling, hooks)
   if q.isOk: return ok(q.get)
   if buffered: return ok(bufferedUnit)
-  err(refusal(q.error, phProbe))
+  err(atPhase(q.error, phProbe))
 
 proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int;
                 buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
@@ -244,9 +261,9 @@ proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int
     if r.isErr:
       if waited.isErr or stop.aborted(r.error.cause):
         return err(Stopped())
-      return failed(refusal(r.error, phProbe))
+      return failed(atPhase(r.error, phProbe))
   if code != 0:
-    return failed(refusal(inContext(code, if kind == ioWrite: opWrite else: opRead, role, 0,
+    return failed(atPhase(inContext(code, if kind == ioWrite: opWrite else: opRead, role, 0,
                                     spelling), phProbe))
   answered()
 
@@ -310,7 +327,7 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   ## `madeBefore` is that the first open of a reopen made the file.
   let role = plan.role
   var owned = OsHandle(h: h)
-  if role == rDst: through(verifyIsFile(h, role, stop))
+  if role == rDst: through(verifyIsFile(h, role, spelling, stop))
   var hi = through(readInfo(h, role, spelling, stop))
   let rb = hooks.readback(spelling, hi)
   if rb != 0:
@@ -323,17 +340,11 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
                else: none(FileIdentity)
   let size = hi.size.get
   let uq = chooseUnit(h, role, spelling, buffered, hooks)
-  if uq.isErr:
-    var e = uq.error
-    e.opened = opened
-    return failed(e)
+  if uq.isErr: return failed(uq.error.carrying(opened))
   let unit = uq.get
   if not buffered and (size > 0 or role == rDst):
     let pr = ?probeUnbuffered(h, role, spelling, size, unit, hooks, stop)
-    if pr.isErr:
-      var e = pr.error
-      e.opened = opened
-      return failed(e)
+    if pr.isErr: return failed(pr.error.carrying(opened))
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   let f = Win32File(fh: move owned)
@@ -358,55 +369,59 @@ proc openOnce(path, spelling: string; plan: OpenPlan;
   adopt(h, spelling, plan, buffering == bfBuffered, bufferedWhy, madeBefore, hooks, stop)
 
 proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
-               hooks: OpenHooks; stop: StopSignal; made: var bool): Asked[Win32File] =
-  ## Unbuffered first. Only a refusal at the open or at the open-time probe,
-  ## with the codes `fallsBack` accepts, reopens the same file buffered; any
-  ## other failure is the caller's. `made` is whether an open created the
-  ## file, which stays true through a reopen that then fails: it is how a stopped
-  ## open can say that an empty target was left behind.
+               hooks: OpenHooks; stop: StopSignal; made: var bool): OpenStep[Win32File] =
+  ## Unbuffered first. Only a filesystem's refusal at the open or at the
+  ## open-time probe, with the codes `fallsBack` accepts, reopens the same file
+  ## buffered; any other failure, and any refusal of the target, is the caller's.
+  ## `made` is whether an open created the file, which stays true through a reopen
+  ## that then fails: it is how a stopped open can say that an empty target was
+  ## left behind.
   let role = plan.role
   let first = ?openOnce(path, spelling, plan, bfUnbuffered, "", false, hooks, stop, made)
   if first.isOk: return answered(first.get)
-  let refused = first.error
-  if not fallsBack(refused.err.cause, refused.phase):
-    return failed(refused.err)
+  let failure = first.error
+  case failure.kind
+  of ofRefused: return failed(failure)
+  of ofFailed: discard
+  if not fallsBack(failure.err.cause, failure.phase):
+    return failed(failure)
   if opts.direct:
     # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
     # O_DIRECT open the filesystem refuses). Nothing was written.
-    var e = refused.err
+    var e = failure.err
     e.op = opOpen
     e.endpoint = spelling
     e.cause.text = directRefusal(role, reason(e))
     e.context = ""
-    return failed(e)
+    return failed(fatal(e))
   # The probe failed after the open created or found the file: reopen it as
   # it now is, whatever disposition asked for, and pinned to the identity of
   # the handle this run opened, so a swap between the two opens is still a
   # changed target. (An open that was itself refused made nothing: it repeats
   # as it was.)
   var again = plan
-  if refused.phase == phProbe and role == rDst:
-    if refused.opened.isNone:
-      var e = identityUnreadable("the file's identity could not be read, so " &
-                                 "it cannot be checked on the buffered reopen")
-      e.endpoint = spelling
-      return failed(e)
-    again = reopenPinned(plan, refused.opened.get)
+  if failure.phase == phProbe and role == rDst:
+    if failure.opened.isNone:
+      return failed(refused(spelling, "the file's identity could not be read, so " &
+                                      "it cannot be checked on the buffered reopen"))
+    again = reopenPinned(plan, failure.opened.get)
   var remade = false
-  let second = openOnce(path, spelling, again, bfBuffered, reason(refused.err),
-                        made, hooks, stop, remade)
+  result = openOnce(path, spelling, again, bfBuffered, reason(failure.err),
+                    made, hooks, stop, remade)
   made = made or remade     # a reopen that created the file leaves it there too
-  let s = ?second
-  if s.isErr: return failed(s.error.err)
-  answered(s.get)
 
 proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                  hooks: OpenHooks; stop: StopSignal): Result[Win32File, Setback] =
-  ## The open steps, and the adapter's exit: a stop, or a call the stop
-  ## cancelled, becomes the setback here and nowhere else.
+  ## The open steps, and the adapter's exit: a stop, a call the stop cancelled, or
+  ## a refusal becomes the setback here and nowhere else.
   var made = false
   let r = openSteps(path, spelling, plan, opts, hooks, stop, made)
-  setback(r, stop, created = made)
+  if r.isErr: return err(Setback(created: made, kind: sbStopped))
+  if r.get.isOk: return ok(r.get.get)
+  let failure = r.get.error
+  case failure.kind
+  of ofRefused: err(Setback(created: made, kind: sbRefused, text: failure.text))
+  of ofFailed: err(setbackOf(failure.err, stop, created = made))
 
 proc openSourceFile*(path, spelling: string; stop: StopSignal;
                      opts = FileOptions(); hooks = realHooks()
@@ -418,12 +433,11 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
                      hooks = realHooks()): Result[Win32File, Setback] =
   ## `pin` is what the probe saw (admission's route); it has no default, so a
   ## target is never opened as if nothing were known of it. A file the probe
-  ## could not identify is refused here (ekTargetRefused) unless conv=excl.
+  ## could not identify is refused here (sbRefused) unless conv=excl.
   let plan = targetPlan(disposition, pin, writeThrough)
   if plan.isErr:
-    var e = plan.error
-    e.endpoint = spelling
-    return err(Setback(kind: sbFailed, err: e))      # refused before any handle exists
+    # Refused before any handle exists.
+    return err(Setback(kind: sbRefused, text: refused(spelling, plan.error).text))
   openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =

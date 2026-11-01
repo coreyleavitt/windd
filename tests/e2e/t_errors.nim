@@ -550,3 +550,18 @@ suite "a dangling link at the target (F103)":
     check "symbolic link or junction whose target does not exist" in r.err
     check "target changed" notin r.err
     check not fileExists(victim)
+
+  test "of=<link>:<new stream>: exit 1, said to be a stream on a link, and nothing is created":
+    let sp = scratch("src.bin")
+    let link = scratch("streamlink.lnk")
+    let victim = scratch("streamvictim.bin")
+    writeBytes(sp, pattern(64 * K))
+    writeBytes(victim, pattern(K))
+    let (o, c) = execCmdEx("cmd /c mklink \"" & link & "\" \"" & victim & "\"")
+    require c == 0
+    let dp = link & ":s"
+    let r = run(@["if=" & sp, "of=" & dp])
+    check r.code == 1
+    check r.err.errLines[0] == "windd: opening target " & dp & ": the target names a new stream " &
+      "of a symbolic link or junction; windd does not create a stream on a link"
+    check not fileExists(victim & ":s")

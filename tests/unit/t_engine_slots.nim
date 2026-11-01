@@ -77,7 +77,6 @@ suite "the engine's single exit":
     let ts = newTestStop()                            # a stop exists, never set
     let o = copy(p, src, dst, nil, ts.sig)
     check o.error.isSome
-    check o.error.get.kind == ekIo
     check o.error.get.cause.code == cancelled
     check not o.stopped
 

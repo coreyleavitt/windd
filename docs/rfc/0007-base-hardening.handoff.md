@@ -1,7 +1,7 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 implement slices   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 4 of 66 done and pushed: s0a, s0b, s20b, s0c (last gated sha e20769b). s1 is in progress. Next after s1: s2a, s2b.
+- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 6 of 66 done and pushed: s0a, s0b, s20b, s0c, s1, s2a (last gated sha b5339ba). s2b is in progress. Next: s3a. Dispatch `gh workflow run host.yml --ref main` after s2b lands, as Testing names, without waiting on it.
 - **Resume:** `/loop implement the next unimplemented RFC-0007 slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented. do not defer anything, come to me only if you're stuck on a decision that doesnt have a clear best in class phd level design. do research when things are unclear as well (use fable only for that or very hard slices)`
 - **Open forks:** none.
 

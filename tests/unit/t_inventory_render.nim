@@ -2,10 +2,10 @@
 ## every spelling it prints is accepted by the spelling layer as the disk or
 ## volume it names (pasteability is the contract).
 
-import std/[strutils, unittest]
+import std/[options, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[inventory, spelling]
+import windd/[devdesc, inventory, spelling]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -326,3 +326,26 @@ suite "render: failures are listed, never dropped":
     let t = render(@[], 120, @[bad])
     check t.startsWith("no disks found\n")
     check "volumes not mapped to a disk:" in t
+
+suite "render: a corrupt driver extent":
+  test "corrupt extent still prints partial data":
+    # Two extents whose lengths are 2^64-1 and 2^63: neither fits int64. They
+    # saturate instead of raising, and the disk keeps its row.
+    var b = newSeq[byte](8 + 48)
+    b[0] = 2
+    for i in 0 ..< 8:
+      b[24 + i] = 0xFF
+      b[48 + i] = (if i == 7: 0x80 else: 0)
+    b[32] = 1          # second extent: DiskNumber 1
+    let ex = parseDiskExtents(b, b.len).get
+    check ex.extents.len == 2
+    check ex.extents[0].len == high(int64)
+    check ex.extents[1].len == high(int64)
+    var geo = newSeq[byte](32)
+    for i in 24 ..< 32: geo[i] = 0xFF
+    let size = parseGeometryEx(geo, geo.len).diskSize.get
+    check size == high(int64)
+    let v = vol(guidA, @["E:\\"], ex.extents)
+    let t = render(@[disk(0, size, vols = @[v])], 300)
+    check "9223372036854775807" in t
+    check rowLines(t).vols.len == 1

@@ -45,7 +45,11 @@ proc u32At*(b: openArray[byte]; off: int): uint32 =
     (uint32(b[off + 3]) shl 24)
 
 proc i64At*(b: openArray[byte]; off: int): int64 =
-  int64(uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32))
+  ## A driver-returned 64-bit field. These are offsets, lengths and sizes, so
+  ## a value with the top bit set is corrupt, not negative: it saturates at
+  ## high(int64) rather than raising, because `list` prints partial data.
+  let u = uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32)
+  if u > uint64(high(int64)): high(int64) else: int64(u)
 
 proc isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
 

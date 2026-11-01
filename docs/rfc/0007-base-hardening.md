@@ -48,7 +48,7 @@ body  = "Produces the load-bearing property first. Creates src/windd/rules.list,
 [[slice]]
 id    = "s2a"
 title = "Inventory and devdesc sums saturate, so a corrupt driver extent still prints partial data once the overflow checks turn on"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 body  = "Decided: saturate, not validate. Every int64 sum, product and bound check that consumes a driver-returned extent or partition value (the `i64At` reads at devdesc.nim:140, :156 and :196, and their consumers in inventory.nim's `extentsByPartition` join at inventory.nim:128-136, `extentsOn` at inventory.nim:255-257, `firstOffset` at win32inventory.nim:331-334 (a `min`, no sum) and win32inventory's size handling; the commit lists each site found) saturates at int64.high instead of wrapping, so a corrupt extent prints partial data, where today the overflow check turns it into a Defect that exits 1 and, after s2b, would exit 6 (cli.nim:266-267, 'Partial information is still the answer'). New vector in t_inventory_render: 'corrupt extent still prints partial data' (two extents whose lengths overflow int64; the disk is listed with a saturated size and the list still exits 0). It is red today, when the overflow is a Defect that exits 1. Modules: devdesc.nim, inventory.nim, tests/unit/t_inventory_render.nim. Needs: s0a. Gate: tests/unit/t_inventory_render.nim."
 

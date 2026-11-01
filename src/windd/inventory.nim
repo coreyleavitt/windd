@@ -55,7 +55,9 @@
 ## the volume on that partition, whose offset and length the disk's partition
 ## table gives. `extentsByPartition` is that join; the producer reads the
 ## links and the tables (disks open for a standard user). It covers basic
-## volumes; a volume no partition link names stays unmapped with its reason.
+## volumes; a volume no partition link names stays unmapped with its reason,
+## which includes whatever the fallback itself could not read
+## (`refusedProblem`) and, for an access denial, the elevation hint.
 
 include "warnings.inc"
 include "strict.inc"
@@ -218,6 +220,19 @@ proc reason*(f: ListFailure): string =
   stepFailed(f.step, f.cause)
 
 proc `$`*(f: ListFailure): string = "listing disks: " & reason(f)
+
+proc refusedProblem*(open: ListFailure; fallback: openArray[ListFailure];
+                     hint: string): string =
+  ## What an unmapped row says for a volume that refused the open: the refusal,
+  ## then each failure of the mapping that was tried instead (in the order the
+  ## producer read them, so the text is the same on every run), then the hint
+  ## ("" when none applies). The fallback's failures are named so the row does
+  ## not blame the open for what the fallback could not read.
+  result = reason(open)
+  for f in fallback:
+    result.add "; " & reason(f)
+  if hint.len > 0:
+    result.add "; " & hint
 
 type Align = enum aLeft, aRight
 

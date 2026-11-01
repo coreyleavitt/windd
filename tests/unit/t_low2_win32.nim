@@ -13,12 +13,12 @@ suite "openZero carries the error code of its own failure (F30, F72)":
   test "a missing path comes back as an invalid handle with the Win32 code":
     let z = openZero("\\\\.\\C:\\windd-no-such-dir-f30\\nope")
     check z.oh.h == invalidHandleValue
-    check z.code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+    check z.cause.isWin32(errFileNotFound) or z.cause.isWin32(errPathNotFound)
 
   test "an open that succeeded carries no code":
     let z = openZero("\\\\.\\C:")
     check z.oh.h != invalidHandleValue
-    check z.code == 0
+    check z.cause.origin == oOwn and z.cause.text == ""
 
 suite "an Nt failure as its own origin (F31)":
   # A nil handle is the one failure every Nt query answers the same way: both

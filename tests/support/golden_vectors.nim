@@ -320,7 +320,9 @@ proc listVectors(): seq[Vector] =
   let unmapped = @[
     vol("01234567-89ab-cdef-0123-456789abcdef", @["D:\\"], @[]),
     vol("fedcba98-7654-3210-fedc-ba9876543210", @[], @[],
-        "opening volume: The device is not ready (error 21)")]
+        refusedProblem(ListFailure(step: "opening volume",
+                                   cause: win32Cause(Win32Code(5), "Access is denied")),
+                       [], elevationHint))]
   let unreadable = @[Unreadable(name: "\\\\?\\usbstor#disk&ven_x#1#{guid}",
                                 problem: "opening: Access is denied (error 5)")]
   result.add ("list-wide", render(disks, 120, unmapped, unreadable))

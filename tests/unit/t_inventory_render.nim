@@ -5,7 +5,7 @@
 import std/[options, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, inventory, spelling]
+import windd/[devdesc, errors, inventory, spelling]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -326,6 +326,42 @@ suite "render: failures are listed, never dropped":
     let t = render(@[], 120, @[bad])
     check t.startsWith("no disks found\n")
     check "volumes not mapped to a disk:" in t
+
+suite "refusedProblem: why a volume that refused the open stays unmapped":
+  let open = ListFailure(step: "opening volume",
+                         cause: win32Cause(Win32Code(5), "Access is denied"))
+  let table = ListFailure(step: "opening PhysicalDrive2",
+                          cause: win32Cause(Win32Code(2), "The system cannot find the file specified"))
+  let link = ListFailure(step: "reading \\Device\\Harddisk2\\Partition1",
+                         cause: ntCause("NtOpenSymbolicLinkObject", NtStatus(0xC0000024'u32)))
+
+  test "the open alone reads as the unmapped row always did":
+    check refusedProblem(open, [], "") == "opening volume: Access is denied (error 5)"
+
+  test "the hint follows the open":
+    check refusedProblem(open, [], elevationHint) ==
+      "opening volume: Access is denied (error 5); run from an elevated prompt"
+
+  test "each fallback failure follows the open, in the order given, the hint last":
+    check refusedProblem(open, [table, link], elevationHint) ==
+      "opening volume: Access is denied (error 5); " &
+      "opening PhysicalDrive2: The system cannot find the file specified (error 2); " &
+      "reading \\Device\\Harddisk2\\Partition1: " &
+      "NtOpenSymbolicLinkObject failed (NTSTATUS 0xC0000024); run from an elevated prompt"
+    check refusedProblem(open, [link, table], "") !=
+      refusedProblem(open, [table, link], "")
+
+  test "a failure with no system text keeps the step (error N) shape":
+    let bare = ListFailure(step: "opening PhysicalDrive3", cause: win32Cause(Win32Code(31)))
+    check refusedProblem(open, [bare], "") ==
+      "opening volume: Access is denied (error 5); opening PhysicalDrive3 (error 31)"
+
+  test "the row renders under the unmapped header":
+    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\",
+                         problem: refusedProblem(open, [], elevationHint))
+    check linesOf(render(@[], 200, @[bad]))[^1] ==
+      "  vol:" & guidC & "  -  opening volume: Access is denied (error 5); " &
+      "run from an elevated prompt"
 
 suite "render: a corrupt driver extent":
   test "corrupt extent still prints partial data":

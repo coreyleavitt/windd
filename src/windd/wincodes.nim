@@ -18,12 +18,19 @@ proc `$`*(a: Win32Code): string {.borrow.}
 proc `==`*(a, b: NtStatus): bool {.borrow.}
 
 const
+  errInvalidFunction* = Win32Code(1)
+  errFileNotFound* = Win32Code(2)
+  errPathNotFound* = Win32Code(3)
   errAccessDenied* = Win32Code(5)
   errHandleEof* = Win32Code(38)
   errNotEnoughMemory* = Win32Code(8)
+  errNoMoreFiles* = Win32Code(18)
   errLockViolation* = Win32Code(33)
   errNotSupported* = Win32Code(50)
   errInvalidParameter* = Win32Code(87)
+  errInsufficientBuffer* = Win32Code(122)
+  errMoreData* = Win32Code(234)
+  errNoMoreItems* = Win32Code(259)
   errOperationAborted* = Win32Code(995)
   errIoPending* = Win32Code(997)
   errIoDevice* = Win32Code(1117)
@@ -33,6 +40,8 @@ const
   STATUS_ACCESS_DENIED* = NtStatus(0xC0000022'u32)
   STATUS_INVALID_HANDLE* = NtStatus(0xC0000008'u32)
   STATUS_CANCELLED* = NtStatus(0xC0000120'u32)
+  STATUS_OBJECT_NAME_NOT_FOUND* = NtStatus(0xC0000034'u32)
+  STATUS_OBJECT_PATH_NOT_FOUND* = NtStatus(0xC000003A'u32)
 
 func ntFailed*(s: NtStatus): bool =
   ## The severity bit: an error or a warning. What an NTSTATUS read as a signed

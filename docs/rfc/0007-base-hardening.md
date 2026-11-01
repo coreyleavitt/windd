@@ -258,7 +258,7 @@ body  = "A declared mechanical sweep. devquery's `IoctlResult` (devquery.nim:11)
 [[slice]]
 id    = "s11c2"
 title = "Cause through win32inventory"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 body  = "win32inventory.nim's `listError` and `problemText` (win32inventory.nim:62-67), `ZeroOpen.code: DWORD` (:48-50), the `.error.code` reads (:91, :116, :173, :202, :283) and the ten ERROR_* comparisons (:147, :203, :204, :224, :266, :284 twice, :299 twice, :326) move to Cause and wincodes; `ListFailure` (inventory.nim:84) carries a Cause. The fallback's dropped failures (partitionTable, symbolicLinkTarget, dosDeviceTarget) become Cause values carried to the row, and an unmapped row uses s3a's `elevationHintFor`. This changes the output of that row only, as a deliberate difference: s0a's golden line is regenerated and the diff stated in the commit; it closes those two items of GitHub issue #1, and the rest of #1 waits until after s14c. Modules: win32inventory.nim, inventory.nim, tests/unit/t_inventory_render.nim, tests/golden/. Output byte-identical except that row. Needs: s11b, s3a. Gate: tests/unit/t_inventory_render.nim."
 

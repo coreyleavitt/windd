@@ -47,7 +47,7 @@ const
 
 type ZeroOpen* = object
   oh*: OsHandle
-  code*: DWORD      # GetLastError of a failed open, read before anything else can change it
+  cause*: Cause     # why a failed open failed, read before anything else can change the code
 
 proc openZero*(path: string): ZeroOpen =
   ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS. The
@@ -56,18 +56,15 @@ proc openZero*(path: string): ZeroOpen =
   let w = toWide(path)
   let h = createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
-  let code = if h == invalidHandleValue: getLastError() else: 0
-  ZeroOpen(oh: OsHandle(h: h), code: code)
+  let cause = if h == invalidHandleValue: lastCause() else: ownCause("")
+  ZeroOpen(oh: OsHandle(h: h), cause: cause)
 
-proc listError(code: DWORD; what: string): ListFailure =
-  ListFailure(step: what, cause: systemCause(code))
+proc listError(code: Win32Code; what: string): ListFailure =
+  ListFailure(step: what, cause: systemCause(uint32(code)))
 
 proc problemText(step: string; c: Cause): string =
   ## "reading extents: Access is denied (error 5)", as the other errors read.
   reason(ListFailure(step: step, cause: c))
-
-proc problemText(step: string; code: DWORD): string =
-  problemText(step, systemCause(code))
 
 proc wideAt(b: openArray[byte]; off: int): string =
   ## A NUL-terminated UTF-16 string at byte offset `off`.
@@ -85,7 +82,7 @@ proc describeDisk(n: int): DiskInfo =
   let z = openZero("\\\\.\\PhysicalDrive" & $n)
   let h = z.oh.h
   if h == invalidHandleValue:
-    d.problem = problemText("opening PhysicalDrive" & $n, z.code)
+    d.problem = problemText("opening PhysicalDrive" & $n, z.cause)
     return d
 
   var geo: array[256, byte]
@@ -136,7 +133,7 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
   let devs = setupDiGetClassDevsW(addr guid[0], nil, nil,
                                   DIGCF_PRESENT or DIGCF_DEVICEINTERFACE)
   if devs == invalidHandleValue:
-    return err(listError(getLastError(), "enumerating disk devices (SetupDiGetClassDevsW)"))
+    return err(listError(lastError(), "enumerating disk devices (SetupDiGetClassDevsW)"))
   defer: discard setupDiDestroyDeviceInfoList(devs)
   var numbers: seq[int]
   var bad: seq[Unreadable]
@@ -146,28 +143,30 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
     var ifd: array[32, byte]
     ifd[0] = 32
     if setupDiEnumDeviceInterfaces(devs, nil, addr guid[0], index, addr ifd[0]) == 0:
-      let e = getLastError()
-      if e == ERROR_NO_MORE_ITEMS: break
+      let e = lastError()
+      if e == errNoMoreItems: break
       return err(listError(e, "enumerating disk devices (SetupDiEnumDeviceInterfaces)"))
     inc index
     var need: DWORD
     discard setupDiGetDeviceInterfaceDetailW(devs, addr ifd[0], nil, 0, addr need, nil)
     if need < 8:
+      let why = lastCause()
       bad.add Unreadable(name: "disk interface " & $(index - 1),
-                         problem: problemText("reading the interface path", getLastError()))
+                         problem: problemText("reading the interface path", why))
       continue
     # SP_DEVICE_INTERFACE_DETAIL_DATA_W: cbSize (8 on x64), then the path.
     var detail = newSeq[byte](int(need))
     detail[0] = 8
     if setupDiGetDeviceInterfaceDetailW(devs, addr ifd[0], addr detail[0], need,
                                         nil, nil) == 0:
+      let why = lastCause()
       bad.add Unreadable(name: "disk interface " & $(index - 1),
-                         problem: problemText("reading the interface path", getLastError()))
+                         problem: problemText("reading the interface path", why))
       continue
     let path = wideAt(detail, 4)
     let z = openZero(path)
     if z.oh.h == invalidHandleValue:
-      bad.add Unreadable(name: path, problem: problemText("opening", z.code))
+      bad.add Unreadable(name: path, problem: problemText("opening", z.cause))
       continue
     var sdn: array[12, byte]
     let sdnQuery = ioctl(z.oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
@@ -184,7 +183,7 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
       if num notin numbers: numbers.add num
   ok((numbers: numbers, unreadable: bad))
 
-type Extents = seq[tuple[disk: int, off, len: int64]]
+type Extents* = seq[tuple[disk: int, off, len: int64]]
 
 proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
   ## IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, two calls: a buffer for one extent
@@ -203,8 +202,8 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
         result.extents = ex.get.extents
       return
     let e = q.error.cause
-    if not e.isWin32(Win32Code(ERROR_MORE_DATA)):
-      if not e.isWin32(Win32Code(ERROR_INVALID_FUNCTION)):
+    if not e.isWin32(errMoreData):
+      if not e.isWin32(errInvalidFunction):
         result.problem = problemText(step, e)
       return
     # The failed call reports no byte count, but fills NumberOfDiskExtents.
@@ -224,12 +223,12 @@ proc mountPoints(volumeName: string): tuple[points: seq[string], problem: string
   var buf = newSeq[uint16](260)
   var ok = getVolumePathNamesForVolumeNameW(addr name[0], addr buf[0], DWORD(buf.len),
                                             addr need) != 0
-  if not ok and getLastError() == ERROR_MORE_DATA and need > 0:
+  if not ok and lastError() == errMoreData and need > 0:
     buf = newSeq[uint16](int(need) + 1)
     ok = getVolumePathNamesForVolumeNameW(addr name[0], addr buf[0], DWORD(buf.len),
                                           addr need) != 0
   if not ok:
-    result.problem = problemText("reading mount points", getLastError())
+    result.problem = problemText("reading mount points", lastCause())
     return
   var start = 0
   for i in 0 ..< buf.len:
@@ -238,68 +237,123 @@ proc mountPoints(volumeName: string): tuple[points: seq[string], problem: string
       result.points.add fromWide(buf.toOpenArray(start, i - 1))
       start = i + 1
 
-proc symbolicLinkTarget(name: string): string =
-  ## What the object manager link `name` points at; "" when there is no such
-  ## link or it cannot be read.
+proc symbolicLinkTarget*(name: string): Result[string, ListFailure] =
+  ## What the object manager link `name` points at. "" when there is no such
+  ## link (a partition without a volume has none); any other refusal is the
+  ## failure, so the row can say what the mapping could not read.
   var w = toWide(name)
   var us = UnicodeString(length: uint16((w.len - 1) * 2), maximumLength: uint16(w.len * 2),
                          buffer: addr w[0])
   var oa = ObjectAttributes(length: uint32(sizeof ObjectAttributes), objectName: addr us,
                             attributes: OBJ_CASE_INSENSITIVE)
+  let step = "reading the link " & name
   var h: Handle
-  if ntOpenSymbolicLinkObject(addr h, SYMBOLIC_LINK_QUERY, addr oa) < 0: return ""
+  let opened = NtStatus(cast[uint32](ntOpenSymbolicLinkObject(addr h, SYMBOLIC_LINK_QUERY, addr oa)))
+  if ntFailed(opened):
+    if opened == STATUS_OBJECT_NAME_NOT_FOUND or opened == STATUS_OBJECT_PATH_NOT_FOUND:
+      return ok("")
+    return err(ListFailure(step: step, cause: ntCause("NtOpenSymbolicLinkObject", opened)))
   defer: discard closeHandle(h)
   var target = newSeq[uint16](1024)
   var ts = UnicodeString(maximumLength: uint16(target.len * 2), buffer: addr target[0])
   var need: uint32
-  if ntQuerySymbolicLinkObject(h, addr ts, addr need) < 0: return ""
-  fromWide(target.toOpenArray(0, int(ts.length div 2) - 1))
+  let queried = NtStatus(cast[uint32](ntQuerySymbolicLinkObject(h, addr ts, addr need)))
+  if ntFailed(queried):
+    return err(ListFailure(step: step, cause: ntCause("NtQuerySymbolicLinkObject", queried)))
+  ok(fromWide(target.toOpenArray(0, int(ts.length div 2) - 1)))
 
-proc dosDeviceTarget(name: string): string =
+proc dosDeviceTarget*(name: string): Result[string, ListFailure] =
   ## The current target of the `\??\` link `name` (QueryDosDeviceW's first
-  ## string); "" when there is none.
+  ## string). "" when there is no such link; any other failure is carried.
   let w = toWide(name)
+  let step = "reading the DOS device " & name
   var buf = newSeq[uint16](512)
   for attempt in 0 .. 2:
     let n = queryDosDeviceW(addr w[0], addr buf[0], DWORD(buf.len))
     if n > 0:
       var e = 0
       while e < int(n) and buf[e] != 0: inc e
-      return fromWide(buf.toOpenArray(0, e - 1))
-    if getLastError() != ERROR_INSUFFICIENT_BUFFER: return ""
+      return ok(fromWide(buf.toOpenArray(0, e - 1)))
+    let code = lastError()
+    if code == errFileNotFound: return ok("")
+    if code != errInsufficientBuffer:
+      return err(listError(code, step))
     buf = newSeq[uint16](buf.len * 4)
+  err(ListFailure(step: step, cause: ownCause("the target did not fit the buffer")))
 
-proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
-  ## Every used partition of the given disks with the device its link names.
-  ## A disk that cannot be opened or queried contributes nothing: the volumes
-  ## on it stay unmapped with their own reason.
-  for n in disks:
-    let z = openZero("\\\\.\\PhysicalDrive" & $n)
-    if z.oh.h == invalidHandleValue: continue
+type
+  PartitionTable* = object
+    parts*: seq[PartitionEntry]
+    failures*: seq[ListFailure]   ## what could not be read, in disk order
+
+  Partitions* = proc (): PartitionTable
+
+proc partitionTable*(disks: openArray[int]): PartitionTable =
+  ## Every used partition of the given disks with the device its link names. A
+  ## disk that cannot be opened or queried, or a link that cannot be read,
+  ## contributes no partition and one failure: the volumes on it stay unmapped,
+  ## and their row says why. Disks are read in number order, so the failures
+  ## come in the same order on every run.
+  var order = @disks
+  order.sort()
+  for n in order:
+    let name = "PhysicalDrive" & $n
+    let z = openZero("\\\\.\\" & name)
+    if z.oh.h == invalidHandleValue:
+      result.failures.add ListFailure(step: "opening " & name, cause: z.cause)
+      continue
     var buf = newSeq[byte](48 + 144 * 128)
     var returned = -1
+    var why = ownCause("the layout kept growing")
     for attempt in 0 .. 2:
       let q = ioctl(z.oh.h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
       if q.isOk:
         returned = q.get
         break
       let e = q.error.cause
-      if not e.isWin32(Win32Code(ERROR_INSUFFICIENT_BUFFER)) and not e.isWin32(Win32Code(ERROR_MORE_DATA)): break
+      if not e.isWin32(errInsufficientBuffer) and not e.isWin32(errMoreData):
+        why = e
+        break
       buf = newSeq[byte](buf.len * 2)
-    if returned < 0: continue
+    if returned < 0:
+      result.failures.add ListFailure(step: "reading the partition table of " & name,
+                                      cause: why)
+      continue
     for p in parseDriveLayout(buf, returned):
-      result.add PartitionEntry(disk: n, number: p.number, off: p.off, len: p.len,
-                                device: symbolicLinkTarget(partitionLinkName(n, p.number)))
+      let link = symbolicLinkTarget(partitionLinkName(n, p.number))
+      var device = ""
+      if link.isOk: device = link.get
+      else: result.failures.add link.error
+      result.parts.add PartitionEntry(disk: n, number: p.number, off: p.off, len: p.len,
+                                      device: device)
 
-type Partitions = proc (): seq[PartitionEntry]
+proc mapRefused*(guidPath: string; open: Cause; partitions: Partitions;
+                 elevated: Elevated): tuple[extents: Extents, problem: string] =
+  ## A volume that refused the zero-access open (`open` is why), mapped through
+  ## the object namespace and the partition tables instead. A volume that stays
+  ## unmapped carries the refusal, then what the mapping could not read, then
+  ## the elevation hint.
+  var fallback: seq[ListFailure]
+  let link = dosDeviceTarget(volumeLinkName(guidPath))
+  var device = ""
+  if link.isOk: device = link.get
+  else: fallback.add link.error
+  let table = partitions()
+  result.extents = extentsByPartition(device, table.parts)
+  if result.extents.len == 0:
+    fallback.add table.failures
+    let hint = elevationHintFor(open, true, elevated)
+    result.problem = refusedProblem(ListFailure(step: "opening volume", cause: open),
+                                    fallback, hint.get(""))
 
-proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], ListFailure] =
+proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
+    Result[seq[VolumeInfo], ListFailure] =
   ## `partitions` is consulted only for a volume that refused the open.
   var name = newSeq[uint16](260)
   let fh = findFirstVolumeW(addr name[0], DWORD(name.len))
   if fh == invalidHandleValue:
-    let e = getLastError()
-    if e == ERROR_NO_MORE_FILES or e == ERROR_FILE_NOT_FOUND: return ok(newSeq[VolumeInfo]())
+    let e = lastError()
+    if e == errNoMoreFiles or e == errFileNotFound: return ok(newSeq[VolumeInfo]())
     return err(listError(e, "enumerating volumes (FindFirstVolumeW)"))
   var vols: seq[VolumeInfo]
   while true:
@@ -313,9 +367,9 @@ proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], ListFailu
     v.mountPoints = mp.points
     let z = openZero(bare)
     if z.oh.h == invalidHandleValue:
-      let e = z.code
-      v.extents = extentsByPartition(dosDeviceTarget(volumeLinkName(guidPath)), partitions())
-      if v.extents.len == 0: v.problem = problemText("opening volume", e)
+      let m = mapRefused(guidPath, z.cause, partitions, elevated)
+      v.extents = m.extents
+      v.problem = m.problem
     else:
       let ex = diskExtents(z.oh.h)
       v.extents = ex.extents
@@ -324,9 +378,9 @@ proc enumerateVolumes(partitions: Partitions): Result[seq[VolumeInfo], ListFailu
     elif mp.problem.len > 0: v.problem.add "; " & mp.problem
     vols.add v
     if findNextVolumeW(fh, addr name[0], DWORD(name.len)) == 0:
-      let e = getLastError()
+      let e = lastError()
       discard findVolumeClose(fh)
-      if e != ERROR_NO_MORE_FILES:
+      if e != errNoMoreFiles:
         return err(listError(e, "enumerating volumes (FindNextVolumeW)"))
       break
   ok(vols)
@@ -336,18 +390,18 @@ proc firstOffset(v: VolumeInfo; disk: int): int64 =
   for e in v.extents:
     if e.disk == disk: result = min(result, e.off)
 
-proc enumerate*(): Result[Inventory, ListFailure] =
+proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListFailure] =
   let setup = diskNumbersFromSetup()
   if setup.isErr: return err(setup.error)
-  var table: seq[PartitionEntry]
+  var table: PartitionTable
   var tableRead = false
   let diskNumbers = setup.get.numbers
-  let partitions: Partitions = proc (): seq[PartitionEntry] =
+  let partitions: Partitions = proc (): PartitionTable =
     if not tableRead:
       table = partitionTable(diskNumbers)
       tableRead = true
     table
-  let vols = enumerateVolumes(partitions)
+  let vols = enumerateVolumes(partitions, elevated)
   if vols.isErr: return err(vols.error)
   var inv = Inventory(unreadable: setup.get.unreadable)
   var numbers = setup.get.numbers

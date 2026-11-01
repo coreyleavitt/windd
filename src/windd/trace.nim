@@ -1,53 +1,11 @@
-## WINDD_TRACE: one key=value line per event, appended to the named file.
-## The keys and their order are a contract that tests parse (RFC-0001 Trace).
+## WINDD_TRACE: one key=value line per event. The keys and their order are a
+## contract that tests parse (RFC-0001 Trace).
 ##
-## The formatters are pure. A `Tracer` is the one place that writes: the CLI
-## makes one per run and every event, the endpoints' `open` lines and the final
-## flush included, goes through it.
+## The formatters are pure. tracewriter.nim is the one place that writes: the
+## CLI makes a `Tracer` per run and every event goes through it.
 
-import std/[options, os, strutils]
-import endpoint, errors, probe, spelling
-
-type
-  Tracer* = ref object
-    ## `path` is read once, from the environment, when the run starts; the file
-    ## is opened on the first event and kept open, each line flushed so a run
-    ## that ends abruptly keeps what it traced. No path means a silent tracer.
-    path: string
-    file: File
-    isOpen: bool
-
-proc traceTargetRefused*(path: string): bool =
-  ## WINDD_TRACE names a file the user chose, and windd may run elevated: a
-  ## spelling in the device namespace (`\\.\PhysicalDrive1`, `\\?\Volume{...}`)
-  ## would make the append write text into a disk or volume. Refused from the
-  ## spelling, by the same rule the copy's own operands use. A link at a file
-  ## path is followed as for any file the user names; only the spelling is
-  ## constrained. `/` is read as `\` by CreateFile, so the check runs on the
-  ## text with every `/` turned into `\` (`//./PhysicalDrive1`, `/\.\...`).
-  ## Pure text: no Win32 call decides it. faults.nim uses this same proc.
-  if path.len == 0: return false
-  isDeviceEndpoint(OpenSpec(spelling: path, path: path.replace('/', '\\'),
-                            spec: EndpointSpec(spelling: path, kind: esPath)))
-
-proc newTracer*(path: string): Tracer =
-  ## A refused target (`traceTargetRefused`) gives a silent tracer, as no path does.
-  Tracer(path: if traceTargetRefused(path): "" else: path)
-
-proc tracerFromEnv*(): Tracer = newTracer(getEnv("WINDD_TRACE"))
-
-proc emit*(t: Tracer; line: string) =
-  if t.path.len == 0: return
-  if not t.isOpen:
-    if not open(t.file, t.path, fmAppend): return
-    t.isOpen = true
-  t.file.writeLine line
-  t.file.flushFile()
-
-proc close*(t: Tracer) =
-  if t.isOpen:
-    t.file.close()
-    t.isOpen = false
+import std/[options, strutils]
+import endpoint, errors, probetypes
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
@@ -80,8 +38,3 @@ proc openLine*(i: OpenInfo): string =
 proc xferLine*(size: int): string = "xfer size=" & $size
 
 proc flushLine*(role: Role): string = "flush role=" & roleName(role)
-
-proc traceProbe*(t: Tracer; role: Role; p: Probed) = t.emit probeLine(role, p)
-proc traceOpen*(t: Tracer; e: Endpoint) = t.emit openLine(e.facts)
-proc traceXfer*(t: Tracer; size: int) = t.emit xferLine(size)
-proc traceFlush*(t: Tracer; role: Role) = t.emit flushLine(role)

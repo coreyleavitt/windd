@@ -30,13 +30,6 @@ type
 
   Cap* = enum cRead, cWrite, cResize
 
-  ObjectKind* = enum
-    ## What the probe found an operand to be (probe.nim); admit.nim's input.
-    okFile, okDirectory
-    okStorageDevice   ## disk, volume, partition, CD or DVD
-    okNull, okPipe, okCharDevice
-    okAbsent          ## OPEN_EXISTING failed with file or path not found
-
   Geometry* = object
     length*: Option[int64]   # none for nul
     unit*: int               # power of two

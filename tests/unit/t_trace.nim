@@ -1,8 +1,8 @@
 ## The Trace contract (RFC-0001 Trace): the `open` line is formatted from an
 ## endpoint's description of itself, keys in a fixed order, evidence last and
-## only on devices. Pure: no process, no files except the tracer's own.
+## only on devices. Pure: no process, no files.
 
-import std/[options, os, strutils, unittest]
+import std/[options, strutils, unittest]
 import windd/[endpoint, nullendpoint, trace]
 
 proc fileId(source: IdSource): Identity =
@@ -33,43 +33,3 @@ suite "endpoints describe themselves":
     let n = newNullEndpoint(4096, "nul")
     check openLine(n.facts) == "open role=dst endpoint=nul kind=null unit=4096 " &
       "maxxfer=" & $int.high & " mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
-
-suite "tracer":
-  test "no path is silent; a path is opened once and appended to":
-    emit(newTracer(""), "ignored")
-    let p = getTempDir() / ("windd_trace_unit_" & $getCurrentProcessId() & ".txt")
-    removeFile(p)
-    let t = newTracer(p)
-    t.traceFlush(rDst)
-    t.traceXfer(512)
-    t.close()
-    check readFile(p).splitLines == @["flush role=dst", "xfer size=512", ""]
-    removeFile(p)
-
-  test "a target in the device namespace is refused, not appended to (L4, F38)":
-    # `\\.\C:\...` names the same file as `C:\...` but through the device
-    # namespace, the spelling that reaches `\\.\PhysicalDrive1` too. Elevated,
-    # an append there would write into the disk; the tracer stays silent.
-    let p = getTempDir() / ("windd_trace_dev_" & $getCurrentProcessId() & ".txt")
-    removeFile(p)
-    let dev = r"\\.\" & p
-    check traceTargetRefused(dev)
-    check traceTargetRefused(r"\\.\PhysicalDrive1")
-    check traceTargetRefused(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x")
-    check not traceTargetRefused(p)
-    check not traceTargetRefused(r"\\?\C:\x\trace.txt")   # a file through the long-path prefix
-    check not traceTargetRefused("")
-    # CreateFile reads `/` as `\`: every mixed spelling of the device namespace
-    # is the same device (F110).
-    check traceTargetRefused("//./PhysicalDrive1")
-    check traceTargetRefused("//?/Volume{00000000-0000-0000-0000-000000000000}/x")
-    check traceTargetRefused(r"/\.\PhysicalDrive1")
-    check traceTargetRefused(r"\/./PhysicalDrive1")
-    check traceTargetRefused("//./" & p)
-    check not traceTargetRefused("//?/C:/x/trace.txt")    # still a file
-    check not traceTargetRefused(r"\/?\C:\x\trace.txt")
-    check not traceTargetRefused("x/y/trace.txt")
-    let t = newTracer(dev)
-    t.traceFlush(rDst)
-    t.close()
-    check not fileExists(p)

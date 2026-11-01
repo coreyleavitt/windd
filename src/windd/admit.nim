@@ -1,10 +1,10 @@
 ## The admission decision: which opener runs for an operand, or why none does.
 ## Pure: it reads what the spelling says (spelling.nim's SpecKind) and what the
-## probe found (endpoint.nim's ObjectKind), and returns the role's route or the one
+## probe found (probetypes.nim's ObjectKind), and returns the role's route or the one
 ## canonical Refusal. The CLI opens, prints and exits; it decides nothing here.
 
 import vendor/results
-import endpoint, errors, spelling
+import endpoint, errors, probetypes, spelling
 
 {.push raises: [], tags: [].}
 

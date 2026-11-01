@@ -5,7 +5,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, errors, probe, win32
+import endpoint, errors, probetypes, win32
 
 type
   TargetDisposition* = enum

@@ -4,15 +4,8 @@
 
 import std/[options, strutils]
 import vendor/results
-import devdesc, endpoint, errors, stop, wide, win32, win32handle
-
-type
-  Probed* = object
-    kind*: ObjectKind
-    deviceType*: uint32          ## FileFsDeviceInformation; 0 for okAbsent
-    id*: Option[FileIdentity]    ## probe() on okFile only; none when neither query
-                                 ## answers. reclassify leaves it none: the caller
-                                 ## has the handle's identity from queryHandleInfo.
+import devdesc, endpoint, errors, probetypes, stop, wide, win32, win32handle
+export probetypes
 
 proc ntError(what: string; status: int32): WinddError =
   WinddError(op: opOpen, code: ntCode(status),

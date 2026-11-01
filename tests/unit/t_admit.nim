@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, spelling]
+import windd/[admit, endpoint, errors, probetypes, spelling]
 
 const
   devTarget = "device targets are not supported (planned: RFC-0002, safe device writes): X"

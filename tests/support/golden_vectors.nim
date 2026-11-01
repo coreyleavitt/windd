@@ -16,7 +16,7 @@
 import std/[options, os, osproc, strutils, times]
 import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands,
-              outcome, plan, probe, progress, spelling, stop, summary, wide, win32file]
+              outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32file]
 import windd/cli {.all.}
 import scratch
 

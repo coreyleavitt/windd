@@ -14,7 +14,8 @@
 ##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
 ##             declaration, and no `{.pop.}` in the file.
 ##   mutation  `raise`: a raise inserted into the first non-generic proc with a
-##             block body, and one in an appended proc. `getenv`: an appended
+##             block body (when there is one), and one in an appended proc.
+##             `getenv`: an appended
 ##             proc calling a stdlib proc with an effect tag.
 ##   expected  text the compiler's message must contain.
 ##
@@ -178,7 +179,9 @@ proc firstProcBody(lines: seq[string]): int =
 
 proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
   let at = firstProcBody(lines)
-  doAssert at >= 0, "no proc with a block body to mutate"
+  # A data-only module (probetypes) has no proc to enter; its appended proc still
+  # proves the rule.
+  if at < 0: return
   var body = at
   while body < lines.len and lines[body].strip.len == 0: inc body
   let indent = lines[body].len - lines[body].strip(trailing = false).len

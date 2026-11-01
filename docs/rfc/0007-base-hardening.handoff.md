@@ -1,9 +1,20 @@
 # RFC-0007 base hardening — handoff
 
-- **Stage:** 2 architecture review   •   **Round:** 4 closed; ready for `/tdd`
-- **Slices:** 0 of 66 done. State stays `ready`.
-- **Resume:** `/clear`, then `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/8 done, 4 remaining"); stop when every slice is implemented`, pointed at `docs/rfc/0007-base-hardening.md`.
+- **Stage:** 3 implement slices   •   **Round:** architecture closed after round 4
+- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). s0a landed and gated at 9945ae2 (54 test files, 4.2 min). s0b is committed at 61cedf1 and being reworked: its bench must resolve s2b's 2% rule (QueryProcessCycleTime, small bs, IQR/median under 2%). Next: gate s0b, push, then s20b.
+- **Resume:** `/loop implement the next unimplemented RFC-0007 slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented. do not defer anything, come to me only if you're stuck on a decision that doesnt have a clear best in class phd level design. do research when things are unclear as well (use fable only for that or very hard slices)`
 - **Open forks:** none.
+
+## Grind method
+
+- One slice at a time: a sonnet agent in the live checkout (nothing else writes), fable only for research or very hard slices. The agent commits on main and does not push.
+- After each commit, the control loop runs the whole container gate from a clean worktree at that sha (`dev.ps1 test tests`), then `git push` and `quipu warm --push`.
+- Host CI is dispatched at the points named in the RFC's Testing section, without blocking slices on it.
+- Commit messages carry no tool or assistant attribution.
+
+## Facts for later slices
+
+- s0a: regenerating goldens is `pwsh -NoProfile -File dev.ps1 test tests/support/golden_regen.nim`, and a slice that changes a text on purpose states the change. `tests/golden/.gitattributes` holds `* -text`, because the repo has `core.autocrlf=true`. t_golden mirrors three frames of cli.nim (`usageLine`, `parseText`, `complained`) and takes win32file's inline wordings from real opens, because they cannot be reached purely before s31. s11a1's NTSTATUS text is not yet a vector.
 
 ## Round 3 decisions (2026-10-31, against d54d53a)
 

@@ -7,22 +7,29 @@
 ##
 ## Row grammar: `rule | module | defines | lint | mutation | expected-message`,
 ## with `-` for an empty column.
-##   rule      `pending` (not yet classified: a positive control only) or the
-##             pragma name the row holds (`raises`, `tags`).
+##   rule      `pending` (not yet classified: a positive control only) or what
+##             the row holds: a pragma name (`raises`, `tags`) or `func`.
 ##   module    a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
 ##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
 ##             declaration, and no `{.pop.}` in the file.
+##             `func:a,b,c`: each named routine is declared `func` at the top level
+##             and none of them is declared `proc`. `func` stops a side effect, not
+##             an importc (the compiler exempts importc from noSideEffect), so this
+##             row never claims a module avoids win32.
 ##   mutation  `raise`: a raise inserted into the first non-generic proc with a
 ##             block body (when there is one), and one in an appended proc.
 ##             `getenv`: an appended
 ##             proc calling a stdlib proc with an effect tag.
+##             `effect`: a call to a `.sideEffect` proc inserted into the body of
+##             the first listed func with a block body. The rule's removal turns
+##             the listed funcs back into procs, and the same call is then accepted.
 ##   expected  text the compiler's message must contain.
 ##
 ## WINDD_RULES_FULL=1 runs every row. Otherwise: the rows this change added
 ## (WINDD_RULES_ADDED, from dev.ps1) and the first row of each rule.
 
-import std/[cpuinfo, monotimes, os, sequtils, sets, strutils, tables, times, unittest]
+import std/[cpuinfo, monotimes, os, parseutils, sequtils, sets, strutils, tables, times, unittest]
 import ../support/[scratch, spawn]
 
 const
@@ -33,15 +40,18 @@ const
   # a hung compiler from a slow one, under four at a time in an 8 GB container.
   checkTimeoutMs = 120_000
   mutantMark = "cfMutant"
+  funcLint = "func:"
 
 type
   Row = object
     rule, module: string
     defines: seq[string]
     lint, mutation, expected: string
+    funcs: seq[string]        # the routines a `func:` lint names
 
   Mutant = object
     id, expected: string
+    named: string             # what the message names instead of the id, when it cannot
     first, last: int          # 1-based lines of the mutated file, inclusive
 
   Job = object
@@ -68,7 +78,7 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
     proc col(i: int): string =
       let c = cols[i].strip
       if c == "-": "" else: c
-    let row = Row(rule: col(0), module: col(1), defines: col(2).splitWhitespace,
+    var row = Row(rule: col(0), module: col(1), defines: col(2).splitWhitespace,
                   lint: col(3), mutation: col(4), expected: col(5))
     let at = "line " & $(n + 1) & ": "
     if row.rule.len == 0 or row.module.len == 0:
@@ -77,8 +87,16 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
       if row.lint.len + row.mutation.len + row.expected.len > 0:
         result.add at & "a pending row has no lint, mutation or expected message"
     else:
-      if row.lint notin ["push"]: result.add at & "unknown lint '" & row.lint & "'"
-      if row.mutation notin ["raise", "getenv"]:
+      if row.lint.startsWith(funcLint):
+        row.funcs = row.lint[funcLint.len .. ^1].split(',')
+        if row.rule != "func" or row.funcs.anyIt(it.len == 0):
+          result.add at & "a func lint belongs to a func row and names its routines"
+      elif row.lint notin ["push"]: result.add at & "unknown lint '" & row.lint & "'"
+      if (row.rule == "func") != (row.funcs.len > 0):
+        result.add at & "the func rule names its routines in a func lint, and only it"
+      if (row.rule == "func") != (row.mutation == "effect"):
+        result.add at & "the effect mutation belongs to the func rule, and only to it"
+      if row.mutation notin ["raise", "getenv", "effect"]:
         result.add at & "unknown mutation '" & row.mutation & "'"
       if row.expected.len == 0: result.add at & "a real row names its expected message"
     let key = row.rule & " " & row.module
@@ -152,7 +170,48 @@ proc withoutRule(source, rule: string): string =
       kept.add raw
   kept.join("\n")
 
+proc declaresRoutine(line, kind, name: string): bool =
+  ## Whether `line` starts a top-level `kind` declaration of `name`, exported or not.
+  if not line.startsWith(kind & " " & name): return false
+  line.len == kind.len + 1 + name.len or line[kind.len + 1 + name.len] in {'*', '(', '[', ' ', '{'}
+
+proc funcProblems(source: string; names: seq[string]): seq[string] =
+  ## The listed routines not declared `func`, and any declared `proc`.
+  let lines = source.splitLines.mapIt(it.code)
+  for name in names:
+    if not lines.anyIt(it.declaresRoutine("func", name)):
+      result.add name & " is not declared func"
+    if lines.anyIt(it.declaresRoutine("proc", name)):
+      result.add name & " is declared proc"
+
+proc withoutFuncs(source: string; names: seq[string]): string =
+  ## `source` with the listed routines back to `proc`: what a slice dropping the
+  ## rule would leave.
+  var lines = source.splitLines
+  for l in lines.mitems:
+    for name in names:
+      if l.declaresRoutine("func", name):
+        l = "proc" & l[len("func") .. ^1]
+  lines.join("\n")
+
 # ---- The mutations ------------------------------------------------------------
+
+proc blockBody(lines: seq[string]; i: int; last: var int): int =
+  ## The index of the first body line of the routine whose signature starts at
+  ## `i`, or -1 when its body shares the signature line. `last` is where the scan
+  ## stopped.
+  var j = i
+  while j < lines.len:
+    let c = lines[j].code.strip(leading = false)
+    if c.endsWith("="):
+      last = j
+      return j + 1
+    if j + 1 >= lines.len: break
+    let next = lines[j + 1]
+    if next.strip.len == 0 or next[0] notin {' ', '\t'}: break
+    inc j
+  last = j
+  -1
 
 proc firstProcBody(lines: seq[string]): int =
   ## The index of the first body line of the first proc the compiler effect-checks
@@ -166,17 +225,19 @@ proc firstProcBody(lines: seq[string]): int =
       let open = line.find({'(', '[', ':', '='}, 5)
       # A hook (`=destroy`) is only warned about when it raises, never refused.
       if (open < 0 or line[open] != '[') and not line.startsWith("proc `="):
-        var j = i
-        while j < lines.len:
-          let c = lines[j].code.strip(leading = false)
-          if c.endsWith("="): return j + 1
-          if j + 1 >= lines.len: break
-          let next = lines[j + 1]
-          if next.strip.len == 0 or next[0] notin {' ', '\t'}: break
-          inc j
-        i = j
+        var last: int
+        let body = blockBody(lines, i, last)
+        if body >= 0: return body
+        i = last
     inc i
   -1
+
+proc shiftMutants(mutants: var seq[Mutant]; after, by: int) =
+  ## Lines were inserted at 0-based index `after`: the mutants below it move down.
+  for m in mutants.mitems:
+    if m.first > after:
+      m.first += by
+      m.last += by
 
 proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
   let at = firstProcBody(lines)
@@ -188,11 +249,35 @@ proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; e
   let indent = lines[body].len - lines[body].strip(trailing = false).len
   # `if true`: a bare raise would make the real body unreachable, itself an error.
   lines.insert(repeat(' ', indent) & "if true: raise newException(IOError, \"" & id & "\")", at)
-  for m in mutants.mitems:
-    if m.first > at:
-      inc m.first
-      inc m.last
+  shiftMutants(mutants, at, 1)
   mutants.add Mutant(id: id, expected: expected, first: at + 1, last: at + 1)
+
+proc insertEffect(lines: var seq[string]; id: string; names: seq[string];
+                  mutants: var seq[Mutant]; expected: string) =
+  ## A `.sideEffect` call in the first listed routine with a block body, its helper
+  ## declared on the line before the signature. The compiler reports the func at
+  ## its signature, so the mutant spans helper to call.
+  for i in 0 ..< lines.len:
+    # With the rule removed the same routines are procs, and the call still goes in.
+    if not names.anyIt(lines[i].code.declaresRoutine("func", it) or
+                       lines[i].code.declaresRoutine("proc", it)): continue
+    var last: int
+    let body = blockBody(lines, i, last)
+    if body < 0: continue
+    var at = body
+    while at < lines.len and lines[at].strip.len == 0: inc at
+    let indent = lines[at].len - lines[at].strip(trailing = false).len
+    lines.insert(repeat(' ', indent) & id & "Helper()", body)
+    shiftMutants(mutants, body, 1)
+    lines.insert("proc " & id & "Helper() {.sideEffect.} = discard", i)
+    shiftMutants(mutants, i, 1)
+    # The compiler names the routine it refuses, not the helper the mutant adds.
+    let sig = lines[i + 1].code
+    var name: string
+    discard parseIdent(sig, name, sig.find(' ') + 1)
+    mutants.add Mutant(id: id, expected: expected, named: name, first: i + 1, last: body + 2)
+    return
+  doAssert false, "no listed func with a block body: " & names.join(",")
 
 proc appendLines(lines: var seq[string]; add: openArray[string]; id: string;
                  mutants: var seq[Mutant]; expected: string) =
@@ -223,6 +308,8 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
       # echo carries no tag, so it would pass; getEnv's ReadEnvEffect does not.
       appendLines(lines, ["import std/envvars", "proc " & id & "*(): string =",
                           "  getEnv(\"" & id & "\")"], id, mutants, r.expected)
+    of "effect":
+      insertEffect(lines, stem & "Effect", r.funcs, mutants, r.expected)
     else:
       doAssert false, "unknown mutation " & r.mutation
   lines.join("\n")
@@ -337,7 +424,8 @@ proc rejectionProblems(run: ChildRun; file: string; mutants: seq[Mutant]): seq[s
   for m in mutants:
     var hit = false
     for i, e in errors:
-      if e.file.extractFilename == file and e.line in m.first .. m.last and m.id in e.text:
+      let names = if m.named.len > 0: m.named else: m.id
+      if e.file.extractFilename == file and e.line in m.first .. m.last and names in e.text:
         bound[i] = true
         if m.expected in e.text: hit = true
     if not hit:
@@ -496,6 +584,49 @@ suite "the raise's target":
   test "no proc with a block body":
     check target("template t() =\n  discard\nproc i() = discard\n") == -1
 
+suite "the func rows":
+  const src = "{.push raises: [].}\nproc keep(): int = 1\nfunc a*(x: int): int = x\nfunc b(x: int): int =\n  x + 1\nfunc c[T](x: T): T =\n  x\n"
+
+  test "a func row parses with its routines, and a wrong pairing is refused":
+    var rows: seq[Row]
+    check parseRows("func | m.nim | - | func:a,b | effect | can have", rows).len == 0
+    check rows[0].funcs == @["a", "b"]
+    check parsed("func | m.nim | - | push | effect | x").len == 1
+    check parsed("raises | m.nim | - | func:a | raise | x").len > 0
+    check parsed("func | m.nim | - | func:a, | effect | x").len == 1
+    check parsed("func | m.nim | - | func:a | raise | x").len == 1
+
+  test "listed routines declared func hold, a proc or a missing one fails":
+    check funcProblems(src, @["a", "b", "c"]).len == 0
+    check funcProblems(src, @["keep"]).len == 2
+    check funcProblems(src, @["a", "gone"]).len == 1
+    check funcProblems(src.replace("func b(", "proc b("), @["b"]).len == 2
+    check funcProblems(src.replace("func a*(", "func ab*("), @["a"]).len == 1
+    check funcProblems("# proc a()\nfunc a() = discard\n", @["a"]).len == 0
+
+  test "removing the rule turns the listed funcs back into procs":
+    let back = withoutFuncs(src, @["a", "b"])
+    check "proc a*(" in back and "proc b(" in back and "func c[T](" in back
+
+  test "the effect lands in the first listed func with a block body":
+    var mutants: seq[Mutant]
+    let out1 = mutate(src, @[Row(rule: "func", module: "m.nim", mutation: "effect",
+                                 expected: "x", funcs: @["a", "b"])], mutants)
+    let lines = out1.splitLines
+    check mutants.len == 1
+    check lines[mutants[0].first - 1].startsWith("proc cfMutantFuncEffectHelper()")
+    check lines[mutants[0].last - 1] == "  cfMutantFuncEffectHelper()"
+    check lines[mutants[0].last - 2].startsWith("func b(")
+    check mutants[0].named == "b"
+
+  test "a raise inserted in an earlier proc keeps its own line":
+    var mutants: seq[Mutant]
+    let both = @[Row(rule: "raises", module: "m.nim", mutation: "raise", expected: "x"),
+                 Row(rule: "func", module: "m.nim", mutation: "effect", expected: "y", funcs: @["b"])]
+    let lines = mutate("proc f() =\n  discard\nfunc b(x: int): int =\n  x\n", both, mutants).splitLines
+    check lines[mutants[0].first - 1].contains("raise newException")
+    check lines[mutants[2].first - 1].startsWith("proc cfMutantFuncEffectHelper()")
+
 suite "binding a message to a mutant":
   const file = "plan.nim"
   let m = @[Mutant(id: "cfMutantA", expected: "can raise", first: 10, last: 11)]
@@ -519,6 +650,11 @@ suite "binding a message to a mutant":
 
   test "another message on the mutant's line fails":
     check rejectionProblems(run(1, "C:\\x\\plan.nim(10, 3) Error: cfMutantA undeclared\n"), file, m).len > 0
+
+  test "a mutant bound by the routine it names holds on that name only":
+    let named = @[Mutant(id: "cfMutantA", named: "roundUp", expected: "side effects", first: 10, last: 12)]
+    check rejectionProblems(run(1, "C:\\x\\plan.nim(11, 6) Error: 'roundUp' can have side effects\n"), file, named).len == 0
+    check rejectionProblems(run(1, "C:\\x\\plan.nim(11, 6) Error: 'other' can have side effects\n"), file, named).len > 0
 
   test "a message in another file fails":
     check rejectionProblems(run(1, "C:\\x\\admit.nim(10, 3) Error: cfMutantA can raise\n"), file, m).len > 0
@@ -652,10 +788,15 @@ suite "the rules hold on the real sources":
 
   test "every real row's lint holds":
     for r in rows:
+      let source = readFile(repo / "src" / "windd" / r.module)
       if r.lint == "push":
-        let why = pushProblem(readFile(repo / "src" / "windd" / r.module), r.rule)
+        let why = pushProblem(source, r.rule)
         if why.len > 0: echo r.module, ": ", why
         check why.len == 0
+      elif r.funcs.len > 0:
+        let problems = funcProblems(source, r.funcs)
+        for p in problems: echo r.module, ": ", p
+        check problems.len == 0
 
   # Every module and defines pair once on the unmutated copy, every chosen module
   # with its mutants, and each chosen row with its own rule gone: one batch, so
@@ -689,7 +830,8 @@ suite "the rules hold on the real sources":
     for r in group:
       let tree = copyTree("removed")
       var mutants: seq[Mutant]
-      writeFile(tree / "src" / "windd" / module, mutate(withoutRule(source, r.rule), @[r], mutants, inserted = false))
+      let stripped = if r.rule == "func": withoutFuncs(source, r.funcs) else: withoutRule(source, r.rule)
+      writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants, inserted = false))
       mustPass.incl jobs.len
       jobs.add checkJob("rule " & r.rule & " removed: " & key, tree, module, r.defines)
 

@@ -27,7 +27,7 @@ const
   # set: docs/research/0001-endpoint-classification.md), besides the CD types.
   storageTypes = [0x07'u32, 0x24, 0x1F, 0x2D, 0x08, 0x09, 0x14]
 
-proc deviceTypeClass*(deviceType: uint32): DeviceTypeClass =
+func deviceTypeClass*(deviceType: uint32): DeviceTypeClass =
   ## The one table: FileFsDeviceInformation's DeviceType, classified.
   ## Anything outside the pipe, null, CD-ROM and storage sets is a character
   ## device.
@@ -37,28 +37,28 @@ proc deviceTypeClass*(deviceType: uint32): DeviceTypeClass =
   elif deviceType in storageTypes: dtStorage
   else: dtChar
 
-proc isCdromType*(deviceType: uint32): bool =
+func isCdromType*(deviceType: uint32): bool =
   deviceTypeClass(deviceType) == dtCdrom
 
 # ---- field readers ----
 
-proc u32At*(b: openArray[byte]; off: int): uint32 =
+func u32At*(b: openArray[byte]; off: int): uint32 =
   uint32(b[off]) or (uint32(b[off + 1]) shl 8) or (uint32(b[off + 2]) shl 16) or
     (uint32(b[off + 3]) shl 24)
 
-proc i64At*(b: openArray[byte]; off: int): int64 =
+func i64At*(b: openArray[byte]; off: int): int64 =
   ## A driver-returned 64-bit field. These are offsets, lengths and sizes, so
   ## a value with the top bit set is corrupt, not negative: it saturates at
   ## high(int64) rather than raising, because `list` prints partial data.
   let u = uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32)
   if u > uint64(high(int64)): high(int64) else: int64(u)
 
-proc isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
+func isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
 
-proc validBytes(b: openArray[byte]; returned: int): int =
+func validBytes(b: openArray[byte]; returned: int): int =
   max(0, min(b.len, returned))
 
-proc declaredBytes(b: openArray[byte]; returned: int): int =
+func declaredBytes(b: openArray[byte]; returned: int): int =
   ## The bytes of a STORAGE_DESCRIPTOR_HEADER-led reply that are the
   ## descriptor: the returned count, further bounded by the header's Size
   ## (@4). A reply too short to hold the header has none.
@@ -66,7 +66,7 @@ proc declaredBytes(b: openArray[byte]; returned: int): int =
   if n < 8: return 0
   min(n, int(min(u32At(b, 4), uint32(high(int32)))))
 
-proc u32Within(b: openArray[byte]; limit, off: int): Option[uint32] =
+func u32Within(b: openArray[byte]; limit, off: int): Option[uint32] =
   if off + 4 <= limit: some(u32At(b, off)) else: none(uint32)
 
 # ---- STORAGE_DEVICE_DESCRIPTOR ----
@@ -77,7 +77,7 @@ type
     vendor*, product*, serial*: string   ## "" where absent
     bus*: BusType
 
-proc asciiAt(b: openArray[byte]; limit, off: int): string =
+func asciiAt(b: openArray[byte]; limit, off: int): string =
   ## A NUL-terminated string at `off` in a property descriptor; 0 means
   ## absent, as does an offset the reply did not reach.
   if off <= 0 or off >= limit: return ""
@@ -87,7 +87,7 @@ proc asciiAt(b: openArray[byte]; limit, off: int): string =
     inc i
   result = result.strip
 
-proc parseDeviceDescriptor*(b: openArray[byte]; returned: int): Option[DeviceDescriptor] =
+func parseDeviceDescriptor*(b: openArray[byte]; returned: int): Option[DeviceDescriptor] =
   ## STORAGE_DEVICE_DESCRIPTOR (winioctl.h): Version @0, Size @4, DeviceType
   ## @8, DeviceTypeModifier @9, RemovableMedia @10, CommandQueueing @11,
   ## VendorIdOffset @12, ProductIdOffset @16, ProductRevisionOffset @20,
@@ -110,7 +110,7 @@ type
   AccessAlignment* = object
     logicalSector*, physicalSector*: Option[uint32]   ## not yet checked with isUnit
 
-proc parseAccessAlignment*(b: openArray[byte]; returned: int): AccessAlignment =
+func parseAccessAlignment*(b: openArray[byte]; returned: int): AccessAlignment =
   ## Version @0, Size @4, BytesPerCacheLine @8, BytesOffsetForCacheAlignment
   ## @12, BytesPerLogicalSector @16, BytesPerPhysicalSector @20,
   ## BytesOffsetForSectorAlignment @24.
@@ -124,7 +124,7 @@ type
   AdapterLimits* = object
     maxTransferLength*, maxPhysicalPages*: Option[uint32]   ## raw; 0 and 0xFFFFFFFF are the driver's "unbounded"
 
-proc parseAdapterDescriptor*(b: openArray[byte]; returned: int): AdapterLimits =
+func parseAdapterDescriptor*(b: openArray[byte]; returned: int): AdapterLimits =
   ## Version @0, Size @4, MaximumTransferLength @8, MaximumPhysicalPages @12,
   ## AlignmentMask @16, AdapterUsesPio @20, ...
   let limit = declaredBytes(b, returned)
@@ -138,7 +138,7 @@ type
     bytesPerSector*: Option[uint32]
     diskSize*: Option[int64]
 
-proc parseGeometryEx*(b: openArray[byte]; returned: int): GeometryEx =
+func parseGeometryEx*(b: openArray[byte]; returned: int): GeometryEx =
   ## DISK_GEOMETRY (Cylinders @0 (8), MediaType @8, TracksPerCylinder @12,
   ## SectorsPerTrack @16, BytesPerSector @20; 24 bytes), then DiskSize @24.
   let n = validBytes(b, returned)
@@ -156,19 +156,19 @@ const
   partitionEntrySize = 144
   layoutHeaderSize = 48
 
-proc partitionAt(b: openArray[byte]; o: int): PartitionSpan =
+func partitionAt(b: openArray[byte]; o: int): PartitionSpan =
   ## PARTITION_INFORMATION_EX: PartitionStyle @0, StartingOffset @8,
   ## PartitionLength @16, PartitionNumber @24 (the entry is 144 bytes).
   PartitionSpan(off: i64At(b, o + 8), len: i64At(b, o + 16),
                 number: int(u32At(b, o + 24)))
 
-proc parsePartitionInfo*(b: openArray[byte]; returned: int): Option[PartitionSpan] =
+func parsePartitionInfo*(b: openArray[byte]; returned: int): Option[PartitionSpan] =
   ## IOCTL_DISK_GET_PARTITION_INFO_EX's single entry; none unless the reply
   ## reaches PartitionNumber.
   if validBytes(b, returned) < 28: none(PartitionSpan)
   else: some(partitionAt(b, 0))
 
-proc parseDriveLayout*(b: openArray[byte]; returned: int): seq[PartitionSpan] =
+func parseDriveLayout*(b: openArray[byte]; returned: int): seq[PartitionSpan] =
   ## DRIVE_LAYOUT_INFORMATION_EX: PartitionStyle @0, PartitionCount @4, the
   ## style union to @48, then PARTITION_INFORMATION_EX entries. The used
   ## partitions (PartitionNumber 0 is an unused MBR slot or an extended
@@ -189,7 +189,7 @@ type
     count*: int                  ## NumberOfDiskExtents, as the driver reports it
     extents*: seq[DiskExtent]    ## those whose whole entry was returned
 
-proc parseDiskExtents*(b: openArray[byte]; returned: int): Option[VolumeExtents] =
+func parseDiskExtents*(b: openArray[byte]; returned: int): Option[VolumeExtents] =
   ## VOLUME_DISK_EXTENTS: NumberOfDiskExtents @0, DISK_EXTENT[] @8; each is
   ## DiskNumber @0, StartingOffset @8, ExtentLength @16 (24 bytes). None when
   ## the count itself was not returned.
@@ -208,13 +208,13 @@ type
   DeviceNumber* = object
     deviceType*, deviceNumber*, partitionNumber*: uint32
 
-proc parseDeviceNumber*(b: openArray[byte]; returned: int): Option[DeviceNumber] =
+func parseDeviceNumber*(b: openArray[byte]; returned: int): Option[DeviceNumber] =
   ## DeviceType @0, DeviceNumber @4, PartitionNumber @8.
   if validBytes(b, returned) < 12: none(DeviceNumber)
   else: some(DeviceNumber(deviceType: u32At(b, 0), deviceNumber: u32At(b, 4),
                           partitionNumber: u32At(b, 8)))
 
-proc deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
+func deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
   ## The largest single ReadFile for a device: the adapter's
   ## min(MaximumTransferLength, MaximumPhysicalPages * page size), then the
   ## DWORD bound every ReadFile has, rounded down to a multiple of the unit.

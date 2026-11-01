@@ -49,27 +49,27 @@ type
     notrunc*: bool
     truncateTo*: Option[int64]  # applied before the first write
 
-proc roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
-proc floorTo(n: int64; unit: int): int64 = n - n mod unit
-proc ceilTo(n: int64; unit: int): int64 = floorTo(n + unit - 1, unit)
+func roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
+func floorTo(n: int64; unit: int): int64 = n - n mod unit
+func ceilTo(n: int64; unit: int): int64 = floorTo(n + unit - 1, unit)
 
 proc at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
-proc finalEof*(p: CopyPlan; confirmed: int64): int64 =
+func finalEof*(p: CopyPlan; confirmed: int64): int64 =
   ## The target's length once `confirmed` payload bytes are on disk.
   ## Under notrunc, nothing written means nothing touched.
   if not p.notrunc: p.dstOff + confirmed
   elif confirmed == 0: p.oldLen
   else: max(p.oldLen, p.dstOff + confirmed)
 
-proc windowBytes*(p: CopyPlan): int =
+func windowBytes*(p: CopyPlan): int =
   ## The largest window the plan will issue: what the engine must allocate.
   if p.len <= 0: return 0
   let span = ceilTo(p.dstOff + p.len, p.unit) - floorTo(p.dstOff, p.unit)
   int(min(int64(p.transfer), span))
 
-proc windowAt(p: CopyPlan; wd: int64): Transfer =
+func windowAt(p: CopyPlan; wd: int64): Transfer =
   ## The transfer whose target window starts at `wd`: `floorTo(dstOff, unit)`
   ## plus a multiple of `transfer`, below the plan's end.
   let endAt = p.dstOff + p.len
@@ -104,7 +104,7 @@ proc windowAt(p: CopyPlan; wd: int64): Transfer =
            srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
            tailMerge: tail, payload: payload, targetReads: reads)
 
-iterator transfers*(p: CopyPlan): Transfer =
+iterator transfers*(p: CopyPlan): Transfer {.noSideEffect.} =
   if p.len > 0:
     let b = ceilTo(p.dstOff + p.len, p.unit)
     var wd = floorTo(p.dstOff, p.unit)
@@ -113,12 +113,12 @@ iterator transfers*(p: CopyPlan): Transfer =
       yield t
       wd += t.len
 
-proc staged*(t: Transfer): bool =
+func staged*(t: Transfer): bool =
   ## Whether the source read goes through the stage buffer. Otherwise it
   ## lands in the window itself: no skew, no kept bytes.
   t.srcSkip != 0 or t.dstSkip != 0 or t.headMerge > 0 or t.tailMerge > 0
 
-proc scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
+func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   ## Whether any transfer reads existing target sectors, and whether any
   ## source read goes through the stage buffer, decided from three windows
   ## instead of a walk of the schedule. Kept bytes (a head or tail merge) sit
@@ -154,7 +154,7 @@ proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
 proc refuse(role: Role; msg: string): Refusal =
   Refusal(msg: msg, role: some(role))
 
-proc plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
+func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ## The single decision point for every refusal (exit 1, nothing written):
   ## an identity that cannot be checked, a capability the copy needs, a
   ## geometry that cannot carry it, the same file and overlap. The engine
@@ -221,7 +221,7 @@ proc plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
                             "its existing bytes needs"))
   ok(p)
 
-proc skipWarning*(skipOperand, srcSpelling: string; srcOff: int64;
+func skipWarning*(skipOperand, srcSpelling: string; srcOff: int64;
                   srcLen: Option[int64]; quiet: bool): Option[string] =
   ## The warning for a skip that lands past the end of a source of known
   ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip

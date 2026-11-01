@@ -137,7 +137,7 @@ proc parseTerm(s: string; start: int): Term =
   if t.pos < s.len: t.status = tsBadSuffix
   t
 
-proc parseGnuSize*(str: string): Result[int64, SizeError] =
+func parseGnuSize*(str: string): Result[int64, SizeError] =
   ## GNU `parse_integer`: terms joined by `x`, each a number with an optional
   ## suffix. A zero term makes the product zero even if another term overflows.
   var product = 1'i64
@@ -211,7 +211,7 @@ proc parseNumber(operand, value: string; minimum: int64): Result[int64, UsageErr
                         " (must be at least " & $minimum & ")"))
   ok(n.get)
 
-proc parse*(args: openArray[string]): Result[Operands, UsageError] =
+func parse*(args: openArray[string]): Result[Operands, UsageError] =
   if args.len == 0:
     return err(usageErr(""))
 

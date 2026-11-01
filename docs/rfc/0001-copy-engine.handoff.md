@@ -4,7 +4,7 @@
 - **Decision 2026-10-27 (Corey):** GNU compatibility covers what scripts observe (exit codes, summary, record counts, when a warning fires); diagnostic wording is windd's own (RFC §Operand grammar, f94cfae).
 - **Hub:** windd is joined to https://quipu.leavitt.dev/p/windd (credential 1, slug in quipu.toml); `git push` updates it.
 - **Closed out 2026-10-31:** t1 done (local elevated run at 1c19fd0, all 10 host gates passed, token=localuser; the linked and SAFER tokens were passed over and the fallback drops the reason, not established why). t2 done (Corey accepted the s15 amendment; Listing text tightened). Follow-ups for spanned and dynamic volumes, the unmapped row's hint and the fallback's dropped failures: https://github.com/coreyleavitt/windd/issues/1.
-- **Resume:** RFC-0007 implementation, via `/loop` + `/tdd`; it carries F95-F98 and its citations need re-checking against rounds 2-6.
+- **Resume:** RFC-0007, see `docs/rfc/0007-base-hardening.handoff.md`; it carries F95-F98.
 - **Open forks:** none. Nothing owed.
 
 ## Wiring re-audit (2026-10-27, at bf9981e)

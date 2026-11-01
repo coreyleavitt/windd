@@ -17,6 +17,7 @@ raises | tracewriter.nim | - | push | raise | can raise an unlisted exception: r
 raises | operands.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | operands.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | stopwait.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | setback.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | alignedbuf.nim | - | - | - | -
 pending | devdesc.nim | - | - | - | -
 pending | devquery.nim | - | - | - | -

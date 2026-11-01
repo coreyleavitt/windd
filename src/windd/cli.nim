@@ -4,7 +4,7 @@
 ## errors.exitCode's.
 
 import std/[monotimes, options, os]
-import errors, wide, win32error
+import errors, setback, wide, win32error
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
        spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory
 
@@ -12,16 +12,17 @@ proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
   ## stamped the role (the one authority for it); the caller knows what the
   ## user typed for that side and supplies it when the adapter did not.
-  ## A stop is not a failure: its error value renders as the interrupt.
   ## `note` is appended to the message.
   var v = e
   if v.endpoint.len == 0: v.endpoint = spelling
   say(sErr, "windd: " & $v & note)
 
-proc report(e: WinddError; spelling: string): int =
-  ## Print an error and return the exit code of its class.
-  complain(e, spelling)
-  exitCode(failureClass(e))
+proc report(s: Setback; spelling: string; note = ""): int =
+  ## Print a setback of the pre-copy phase and return the exit code of its class.
+  case s.kind
+  of sbStopped: say(sErr, "windd: " & $s & note)
+  of sbFailed: complain(s.err, spelling, note)
+  exitCode(classOf(s))
 
 type Reported = distinct int
   ## An exit code whose message has already been printed: the failure side of
@@ -42,20 +43,19 @@ proc planRefusalText*(rf: Refusal; src, dst: string; targetCreated: bool): strin
     result.add ": " & (if rf.role.get == rSrc: src else: dst)
   if targetCreated: result.add emptyTargetNote(dst)
 
-proc reportTargetOpen(f: OpenError; spelling: string): int =
+proc reportTargetOpen(f: Setback; spelling: string): int =
   ## A failed target open. One that a stop aborted after the open had created
   ## the file says the file is there, empty.
-  complain(f.err, spelling,
-           if f.created and f.err.kind == ekStopped: emptyTargetNote(spelling) else: "")
-  exitCode(failureClass(f.err))
+  report(f, spelling, if f.created and f.kind == sbStopped: emptyTargetNote(spelling) else: "")
 
-proc reportProbe(e: WinddError; spec: OpenSpec): int =
+proc reportProbe(s: Setback; spec: OpenSpec): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
   ## is, so the spelling decides whether access denied carries the elevation
   ## hint (a Mount-DiskImage volume refuses the probe itself).
-  var v = e
-  let hint = elevationHintFor(v.code, isDeviceEndpoint(spec))
-  if hint.isSome: v.hint = hint.get
+  var v = s
+  if v.kind == sbFailed:
+    let hint = elevationHintFor(v.err.code, isDeviceEndpoint(spec))
+    if hint.isSome: v.err.hint = hint.get
   report(v, spec.spelling)
 
 proc usageFail(msg: string): int =
@@ -79,14 +79,14 @@ template blockingStep(stop: StopSignal; target: string; call: untyped): untyped 
   if stop.stopped: return err(halt(stoppedBeforeCopy(target, false)))
   withCancellable(call)
 
-proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, WinddError]
-                ): Result[Probed, WinddError] =
+proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, Setback]
+                ): Result[Probed, Setback] =
   ## The probe's trace line, written after its region has closed.
   if r.isOk: tr.traceProbe(role, r.get)
   r
 
 proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
-                pol: CopyPolicy; stop: StopSignal): Result[Endpoint, WinddError] =
+                pol: CopyPolicy; stop: StopSignal): Result[Endpoint, Setback] =
   ## The blocking call only; the caller reports.
   case route
   of srDevice:
@@ -102,7 +102,7 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
     ok(decorate(f.get))
 
 proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
-                src: Endpoint; stop: StopSignal): Result[Endpoint, OpenError] =
+                src: Endpoint; stop: StopSignal): Result[Endpoint, Setback] =
   ## The blocking call only; the caller reports.
   case route.kind
   of dsNull:

@@ -7,7 +7,7 @@
 
 import std/[atomics, os, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, faults, stop, wide, win32, win32file]
+import windd/[endpoint, errors, faults, setback, stop, wide, win32, win32file]
 import ../support/teststop
 
 const boundMs = 10000'u32
@@ -19,7 +19,7 @@ type
     hung: Atomic[int]          # the pending read's handle, once made
     ready: Handle              # set when the probe's read is about to be issued
     done: Handle
-    outcome: Atomic[int]       # 0 = opened, else ErrorKind ord + 1
+    outcome: Atomic[int]       # 0 = opened, else SetbackKind ord + 1
     text: string               # the error as rendered; read after `done`
     thread: Thread[ptr Run]
 
@@ -58,7 +58,7 @@ proc loadedPipe(server, client: var Handle): bool =
   writeFile(server, addr data[0], 65536, addr n, nil) != 0 and n == 65536
 
 suite "the source read probe honours the stop (F90)":
-  test "a stop ends a pending probe read: ekStopped at the open, not a hang":
+  test "a stop ends a pending probe read: sbStopped at the open, not a hang":
     let dir = getTempDir() / "windd-r4b"
     createDir(dir)
     defer: removeDir(dir)
@@ -82,7 +82,7 @@ suite "the source read probe honours the stop (F90)":
         if waitForSingleObject(r.done, 1000) == WAIT_OBJECT_0: break
     joinThread(r.thread)
     check returned
-    check r.outcome.load() == int(ekStopped) + 1
+    check r.outcome.load() == int(sbStopped) + 1
     check "interrupted" in r.text
     for h in [r.ready, r.done]: discard closeHandle(h)
 

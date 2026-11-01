@@ -10,7 +10,6 @@ type
     ekIo              ## an operation failed; op, code and msg say how
     ekTargetChanged   ## the target was not the object the probe saw: a refusal, not an I/O failure
     ekTargetRefused   ## the target is something windd refuses to write (a dangling link): msg says what; nothing was written
-    ekStopped         ## the stop request aborted `op`: an interrupt, not a failure
 
   WinddError* = object
     kind*: ErrorKind
@@ -75,22 +74,12 @@ proc internalErrorMessage*(msg: string; phase: Phase): string =
     "windd: internal error after the copy: " & msg &
       "; the copy loop had finished, the final flush or the summary did not"
 
-proc stoppedAt*(role: Role; endpoint = ""): WinddError =
-  ## An open-phase call (a probe, an open, a device query) the stop request
-  ## aborted, built by the code that observed the abort (it knows: it
-  ## cancelled the call, or the call came back cancelled while the stop was
-  ## set). Nothing infers it later. Only the pre-copy region has blocking
-  ## calls a stop cancels; the copy's own stop is `Outcome.stopped`, and a
-  ## write is never cancelled.
-  WinddError(kind: ekStopped, op: opOpen, role: role, endpoint: endpoint)
-
 proc failureClass*(e: WinddError): ExitClass =
-  ## The class of an error value, a function of the value alone. A stop is an
-  ## interrupt; a target that changed under the open, or one windd refuses, is a
-  ## refusal (nothing was written); an error before the first byte moved (an open, or the transfer
+  ## The class of an error value, a function of the value alone. A target that
+  ## changed under the open, or one windd refuses, is a refusal (nothing was
+  ## written); an error before the first byte moved (an open, or the transfer
   ## buffers) is a set-up failure; any other is an I/O failure mid-copy.
-  if e.kind == ekStopped: ecStopped
-  elif e.kind in {ekTargetChanged, ekTargetRefused}: ecUsage
+  if e.kind in {ekTargetChanged, ekTargetRefused}: ecUsage
   elif e.op in {opOpen, opAlloc}: ecOpen
   else: ecCopy
 
@@ -104,7 +93,8 @@ proc copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClas
   else: ecOk
 
 const interruptedWhileOpening* = "interrupted while opening"
-  ## What a call the stop aborted says (`stoppedAt`: always an open-phase call).
+  ## What a call the stop aborted says: only the pre-copy phase has calls a stop
+  ## cancels, and the copy's own stop is `Outcome.stopped`.
 
 const elevationHint* = "run from an elevated prompt"
 
@@ -137,7 +127,6 @@ proc `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
   ## offset where one applies, then the reason and the Win32 code. The
   ## transfer buffers belong to neither endpoint, so an allocation names none.
-  if e.kind == ekStopped: return interruptedWhileOpening
   if e.kind == ekTargetChanged:
     return targetChangedMsg & (if e.endpoint.len > 0: ": " & e.endpoint else: "") &
            (if e.msg.len > 0: " (" & e.msg & ")" else: "")

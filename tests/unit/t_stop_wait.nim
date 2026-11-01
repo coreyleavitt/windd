@@ -1,5 +1,6 @@
 ## R2b (F52): the overlapped wait behind devquery.ioctl is stop-aware.
-## `awaitOverlapped` is the wait itself, extracted so it can be driven with an
+## `awaitOverlapped` is the wait itself, with the wait's answer read back into
+## its three outcomes, extracted so it can be driven with an
 ## operation the test controls: a read on an overlapped named pipe stays
 ## pending until the client writes. The wait is the same code for any
 ## overlapped operation; a real pending DeviceIoControl (an oplock request, via
@@ -11,7 +12,7 @@
 
 import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32io]
+import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32handle, win32io]
 import ../support/[manualendpoint, teststop]
 
 const cancelled = ERROR_OPERATION_ABORTED
@@ -49,10 +50,7 @@ suite "awaitOverlapped":
     let ts = newTestStop()
     ts.trigger()
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
-    check r.isErr
-    if r.isErr:
-      check r.error.kind == ekStopped        # recorded where the wait cancelled it
-      check r.error.op == opOpen
+    check r.isErr                            # the stop, from where the wait cancelled it
     discard getOverlappedResult(p.server, addr p.ov, addr p.got, 0)
     check getLastError() == cancelled      # settled as aborted, not still pending
     p.close()
@@ -63,10 +61,11 @@ suite "awaitOverlapped":
     discard cancelIoEx(p.server, addr p.ov)            # cancelled by someone else
     let ts = newTestStop()                             # a stop exists but is not set
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
-    check r.isErr
-    if r.isErr:
-      check r.error.kind == ekIo
-      check r.error.code == cancelled
+    check r.isOk
+    check r.get.isErr
+    if r.isOk and r.get.isErr:
+      check r.get.error.kind == ekIo
+      check r.get.error.code == cancelled
     p.close()
 
   test "a completion beats a stop that is also signalled":
@@ -77,7 +76,7 @@ suite "awaitOverlapped":
     ts.trigger()
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
     check r.isOk
-    if r.isOk: check r.get == 1
+    if r.isOk: check r.get.get == 1
     p.close()
 
   test "without a stop it waits for the operation":
@@ -86,7 +85,7 @@ suite "awaitOverlapped":
     p.poke()
     let r = awaitOverlapped(p.server, addr p.ov, noStop(), addr p.got)
     check r.isOk
-    if r.isOk: check r.get == 1
+    if r.isOk: check r.get.get == 1
     p.close()
 
   test "a flag with no wake is not waited on: the pending operation is waited for, not cancelled":
@@ -104,8 +103,73 @@ suite "awaitOverlapped":
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
     joinThread(poker)
     check r.isOk
-    if r.isOk: check r.get == 1
+    if r.isOk: check r.get.get == 1
     p.close()
+
+  test "a flag with no wake still reads a cancelled operation as the stop":
+    # Nothing woke the wait, and something cancelled the operation with the flag
+    # up: the handler's cancel, as far as anything here can tell.
+    var p: Pending
+    check p.open(r"\\.\pipe\windd-s29b-stopwait-1")
+    discard cancelIoEx(p.server, addr p.ov)
+    let ts = newTestStop(withWake = false)
+    ts.trigger()
+    check awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got).isErr
+    p.close()
+
+# An operation that finishes only after the wait has seen the stop and cancelled
+# it, with a cancel that reaches nothing: it completes despite the cancel. A
+# hand-held OVERLAPPED and IOSB: the status word is the test's to write.
+type LateCompletion = object
+  ev: Handle
+  ov: Overlapped
+  iosb: IoStatusBlock
+  thread: Thread[ptr LateCompletion]
+
+proc completeLate(l: ptr LateCompletion) {.thread.} =
+  sleep(150)                         # the wait has taken the stop's wake by now
+  l.ov.internal = 0
+  l.ov.internalHigh = 1
+  l.iosb.status = nil
+  discard setEvent(l.ev)
+
+proc startLate(l: var LateCompletion) =
+  l.ev = createEventW(nil, 1, 0, nil)
+  l.ov = Overlapped(hEvent: l.ev, internal: uint(STATUS_PENDING))
+  l.iosb = IoStatusBlock(status: cast[pointer](uint(STATUS_PENDING)))
+  createThread(l.thread, completeLate, addr l)
+
+suite "an operation that completes despite the cancel stays a success":
+  test "awaitOverlapped":
+    var l: LateCompletion
+    l.startLate()
+    let ts = newTestStop()
+    ts.trigger()
+    var got: DWORD
+    let r = awaitOverlapped(l.ev, addr l.ov, ts.sig, addr got)
+    joinThread(l.thread)
+    discard closeHandle(l.ev)
+    check r.isOk
+    if r.isOk: check r.get.get == 1
+
+  test "settled":
+    var l: LateCompletion
+    l.startLate()
+    let ts = newTestStop()
+    ts.trigger()
+    let r = settled(l.ev, l.iosb, STATUS_PENDING, ts.sig)
+    joinThread(l.thread)
+    discard closeHandle(l.ev)
+    check r.isOk
+    if r.isOk: check r.get == 0
+
+  test "settled answers the stop for a status the stop's cancel left, pending or not":
+    var iosb: IoStatusBlock
+    let ts = newTestStop()
+    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
+    ts.trigger()
+    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).isErr
+    check settled(nil, iosb, 0, ts.sig).get == 0
 
 # An operation the test scripts: what it answers, and what was asked of it. It
 # stays pending until something settles it, unless `pollsLeft` says otherwise.

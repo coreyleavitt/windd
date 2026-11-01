@@ -466,7 +466,7 @@ suite "interrupt in a blocked synchronous call":
   ## CancelSynchronousIo can release it, so the run ends only if the wiring
   ## through windd.exe works: installInterrupt's duplicated thread handle, the
   ## region, and the cancel. The cancelled call's 995 becomes the open's stop
-  ## (ekStopped), which cli reports as the interrupt and exits 4 on; had cli
+  ## (sbStopped), which cli reports as the interrupt and exits 4 on; had cli
   ## mapped it to the I/O error path the exit would be 2 and the text a
   ## failure. The open was refused before it reached the file, so an existing
   ## target is untouched. Bounded: a removed cancel leaves windd blocked, and

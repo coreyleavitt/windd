@@ -1,34 +1,37 @@
-## R3b (F76): an operation the stop request aborted is an `ekStopped` error,
-## built where the abort is observed. Its class is exit 4 whatever the op; an
-## independent 995 (a write that was never cancelled, with or without a stop
-## pressed) is an ordinary I/O error. Nothing here reads a stop flag: the
-## classes are a function of the error values alone.
+## R3b (F76), RFC-0007 s29b: a stop is not an error value. The question layer
+## answers `Stopped`, and each adapter's exit makes it `sbStopped` once, through
+## `setback`, whose class is exit 4; an independent 995 (a write that was never
+## cancelled, with or without a stop pressed) stays an ordinary I/O error.
 
 import std/[options, unittest]
-import windd/[errors, stop]
+import vendor/results
+import windd/[errors, setback, stop]
 import ../support/teststop
 
-const aborted = 995'u32
+const
+  cancelledCode = 995'u32
+  cancelledStatus = 0xC0000120'u32   # STATUS_CANCELLED, as an Nt query returns it
 
-proc io(op: IoOp; code = aborted): WinddError =
+proc io(op: IoOp; code = cancelledCode): WinddError =
   WinddError(op: op, role: rDst, code: code, msg: "x")
 
-suite "an error the stop caused":
-  test "ekStopped is interrupted (4), and always an open-phase call (F100)":
-    # The only calls a stop cancels are the pre-copy region's; a read, a write,
-    # a set-end or a flush is never reported as stopped (the copy's own stop is
-    # Outcome.stopped), so stoppedAt takes no operation to choose.
-    for role in [rSrc, rDst]:
-      let e = stoppedAt(role)
-      check e.kind == ekStopped
-      check e.op == opOpen
-      check e.role == role
-      check failureClass(e) == ecStopped
-      check exitCode(failureClass(e)) == 4
+proc asked(e: WinddError): Asked[int] = failed(e)
+
+suite "a stop that became a setback":
+  test "sbStopped is interrupted (4), whoever it came from":
+    check classOf(Setback(kind: sbStopped)) == ecStopped
+    check exitCode(classOf(Setback(kind: sbStopped, created: true))) == 4
+
+  test "a failure keeps the class of its error":
+    check classOf(Setback(kind: sbFailed, err: io(opOpen, 5))) == ecOpen
+    check classOf(Setback(kind: sbFailed, err: io(opWrite))) == ecCopy
+    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: cancelledCode)
+    check classOf(Setback(kind: sbFailed, err: changed)) == ecUsage
 
   test "the text":
-    check $stoppedAt(rSrc, "in.img") == "interrupted while opening"
-    check $stoppedAt(rDst) == "interrupted while opening"
+    check $Setback(kind: sbStopped) == interruptedWhileOpening
+    check $Setback(kind: sbStopped, created: true) == "interrupted while opening"
+    check $Setback(kind: sbFailed, err: io(opWrite)) == $io(opWrite)
 
 suite "an independent 995 is an ordinary error":
   test "a 995 keeps its operation's class, with no stop in sight":
@@ -42,7 +45,7 @@ suite "an independent 995 is an ordinary error":
     check $io(opWrite) == "writing target at offset 0: x (error 995)"
 
   test "a refusal is not a stop":
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: aborted)
+    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: cancelledCode)
     check failureClass(changed) == ecUsage
 
 suite "copyClass classifies each error once":
@@ -58,24 +61,96 @@ suite "copyClass classifies each error once":
     check copyClass(none(WinddError), none(WinddError), true) == ecStopped
     check copyClass(none(WinddError), none(WinddError), false) == ecOk
 
-suite "observed: the region wrapper's one conversion":
-  test "an open-class 995 with the stop set is a stop":
+suite "aborted: a call that came back cancelled under the stop":
+  test "either spelling of the cancel, with the stop set":
     let ts = newTestStop()
     ts.trigger()
-    let e = ts.sig.observed(WinddError(op: opOpen, role: rSrc, endpoint: "a", code: aborted))
-    check e.kind == ekStopped
-    check e.op == opOpen
-    check e.role == rSrc
-    check e.endpoint == "a"
+    check ts.sig.aborted(cancelledCode)
+    check ts.sig.aborted(cancelledStatus)
+
+  test "no stop, no abort":
+    let ts = newTestStop()
+    check not ts.sig.aborted(cancelledCode)
+    check not ts.sig.aborted(cancelledStatus)
+    check not noStop().aborted(cancelledCode)
+
+  test "another code is never the stop's":
+    let ts = newTestStop()
+    ts.trigger()
+    check not ts.sig.aborted(5)
+    check not ts.sig.aborted(0)
+
+suite "setback: the one conversion":
+  test "Stopped becomes sbStopped, with what the exit knows of the target":
+    let stoppedCall = Asked[int].err(Stopped())
+    let plain = setback(stoppedCall, noStop())
+    check plain.isErr
+    check plain.error.kind == sbStopped
+    check not plain.error.created
+    check setback(stoppedCall, noStop(), created = true).error.created
+
+  test "an answer is the value":
+    proc answering(): Asked[int] = answered(7)
+    check setback(answering(), noStop()).get == 7
+
+  test "an open-class 995 with the stop set is a stop: a synchronous call has no Answer":
+    let ts = newTestStop()
+    ts.trigger()
+    let r = setback(asked(WinddError(op: opOpen, role: rSrc, endpoint: "a", code: cancelledCode)),
+                    ts.sig)
+    check r.error.kind == sbStopped
 
   test "the same 995 with no stop is ordinary":
     let ts = newTestStop()
-    check ts.sig.observed(io(opOpen)).kind == ekIo
-    check noStop().observed(io(opOpen)).kind == ekIo
+    check setback(asked(io(opOpen)), ts.sig).error.kind == sbFailed
+    check setback(asked(io(opOpen)), noStop()).error.kind == sbFailed
 
   test "a write or an allocation is never converted":
     let ts = newTestStop()
     ts.trigger()
-    check ts.sig.observed(io(opWrite)).kind == ekIo
-    check ts.sig.observed(io(opAlloc)).kind == ekIo
-    check ts.sig.observed(io(opOpen, 5)).kind == ekIo
+    check setback(asked(io(opWrite)), ts.sig).error.kind == sbFailed
+    check setback(asked(io(opAlloc)), ts.sig).error.kind == sbFailed
+    check setback(asked(io(opOpen, 5)), ts.sig).error.kind == sbFailed
+
+  test "a refusal is never converted, 995 or not":
+    let ts = newTestStop()
+    ts.trigger()
+    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: cancelledCode)
+    check setback(asked(changed), ts.sig).error.kind == sbFailed
+
+  test "a failure carries its error and what the exit knows of the target":
+    let r = setback(asked(io(opOpen, 5)), noStop(), created = true)
+    check r.error.err.code == 5
+    check r.error.created
+
+suite "Asked: three outcomes, and the templates that cross them":
+  proc refused(): Asked[int] = failed(io(opOpen, 5))
+  proc stoppedCall(): Asked[int] = err(Stopped())
+  proc fine(): Asked[int] = answered(3)
+  proc doneVoid(): Asked[void] = answered()
+
+  proc peeled(a: Asked[int]): Answer[bool] =
+    ## A failure is an answer: `?` peels the stop and leaves the inner Result.
+    let r = ?a
+    if r.isErr: return ok(false)
+    ok(r.get == 3)
+
+  proc passed(a: Asked[int]): Asked[string] =
+    ## A failure propagates: `through` passes both and leaves the value.
+    answered($through(a))
+
+  test "`?` passes the stop and leaves the failure to the caller":
+    check peeled(fine()).get
+    check not peeled(refused()).get
+    check peeled(stoppedCall()).isErr
+
+  test "`through` passes the stop and the failure and leaves the value":
+    check passed(fine()).get.get == "3"
+    check passed(refused()).get.error.code == 5
+    check passed(stoppedCall()).isErr
+
+  test "the void form":
+    proc viaVoid(): Asked[int] =
+      through(doneVoid())
+      answered(1)
+    check viaVoid().get.get == 1

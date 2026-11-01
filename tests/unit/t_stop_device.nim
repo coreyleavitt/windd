@@ -16,11 +16,12 @@
 
 import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, errors, stop, wide, win32, win32device, win32handle]
+import windd/[devquery, endpoint, setback, stop, wide, win32, win32device, win32handle]
 import ../support/[scratch, teststop]
 
 const
   boundMs = 15000'u32
+  stoppedMark = -2                     # what `outcome` holds for a call that answered `Stopped`
   oplockLevelRead = 1'u32
   requestFlag = 1'u32                  # REQUEST_OPLOCK_INPUT_FLAG_REQUEST: wait for a break
 
@@ -33,7 +34,7 @@ type
     stop: StopSignal
     done: Handle
     ready: Handle                 # set once the request is pending (settled only)
-    outcome: Atomic[int]          # ioctl: ok = 0, else ErrorKind ord + 1; settled: the status; -1: not pending
+    outcome: Atomic[int]          # stoppedMark; ioctl: ok = 0, failed = 1; settled: the status; -1: not pending
     thread: Thread[ptr Run]
 
 proc requestOplock(h: Handle; ov: ptr Overlapped): bool =
@@ -59,7 +60,7 @@ proc runMain(r: ptr Run) {.thread.} =
     var output: array[24, byte]
     discard setEvent(r.ready)
     let res = ioctl(r.file, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24, r.stop)
-    r.outcome.store(if res.isOk: 0 else: int(res.error.kind) + 1)
+    r.outcome.store(if res.isErr: stoppedMark elif res.get.isOk: 0 else: 1)
   of wSettled:
     var ov = Overlapped()                      # no event: the file object is signalled
     if not requestOplock(r.file, addr ov):
@@ -69,7 +70,7 @@ proc runMain(r: ptr Run) {.thread.} =
       return
     discard setEvent(r.ready)
     let st = settled(r.file, cast[ptr IoStatusBlock](addr ov)[], STATUS_PENDING, r.stop)
-    r.outcome.store(int(st))
+    r.outcome.store(if st.isErr: stoppedMark else: int(st.get))
   discard setEvent(r.done)
 
 proc scratchFile(name: string): seq[uint16] =
@@ -109,20 +110,18 @@ proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool 
   for h in [r.file, r.done, r.ready]: discard closeHandle(h)
 
 suite "devquery.ioctl on a pending request":
-  test "a stop ends a pending DeviceIoControl as ekStopped":
+  test "a stop ends a pending DeviceIoControl as the stop":
     let ts = newTestStop()
     var outcome: int
     check runBounded(wIoctl, "ioctl.bin", ts, outcome)
-    check outcome == int(ekStopped) + 1
+    check outcome == stoppedMark
 
 suite "win32handle.settled on a pending request":
-  test "a stop cancels the pending request and settles it as STATUS_CANCELLED":
+  test "a stop cancels the pending request, settles it, and answers the stop":
     let ts = newTestStop()
     var outcome: int
     check runBounded(wSettled, "settled.bin", ts, outcome)
-    check outcome != -1                          # the request was pending
-    check int32(outcome) == STATUS_CANCELLED
-    check ts.sig.cancelledByStop(ntCode(int32(outcome)))
+    check outcome == stoppedMark                 # -1 would be: never pending
 
   test "a request someone else cancels settles as cancelled, and is no stop without one":
     let path = scratchFile("settled2.bin")
@@ -133,19 +132,17 @@ suite "win32handle.settled on a pending request":
     discard cancelIoEx(h, nil)
     let ts = newTestStop()                       # never triggered
     let st = settled(h, cast[ptr IoStatusBlock](addr ov)[], STATUS_PENDING, ts.sig)
-    check st == STATUS_CANCELLED
-    check not ts.sig.cancelledByStop(ntCode(st))
+    check st.get == STATUS_CANCELLED
     discard closeHandle(h)
 
 suite "openDevice with a stop":
-  test "a stop already set aborts the open of \\\\.\\C: with ekStopped at opOpen":
+  test "a stop already set aborts the open of \\\\.\\C: with sbStopped":
     let ts = newTestStop()
     ts.trigger()
     let d = openDevice("\\\\.\\C:", "\\\\.\\C:", stop = ts.sig)
     check d.isErr
     if d.isErr:
-      check d.error.kind == ekStopped
-      check d.error.op == opOpen
+      check d.error.kind == sbStopped
 
   test "without a stop the same open succeeds":
     check openDevice("\\\\.\\C:", "\\\\.\\C:", stop = noStop()).isOk

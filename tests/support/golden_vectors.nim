@@ -15,7 +15,7 @@
 
 import std/[options, os, osproc, strutils, times]
 import vendor/results
-import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands,
+import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands, setback,
               outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32file]
 import windd/cli {.all.}
 import scratch
@@ -173,9 +173,10 @@ proc errorVectors(): seq[Vector] =
   let unread = targetPlan(tdAlways, TargetPin(seen: pkUnidentified), writeThrough = false)
   doAssert unread.isErr
   result.add ("error-identity-unreadable", complained(unread.error, "out.bin"))
-  result.add ("error-interrupted-while-opening", complained(stoppedAt(rSrc), "in.bin"))
+  result.add ("error-interrupted-while-opening", "windd: " & $Setback(kind: sbStopped) & "\n")
   result.add ("error-interrupted-created",
-              complained(stoppedAt(rDst), "out.bin", emptyTargetNote("out.bin")))
+              "windd: " & $Setback(kind: sbStopped, created: true) &
+              emptyTargetNote("out.bin") & "\n")
   result.add ("error-target-changed",
               complained(WinddError(kind: ekTargetChanged, op: opOpen, role: rDst), "out.bin"))
   result.add ("error-bad-argument", usageLine(badArgumentMsg(3)))

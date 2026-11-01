@@ -32,18 +32,28 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     # The premise: the first query really is refused on this handle.
-    check queryProperty(h, StorageAccessAlignmentProperty, buf, noStop()).isErr
+    check queryProperty(h, StorageAccessAlignmentProperty, buf, noStop()).get.isErr
     let s = sectorSize(h, noStop())
     check s.isOk
     check s.get.isSome
     check s.get.get in fileUnitsAccepted
+    check sectorSize(h) == s.get           # windd list's form: no stop to see
 
   test "a refused adapter query is an unknown limit: the DWORD bound":
     let h = openPlain("adapter")
     doAssert h != invalidHandleValue
     defer: discard closeHandle(h)
     var buf: array[64, byte]
-    check queryProperty(h, StorageAdapterProperty, buf, noStop()).isErr
+    check queryProperty(h, StorageAdapterProperty, buf, noStop()).get.isErr
     let m = adapterMaxTransfer(h, 512, noStop())
     check m.isOk
     check m.get == dwordBound
+    check adapterMaxTransfer(h, 512) == dwordBound
+
+  test "the stop-less ioctl and property query report the refusal as themselves":
+    let h = openPlain("stopless")
+    doAssert h != invalidHandleValue
+    defer: discard closeHandle(h)
+    var buf: array[64, byte]
+    check queryProperty(h, StorageAdapterProperty, buf).isErr
+    check ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr buf[0], buf.len).isErr

@@ -27,18 +27,18 @@ suite "settled never reads a pending status as the answer (F71, F101)":
   test "a wait the OS refuses on a request still pending is a failure":
     var iosb = pendingIosb()
     let st = settled(nil, iosb, STATUS_PENDING, noStop())
-    check st == STATUS_INVALID_HANDLE
-    check st < 0
+    check st.get == STATUS_INVALID_HANDLE
+    check st.get < 0
 
   test "the same with a stop that can wake the wait":
     var iosb = pendingIosb()
     let ts = newTestStop()
     let st = settled(nil, iosb, STATUS_PENDING, ts.sig)
-    check st == STATUS_INVALID_HANDLE
+    check st.get == STATUS_INVALID_HANDLE
 
   test "a refused wait on a request that did complete reads its status":
     var iosb = IoStatusBlock(status: cast[pointer](0'u))
-    check settled(nil, iosb, STATUS_PENDING, noStop()) == 0
+    check settled(nil, iosb, STATUS_PENDING, noStop()).get == 0
 
 suite "queryIdentity keeps the stream of a very long name (F35, F70)":
   proc longDir(): string =
@@ -64,7 +64,7 @@ suite "queryIdentity keeps the stream of a very long name (F35, F70)":
                         FILE_ATTRIBUTE_NORMAL, nil)
     doAssert h != invalidHandleValue, "could not create the stream (error " & $getLastError() & ")"
     doAssert (file.len - 4) > 1100
-    let id = queryIdentity(h, rSrc, noStop())
+    let id = queryIdentity(h, noStop())
     discard closeHandle(h)
     check id.isOk
     check id.get.isSome

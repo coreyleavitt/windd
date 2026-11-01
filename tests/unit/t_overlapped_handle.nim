@@ -84,7 +84,7 @@ suite "queries on an overlapped handle":
       check h != invalidHandleValue
       if h != invalidHandleValue:
         let r = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr lengths[k],
-                      sizeof lengths[k], noStop())
+                      sizeof lengths[k])
         discard closeHandle(h)
         check r.isOk
         if r.isOk: check r.get == 8

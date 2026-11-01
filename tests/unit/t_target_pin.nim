@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, identity, probe, stop, win32, win32error, win32file, win32handle]
+import windd/[admit, endpoint, errors, identity, probe, setback, stop, win32, win32error, win32file, win32handle]
 import ../support/[scratch, teststop]
 
 proc fresh(name: string): string =
@@ -197,10 +197,10 @@ suite "the buffered reopen keeps the pin (F54)":
     check readFile(path) == "THEIRS"
 
 suite "an open that created the target says so (R4a, F91)":
-  ## `OpenError.created`: the file exists, empty, because a handle of this open
+  ## `Setback.created`: the file exists, empty, because a handle of this open
   ## made it, however the open then failed.
 
-  proc openRaw(path: string; hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =
+  proc openRaw(path: string; hooks: OpenHooks; stop: StopSignal): Result[Win32File, Setback] =
     openTargetFile(path, path, pinOf(path), hooks = hooks, stop = stop)
 
   test "a stop that aborts the open after CREATE_NEW is a stop, and created":
@@ -212,7 +212,7 @@ suite "an open that created the target says so (R4a, F91)":
       995'u32                       # the cancelled call
     let r = openRaw(path, hooks, ts.sig)
     check r.isErr
-    check r.error.err.kind == ekStopped
+    check r.error.kind == sbStopped
     check r.error.created
     check fileExists(path) and getFileSize(path) == 0
 
@@ -242,7 +242,7 @@ suite "an open that created the target says so (R4a, F91)":
       995'u32
     let r = openRaw(path, hooks, ts.sig)
     check r.isErr
-    check r.error.err.kind == ekStopped
+    check r.error.kind == sbStopped
     check not r.error.created
 
 suite "the dangling-link re-probe returns its own error (R4b, F92)":
@@ -259,21 +259,19 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
   test "a stop during the re-probe is a stop, not a changed target":
     let path = danglingLink("reprobestop")
     var hooks = realHooks()
-    hooks.reprobe = proc (path: string; role: Role; stop: StopSignal
-                         ): Result[Probed, WinddError] =
-      err(stoppedAt(role))
-    let r = openPinned(path, hooks)
+    hooks.reprobe = proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
+      err(Stopped())
+    let r = openTargetFile(path, path, pinOf(path), hooks = hooks, stop = noStop())
     check r.isErr
-    check r.error.kind == ekStopped
-    check failureClass(r.error) == ecStopped
+    check r.error.kind == sbStopped
+    check classOf(r.error) == ecStopped
     check "target changed" notin $r.error
 
   test "any other error of the re-probe is reported as itself":
     let path = danglingLink("reprobefail")
     var hooks = realHooks()
-    hooks.reprobe = proc (path: string; role: Role; stop: StopSignal
-                         ): Result[Probed, WinddError] =
-      err(win32Error(opOpen, role, 0, 5'u32))
+    hooks.reprobe = proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
+      failed(win32Error(opOpen, role, 0, 5'u32))
     let r = openPinned(path, hooks)
     check r.isErr
     check r.error.kind == ekIo
@@ -460,8 +458,8 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     let r = openSourceFile(path, path, stop = noStop(), hooks = refusing(ERROR_ACCESS_DENIED))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.code == ERROR_ACCESS_DENIED
+    check r.error.err.kind == ekIo
+    check r.error.err.code == ERROR_ACCESS_DENIED
     check "read-only" notin $r.error
 
 suite "the open table, for what no other test reaches (F96)":
@@ -469,8 +467,8 @@ suite "the open table, for what no other test reaches (F96)":
     let path = fresh("srcabsent") / "t.bin"
     let r = openSourceFile(path, path, stop = noStop(), hooks = realHooks())
     check r.isErr
-    check r.error.kind == ekIo
-    check r.error.code == ERROR_FILE_NOT_FOUND
+    check r.error.err.kind == ekIo
+    check r.error.err.code == ERROR_FILE_NOT_FOUND
 
   test "conv=nocreat, absent and still absent: the open's own failure, nothing created":
     let path = fresh("nocreatabsent") / "t.bin"

@@ -1,7 +1,7 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 implement slices   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 13 of 66 done and pushed, through s32 (last gated sha 4883af7). Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). s33 is in progress. Next: s29a, s29b, s30a, s30b. The gate also runs `dev.ps1 rules`.
+- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 14 of 66 done and pushed, through s33 (last gated sha e28a598). Host CI green at 5e612a0 (s2b) and eb48c08 (s3b2). s29a is committed at fb0954e with its gate running. Next: s29b, s30a, s30b. The gate also runs `dev.ps1 rules`.
 - **Resume:** `/loop implement the next unimplemented RFC-0007 slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/20 done, 16 remaining"); stop when every slice is implemented. do not defer anything, come to me only if you're stuck on a decision that doesnt have a clear best in class phd level design. do research when things are unclear as well (use fable only for that or very hard slices)`
 - **Open forks:** none.
 
@@ -20,6 +20,7 @@
 - s2b: fact l is false: a Defect through `raises: []` frames skips destructors, while `finally` and `defer` run. `--rangeChecks` does not guard unsigned targets, so each new unsigned conversion is proven in range at its site. Definition of done item 4 is a back-to-back run against a 9945ae2 build, bound 5%, because the absolute figure drifts between sessions.
 - s31: the leaf's attributes are asked once, where the old code asked twice on one path; output differs only if a read-only file appears between the two old calls (access denied instead of the read-only text; nothing is written either way). `settle` is the one place that maps a Verdict to an OpenFailure, and the code compares and refusal text live in `next` and `settle` for s11c3 and s17b. `TargetDisposition` lives in probetypes.nim.
 - s32: `Endpoint.facts` and `inner` are private with same-named getters; `newMemEndpoint` and `newManualEndpoint` take `length` and `caps`. `FaultEndpoint.cancel` only signals, so `poll` stays false until `finish`.
+- s29a: fact x holds. Three answers are deliberately discarded for s29b's conversion to replace: `awaitOverlapped`, the win32file probe and `win32handle.settled`. Two sites still convert a stop with `cancelledByStop`: the probe and `ioctlFailure`. devquery's alias is now `DeviceAnswer`, which goes in s29b. Close F85 in s12a using the row's new wording.
 - s20b: e2e helpers are `ChildRun`, `field`, `linesOf`, `readTrace` and `scratchPath` in tests/support.
 - s0c: trace goldens are stored masked in tests/golden/trace/. Regenerate only through `pwsh -NoProfile -File dev.ps1 test tests/support/trace_golden_regen.nim`, and a slice that changes trace text amends the RFC-0001 Trace contract in the same commit.
 
@@ -40,6 +41,10 @@
 - `shielded(stop, quiet, body)` binds a stop-blind signal, so the shield means one thing to the handler and the waits, and 0002's post-stop ioctls can run. `probeUnbuffered` splits to fit it.
 - s29a: a refused wait becomes a poll on the stop's wake, never a cancel without a stop, which keeps F88.
 - s11a1 closes F31's second clause: an NT access denial on a device gets the hint. A deliberate output change.
+
+## Defects found during the grind, to fix before RFC-0007 closes
+
+- A first CREATE_NEW open that is refused, followed by a buffered reopen that creates the file and then stops, omits the "empty target was created" note. It predates this RFC; s29b kept it for byte-identity (`remade` in `openSteps`). Fix it with a test, as its own commit, after s30b.
 
 ## Known defect in another RFC
 

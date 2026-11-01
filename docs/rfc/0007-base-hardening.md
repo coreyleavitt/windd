@@ -132,7 +132,7 @@ body  = "Closes F97's first half and F83. A `Region` (lock, cancellable, shield 
 [[slice]]
 id    = "s30b"
 title = "The shield pinned by a test: the write probe runs shielded"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_probe_shield.nim"
 body  = "Closes F97's second half. Test-only: `hooks.refuseProbe` runs inside the shield (`probeWrite`, s30a), so the test builds a signal with its own Region and a hook that closes over it and asserts `isShielded(stop)` during the write probe; the target is empty or absent, because a target with data takes the read probe and no shield. Removing the shield turns it red. Modules: tests/unit/t_probe_shield.nim (new). Needs: s30a. Gate: tests/unit/t_probe_shield.nim."
 

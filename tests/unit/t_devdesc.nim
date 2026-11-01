@@ -224,21 +224,10 @@ suite "VOLUME_DISK_EXTENTS":
     put32(b, 0, 0xFFFFFFFF'u32)
     check parseDiskExtents(b, b.len).get.extents.len == 2
 
-suite "STORAGE_DEVICE_NUMBER":
-  test "decodes and rejects a short reply":
-    var b = newSeq[byte](12)
-    put32(b, 0, 7)
-    put32(b, 4, 3)
-    put32(b, 8, 0xFFFFFFFF'u32)
-    let d = parseDeviceNumber(b, 12).get
-    check d.deviceType == 7 and d.deviceNumber == 3
-    check parseDeviceNumber(b, 11).isNone
-
 suite "returned beyond the buffer":
   test "a byte count larger than the buffer is clamped, never read past":
     var b = newSeq[byte](12)
     put32(b, 4, 3)
-    check parseDeviceNumber(b, 1000).get.deviceNumber == 3
     check parseGeometryEx(b, 1000).diskSize.isNone
     check parseDriveLayout(b, 1000).len == 0
     check parseDiskExtents(b, 1000).get.extents.len == 0
@@ -278,14 +267,6 @@ suite "one byte short of each field":
     check parseGeometryEx(b, 24).bytesPerSector == some(512'u32)
     check parseGeometryEx(b, 31).diskSize.isNone
     check parseGeometryEx(b, 32).diskSize == some(1_000_000'i64)
-  test "STORAGE_DEVICE_NUMBER: PartitionNumber ends @12":
-    var b = newSeq[byte](12)
-    put32(b, 0, 7)
-    put32(b, 4, 3)
-    put32(b, 8, 5)
-    for cut in [0, 3, 4, 7, 8, 11]:
-      check parseDeviceNumber(b, cut).isNone
-    check parseDeviceNumber(b, 12).get.partitionNumber == 5
 
 suite "a device-reported Size never widens the limit":
   test "a Size past the buffer is bounded by the bytes returned":

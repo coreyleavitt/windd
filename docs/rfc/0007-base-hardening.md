@@ -321,7 +321,7 @@ body  = "`func ctlCode(dev: DeviceType, fn: uint16, meth: IoMethod, acc: CtlAcce
 [[slice]]
 id    = "s14c"
 title = "Ioctl[I, O] with one call path on the overlapped ioctl, a void-output form, and the short reply as the first oOwn Cause"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "`Ioctl[I, O] = distinct uint32` with `call[I, O](h, c, input: I): Result[O, Cause]` over the overlapped ioctl (`ioctl` at devquery.nim:39-61, `awaitOverlapped` at :23-37), handling fixed-size replies and the short-reply check once; a short reply is an `oOwn` Cause with its own words. `I = void` is the form for the calls that pass nil, 0. The input type is here, not deferred: `queryProperty` (devquery.nim:63-67) passes a `StoragePropertyQuery` (win32.nim:236-238) to IOCTL_STORAGE_QUERY_PROPERTY for `sectorSize` (:80), `adapterMaxTransfer` (:111) and win32inventory.nim:100 and :122. A void-output form covers FSCTL_ALLOW_EXTENDED_DASD_IO. Three fixed-size consumers today: IOCTL_DISK_GET_LENGTH_INFO (win32device.nim:85), IOCTL_STORAGE_GET_DEVICE_NUMBER (win32inventory.nim:170), FSCTL_ALLOW_EXTENDED_DASD_IO (win32device.nim:109). Variable-length replies (win32device.nim:49 and :61, devquery.nim:86, win32inventory.nim:89, :194 and :279) keep the bytes path into devdesc, which also takes a typed `I`; `diskExtents`' two-call path (win32inventory.nim:186-214: ERROR_MORE_DATA, then the sized buffer) stays on the bytes path. Modules: devquery.nim, win32device.nim, win32inventory.nim, win32types.nim, errors.nim. Needs: s14b, s12d, s11c3. Gate: tests/unit/t_devicecap.nim."
 

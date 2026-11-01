@@ -69,6 +69,33 @@ proc ioctl*(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
   if done: answered(int(returned))
   else: ioctlFailure(stop, systemCause(failure))
 
+proc callWith[O](h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
+                 stop: StopSignal): Answer[Result[O, Cause]] =
+  ## The one call path of a typed control code: the reply `O` is the buffer, its
+  ## size is what the driver must fill, and fewer bytes is the reply truncated.
+  ## The stop stays an answer and a failure keeps the Cause read at the call;
+  ## the stop is converted to an error, if ever, by the caller's boundary.
+  when O is void:
+    let r = ?ioctl(h, code, inBuf, inSize, nil, 0, stop)
+    if r.isErr: ok(Result[void, Cause].err(r.error.cause))
+    else: ok(Result[void, Cause].ok())
+  else:
+    var reply: O
+    let r = ?ioctl(h, code, inBuf, inSize, addr reply, sizeof O, stop)
+    if r.isErr: ok(Result[O, Cause].err(r.error.cause))
+    elif r.get < sizeof O: ok(Result[O, Cause].err(truncatedReply()))
+    else: ok(Result[O, Cause].ok(reply))
+
+proc call*[O](h: WinFileHandle; c: Ioctl[void, O]; stop: StopSignal): Answer[Result[O, Cause]] =
+  ## A control code that takes no input.
+  callWith[O](h, uint32(c), nil, 0, stop)
+
+proc call*[I, O](h: WinFileHandle; c: Ioctl[I, O]; input: I;
+                 stop: StopSignal): Answer[Result[O, Cause]] =
+  ## A control code that takes `input`.
+  var arg = input
+  callWith[O](h, uint32(c), addr arg, sizeof I, stop)
+
 proc queryProperty*(h: WinFileHandle; propertyId: uint32; buf: var openArray[byte];
                     stop: StopSignal): Asked[int] =
   ## IOCTL_STORAGE_QUERY_PROPERTY, standard query; the bytes returned.
@@ -125,6 +152,9 @@ proc ioctl*(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
 proc queryProperty*(h: WinFileHandle; propertyId: uint32;
                     buf: var openArray[byte]): Result[int, WinddError] =
   unstoppable(queryProperty(h, propertyId, buf, noStop()))
+
+proc call*[O](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Cause] =
+  unstoppable(call(h, c, noStop()))
 
 proc sectorSize*(h: WinFileHandle): Option[int] =
   unstoppable(sectorSize(h, noStop()))

@@ -211,6 +211,26 @@ const
                     "discard ntQueryVolumeInformationFile(WinFileHandle(nil), nil, nil, 0, FileFsAttributeInformationClass)\n"
   infoClassLines = [3, 4, 5, 6]
 
+  # RFC-0007 s14c: a control code carries its input and reply types, so `call` takes
+  # no other. Line 6 gives a no-input code an input, 7 withholds a code's input, 8 gives
+  # it another's, 9 asks for another reply type, 10 passes a bare code. Lines 11 to 13
+  # are the controls, a correct call each.
+  ioctlPairModule = "cfIoctlPair.nim"
+  ioctlPairSource = "import vendor/results\n" &
+                    "import devquery, errors, stop, win32\n" &
+                    "const cfDisk = Ioctl[void, int64](IOCTL_DISK_GET_LENGTH_INFO)\n" &
+                    "const cfQuery = Ioctl[StoragePropertyQuery, int64](IOCTL_STORAGE_QUERY_PROPERTY)\n" &
+                    "let cfH = WinFileHandle(nil)\n" &
+                    "discard call(cfH, cfDisk, 1'i64, noStop())\n" &
+                    "discard call(cfH, cfQuery, noStop())\n" &
+                    "discard call(cfH, cfQuery, 5'i32, noStop())\n" &
+                    "let cfWrongReply: Answer[Result[int32, Cause]] = call(cfH, cfDisk, noStop())\n" &
+                    "discard call(cfH, IOCTL_DISK_GET_LENGTH_INFO, noStop())\n" &
+                    "discard call(cfH, cfDisk, noStop())\n" &
+                    "discard call(cfH, cfQuery, StoragePropertyQuery(), noStop())\n" &
+                    "let cfRightReply: Answer[Result[int64, Cause]] = call(cfH, cfDisk, noStop())\n"
+  ioctlPairLines = [6, 7, 8, 9, 10]
+
   # A structure with no class registered is refused with the message written for it, at
   # the `{.error.}` in each query (win32handle.nim), and the control (line 6, a registered
   # structure) compiles. A `when` inside a generic fires at the instantiation, so the
@@ -1746,6 +1766,19 @@ suite "the rules hold on the real sources":
     expected[jobs.len] = (infoClassModule, found)
     jobs.add checkJob("a class of one info API refused by another's query", refused,
                       infoClassModule, @[])
+
+  # The pairing (RFC-0007 s14c): each wrong line is a type mismatch.
+  block ioctlPair:
+    let refused = copyTree("ioctlPair")
+    writeFile(refused / "src" / "windd" / ioctlPairModule, ioctlPairSource)
+    var found: seq[Mutant]
+    for i, line in ioctlPairLines:
+      found.add Mutant(id: "cfIoctlPair" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (ioctlPairModule, found)
+    jobs.add checkJob("a control code called with another's input or reply refused", refused,
+                      ioctlPairModule, @[])
 
   # An unregistered structure is refused with the message written for it.
   block noClass:

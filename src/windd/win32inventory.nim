@@ -60,6 +60,10 @@ proc problemText(step: string; c: Cause): string =
   ## "reading extents: Access is denied (error 5)", as the other errors read.
   reason(ListFailure(step: step, cause: c))
 
+const ioctlDeviceNumber = Ioctl[void, DeviceNumber](IOCTL_STORAGE_GET_DEVICE_NUMBER)
+
+static: doAssert sizeof(DeviceNumber) == 12   # STORAGE_DEVICE_NUMBER
+
 proc wideAt(b: openArray[byte]; off: int): string =
   ## A NUL-terminated UTF-16 string at byte offset `off`.
   var w: seq[uint16]
@@ -164,18 +168,14 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
     if z.isErr:
       bad.add Unreadable(name: path, problem: problemText("opening", z.error))
       continue
-    var sdn: array[12, byte]
-    let sdnQuery = ioctl(borrow(z.get), IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
+    let sdnQuery = call(borrow(z.get), ioctlDeviceNumber)
     if sdnQuery.isErr:
       bad.add Unreadable(name: path,
-                         problem: problemText("reading the device number", sdnQuery.error.cause))
+                         problem: problemText("reading the device number", sdnQuery.error))
       continue
-    let dn = parseDeviceNumber(sdn, sdnQuery.get)
-    if dn.isNone:
-      bad.add Unreadable(name: path,
-                         problem: "reading the device number: the reply was truncated")
-    elif dn.get.deviceType == fileDeviceDisk:
-      let num = int(dn.get.deviceNumber)
+    let dn = sdnQuery.get
+    if dn.deviceType == fileDeviceDisk:
+      let num = int(dn.deviceNumber)
       if num notin numbers: numbers.add num
   ok((numbers: numbers, unreadable: bad))
 

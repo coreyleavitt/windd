@@ -208,6 +208,12 @@ func ctlCode*(dev: DeviceType, fn: uint16, meth: IoMethod, acc: CtlAccess): uint
   (uint32(ord(dev)) shl 16) or (uint32(ord(acc)) shl 14) or (uint32(fn) shl 2) or
     uint32(ord(meth))
 
+type
+  Ioctl*[I, O] = distinct uint32
+    ## A control code with the input it takes and the reply it gives, so a call
+    ## cannot send one code another's structure. `void` is no input or no
+    ## reply. The code is `uint32(c)`; a bare `uint32` code is the bytes path's.
+
 const
   IOCTL_DISK_GET_DRIVE_GEOMETRY_EX* = ctlCode(dtDisk, 0x28, imBuffered, caAny)
   IOCTL_DISK_GET_PARTITION_INFO_EX* = ctlCode(dtDisk, 0x12, imBuffered, caAny)

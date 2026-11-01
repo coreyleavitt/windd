@@ -84,8 +84,6 @@ type
     cylinders: uint64
     mediaType, tracksPerCylinder, sectorsPerTrack, bytesPerSector: uint32
     diskSize: uint64
-  StorageDeviceNumberRaw = object
-    deviceType, deviceNumber, partitionNumber: uint32
 
 template optField(b: openArray[byte]; limit: int; T: typedesc; f: untyped): untyped =
   ## The field `f` of `T` when it lies inside `limit`, else none.
@@ -250,14 +248,6 @@ func parseDiskExtents*(b: openArray[byte]; returned: int): Option[VolumeExtents]
 type
   DeviceNumber* = object
     deviceType*, deviceNumber*, partitionNumber*: uint32
-
-func parseDeviceNumber*(b: openArray[byte]; returned: int): Option[DeviceNumber] =
-  ## DeviceType @0, DeviceNumber @4, PartitionNumber @8.
-  let n = validBytes(b, returned)
-  if not present(n, StorageDeviceNumberRaw, partitionNumber): none(DeviceNumber)
-  else: some(DeviceNumber(deviceType: read(b, StorageDeviceNumberRaw, deviceType),
-                          deviceNumber: read(b, StorageDeviceNumberRaw, deviceNumber),
-                          partitionNumber: read(b, StorageDeviceNumberRaw, partitionNumber)))
 
 func deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
   ## The largest single ReadFile for a device: the adapter's

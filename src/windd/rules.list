@@ -41,7 +41,7 @@ raises | devdesc.nim | - | push | raise | can raise an unlisted exception: ref I
 tags | devdesc.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | layout.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | layout.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | devdesc.nim | - | func:deviceTypeClass,isCdromType,u32At,i64At,isUnit,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,parseDeviceNumber,deviceMaxTransfer | effect | can have side effects
+func | devdesc.nim | - | func:deviceTypeClass,isCdromType,u32At,i64At,isUnit,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,deviceMaxTransfer | effect | can have side effects
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | spelling.nim | - | push | raise | can raise an unlisted exception: ref IOError

@@ -58,6 +58,12 @@ type
 func ownCause*(text: string): Cause =
   Cause(origin: oOwn, text: text)
 
+const replyTruncatedMsg* = "the reply was truncated"
+
+func truncatedReply*(): Cause =
+  ## A device answered a fixed-size question with fewer bytes than the structure.
+  ownCause(replyTruncatedMsg)
+
 func win32Cause*(code: Win32Code; text = ""): Cause =
   ## A code, with windd's own words or none. `win32error.systemCause` is the one
   ## that resolves the system's text.

@@ -64,12 +64,14 @@ proc volumeExtentsAnswered(h: WinFileHandle; stop: StopSignal): Answer[bool] =
   let r = ?ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
   ok(r.isOk or r.error.cause.isWin32(errMoreData))
 
-proc queryFailure(e: WinddError; spelling, context: string): WinddError =
+proc queryFailure(c: Cause; spelling, context: string): WinddError =
   ## A device query that failed during the open, as the open's error: the
   ## spelling stamped on, in the open's words.
-  result = e
-  result.endpoint = spelling
-  result.context = context
+  WinddError(op: opOpen, role: rSrc, endpoint: spelling, context: context, cause: c)
+
+const
+  ioctlDiskLength = Ioctl[void, int64](IOCTL_DISK_GET_LENGTH_INFO)
+  ioctlAllowDasd = Ioctl[void, void](FSCTL_ALLOW_EXTENDED_DASD_IO)
 
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Asked[Win32Device] =
@@ -83,13 +85,10 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   var owned = move(made.get)   # closed by any failure below; the endpoint is made at the end
   let h = borrow(owned)
 
-  var length: int64
-  let lenQuery = ?ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr length, sizeof length, stop)
+  let lenQuery = ?call(h, ioctlDiskLength, stop)
   if lenQuery.isErr:
     return failed(queryFailure(lenQuery.error, spelling, "reading the device length"))
-  if lenQuery.get < sizeof length:
-    return failed(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
-                             cause: ownCause("reading the device length: the reply was truncated")))
+  let length = lenQuery.get
 
   let probing = spec == esPath and not isCdromType(deviceType)
   var extents = false
@@ -104,7 +103,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
     # Without this, reads stop at the file system's idea of the volume's end
     # and the trailing sectors are unreadable. Refusal is harmless: the
     # length above already covers the partition (a stopped call is not a refusal).
-    discard ?ioctl(h, FSCTL_ALLOW_EXTENDED_DASD_IO, nil, 0, nil, 0, stop)
+    discard ?call(h, ioctlAllowDasd, stop)
 
   let unitOpt = ?sectorSize(h, stop)
   if unitOpt.isNone:

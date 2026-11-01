@@ -50,14 +50,14 @@ id    = "s2a"
 title = "Inventory and devdesc sums saturate, so a corrupt driver extent still prints partial data once the overflow checks turn on"
 state = "pending"
 gate  = "tests/unit/t_inventory_render.nim"
-body  = "Decided: saturate, not validate. Every int64 sum, product and bound check that consumes a driver-returned extent or partition value (the `i64At` reads at devdesc.nim:140, :156 and :196, and their consumers in inventory.nim's `extentsByPartition` join at inventory.nim:128-136, `extentsOn` at inventory.nim:255-257, `firstOffset` at win32inventory.nim:331-334 (a `min`, no sum) and win32inventory's size handling; the commit lists each site found) saturates at int64.high instead of wrapping, so with s2b's overflow checks a corrupt extent cannot become exit 6 where today it prints partial data (cli.nim:266-267, 'Partial information is still the answer'). New vector in t_inventory_render: 'corrupt extent still prints partial data' (two extents whose lengths overflow int64; the disk is listed with a saturated size and the list still exits 0). Lands before the checks turn on, so it is green on both sides of s2b. Modules: devdesc.nim, inventory.nim, tests/unit/t_inventory_render.nim. Needs: s0a. Gate: tests/unit/t_inventory_render.nim."
+body  = "Decided: saturate, not validate. Every int64 sum, product and bound check that consumes a driver-returned extent or partition value (the `i64At` reads at devdesc.nim:140, :156 and :196, and their consumers in inventory.nim's `extentsByPartition` join at inventory.nim:128-136, `extentsOn` at inventory.nim:255-257, `firstOffset` at win32inventory.nim:331-334 (a `min`, no sum) and win32inventory's size handling; the commit lists each site found) saturates at int64.high instead of wrapping, so a corrupt extent prints partial data, where today the overflow check turns it into a Defect that exits 1 and, after s2b, would exit 6 (cli.nim:266-267, 'Partial information is still the answer'). New vector in t_inventory_render: 'corrupt extent still prints partial data' (two extents whose lengths overflow int64; the disk is listed with a saturated size and the list still exits 0). It is red today, when the overflow is a Defect that exits 1. Modules: devdesc.nim, inventory.nim, tests/unit/t_inventory_render.nim. Needs: s0a. Gate: tests/unit/t_inventory_render.nim."
 
 [[slice]]
 id    = "s2b"
 title = "The shipped exe keeps its runtime checks, and a Defect is a reported internal error with exit 6"
 state = "pending"
 gate  = "tests/e2e/t_internal_error.nim"
-body  = "Modules: nim.cfg, src/windd.nim, src/windd/cli.nim, errors.nim, help.nim, faults.nim, tests/e2e/t_internal_error.nim (new), tests/unit/t_compile_rules.nim, bench/checks.ps1, docs/rfc/0001-review.md. nim.cfg: the five check lines (boundChecks, overflowChecks, rangeChecks, objChecks, fieldChecks) plus `--assertions:on`, unconditional, so unit builds and the exe are identical; only `--stacktrace:off` sits under `@if release`; never -d:danger; `--panics` stays unset (off); the exception mode is pinned in nim.cfg once fact j is probed. A lint in t_compile_rules asserts the check lines are not inside any `@if`, and a build-flag equivalence lint asserts the release exe and the seam exe differ only by -d:winddNobufSeam and that nothing in tools/container.ps1, dev.ps1 or nim.cfg sets -d:danger, --checks:off or --panics:on. src/windd.nim: the handler is total. Today windd.nim:6-15 calls `commandLineArgs()` (:8), handles its failure, calls `runCli` (:13) and runs `interruptDone()` on both paths (:11, :14); `installInterrupt` is not here but is runCli's `installStop` parameter (cli.nim:240), called for `aCopy` only (:273). One `except Exception` (a Defect or a CatchableError that escaped) wraps `commandLineArgs`, the usage branch and `runCli` together; inside it the message goes to stderr through output.nim inside a nested last-resort `try ... except Exception: discard`, then the exit code is 6 unconditionally; interruptDone() still runs. The message says where the run was: cli.nim exports a three-valued `Phase` (before the copy, when an empty target may have been created; during; after, set where `copy` returns at cli.nim:214), so a Defect in the summary is still exit 6 but says the copy had finished, and one before the copy says a target may exist. errors.nim: ExitClass gains ecInternal, mapped to 6 in exitCode. help.nim: one exit line (the golden is regenerated and the diff is that line only). faults.nim: two seam-only Defect markers. The first's trigger is a real IndexDefect from a bounds check on a runtime-sized seq, reached through at least two `raises: []` frames (engine, then an endpoint method, then faults), never a constant the compiler folds; it is one-shot (it settles its record, then raises once), so a `finish` re-entered by the drain (engine.nim:51-58) cannot skip the other slot, and t_internal_error asserts both slots finished. The second's trigger is an int64 overflow computed from a runtime value, for the overflow case. The release exe has no Defect trigger: its exit-6 liveness rests on the build-flag equivalence lint plus the seam run, and the release run asserts the help line only. Rule: the console handler thread (interrupt.nim:63-107) is outside the shell, so its body stays Defect-free by construction (it indexes nothing and allocates nothing; reviewed, and listed review-only in the property table). Rangechecks audit: list and review every narrowing conversion in src/windd alongside the offset math (int64 to uint32/DWORD at the ioctl and read/write sites in win32io, win32file, win32device, devquery and win32inventory; `uint32(unit)` at win32file.nim:348; `uint32(status)` at probe.nim:20 and win32handle.nim:28 and :118; the `uint16` UNICODE_STRING lengths at win32inventory.nim:242-243 and :250; `int32(s.len)` at wide.nim:9, :12, :16, :26-27 and :31; `DWORD(w.len - 1)` at output.nim:36), each either proven in range by an earlier check or accepted as a Defect. t_internal_error runs the release exe and the seam exe: bounds and overflow Defects both exit 6 with a message and no stack. Red-when-removed: it builds the seam exe a second time with `--overflowChecks:off` on the command line (which beats the cfg) and asserts the overflow case no longer exits 6. t_internal_error is also in the gates of s6a, s6b and s6c (they push raises: [] on the frames fact j is about). Bench: bench/checks.ps1 on the SAME sha built with and without the check lines; the figure is process CPU time, median of N; a delta under 2% is acceptable; above it, local `{.push boundChecks: off.}` on the named hot kernel, never global. The RFC-0001 exit-table change is recorded as an amendment note appended to docs/rfc/0001-review.md in this same commit (heading 'Amendments', naming exit 6 and pointing at this RFC's Exit table change), not as a silent edit of 0001's table text. Probe first: fact a; fact j's probe asserts the stronger property that no statement after the raising call executes; fact l scopes the exit-6 promise; fact u (what an escaping exception does at the stdcall boundary) records why the handler thread is review-only. Needs: s1 (fact j), s2a, s0a, s0b. Gate: tests/e2e/t_internal_error.nim."
+body  = "Evidenced before this slice: the compiler's config (C:/nim/2.2.10-patched/config/nim.cfg:72-94 in the project image) turns the checks off only under danger or quick, so -d:release already keeps them and an overflow in today's exe is an OverflowDefect that exits 1, the refusal code. This slice therefore pins a policy nothing holds and gives a Defect its own exit; it does not turn checks on. Modules: nim.cfg, src/windd.nim, src/windd/cli.nim, errors.nim, help.nim, faults.nim, tests/e2e/t_internal_error.nim (new), tests/unit/t_compile_rules.nim, bench/checks.ps1, docs/rfc/0001-review.md. nim.cfg: the five check lines (boundChecks, overflowChecks, rangeChecks, objChecks, fieldChecks) plus `--assertions:on`, unconditional, so unit builds and the exe are identical; only `--stacktrace:off` sits under `@if release`; never -d:danger; `--panics` stays unset (off); the exception mode is pinned in nim.cfg once fact j is probed. A lint in t_compile_rules asserts the check lines are not inside any `@if`, and a build-flag equivalence lint asserts the release exe and the seam exe differ only by -d:winddNobufSeam and that nothing in tools/container.ps1, dev.ps1 or nim.cfg sets -d:danger, --checks:off or --panics:on; a grep of src/windd allows a `{.push ...Checks: off.}` only on a hot kernel this slice names. src/windd.nim: the handler is total. Today windd.nim:6-15 calls `commandLineArgs()` (:8), handles its failure, calls `runCli` (:13) and runs `interruptDone()` on both paths (:11, :14); `installInterrupt` is not here but is runCli's `installStop` parameter (cli.nim:240), called for `aCopy` only (:273). One `except Exception` (a Defect or a CatchableError that escaped) wraps `commandLineArgs`, the usage branch and `runCli` together; inside it the message goes to stderr through output.nim inside a nested last-resort `try ... except Exception: discard`, then the exit code is 6 unconditionally; interruptDone() still runs. The message says where the run was: `runCli(args, phase: var Phase)` writes a local the shell owns, so there is no cli global; `Phase` has four values (phNoCopy, the initial one, so a Defect in `list` or `--help` claims nothing about a target; before the copy, set at `aCopy`, when an empty target may have been created; during; after, set where `copy` returns at cli.nim:214), so a Defect in the summary is still exit 6 but says the copy loop had finished (the final flush at :226 is still ahead), and one before the copy says a target may exist. errors.nim: ExitClass gains ecInternal, mapped to 6 in exitCode. help.nim: one exit line (the golden is regenerated and the diff is that line only). faults.nim: three seam-only Defect markers, one per phase the message claims. The first's trigger is a real IndexDefect from a bounds check on a runtime-sized seq in a transfer method, reached through at least two `raises: []` frames (engine, then an endpoint method, then faults), never a constant the compiler folds, while the other slot is pending on a `.hang.`-style record; it is one-shot (it settles its record, then raises once), so a `finish` re-entered by the drain (engine.nim:51-58) cannot skip the other slot, and 'both slots finished' is observable: without the drain's cancel and finish the process hangs and the vector's time bound goes red. The second is an int64 overflow computed from a runtime value in `flush`, which runs after `copy` returned (cli.nim:226), so the message says the copy loop had finished. The third is in the `storage` hook after CREATE_NEW, so the message says a target may exist and the empty target does. The release exe has no Defect trigger: its exit-6 liveness rests on the build-flag equivalence lint plus the seam run, and the release run asserts the help line only. Rule: the console handler thread (interrupt.nim:63-107) is outside the shell, so its body stays Defect-free by construction (it indexes nothing and allocates nothing; reviewed, and listed review-only in the property table). Rangechecks audit: list and review every narrowing conversion in src/windd alongside the offset math (int64 to uint32/DWORD at the ioctl and read/write sites in win32io, win32file, win32device, devquery and win32inventory; `uint32(unit)` at win32file.nim:348; `uint32(status)` at probe.nim:20 and win32handle.nim:28 and :118; the `uint16` UNICODE_STRING lengths at win32inventory.nim:242-243 and :250; `int32(s.len)` at wide.nim:9, :12, :16, :26-27 and :31; `DWORD(w.len - 1)` at output.nim:36), each either proven in range by an earlier check or accepted as a Defect. t_internal_error runs the release exe and the seam exe: each marker exits 6 with its phase's message and no stack. Red-when-removed: it builds the seam exe a second time with `--overflowChecks:off` on the command line (which beats the cfg) and asserts the overflow case no longer exits 6. t_internal_error is also in the gates of s6a, s6b and s6c (they push raises: [] on the frames fact j is about). Bench: bench/checks.ps1 on the SAME sha built as shipped and with the checks overridden off on the command line, which records the cost the exe keeps paying; the figure is process CPU time, median of N; a delta under 2% is acceptable; above it, local `{.push boundChecks: off.}` on the named hot kernel, never global. The RFC-0001 exit-table change is recorded as an amendment note appended to docs/rfc/0001-review.md in this same commit (heading 'Amendments', naming exit 6 and pointing at this RFC's Exit table change), not as a silent edit of 0001's table text. Fact j's probe asserts the stronger property that no statement after the raising call executes; fact l scopes the exit-6 promise. Needs: s1 (fact j), s2a, s0a, s0b. Gate: tests/e2e/t_internal_error.nim."
 
 [[slice]]
 id    = "s3a"
@@ -85,56 +85,56 @@ id    = "s3c"
 title = "Probed moves to probetypes.nim and the Tracer file sink moves to tracewriter.nim, so trace stops importing probe and the environment"
 state = "pending"
 gate  = "tests/unit/t_trace.nim"
-body  = "`Probed` (probe.nim:10-15) moves to a new pure leaf probetypes.nim, and openplan.nim (`targetPin` takes a `Probed`, openplan.nim:67) imports it instead of probe; ObjectKind stays in endpoint.nim:33 here and moves to openinfo.nim in s33. trace.nim splits: the pure formatters (probeLine at trace.nim:55-66 and the other *Line procs) stay; the Tracer file sink (trace.nim:12-18 and :38-49: File, writeLine, flushFile; raises IOError), `newTracer` (:32-34), tracerFromEnv (:36, getEnv) and `traceTargetRefused` (:20-30, which imports spelling for `isDeviceEndpoint` and is also used by faults.nim:56) move to a new tracewriter.nim (decided: not cli.nim), which swallows IOError explicitly so the sink satisfies raises: []; faults.nim follows the move. Without the last move trace still reaches win32 through spelling and wide (trace.nim:9), and s4's poison and s5c's `tags: []` fail. t_trace.nim splits into a pure half (the formatters, still the byte-for-byte oracle) and a sink half (tests/unit/t_tracewriter.nim, new). probetypes.nim and tracewriter.nim are classified in rules.list in this commit (probetypes raises and tags; tracewriter raises only, since it does file I/O). `targetPin`'s raiseAssert (openplan.nim:77-78, F99) is not here: s31 removes it by construction. Modules: trace.nim, probe.nim, probetypes.nim, tracewriter.nim, openplan.nim, faults.nim, cli.nim, tests/unit/t_trace.nim, tests/unit/t_tracewriter.nim. Output byte-identical; the golden literals in t_trace.nim are unchanged and s0c compares the exe. Needs: s1, s0c. Gate: tests/unit/t_trace.nim."
+body  = "`Probed` (probe.nim:10-15) and the `ObjectKind` it holds (endpoint.nim:33) move to a new pure leaf probetypes.nim, and openplan.nim (`targetPin` takes a `Probed`, openplan.nim:67) imports it instead of probe. trace.nim splits: the pure formatters (probeLine at trace.nim:55-66 and the other *Line procs) stay; the Tracer file sink (trace.nim:12-18 and :38-49: File, writeLine, flushFile; raises IOError), `newTracer` (:32-34), tracerFromEnv (:36, getEnv) and `traceTargetRefused` (:20-30, which imports spelling for `isDeviceEndpoint` and is also used by faults.nim:56) move to a new tracewriter.nim (decided: not cli.nim), which swallows IOError explicitly so the sink satisfies raises: []; faults.nim follows the move. Without the last move trace still reaches win32 through spelling and wide (trace.nim:9), and s4's poison and s5c's `tags: []` fail. t_trace.nim splits into a pure half (the formatters, still the byte-for-byte oracle) and a sink half (tests/unit/t_tracewriter.nim, new). probetypes.nim and tracewriter.nim are classified in rules.list in this commit (probetypes raises and tags; tracewriter raises only, since it does file I/O). `targetPin`'s raiseAssert (openplan.nim:77-78, F99) is not here: s31 removes it by construction. Modules: trace.nim, probe.nim, probetypes.nim, endpoint.nim, tracewriter.nim, openplan.nim, faults.nim, cli.nim, tests/unit/t_trace.nim, tests/unit/t_tracewriter.nim. Output byte-identical; the golden literals in t_trace.nim are unchanged and s0c compares the exe. Needs: s1, s0c. Gate: tests/unit/t_trace.nim."
 
 [[slice]]
 id    = "s31"
-title = "openplan.nim holds the whole target-open decision table: Expect replaces OpenPlan's booleans, the post-failure verdict is pure, and targetPin's raiseAssert goes by construction"
+title = "openplan.nim holds the whole target-open decision table: Expect replaces OpenPlan's booleans, a pure step function owns the open's decisions and order, and targetPin's raiseAssert goes by construction"
 state = "pending"
 gate  = "tests/unit/t_open_plan.nim"
-body  = "Closes F96 and F99. `OpenPlan`'s three booleans (openplan.nim:40-47: `absentMeansChanged`, `existsMeansChanged`, `openedMeansChanged`, beside `expect: Option[FileIdentity]` at :37) become one variant `Expect = exNothing | exPinned(id: FileIdentity) | exNoLeaf | exLeafAppeared`: a source or conv=excl expects nothing; OPEN_EXISTING of a probed file is pinned; CREATE_NEW where the probe saw nothing expects no leaf; OPEN_EXISTING where the probe saw nothing means any handle is a leaf that appeared. Two pure steps take the decisions `openHandle` (win32file.nim:148-203) makes today: `beforeOpen(plan, baseFacts): Option[refusal]` (the new stream on a link, :160-173, decided from the base path's attributes) and `afterOpenFailure(plan, code, leaf: set[LeafFact]): Verdict` with `Verdict = vOpened | vChanged | vReprobe | vRefused | vFailed(code, fallsBack)`, over the code and what `getFileAttributesW` said of the leaf (:180-203: present, reparse point, read-only); the reprobe that tells a dangling link from a leaf that appeared (:189-194) is a second pure step over the reprobe's result. `openHandle` becomes the I/O around the table. t_open_plan enumerates Expect x code class x LeafFact. F99: `DstRoute` (admit.nim:13-15) becomes `dsNull | dsFile(pin: TargetPin)` and `admitTarget` (admit.nim:46) takes the `Probed`, so `targetPin` (openplan.nim:67-78) has no unreachable arm and its `raiseAssert` goes. `CopyPolicy.excl` and `.nocreat` (operands.nim:345) become one `TargetDisposition` (openplan.nim:11-14) set at parse; the if-chain at cli.nim:112 lets excl silently beat nocreat today, and that precedence is kept, byte-identical. `FileOptions.writeThrough` (win32file.nim:71) folds into a plan input. Codes stay uint32 and the refusals stay text until s11c3 and s17b retype them. Modules: openplan.nim, win32file.nim, admit.nim, operands.nim, cli.nim, tests/unit/t_open_plan.nim, tests/unit/t_target_pin.nim, tests/unit/t_admit.nim. Output byte-identical. Needs: s3c. Gate: tests/unit/t_open_plan.nim."
+body  = "Closes F96 and F99. `OpenPlan`'s three booleans (openplan.nim:40-47: `absentMeansChanged`, `existsMeansChanged`, `openedMeansChanged`, beside `expect: Option[FileIdentity]` at :37) become one variant `Expect = exNothing | exPinned(id: FileIdentity) | exNoLeaf | exLeafAppeared`: a source, or conv=excl of a probed file, expects nothing; OPEN_EXISTING of a probed file is pinned; CREATE_NEW where the probe saw nothing expects no leaf; OPEN_EXISTING where the probe saw nothing means any handle is a leaf that appeared. `openHandle` (win32file.nim:148-203) becomes a loop over a pure step function that also owns the order of the I/O, so it holds no decision: `next(plan, facts: OpenFacts): Step`, with `Step = sNeed(nBaseAttrs | nOpen | nLeafAttrs | nReprobe) | sVerdict(Verdict)`, and `OpenFacts` holding an Option per answer (the base path's attributes, the open's outcome as opened or failed(code, attempted), the leaf's attributes, the reprobe's kind). `attempted` is false for a `refuseOpen` hook, because today the leaf is asked about only when CreateFileW really ran (:181), so the seam's `.swap.` and `.nobuf.` path keeps which open reports a change. `Verdict = vAccept | vChanged | vDangling | vStreamOnLink | vReadOnly(code) | vFailed(code)`: the new stream on a link (:160-173), the post-failure table over the code and the leaf (:180-203), and the reprobe that tells a dangling link from a leaf that appeared (:189-194). A reprobe that fails or stops returns at once, as at :191. `fallsBack(code, phase)` stays with its callers and is not an arm; vReadOnly is a refusal in phOpen with code 5 (:201-202), not a target refusal. One more pure step, `afterInfo(plan, identity): Verdict`, takes the checks on the handle (:324, :325 and `verifyPinned` :231), after `verifyIsFile` and `readInfo` as today so their errors keep precedence. t_open_plan pins sequences as well as verdicts: a source open never asks for the leaf's attributes, and it enumerates Expect x code class x leaf attributes. F99: `PinKind`, `TargetPin` and `targetPin` (openplan.nim:67-78) move to probetypes.nim, so admit stays pure before s14a; `DstRoute` (admit.nim:13-15) becomes `dsNull | dsFile(pin: TargetPin)` and `admitTarget` (admit.nim:46) takes the `Probed`, so `targetPin` has no unreachable arm and its `raiseAssert` goes. `CopyPolicy.excl` and `.nocreat` (operands.nim:345) become one `TargetDisposition` (openplan.nim:11-14) set at parse, where operands.nim:323 already refuses the pair. `FileOptions.writeThrough` (win32file.nim:71) folds into a plan input. Codes stay uint32 and the refusals stay text until s11c3 and s17b retype them. Modules: openplan.nim, probetypes.nim, win32file.nim, admit.nim, operands.nim, cli.nim, tests/unit/t_open_plan.nim, t_target_pin.nim, t_admit.nim, t_operands.nim (:263-271), t_overlapped_handle.nim (:24). Output byte-identical. Needs: s3c. Gate: tests/unit/t_open_plan.nim."
 
 [[slice]]
 id    = "s32"
-title = "Endpoint.facts private with one init, and a forwardsTo template declares a decorator's forwards; the text scan of base methods goes"
+title = "Endpoint.facts private with one init, and a decorator forwards by construction through the base methods' defaults; the text scan of base methods goes"
 state = "pending"
 gate  = "tests/unit/t_faultmethods.nim"
-body  = "Closes F98 as far as the Kept verdicts allow. `Endpoint.facts` (endpoint.nim:112, public) becomes private with an exported `init(e, facts)` that each open calls once at the end: win32file.nim:406's write of `facts.created` after `adopt` goes through it (the reopen's facts carry `created` already folded), faults.nim:106 shares the value the inner endpoint was built from, and the tests that mutate facts after construction (t_engine_aligned.nim:231-275: `ShortWriter(facts: base.facts)` and `dst.facts.caps = ...`) build their endpoints with the facts they want instead. A `forwardsTo(D, inner)` template beside the base methods in endpoint.nim declares every forwarding method for a decorator type `D`; FaultEndpoint invokes it and overrides only the methods it intercepts, so the `baseMethods` list (endpoint.nim:130-135) and t_faultmethods' `staticRead` scan of `{.base` (t_faultmethods.nim:51-56) are deleted. Decided: 'pinned by the type system' is not reachable under the Kept `method` dispatch and the No-custom-macros verdict, because Nim cannot require an override without a macro; the residual rule 'add a base method, add its forward line beside it' is test-enforced (the property table says so) by t_faultmethods' behavioural half, which stays the proof, and the `fHang` forwarding branches it does not cover today get vectors. Probe first: fact v (a template can declare methods for a type passed to it); fallback: hand-written forwards with the behavioural test. Modules: endpoint.nim, faults.nim, win32file.nim, win32device.nim, nullendpoint.nim, tests/support/memendpoint.nim, tests/support/manualendpoint.nim, tests/unit/t_faultmethods.nim, tests/unit/t_engine_aligned.nim. Behaviour unchanged. Needs: s3c. Gate: tests/unit/t_faultmethods.nim."
+body  = "Closes F98. A decorator forwards by construction, with no macro and no text scan: `Endpoint` gains a private `inner: Endpoint` (nil for an adapter), and every base method's default forwards when it is set (`method setEof(e: Endpoint; n: int64) = if e.inner != nil: e.inner.setEof(n) else: <the typed not-implemented error>`), so a decorator that omits an override forwards. `decorate(e, inner)` sets it and is how FaultEndpoint is built (faults.nim:106); FaultEndpoint overrides only what it intercepts, reaches the wrapped endpoint through an exported `inner(e)` getter, and its `setEof` forward (faults.nim:154-155) is deleted. The decorator holds no facts of its own, which ends the copy F98 names: `Endpoint.facts` (endpoint.nim:112, public) becomes private, an exported `init(e, facts)` is called once at the end of each open, and a `facts(e): OpenInfo` getter follows `inner`. The five accessors (endpoint.nim:114-118) become procs, because they are exported templates that read the field from the caller's module. Readers compile unchanged (cli.nim:169, :192; trace.nim:84; faults.nim:146; the tests). Writers change: object constructions with `facts:` (win32file.nim:345, win32device.nim:129, nullendpoint.nim, the support endpoints) call `init`; win32file.nim:406's later write of `created` goes, since the reopen's facts carry `created` already folded; the tests that write after construction (t_engine_slots.nim twelve `geo.length =` sites from :23 to :165, t_engine_aligned.nim:188 and :231-275, t_plan_edges.nim:136) build their endpoints with the facts they want. `baseMethods` (endpoint.nim:130-135) and t_faultmethods' `staticRead` scan of `{.base` (t_faultmethods.nim:51-56) are deleted. Decided: this replaces the `forwardsTo` template of round 3, which could not coexist with overrides in one module. The proof is behavioural: t_faultmethods builds a decorator with no overrides over a recording endpoint, calls every method and asserts each arrived, and the `fHang` forwarding branches it does not cover today get vectors. What no machine holds is that a new base method's default carries the forward; that is one visible line beside the method and is listed as review in the property table. Modules: endpoint.nim, faults.nim, win32file.nim, win32device.nim, nullendpoint.nim, tests/support/memendpoint.nim, tests/support/manualendpoint.nim, tests/unit/t_faultmethods.nim, t_engine_slots.nim, t_engine_aligned.nim, t_plan_edges.nim. Behaviour unchanged. Needs: s3c. Gate: tests/unit/t_faultmethods.nim."
 
 [[slice]]
 id    = "s33"
 title = "endpoint.nim split: a pure openinfo.nim holds the value types, and Io's state is private to endpoint.nim"
 state = "pending"
 gate  = "tests/unit/t_engine_aligned.nim"
-body  = "Closes F73's endpoint half. A declared mechanical move. New pure openinfo.nim takes Geometry, Cap, EndpointInfo, OpenInfo, EndpointKind, Evidence and ObjectKind (endpoint.nim:31-109), so trace, plan, nobuf, openplan and admit import a module with no method machinery; endpoint.nim keeps Endpoint, Io, Waitable, Started, IoState, `arm`, `settle` and the methods (stop.nim and interrupt.nim still import it for `Waitable` until s12a moves that to win32types). Io's fields (endpoint.nim:71-77) are read-only outside endpoint.nim: `arm` (:139) and `settle` (:149) are the only writers, and `Win32Io` (win32io.nim) keeps its own `ov`. This amends s3c, which left ObjectKind in endpoint.nim; s19a, s22b and s23 cite openinfo.nim for the types it now holds. openinfo.nim joins rules.list (raises and tags) in this commit. Modules: endpoint.nim, openinfo.nim (new), rules.list, and every importer of the moved types (admit, cli, devquery, engine, faults, nobuf, nullendpoint, openplan, plan, probe, seam, trace, win32device, win32error, win32file, win32handle, win32io, tests/support). Behaviour and output unchanged. Needs: s32. Gate: tests/unit/t_engine_aligned.nim."
+body  = "Closes F73's endpoint half. A declared mechanical move. New pure openinfo.nim takes Geometry, Cap, EndpointInfo, OpenInfo, EndpointKind and Evidence (endpoint.nim:31-109; ObjectKind has already gone to probetypes.nim in s3c, with the `Probed` it describes), so trace, plan, nobuf, openplan and admit import a module with no method machinery; endpoint.nim keeps Endpoint, Io, Waitable, Started, IoState, `arm`, `settle` and the methods (stop.nim and interrupt.nim still import it for `Waitable` until s12a moves that to win32types). Io's fields (endpoint.nim:71-77) are read-only outside endpoint.nim: `arm` (:139) and `settle` (:149) write the transfer's fields, and one exported `setWake(io, wake)` is what a `newIo` calls for `wake` (win32io.nim:41, tests/support/manualendpoint.nim:63; t_engine_slots.nim:150 uses it for the F88 vector). `Win32Io` (win32io.nim) keeps its own `ov`. s19a, s22b and s23 cite openinfo.nim for the types it now holds. openinfo.nim joins rules.list (raises and tags) in this commit. Modules: endpoint.nim, openinfo.nim (new), rules.list, and every importer of the moved types (admit, cli, devquery, engine, faults, nobuf, nullendpoint, openplan, plan, probe, seam, trace, win32device, win32error, win32file, win32handle, win32io, tests/support, tests/unit/t_engine_slots.nim). Behaviour and output unchanged. Needs: s32. Gate: tests/unit/t_engine_aligned.nim."
 
 [[slice]]
 id    = "s29a"
-title = "stopwait.nim: one stop-aware wait, awaitOrStop, with four written guarantees, replacing the engine's awaitRead, win32io's cancelOnStop and win32handle's raw wait"
+title = "stopwait.nim: one stop-aware wait, awaitOrStop, with four written guarantees and Stopped and Answer in stop.nim, replacing the engine's awaitRead, win32io's cancelOnStop and win32handle's raw wait"
 state = "pending"
 gate  = "tests/unit/t_stop_wait.nim"
-body  = "Closes F95's wait half and F84. New stopwait.nim: `Won = wnDone | wnStopped` and `awaitOrStop[P](p: P; stop: StopSignal): Won`, with `wake(p): Waitable`, `cancel(p)` and `settle(p)` resolved by mixin per adapter (monomorphised: no closure, no allocation). It replaces engine.awaitRead (engine.nim:62-80), win32io.cancelOnStop and finishWin32IoUnlessStopped (win32io.nim:119-140, behind devquery.awaitOverlapped :23-37 and win32file.nim:295) and the raw wait in win32handle.settled (:30-55). Guarantees, written in the module and each pinned by a vector: (1) it never waits on a record that already polls complete; (2) no path returns with the operation pending, because the buffer must outlive it: a wait the OS refuses cancels and then settles, never the stop-blind settle F84 left at engine.nim:80; (3) `wnStopped` means the stop won and the settled result is ok or cancelled (a read that failed on its own is never hidden by a stop); (4) the kernel never writes to memory a Defect has unwound: the pre-endpoint callers (probeUnbuffered, ioctl, settled) issue and settle through one scoped helper with try/finally, closing the windows at win32file.nim:289-295, devquery.nim:56-61 and win32handle.nim:41-55. Three adapters: (Endpoint, Io); (Handle, ptr Overlapped) with its CancelIoEx form; and the file object in win32handle, whose settle keeps the rule of F71 and F101 that a pending status is never read as the answer (:53-54); a file handle the OS refuses to wait on is the one case guarantee (2) cannot reach, and it answers STATUS_INVALID_HANDLE, a failure. `Waitable` stays kind-erased, because `settled` waits on a file object beside the stop event (:44-45); s12a gives it an explicit EventHandle conversion. The engine no longer holds wait logic and no longer inspects a code (engine.nim:78). stopwait.nim joins rules.list (raises only) in this commit. Modules: stopwait.nim (new), engine.nim, win32io.nim, devquery.nim, win32handle.nim, win32file.nim, rules.list, tests/unit/t_stop_wait.nim, tests/unit/t_manual_wait.nim, tests/unit/t_cancel_real.nim, tests/unit/t_probe_stop.nim. Behaviour unchanged. Needs: s2b, s0c. Gate: tests/unit/t_stop_wait.nim."
+body  = "Closes F95's wait half and F84. New stopwait.nim owns the wait. `waitAny` and `waitFailed` move here from win32io.nim:100-117 (their callers follow: faults.nim:174, tests/support/manualendpoint.nim and the unit tests that name them), so stopwait imports only stop, endpoint (for `Waitable`, until s12a) and win32, and win32io imports stopwait with no cycle. stop.nim gains the unit type `Stopped` and `Answer[T] = Result[T, Stopped]`; devquery's alias of that name with the opposite meaning (devquery.nim:70, `Result[T, WinddError]`) is renamed here and goes in s29b. `awaitOrStop[P](p: P; stop: StopSignal): Answer[void]` replaces engine.awaitRead (engine.nim:62-80), win32io.cancelOnStop and finishWin32IoUnlessStopped (win32io.nim:119-140, behind devquery.awaitOverlapped :23-37 and win32file.nim:295) and the raw wait in win32handle.settled (:30-55). Each adapter supplies four ops, resolved by mixin and monomorphised (no closure, no allocation): `pending(p): bool`, `wake(p): Waitable`, `cancel(p)` and `settle(p): Settled`, with `Settled = sdOk | sdCancelled | sdFailed`. Guarantees, written in the module, each with its vector: (1) it never waits on a record that already polls complete (t_engine_slots:161, F55; t_probe_stop:89); (2) no path returns with the operation pending, because the buffer must outlive it, and a wait the OS refuses stays stop-aware without losing the transfer: it becomes a poll on the stop's wake alone at a short period, a transfer that completes settles uncancelled, a stop cancels and then settles, and a signal with no wake settles plainly (t_engine_slots:137, F88, whose `blindPoll` becomes one-shot so the loop ends and whose `cancel notin log` assertion stands; a new vector: a refused wait and a stop set from a thread gives err(Stopped)); (3) err(Stopped) means the stop won and the record settled sdOk or sdCancelled, while sdFailed returns ok and the caller's finish reports it, so a read that failed on its own is never hidden by a stop (t_engine_slots:86; t_stop_wait:57); (4) the kernel never writes to memory a Defect has unwound: the pre-endpoint callers (probeUnbuffered, ioctl, settled) issue and settle through one scoped helper with try/finally, closing the windows at win32file.nim:289-295, devquery.nim:56-61 and win32handle.nim:41-55 (a new vector whose body raises a Defect asserts settle ran). Each adapter lives where its record does: (Endpoint, Io) in stopwait; (Handle, ptr Overlapped), with its CancelIoEx, in win32io; the file object in win32handle, whose `pending` is the IOSB status plus a zero-timeout wait on the handle, so a handle the OS refuses to wait on is not pending and `settle` answers STATUS_INVALID_HANDLE (the one case guarantee (2) cannot reach; t_low2_win32:27-41), and whose settle keeps the rule of F71 and F101 that a pending status is never read as the answer (:53-54). The engine holds no wait logic; the code test at engine.nim:78 moves into the Io adapter's `settle`. `Waitable` stays kind-erased, because `settled` waits on a file object beside the stop event (:44-45); s12a gives it an explicit EventHandle conversion. Write the win32handle adapter first: it is the odd one, and the interface freezes against it. stopwait.nim joins rules.list (raises only) in this commit. Probe first: fact x. Modules: stopwait.nim (new), stop.nim, engine.nim, win32io.nim, devquery.nim, win32handle.nim, win32file.nim, faults.nim, rules.list, tests/support/manualendpoint.nim, tests/unit/t_stop_wait.nim, t_engine_slots.nim, t_manual_wait.nim, t_cancel_real.nim, t_probe_stop.nim, t_low2_win32.nim, t_interrupt_handler.nim, t_device_target_stop.nim, t_overlapped.nim. Behaviour unchanged. Needs: s2b, s0c. Gate: tests/unit/t_stop_wait.nim."
 
 [[slice]]
 id    = "s29b"
-title = "Stopped is a unit type, Answer[T] in the question layer, and one Setback for the pre-copy phase: the stop-to-error conversion happens once, at each adapter's exit"
+title = "Answer[T] and Asked[T] in the question layer, and one Setback for the pre-copy phase: the stop-to-error conversion happens once, at each adapter's exit"
 state = "pending"
 gate  = "tests/unit/t_stop_class.nim"
-body  = "Closes F95's conversion half and F100's first encoding. A declared atomic sweep over one encoding. `Stopped` is a unit type and `Answer[T] = Result[T, Stopped]` in the question layer (devquery, win32handle, probe), where a refused query is already an answer (devquery.nim:70-73). A call with three outcomes (ok, stopped, failed on its own: `IoctlResult`, devquery.nim:11-15; win32handle.nim:72; probe.nim:51, :70, :80, :102) nests the two and returns `Answer[Result[T, WinddError]]`: `?` peels the stop and the value left is the device's answer, so a stop can no longer be mistaken for a failure and the WinddError it holds is never a stop. So the ladders that test `error.kind == ekStopped` (devquery.nim:81, :87, :112; win32device.nim:51, :62, :110) become `?` and the hard-coded `rSrc` of `stoppedAt(rSrc)` (devquery.nim:20, :50, :95) goes. The pre-copy phase gets one result type that absorbs `OpenError` (win32file.nim:121-128): `Setback = object; created: bool; case kind: sbStopped | sbRefused(...) | sbFailed(err: WinddError)`. `Stopped` becomes `sbStopped` exactly once, at each adapter's exit, with the role the adapter knows, where `observed` sits today (probe.nim:109, win32device.nim:149, win32file.nim:415). `stop.aborted(code)` is the one predicate for a synchronous call that came back 995 under CancelSynchronousIo (today `cancelledByStop`, stop.nim:38-42, called from engine.nim:78, win32file.nim:297, win32handle.nim:87, :99, :102, :115 and :124, probe.nim:30, devquery.nim:20 and :94) and is used only inside the question layer. `ekStopped`, `stoppedAt` (errors.nim:51-58) and win32handle's `ntCode` fold of STATUS_CANCELLED into 995 (:25-28, F31's root) go (`aborted` accepts ERROR_OPERATION_ABORTED and the raw STATUS_CANCELLED until s11a1 re-signs it on Cause); cli.nim:49's `f.err.kind == ekStopped` reads `sbStopped`. `Reported` (cli.nim:26) stays the already-printed code. Exit codes and text byte-identical (s0a's goldens hold `interruptedWhileOpening` and `stoppedBeforeCopy`). Modules: stop.nim, errors.nim, devquery.nim, win32handle.nim, win32device.nim, probe.nim, win32file.nim, cli.nim, tests/unit/t_stop_class.nim, t_stop_signal.nim, t_stop_wait.nim, t_stop_device.nim, t_probe_stop.nim, t_cancel_real.nim, t_device_target_stop.nim, t_low2_win32.nim. Needs: s29a, s31. Gate: tests/unit/t_stop_class.nim."
+body  = "Closes F95's conversion half and F100's first encoding. A declared atomic sweep over one encoding. `Answer[T]` (s29a) is the question layer's result (devquery, win32handle, probe), where a refused query is already an answer (devquery.nim:70-73). A call with three outcomes (ok, stopped, failed on its own: `IoctlResult`, devquery.nim:11-15; win32handle.nim:72; probe.nim:51, :70, :80, :102) returns `Asked[T] = Answer[Result[T, WinddError]]`, named in stop.nim beside three templates, because `?` on the inner Result does not compile in a proc of this type (results.nim:1552-1561 converts only to the same error type). `?` peels the stop where a failure is an answer (`let r = ?ioctl(...); if r.isErr: return ok(false)`); `through(a)` passes both outcomes and leaves the value where a failure propagates (the probe and the open steps, win32file.nim:319-359); `failed(e)` and `answered(v)` build the two inner outcomes. They use `typeof(result)` as `?` itself does (results.nim:1552). So a stop can no longer be mistaken for a failure, the ladders that test `error.kind == ekStopped` (devquery.nim:81, :87, :112; win32device.nim:51, :62, :110) go, and so does the hard-coded `rSrc` of `stoppedAt(rSrc)` (devquery.nim:20, :50, :95). New setback.nim (imports errors and stop; errors.nim cannot hold it, because s17b's refusal.nim imports errors; joins rules.list, raises only) holds the pre-copy result, absorbing `OpenError` (win32file.nim:121-128): `Setback = object; created: bool; case kind: sbStopped | sbFailed(err: WinddError)`, where `created` is false for a probe, a source open and a device open (win32file.nim:422); the first `classOf(Setback)` (sbStopped -> ecStopped, sbFailed -> failureClass(err)), through which cli's report paths classify (cli.nim:21-24, :45-50, :52-59); and `setback(a: Asked[T], ...)`, the one conversion. `Stopped` becomes `sbStopped` exactly once, at each adapter's exit, where `observed` sits today (probe.nim:109, win32device.nim:149, win32file.nim:415). That exit also classifies the synchronous calls that never pass through the question layer (createFileW at win32file.nim:176 and win32device.nim:76-81, probe.nim:82-88, getFileSizeEx at win32file.nim:273, the set-end at :305, the storage hook at :59-63): a failure with op opOpen that is `aborted` under the stop is `sbStopped`, keeping `observed`'s exclusion of writes and allocations (t_stop_class:76-81). `OpenHooks.reprobe` (win32file.nim:43, :55, :190; faults.nim:196) is typed `Asked[Probed]`, the pre-exit form, so the file adapter's exit stays the one conversion. `windd list` never sees `Stopped`: devquery exports a stop-less overload per question (`ioctl` with no signal, returning `Result[T, WinddError]`), which passes `noStop()` and holds one doAssert on the unreachable arm; win32inventory.nim:44, :89, :118, :126, :170, :194 and :279 use it. `stop.aborted(code)` is the one predicate for a call that came back 995 under the stop's cancel (today `cancelledByStop`, stop.nim:38-42, called from engine.nim:78, win32file.nim:297, win32handle.nim:87, :99, :102, :115 and :124, probe.nim:30, devquery.nim:20 and :94), used by the question layer, the adapter exits and stopwait's Io adapter. `ekStopped`, `stoppedAt` (errors.nim:51-58) and win32handle's `ntCode` fold of STATUS_CANCELLED into 995 (:25-28, F31's root) go (`aborted` accepts ERROR_OPERATION_ABORTED and the raw STATUS_CANCELLED until s11a1 re-signs it on Cause); cli.nim:49's `f.err.kind == ekStopped` reads `sbStopped`. `sbRefused` is not here: s11a2 adds it with its producers, so no arm goes unwritten. `Reported` (cli.nim:26) stays the already-printed code. Exit codes and text byte-identical: s0a's goldens hold `interruptedWhileOpening` and `stoppedBeforeCopy`, and the composed texts (cli.nim:17-19, :48-49) are pinned by t_interrupt's substring checks. Modules: stop.nim, setback.nim (new), errors.nim, devquery.nim, win32handle.nim, win32device.nim, win32inventory.nim, probe.nim, win32file.nim, faults.nim, cli.nim, rules.list, tests/unit/t_stop_class.nim, t_stop_signal.nim, t_stop_wait.nim, t_stop_device.nim, t_probe_stop.nim, t_cancel_real.nim, t_device_target_stop.nim, t_low2_win32.nim, t_target_pin.nim (:199, :213, :230, :243, :260-272), t_devquery_fallbacks.nim (`.isErr` at :35 and :46 becomes `.get.isErr`) and the inventory tests. Needs: s29a, s31. Gate: tests/unit/t_stop_class.nim."
 
 [[slice]]
 id    = "s30a"
 title = "Region and shield as a value reached through StopSignal; one private Interrupt object is the only process global"
 state = "pending"
-gate  = "tests/unit/t_report_region.nim"
-body  = "Closes F97's first half and F83. A `Region` (lock, cancellable, shielded; today the globals at interrupt.nim:35-38) is reached through `StopSignal` (`region: ptr Region`, nil for `noStop` and for test signals), and `template cancellable(stop, body)` and `shielded(stop, body)` are the only API: the raw enter/leave procs (interrupt.nim:164-186) become unexported, and `nonCancellable` (:194, no caller) is deleted. win32file drops `import interrupt` (win32file.nim:5; the enter/leave pair at :279-281 becomes `stop.shielded`), faults.nim:17 and :174 take the signal they are given, and cli's `blockingStep` (cli.nim:72-80) uses the template. The console handler takes no argument, so exactly one private process global remains: an `Interrupt` object (the flag, the events `stopEvent` and `finished`, the thread handle, the region and the round counter; today interrupt.nim:29-38), read by `handleCtrl` (:63-104) and by `cancelRounds()` (:55), which stays as the named test seam t_report_region waits on. Modules: interrupt.nim, stop.nim, win32file.nim, faults.nim, cli.nim, tests/unit/t_report_region.nim, t_device_target_stop.nim, t_interrupt_handler.nim, t_stop_signal.nim. Behaviour unchanged. Needs: s29b. Gate: tests/unit/t_report_region.nim."
+gate  = "tests/unit/t_interrupt_handler.nim"
+body  = "Closes F97's first half and F83. A `Region` (lock, cancellable, shield depth; today the globals at interrupt.nim:35-38) lives in stop.nim, because interrupt.nim:27 imports stop and `StopSignal` holds it as `region: ptr Region` (nil for `noStop`, and for a test signal unless the test supplies one through `initStop(flag, wake, region)`); stop.nim therefore imports win32 for the SRW lock. The API: `template cancellable(stop, body)`; `template shielded(stop, quiet, body)`, which holds off the handler's cancel for `body` and binds `quiet` to `noStop()`, so a shielded step's waits do not end on the stop and its calls are not refused: the shield means one thing to the handler and to the waits, and the cleanup RFC-0002 runs after a stop (flush, IOCTL_DISK_UPDATE_PROPERTIES, unlock) can issue its ioctls inside it; `isShielded(stop): bool`, a read for the test; and, for interrupt.nim only, `locked(r, body)` and `mayCancel(r): bool`, which is the handler's check at interrupt.nim:92-95 and the take-out at :158-161. The raw enter/leave procs (interrupt.nim:164-186) become unexported, and `nonCancellable` (:194, no caller) is deleted. `probeUnbuffered` (win32file.nim:247-309) splits into `probeRead` and `probeWrite` over one shared `issueProbe`, because the shield at :279-281 is conditional and runs through the restoring set-end at :303-308: `probeWrite` is wholly inside `stop.shielded`, with `hooks.refuseProbe` called inside it as today, and waits through `awaitOrStop` on `quiet`. win32file drops `import interrupt` (win32file.nim:5). `faultHooks` and seam's `fileHooks` take the signal (`fileHooks(stop)`; seam.nim:11, :15; cli.nim:100, :119), so the `.stall.` wait (faults.nim:174) closes over it, the hook type stays as it is, and t_target_pin's hooks do not change. cli's `blockingStep` (cli.nim:72-80) and the direct region at cli.nim:143 use the template. The console handler takes no argument, so exactly one private process global remains in interrupt.nim: an `Interrupt` object (the flag, the events `stopEvent` and `finished`, the thread handle, the Region and the round counter; today interrupt.nim:29-38), read by `handleCtrl` (:63-104) and by `cancelRounds()` (:55), which stays as the named test seam t_report_region waits on. Modules: interrupt.nim, stop.nim, win32file.nim, faults.nim, seam.nim, cli.nim, tests/support/teststop.nim, tests/unit/t_interrupt_handler.nim, t_report_region.nim, t_device_target_stop.nim, t_stop_signal.nim, t_stop_wait.nim (a new vector: an ioctl issued inside a shielded step after the stop completes). Behaviour unchanged. Needs: s29b. Gate: tests/unit/t_interrupt_handler.nim."
 
 [[slice]]
 id    = "s30b"
 title = "The shield pinned by a test: the write probe runs shielded"
 state = "pending"
 gate  = "tests/unit/t_probe_shield.nim"
-body  = "Closes F97's second half. Test-only: `hooks.refuseProbe` runs inside the shield (win32file.nim:286, between the enter at :279 and the leave at :281), so the test builds a signal with its own Region and a hook that asserts `shielded > 0` during the write probe; removing the shield turns it red. Modules: tests/unit/t_probe_shield.nim (new). Needs: s30a. Gate: tests/unit/t_probe_shield.nim."
+body  = "Closes F97's second half. Test-only: `hooks.refuseProbe` runs inside the shield (`probeWrite`, s30a), so the test builds a signal with its own Region and a hook that closes over it and asserts `isShielded(stop)` during the write probe; the target is empty or absent, because a target with data takes the read probe and no shield. Removing the shield turns it red. Modules: tests/unit/t_probe_shield.nim (new). Needs: s30a. Gate: tests/unit/t_probe_shield.nim."
 
 [[slice]]
 id    = "s5a"
@@ -232,14 +232,14 @@ id    = "s11a1"
 title = "Cause on WinddError, fixing F31: a declared mechanical sweep over every site that sets or reads code"
 state = "pending"
 gate  = "tests/unit/t_errors_render.nim"
-body  = "A declared mechanical sweep. `Cause = oNone (message only, no OS code) | oWin32(code: Win32Code, text) | oNt(status: NtStatus, text)` replaces `code: uint32` and `msg` on the flat WinddError, which becomes {op, role, endpoint, at, context (the caller's words), cause, hint}. No `oOwn` arm here: refusals and stops are not causes of an I/O failure (s29b has already made the stop a `Setback` kind, and s11a2 moves the two refusal kinds into `sbRefused`); `oOwn` and `OwnReason` arrive in s14c with the short reply, their first producer. About twenty windd-own message producers exist (nullendpoint.nim:20-22; tests/support/memendpoint.nim:37-39 and :59-60; win32file.nim:100-103, :144-146, :170-173, :201-202 and the contexts at :98, :267, :308; win32device.nim:89-90, :117-118; openplan.nim:49-53; engine.nim:41, :163-164, :180-181, :195-196 and errors.nim:96 `sourceShorterMsg`; endpoint.nim:163-165, :180-181, :184-185; probe.nim:17-20, :88; win32handle.nim:116-118; refusals from spelling and plan are not WinddErrors and are not here), so the message-only arm is live. FormatMessage text is resolved once, at the funnel, into the Cause. One `inContext(r, op, role, off, spelling)` lift replaces the six-argument win32Error funnel (win32error.nim:7). errors.`$` becomes an exhaustive case on the origin (errors.nim:133-134 today appends '(error N)' for any nonzero code), and cli.nim:276-278, which renders `(error N)` by hand from `installStop`'s uint32, goes through it. `stop.aborted` (s29b) takes a Cause and accepts both oWin32(995) and oNt(STATUS_CANCELLED), which is what win32handle's deleted `ntCode` fold used to arrange. The elevation predicate (s3a's `elevationHintApplies`, called from cli.nim:57 and win32error.nim:34) is re-signed on Cause. The two NTSTATUS producers (probe.nim:17-20 `ntError` and win32handle.nim:116-118) set oNt, so an NTSTATUS can no longer be rendered through FormatMessage as a Win32 code; unit vector: an NtStatus renders as its NTSTATUS text. At this slice Win32Code and NtStatus are not yet distinct types: oWin32 carries a uint32 and oNt an int32 until s11b. Modules: errors.nim, stop.nim, probe.nim, openplan.nim, win32handle.nim, win32error.nim, engine.nim, cli.nim, nullendpoint.nim, nobuf.nim, win32file.nim, win32device.nim, win32io.nim, devquery.nim, faults.nim, endpoint.nim, inventory.nim (ListFailure, inventory.nim:84, its render reads code at :215), win32inventory.nim (re-grep at the start of the slice); tests t_errors_render, t_engine_aligned, t_engine_slots, t_elevation_hint, t_plan_edges, t_manual_wait, t_overlapped, t_overlapped_handle, t_stop_class, t_stop_wait, t_stop_device, t_stop_signal, t_target_pin, t_open_plan, t_probe_stop, t_low2_win32, t_devquery_fallbacks, t_identity, t_cancel_real, t_device_target_stop, t_report_region, t_wide, and tests/support manualendpoint (`cancelCode: uint32` :25, `completeErr(code)` :48), memendpoint and teststop. Rendered output otherwise byte-identical. Needs: s3a, s8, s6c, s14a, s29b, s31. Gate: tests/unit/t_errors_render.nim."
+body  = "A declared mechanical sweep. `Cause = object; text: string; case origin: oOwn | oWin32(code: Win32Code) | oNt(status: NtStatus)` replaces `code: uint32` and `msg` on the flat WinddError, which becomes {op, role, endpoint, at, context, cause, hint}. `text` is the reason in every arm, and `context` is an optional caller's prefix over it. There is no message-only `oNone` and no `OwnReason` enum: nothing branches on an own reason, so a typed list would only be rendered, and the goldens already pin the words. Refusals and stops are not causes of an I/O failure (s29b has already made the stop a `Setback` kind, and s11a2 moves the two refusal kinds into `sbRefused`). `oOwn` is windd's own message with no OS code (engine.nim:41, :163-164, :180-181, :195-196 and errors.nim:96 `sourceShorterMsg`; endpoint.nim:163-165, :180-181, :184-185; win32device.nim:89-90, :117-118; tests/support/memendpoint.nim:37-39 and :59-60; and, until s11a2, win32file.nim:144-146, :170-173 and openplan.nim:49-53). Sites that carry a code beside windd's own words keep both, as `oWin32(code, text = the words)` with no FormatMessage: win32file.nim:100-103 (87, read by `fallsBack` at :376 through nobuf.nim:17-21, so an unusable sector size still reopens buffered), :201-202 (the read-only target, error 5), nullendpoint.nim:20-22 and engine.nim:47 `allocFailure`; each gets a vector for its exact text. Everything else that resolves a code resolves FormatMessage text once, at the funnel, into the Cause: one `inContext(r, op, role, off, spelling)` lift replaces the six-argument win32Error funnel (win32error.nim:7), with the contexts at win32file.nim:98, :267, :308. Readers of the text follow: `directRefusal` (win32file.nim:384), `bufferedWhy` (:402) and win32device.nim:71. errors.`$` becomes an exhaustive case on the origin (errors.nim:133-134 today appends '(error N)' for any nonzero code): oWin32 appends it, oOwn appends nothing, and oNt's text is the whole reason, so the two NTSTATUS producers (probe.nim:17-20 `ntError` and win32handle.nim:116-118) render '<what> failed (NTSTATUS 0xC00000BB)' and lose the ' (error 3221225659)' that followed: the deliberate text change of F31, with a vector for that exact string. cli.nim:276-278, which renders `(error N)` by hand from `installStop`'s uint32, goes through `$`. `stop.aborted` (s29b) takes a Cause and accepts both oWin32(995) and oNt(STATUS_CANCELLED), which is what win32handle's deleted `ntCode` fold used to arrange. The elevation predicate (s3a's `elevationHintApplies`, called from cli.nim:57 and win32error.nim:34) is re-signed on Cause and accepts oWin32(5) and oNt(STATUS_ACCESS_DENIED, 0xC0000022), a literal added here. F31's second clause says an NT access denial never gets the hint, so this is a deliberate output change on a device endpoint, with a t_elevation_hint vector. At this slice Win32Code and NtStatus are not yet distinct types: oWin32 carries a uint32 and oNt an int32 until s11b. Modules: errors.nim, stop.nim, probe.nim, openplan.nim, win32handle.nim, win32error.nim, engine.nim, cli.nim, nullendpoint.nim, nobuf.nim, win32file.nim, win32device.nim, win32io.nim, devquery.nim, faults.nim, endpoint.nim, inventory.nim (ListFailure, inventory.nim:84, its render reads code at :215), win32inventory.nim (re-grep at the start of the slice); tests t_errors_render, t_engine_aligned, t_engine_slots, t_elevation_hint, t_plan_edges, t_manual_wait, t_nobuf (:74, :79), t_overlapped, t_overlapped_handle, t_stop_class, t_stop_wait, t_stop_device, t_stop_signal, t_target_pin, t_open_plan, t_probe_stop, t_low2_win32, t_devquery_fallbacks, t_identity, t_cancel_real, t_device_target_stop, t_report_region, t_wide, and tests/support manualendpoint (`cancelCode: uint32` :25, `completeErr(code)` :48), memendpoint and teststop. Rendered output otherwise byte-identical. Needs: s3a, s8, s6c, s14a, s29b, s31. Gate: tests/unit/t_errors_render.nim."
 
 [[slice]]
 id    = "s11a2"
 title = "ErrorKind removed: failureClass and render read the Cause"
 state = "pending"
 gate  = "tests/unit/t_errors_render.nim"
-body  = "`ErrorKind` (errors.nim:9-13) has four arms today (ekIo, ekTargetChanged, ekTargetRefused, ekStopped) and three after s29b. This slice deletes it: `failureClass` (errors.nim:60-68, which tests the kinds at :65-66) becomes op in {opOpen, opAlloc} -> ecOpen else ecCopy, one total `classOf(Setback)` holds what the kinds decided (sbStopped -> ecStopped, sbRefused -> ecUsage, sbFailed -> failureClass(err)), and `$` (errors.nim:110, kind read at :114-117) reads the Cause; ekTargetChanged (producer `changed`, win32file.nim:137-139) and ekTargetRefused (producers win32file.nim:144 and :171, openplan.nim:53) become `sbRefused` (s29b's Setback) carrying their transitional text, which s17b converts to Why arms (`wTargetChanged`, `wIdentityUnreadable`, `wDanglingLink`, `wStreamOnLink`). Readers outside errors today: stop.nim:49, cli.nim:49, win32device.nim:51, :62, :70, :110, devquery.nim:81, :87, :112 (the stop readers among them are already gone with s29b). Modules: errors.nim, win32file.nim, openplan.nim, stop.nim, cli.nim, win32device.nim, devquery.nim, tests/unit/t_errors_render.nim. Behaviour unchanged (exit 1, same text, pinned by s0a's goldens). Needs: s11a1. Gate: tests/unit/t_errors_render.nim."
+body  = "`ErrorKind` (errors.nim:9-13) has four arms today (ekIo, ekTargetChanged, ekTargetRefused, ekStopped) and three after s29b. This slice deletes it: `failureClass` (errors.nim:60-68, which tests the kinds at :65-66) becomes op in {opOpen, opAlloc} -> ecOpen else ecCopy, and `$` (errors.nim:110, kind read at :114-117) reads the Cause. setback.nim gains `sbRefused(text)` with its producers: ekTargetChanged (producer `changed`, win32file.nim:137-139) and ekTargetRefused (producers win32file.nim:144 and :171, openplan.nim:53); `classOf(Setback)` gains sbRefused -> ecUsage and stays total. `OpenFailure.err` (win32file.nim:111) becomes refusal or error, so s31's vChanged, vDangling and vStreamOnLink flow into it without a WinddError, and `fallsBack` (:376) reads only the error side. The two kinds render differently today: 'target changed while opening: <endpoint> (why)' (errors.nim:115-117) and 'opening target <endpoint>: <why>' (:118-134), and `changed(role)` has no endpoint until `complain` fills it (cli.nim:18). So the transitional text is the fully rendered line, built at the adapter's exit, which holds the spelling, and cli prints it. s17b converts it to Why arms (`wTargetChanged`, `wIdentityUnreadable`, `wDanglingLink`, `wStreamOnLink`). Readers outside errors today: stop.nim:49, cli.nim:49, win32device.nim:51, :62, :70, :110, devquery.nim:81, :87, :112 (the stop readers among them are already gone with s29b). Modules: errors.nim, setback.nim, win32file.nim, openplan.nim, stop.nim, cli.nim, win32device.nim, devquery.nim, tests/unit/t_errors_render.nim, tests/unit/t_target_pin.nim (:230). Behaviour unchanged (exit 1, same text, pinned by s0a's goldens). Needs: s11a1. Gate: tests/unit/t_errors_render.nim."
 
 [[slice]]
 id    = "s11b"
@@ -253,7 +253,7 @@ id    = "s11c1"
 title = "Cause through the I/O layer: win32io, devquery, alignedbuf, engine, and R1h's literals in them"
 state = "pending"
 gate  = "tests/unit/t_engine_aligned.nim"
-body  = "A declared mechanical sweep. devquery's `IoctlResult` (devquery.nim:11) and win32io already carry WinddError; what is still code-typed is alignedbuf's `AllocResult` (alignedbuf.nim:15, `Result[AlignedBuf, uint32]`) and `BufAlloc` (:19), engine's `allocFailure(code: uint32)` (engine.nim:43) and stop.nim's `aborted` (s29b's predicate over the 995 at stop.nim:13): these become `Cause` at their public surface. R1h's literals move to wincodes in these modules: ERROR_IO_PENDING, ERROR_HANDLE_EOF and STATUS_PENDING at win32io.nim:60, :63, :72 and :81, ERROR_IO_PENDING at devquery.nim:60, and the 995 at stop.nim:13 (ERROR_NOT_FOUND's site is gone; the constant at win32.nim:113 is unused and goes with the rest in s11c3). Modules: win32io.nim, devquery.nim, alignedbuf.nim, engine.nim, stop.nim, tests/unit/t_engine_aligned.nim. Needs: s11b. Gate: tests/unit/t_engine_aligned.nim."
+body  = "A declared mechanical sweep. devquery's `IoctlResult` (devquery.nim:11) and win32io already carry WinddError; what is still code-typed is alignedbuf's `AllocResult` (alignedbuf.nim:15, `Result[AlignedBuf, uint32]`) and `BufAlloc` (:19), engine's `allocFailure(code: uint32)` (engine.nim:43): these become `Cause` at their public surface (s11a1 has already re-signed stop.nim's `aborted`). R1h's literals move to wincodes in these modules: ERROR_IO_PENDING, ERROR_HANDLE_EOF and STATUS_PENDING at win32io.nim:60, :63, :72 and :81, ERROR_IO_PENDING at devquery.nim:60, and the 995 at stop.nim:13 (ERROR_NOT_FOUND's site is gone; the constant at win32.nim:113 is unused and goes with the rest in s11c3). Modules: win32io.nim, devquery.nim, alignedbuf.nim, engine.nim, stop.nim, tests/unit/t_engine_aligned.nim. Needs: s11b. Gate: tests/unit/t_engine_aligned.nim."
 
 [[slice]]
 id    = "s11c2"
@@ -323,7 +323,7 @@ id    = "s14c"
 title = "Ioctl[I, O] with one call path on the overlapped ioctl, a void-output form, and the short reply as the first oOwn Cause"
 state = "pending"
 gate  = "tests/unit/t_devicecap.nim"
-body  = "`Ioctl[I, O] = distinct uint32` with `call[I, O](h, c, input: I): Result[O, Cause]` over the overlapped ioctl (`ioctl` at devquery.nim:39-61, `awaitOverlapped` at :23-37), handling fixed-size replies and the short-reply check once; a short reply is the first `oOwn(why: OwnReason)` arm of Cause, added to errors.nim here with its producer. `I = void` is the form for the calls that pass nil, 0. The input type is here, not deferred: `queryProperty` (devquery.nim:63-67) passes a `StoragePropertyQuery` (win32.nim:236-238) to IOCTL_STORAGE_QUERY_PROPERTY for `sectorSize` (:80), `adapterMaxTransfer` (:111) and win32inventory.nim:100 and :122. A void-output form covers FSCTL_ALLOW_EXTENDED_DASD_IO. Three fixed-size consumers today: IOCTL_DISK_GET_LENGTH_INFO (win32device.nim:85), IOCTL_STORAGE_GET_DEVICE_NUMBER (win32inventory.nim:170), FSCTL_ALLOW_EXTENDED_DASD_IO (win32device.nim:109). Variable-length replies (win32device.nim:49 and :61, devquery.nim:86, win32inventory.nim:89, :194 and :279) keep the bytes path into devdesc, which also takes a typed `I`; `diskExtents`' two-call path (win32inventory.nim:186-214: ERROR_MORE_DATA, then the sized buffer) stays on the bytes path. Modules: devquery.nim, win32device.nim, win32inventory.nim, win32types.nim, errors.nim. Needs: s14b, s12d, s11c3. Gate: tests/unit/t_devicecap.nim."
+body  = "`Ioctl[I, O] = distinct uint32` with `call[I, O](h, c, input: I): Result[O, Cause]` over the overlapped ioctl (`ioctl` at devquery.nim:39-61, `awaitOverlapped` at :23-37), handling fixed-size replies and the short-reply check once; a short reply is an `oOwn` Cause with its own words. `I = void` is the form for the calls that pass nil, 0. The input type is here, not deferred: `queryProperty` (devquery.nim:63-67) passes a `StoragePropertyQuery` (win32.nim:236-238) to IOCTL_STORAGE_QUERY_PROPERTY for `sectorSize` (:80), `adapterMaxTransfer` (:111) and win32inventory.nim:100 and :122. A void-output form covers FSCTL_ALLOW_EXTENDED_DASD_IO. Three fixed-size consumers today: IOCTL_DISK_GET_LENGTH_INFO (win32device.nim:85), IOCTL_STORAGE_GET_DEVICE_NUMBER (win32inventory.nim:170), FSCTL_ALLOW_EXTENDED_DASD_IO (win32device.nim:109). Variable-length replies (win32device.nim:49 and :61, devquery.nim:86, win32inventory.nim:89, :194 and :279) keep the bytes path into devdesc, which also takes a typed `I`; `diskExtents`' two-call path (win32inventory.nim:186-214: ERROR_MORE_DATA, then the sized buffer) stays on the bytes path. Modules: devquery.nim, win32device.nim, win32inventory.nim, win32types.nim, errors.nim. Needs: s14b, s12d, s11c3. Gate: tests/unit/t_devicecap.nim."
 
 [[slice]]
 id    = "s14d"
@@ -372,7 +372,7 @@ id    = "s17b"
 title = "Admit and spelling refusals converted to Why values; wText deleted"
 state = "pending"
 gate  = "tests/unit/t_admit.nim"
-body  = "The refusals of admit.nim (`deviceTarget` :17-18, `deviceTargetRefusal` :30, `streamsRefusal` :32-34, the admit arms :42-44 and :54-56) and spelling.nim (:65, :71, :86-87, :90-91, :112) become Why values rendered through refusal.nim, the transitional `sbRefused` texts from s11a2 become the arms `wTargetChanged`, `wIdentityUnreadable`, `wDanglingLink` and `wStreamOnLink`, and `wText` is deleted. Every existing message asserted byte-identical through render. Red-when-removed row: a Why arm without a render arm is a compile error (the mutation appends an arm to a copy). Modules: admit.nim, spelling.nim, refusal.nim, win32file.nim, openplan.nim, tests/unit/t_admit.nim, tests/unit/t_spelling.nim, rules.list. Needs: s17a, s3b2. Gate: tests/unit/t_admit.nim."
+body  = "The refusals of admit.nim (`deviceTarget` :17-18, `deviceTargetRefusal` :30, `streamsRefusal` :32-34, the admit arms :42-44 and :54-56) and spelling.nim (:65, :71, :86-87, :90-91, :112) become Why values rendered through refusal.nim, the transitional `sbRefused` texts from s11a2 become the arms `wTargetChanged`, `wIdentityUnreadable`, `wDanglingLink` and `wStreamOnLink`, and `wText` is deleted. Every existing message asserted byte-identical through render. Red-when-removed row: a Why arm without a render arm is a compile error (the mutation appends an arm to a copy). Modules: admit.nim, setback.nim, spelling.nim, refusal.nim, win32file.nim, openplan.nim, tests/unit/t_admit.nim, tests/unit/t_spelling.nim, rules.list. Needs: s17a, s3b2. Gate: tests/unit/t_admit.nim."
 
 [[slice]]
 id    = "s16"
@@ -386,7 +386,7 @@ id    = "s19a"
 title = "String enums where a case maps members to words, part one: ObjectKind and Role"
 state = "pending"
 gate  = "tests/unit/t_trace.nim"
-body  = "ObjectKind (endpoint.nim:33 today, openinfo.nim after s33; the case is trace.probeLine, trace.nim:55-66) and Role (errors.nim:7; `roleName` at trace.nim:53 spells `src`/`dst`, plus `roleNoun: array[Role, string]` for prose) become string-valued enums. The `ok*` prefix on ObjectKind's members is renamed here, which closes the F50 remainder. A unit test asserts that `$member` equals the trace contract words. WinddError.$ is left alone. Modules: openinfo.nim, trace.nim, errors.nim, admit.nim, probe.nim, tests/unit/t_trace.nim. Output byte-identical. Needs: s5c, s11a2, s33. Gate: tests/unit/t_trace.nim."
+body  = "ObjectKind (endpoint.nim:33 today, openinfo.nim after s33; the case is trace.probeLine, trace.nim:55-66) and Role (errors.nim:7; `roleName` at trace.nim:53 spells `src`/`dst`, plus `roleNoun: array[Role, string]` for prose) become string-valued enums. The `ok*` prefix on ObjectKind's members is renamed here, which closes the F50 remainder. A unit test asserts that `$member` equals the trace contract words. WinddError.$ is left alone. Modules: probetypes.nim, trace.nim, errors.nim, admit.nim, probe.nim, tests/unit/t_trace.nim. Output byte-identical. Needs: s5c, s11a2, s33. Gate: tests/unit/t_trace.nim."
 
 [[slice]]
 id    = "s19b"
@@ -482,10 +482,10 @@ here (their `blocked_by` names 0007).
 
 ## Summary
 
-RFC-0001 built a correct base. Its rules, though, are held by convention and
-by tests that build differently from the shipped exe: modules that claim to
-be pure import Win32, the shipped exe runs with runtime checks the unit tests
-never saw, a `Handle` is one `pointer` for five kinds of kernel object, an
+RFC-0001 built a correct base. Its rules, though, are held by convention:
+modules that claim to be pure import Win32, an uncaught Defect in the shipped
+exe exits 1, the refusal code, and nothing pins the runtime checks that make
+one fire, a `Handle` is one `pointer` for five kinds of kernel object, an
 error code is a bare `uint32` that is sometimes an NTSTATUS (finding F31),
 and the same fact (a flag name, an exit code, a trace kind, a "planned"
 RFC) is spelled in two or three places. This RFC moves those rules into the
@@ -558,7 +558,7 @@ need, so a floor could be cut later if 0007 stalls. Slice ids are the fence's.
 
 | 0002 slice | Needs from 0007 |
 |---|---|
-| s1 (image onto a mounted VHD; lock, dismount) | s2b (exit 6, cleanup), s12a-d (handle kinds), s14c (`Ioctl[I, O]` with a void-output form), s11a1-c3 (`Cause`, `Win32Code`), s29a and s30a (one stop-aware wait; the cancellable region as a value the lock-and-dismount code can hold) |
+| s1 (image onto a mounted VHD; lock, dismount) | s2b (exit 6, cleanup), s12a-d (handle kinds), s14c (`Ioctl[I, O]` with a void-output form), s11a1-c3 (`Cause`, `Win32Code`), s29a and s30a (one stop-aware wait; the cancellable region as a value the lock-and-dismount code can hold; `shielded`, whose `quiet` signal is what the post-stop flush, update and unlock ioctls run on) |
 | s2 (guards) | s17a-b (`Why` as values), s11b (`Win32Code`), s22a-c (`Unit`, `Extent`, `Pos[S]` for size checks) |
 | s3 (confirmation; --yes) | s18a-b (`Switch` table rows), s16 (`Feature` as a `Why` arm), s12c (the std handles as typed owners, for the prompt) |
 | s4 (volume targets) | s3b1 (`EndpointSpec` with `esVolume`), s14c |
@@ -619,7 +619,7 @@ must reject), a named test, or review where no machine check exists.
 | A Defect exits 6 with a message and no stack | s2b | Release exe and seam exe, by e2e (runtime, test only) | `t_internal_error` |
 | Runtime checks stay on in the exe | s2b | nim.cfg applies to the release exe, the seam exe and the unit builds; a lint asserts the lines are not in any `@if`, and a build with `--overflowChecks:off` turns the e2e red | `t_internal_error` |
 | The rule set is real: removing a rule turns a gate red | s1 | `t_compile_rules` mutates copies of the real modules (test/CI only) | `t_compile_rules` itself, and `dev.ps1 build` on the canary worktree |
-| A decorator forwards every base method | s32 | **Test only.** Nim cannot require an override without a macro: a missing forward compiles and dispatches to the base. `forwardsTo` keeps the list in one place beside the base methods | `t_faultmethods`' behavioural vectors |
+| A decorator forwards every base method | s32 | By construction in every build: each base method's default forwards to `inner`, so an omitted override forwards. That a new base method's default carries the forward is review | `t_faultmethods`' behavioural vectors (a decorator with no overrides) |
 | The target-open decision is a pure table | s31, s14a | Every build once s14a moves `openplan`'s imports and adds its tags row (`raises: []` from s6c) | `t_open_plan` (the unit vectors), rules.list (the tags row) |
 | The non-cancellable shield covers the region it names | s30b | **Test only.** A hook inside the write probe asserts `shielded > 0` on a hand-built signal | `t_probe_shield` |
 | The handler thread is Defect-free by construction | s2b | **Not machine-enforced (review).** No indexing, no allocation, no `.get` in `handleCtrl` (interrupt.nim:63-104) | review |
@@ -628,9 +628,8 @@ must reject), a named test, or review where no machine check exists.
 Not in the table, on purpose: the `offsetOf` asserts of s14d are static
 checks beside the `sizeof` asserts, not a gated rule.
 
-Test/CI only: the `-d:winddPure` layer, the mutation proofs, the exit-6 e2e,
-the decorator forwards and the shield. The two review rows have no machine
-check. Everything else is the compiler on the build that ships.
+Test/CI only: the `-d:winddPure` layer, the mutation proofs, the exit-6 e2e
+and the shield. The two review rows have no machine check. Everything else is the compiler on the build that ships.
 
 The slice that produces the property first is **s1**: `{.push raises: [],
 tags: [].}` on plan, admit and operands, a single module list with a fixed row
@@ -653,7 +652,8 @@ certified sha (gates never run in the live checkout):
    `-d:danger`, `--checks:off` or `--panics:on`.
 3. The help, refusal, trace and summary goldens from s0a and s0c are
    byte-identical (trace by decoded fields with the masked fields named in
-   s0c), except the deliberate exit-6 help line.
+   s0c), except the deliberate changes the slices state: the exit-6 help line,
+   s11c2's unmapped row and s11a1's NTSTATUS text and hint.
 4. The bench (`bench/checks.ps1`) re-run at the certified sha is within the s2b
    bound of the s0b baseline (baseline and bound recorded here).
 5. The full container gate (`dev.ps1 test`, every test file, from a
@@ -759,13 +759,16 @@ writes, would hide behind the endpoint, so the decision stays reversible.
 
 ## A. Compile-time enforcement
 
-**A1 — the shipped exe keeps its runtime checks (s2a, s2b).** Unit tests build
-without `-d:release`; the shipped exe builds with it. The exe therefore runs
-code with checks (bounds, overflow, range) that the tests never had to
-satisfy, and devdesc indexes driver-returned buffers (`devdesc.nim`) while
-the engine and operands do int64 offset and size math (the multiplications in
-`operands.toPlanRequest`, `operands.nim:354` onward, and the sums in
-`plan.nim`). Fix:
+**A1 — the shipped exe keeps its runtime checks, and a Defect has its own exit
+(s2a, s2b).** The compiler's `config/nim.cfg` (read in the project image,
+`C:\nim\2.2.10-patched\config\nim.cfg:72-94`) turns the checks off only under
+`danger` or `quick`, so `-d:release` keeps them and the unit tests and the exe
+already run the same checks. Two things are wrong all the same: nothing in the
+project holds that policy, and a Defect in the exe is uncaught, so it exits 1,
+the refusal code. Those checks are load-bearing: devdesc indexes driver-returned
+buffers (`devdesc.nim`) while the engine and operands do int64 offset and size
+math (the multiplications in `operands.toPlanRequest`, `operands.nim:354`
+onward, and the sums in `plan.nim`). Fix:
 
 ```nim
 # nim.cfg  (no @if around the checks: unit builds and the exe carry the same)
@@ -781,9 +784,9 @@ the engine and operands do int64 offset and size math (the multiplications in
 ```
 
 The compiler's own `config/nim.cfg` loads before the project `nim.cfg`, so
-these lines override its release defaults; the project `nim.cfg` also applies
-to the tests by parent lookup, so unit and release builds carry identical
-checks (fact a). A lint asserts the check lines are not inside any `@if`; only
+these lines pin the policy against it; the project `nim.cfg` also applies to
+the tests by parent lookup, so unit and release builds carry identical checks
+(fact a). A lint asserts the check lines are not inside any `@if`; only
 `--stacktrace:off` is. The exception mode is pinned in `nim.cfg` once fact j
 is probed.
 
@@ -797,12 +800,13 @@ has no install line):
 # windd.nim
 when isMainModule:
   var code = exitCode(ecInternal)
+  var phase = phNoCopy          # owned here, written by runCli; no cli global
   try:
     let args = commandLineArgs()
-    code = if args.isErr: usageExit(args.error) else: runCli(args.get)
+    code = if args.isErr: usageExit(args.error) else: runCli(args.get, phase)
   except Exception as e:        # a Defect, or a CatchableError that escaped cli
     try:
-      say(sErr, internalErrorMessage(e.msg, phase()))   # through output.nim
+      say(sErr, internalErrorMessage(e.msg, phase))   # through output.nim
     except Exception:
       discard                   # last resort: the message is best effort
     code = exitCode(ecInternal) # unconditional: the exit code is 6 whatever happened
@@ -810,17 +814,18 @@ when isMainModule:
   quit code
 ```
 
-`internalErrorMessage` says where the Defect struck: cli.nim advances a
-three-valued `Phase` (before the copy, during it, after `copy` returned at
-`cli.nim:214`), so a Defect after the copy returned, in the summary for
-example, is still exit 6 but the message says the copy had finished. A Defect inside a destroyer is still fatal. "Assertion" now means
+`internalErrorMessage` says where the Defect struck: `runCli` advances a
+four-valued `Phase` the shell owns (no copy, the initial value, for `list` and
+`--help`; before the copy; during it; after `copy` returned at `cli.nim:214`),
+so a Defect after the copy returned, in the summary for example, is still exit
+6 but the message says the copy loop had finished. A Defect inside a destroyer is still fatal. "Assertion" now means
 `assert` and `doAssert` alike: the cfg enables `--assertions:on`, so `assert`
-is not compiled out under `-d:release`. Accepted trade-off: with overflow
-checks on, a corrupt driver extent in `windd list` (devdesc `i64At` feeding
-the inventory joins) would become exit 6 where today it prints partial data.
-s2a lands first and makes those sums SATURATE, so `list` keeps its "partial
-information is still the answer" policy (`cli.nim:266-267`), with a vector
-('corrupt extent still prints partial data'); s2b then turns the checks on.
+is not compiled out under `-d:release`. A corrupt driver extent in `windd list`
+(devdesc `i64At` feeding the inventory joins) is an overflow Defect today, which
+exits 1 against `list`'s "partial information is still the answer" policy
+(`cli.nim:266-267`). s2a lands first and makes those sums SATURATE, with a
+vector ('corrupt extent still prints partial data'); s2b then gives a real
+Defect exit 6.
 Evidence: `src/windd.nim:11` and `:14` (`interruptDone()`), `devdesc.nim:156,196`.
 
 Red-when-removed: `t_internal_error` builds the seam exe a second time with
@@ -833,8 +838,9 @@ the rangeChecks narrowing sites (int64 to uint32/DWORD conversions in
 src/windd) alongside the offset math and lists them in the commit.
 
 Measure with `bench/checks.ps1`: process CPU time (not wall time), median of N
-runs (N stated in the script), the delta measured by building the SAME sha
-with and without the check lines (baseline at s0b, delta at s2b). A delta
+runs (N stated in the script), the delta measured by building the SAME sha as
+shipped and with the checks overridden off (baseline at s0b, delta at s2b), so
+the figure is the cost the exe keeps paying. A delta
 under 2% is acceptable; above it, the hot kernel gets a local
 `{.push boundChecks: off.}` (compose; 0004's hash loop), never a global
 switch. Eases 0002 (cleanup always runs) and 0004/0005 (offset math on
@@ -949,7 +955,7 @@ lint rejects them declared as `proc`.
 A completeness lint closes the loop: every `src/windd/*.nim` is in
 `rules.list` or in a named exempt list (`cli.nim`, `src/windd.nim`, the
 vendored `results.nim`). Every new module (wincodes, units, refusal,
-win32types, win32own, layout, probetypes, tracewriter, stopwait, openinfo)
+win32types, win32own, layout, probetypes, tracewriter, stopwait, setback, openinfo)
 joins `rules.list` in the slice that creates it; `help.nim` joins in s5a and
 `version.nim` in s6a; `win32types` is pure and NOT poisoned. The CLAUDE.md
 convention line, and the rule "a new module is classified in the slice that
@@ -1064,17 +1070,19 @@ together) and 0003 (per-buffer `EventHandle`s).
 
 **B2 — `Cause`, `wincodes.nim` (s11a1-c3).** Seven slices, in this order:
 
-- s11a1 `Cause` and F31, a declared mechanical sweep over every site that
+- s11a1 `Cause` and F31 (both of its clauses), a declared mechanical sweep over every site that
   sets or reads `code` (errors, stop, probe, openplan, win32handle,
   win32error, engine, cli, nullendpoint, nobuf, win32file, win32device,
   win32io, devquery, faults, endpoint, inventory, win32inventory, and the
   tests and support modules the slice body lists; re-grep at the start). The
   stop predicate `stop.cancelledByStop` (`stop.nim:38-42`, read at
-  `engine.nim:78`), already `aborted` after s29b, is re-signed on `Cause` and
+  `engine.nim:78`), already `aborted` after s29b and read by stopwait's Io
+  adapter, is re-signed on `Cause` and
   accepts both `oWin32(995)` and `oNt(STATUS_CANCELLED)`.
-- s11a2 removes `ErrorKind` (errors, win32file, openplan, stop, cli,
-  win32device, devquery, t_errors_render); its refusal kinds become
-  `sbRefused` with transitional text until s17b.
+- s11a2 removes `ErrorKind` (errors, setback, win32file, openplan, stop, cli,
+  win32device, devquery, t_errors_render, t_target_pin); its refusal kinds
+  become `sbRefused`, added there with its producers, with transitional text
+  until s17b.
 - s11b `wincodes.nim`; `getLastErrorRaw` (the importc, DWORD) plus
   `lastError(): Win32Code` and `lastCause(): Cause`, adopted where codes are
   duplicated (`nobuf.nim:14-15`, `nullendpoint.nim:12`, `faults.nim:48-49`,
@@ -1086,13 +1094,13 @@ together) and 0003 (per-buffer `EventHandle`s).
   win32.nim `ERROR_*`/`STATUS_*` constants, `:73-77`, `:79-82`, `:110-113`,
   `:155`, `:276-280`).
 
-The shape of `Cause`: the tree has about twenty windd-own message producers
-(listed in s11a1's body), so a message-only arm is live. There is no `oOwn`
-arm in s11a1: refusals and stops are not causes of an I/O failure (s29b's
-`Setback` carries them), so `OwnReason` and `oOwn` arrive in s14c with the
-short reply, their first producer. `FormatMessage` text is resolved once, at
-the funnel. `WinddError` becomes `{op, role, endpoint, at, context, cause,
-hint}` where `context` is the caller's words and `cause` carries the OS text;
+The shape of `Cause`: every arm carries `text`, the reason, and `oOwn` is
+windd's own message with no OS code (listed in s11a1's body). There is no
+`OwnReason` enum: nothing branches on an own reason, so a typed list would only
+be rendered. Refusals and stops are not causes of an I/O failure (s29b's and
+s11a2's `Setback` carries them). `FormatMessage` text is resolved once, at the
+funnel. `WinddError` becomes `{op, role, endpoint, at, context, cause, hint}`
+where `context` is an optional prefix in the caller's words;
 one `inContext(r, op, role, off, spelling)` lift replaces the six-argument
 `win32Error` funnel (`win32error.nim:7`); `errors.$` is an exhaustive `case`
 on the origin, and cli's hand-rendered `(error N)` (`cli.nim:276-278`) goes
@@ -1104,11 +1112,11 @@ type
   Win32Code* = distinct uint32
   NtStatus*  = distinct uint32          # with STATUS_* literals (fact q)
   Cause* = object
+    text*: string                        # the reason, in every arm
     case origin*: Origin
-    of oNone: discard                    # windd's own message, no OS code
-    of oWin32: win32*: Win32Code; win32Text*: string
-    of oNt: nt*: NtStatus; ntText*: string
-    # of oOwn: own*: OwnReason           # s14c adds it with the short reply
+    of oOwn: discard                     # windd's own message, no OS code
+    of oWin32: win32*: Win32Code
+    of oNt: nt*: NtStatus
 ```
 
 Every Win32-layer Result carries `Cause`, not `Win32Code`. A `classify` with
@@ -1154,8 +1162,8 @@ to IOCTL_STORAGE_QUERY_PROPERTY, and the calls that pass nil, 0 use
 `I = void`. The three fixed-size consumers today are
 `IOCTL_DISK_GET_LENGTH_INFO` (`win32device.nim:85`),
 `IOCTL_STORAGE_GET_DEVICE_NUMBER` (`win32inventory.nim:170`) and
-`FSCTL_ALLOW_EXTENDED_DASD_IO` (`win32device.nim:109`); a short reply is the
-first `Cause` `oOwn` arm, which s14c adds with them. s14c depends on s12d and
+`FSCTL_ALLOW_EXTENDED_DASD_IO` (`win32device.nim:109`); a short reply is an
+`oOwn` `Cause`. s14c depends on s12d and
 s11c3. s14d `sdkLayout` puts `offsetOf` asserts beside the `sizeof` asserts
 (`win32.nim:59-69` today, in `win32types.nim` after s14a) for consumed fields
 of hand-laid structs; they are static checks, not a gated rule.
@@ -1372,7 +1380,7 @@ operand value with no table row is a compile error. Order: s18a-c before the
 doc row.
 
 **D2 — string enums for case-to-words (s19a-b).** s19a: `ObjectKind`
-(`endpoint.nim:33` today, `openinfo.nim` after s33; the case is
+(`endpoint.nim:33` today, `probetypes.nim` after s3c; the case is
 `trace.probeLine`, `trace.nim:55`) and `Role` (`errors.nim:7`; `roleName` at
 `trace.nim:53` spells `src`/`dst`, plus `roleNoun: array[Role, string]` for
 prose), touching openinfo, trace, errors and the `ok*` readers in admit and
@@ -1427,7 +1435,7 @@ removed fact leaves its letter unused.
 
 | | Fact | First probed by | Fallback |
 |---|---|---|---|
-| a | The compiler's own `config/nim.cfg` loads before the project `nim.cfg`, so the check lines override its release defaults. Probe: with the lines absent, the seam release exe wraps on overflow (the premise); with them present it exits 6 | s2b | pragmas, or `--define` the full set |
+| a | `-d:release` leaves the checks on, and the project `nim.cfg` loads after the compiler's | evidenced: `C:\nim\2.2.10-patched\config\nim.cfg:72-94` in the project image turns them off only under `danger` or `quick`; s2b's `--overflowChecks:off` vector proves the lines are live | n/a |
 | b | `raises: []` ignores Defects | s1 | `except Exception` stays only at the shell; the rule is unchanged |
 | c | `checkMethodEffects` enforces an explicit base `raises` on overrides | evidenced by R1h: the base methods carry `{.base, raises: [], gcsafe.}` (`endpoint.nim:155-185`) | n/a |
 | d | `{.borrow.}` on generic distinct types | s12a (then s22c) | inline bodies |
@@ -1446,13 +1454,13 @@ removed fact leaves its letter unused.
 | r | `Owned[K]` generic `=destroy` resolves the per-kind `release` (mixin), with both sentinels (NULL and -1) in one fixture | s12a | one non-generic owner per kind, same API |
 | s | Borrowed `<`, `==`, `min`, `max`, `div` and `mod` for distinct `Pos[S]`/`Unit` mixing with int; a `static` enum phantom parameter on a distinct generic | s22a (`Unit`), s22c (`Pos[S]`) | inline operator bodies; the spike rule in C2 if the phantom fails |
 | t | The line a `raises`/`tags` violation message reports falls inside the inserted mutant's line range, so the harness can bind a message to its mutant by line | s1 | bind by the mutant's unique proc name in the message text only |
-| u | What an exception that escapes a `{.stdcall.}` callback does at the Win32 boundary (the console control handler runs on a system thread) | s2b | the handler thread is review-only: `handleCtrl` has no indexing, allocation or `.get`, and the property table says so |
-| v | A template can declare `method` overrides for a type passed to it (the decorator forwards of s32) | s32 | hand-written forwards, one per base method, with the behavioural test |
 | w | A bare proc-type field (not `{.closure.}`) inherits the module's `{.push raises: [].}`, or needs `raises: [], gcsafe` written on the field type | s6c | write the pragmas on every proc-type field |
+| x | A generic under `{.push raises: [].}` whose body calls mixin symbols is effect-checked per instantiation, and the adapters' procs infer empty effects before s6a and s6b push them | s29a | three non-generic overloads sharing a body template |
 
 (`i`, the `requiresInit`-on-a-case-object fact, is dropped: s9 no longer
 touches `Transfer`. The `Option[Unit]`/`requiresInit` probe is dropped with
-the pragma on `Unit`.)
+the pragma on `Unit`. `u` is dropped because no decision hung on it, and `v`
+because s32 no longer has a template that declares methods.)
 
 ## Exit table change
 
@@ -1495,7 +1503,8 @@ Output stays byte-identical except where a slice says so. Per contract:
   exit sections from tables; the generated text must equal the current text
   byte for byte, pinned by s0a's goldens.
 - **Refusals and error text** (`render`, FormatMessage text). Unchanged,
-  except s11a1: an NTSTATUS error renders as an NTSTATUS, which fixes F31.
+  except s11a1, both for F31: an NTSTATUS error renders as an NTSTATUS, and an
+  NT access denial on a device endpoint gets the elevation hint.
 - **Summary and progress.** Unchanged (s8 proves the `snprintf` change
   bit-exact or keeps the call).
 
@@ -1523,9 +1532,10 @@ Output stays byte-identical except where a slice says so. Per contract:
   project practice, so it is dispatched at named points: after s2b, after
   s3b2, after s11c3 (s11a1 re-signs the elevation-hint predicate, and
   `tests/host/unelevated_errors.ps1:89` is the only gate that exercises it
-  demoted), after s12d, after s14c, after s30a (the cancellable region is
-  rebuilt; the host stop tests cover a real device), and after s23 (not one
-  dispatch after the whole Win32 block), and again at the certified sha.
+  demoted), after s12d, after s14c and after s23 (not one dispatch after the
+  whole Win32 block), and again at the certified sha. No host script exercises
+  a stop, so s29a-s30b are pinned by `t_interrupt` and the unit stop tests in
+  the container gate.
   `host.yml` asserts the host script set exactly, so a slice that adds a host
   script adds its row there in the same commit.
 - **Unit.** The pure tests compile with `-d:winddPure` from `t_compile_rules`;
@@ -1563,8 +1573,8 @@ above), re-derived from the final slice bodies:
 | `plan.nim` | s1, s33, s5b, s7, s17a, s22b, s22c, s24, s26, s27c |
 | `operands.nim` | s1, s31, s7, s18a, s18b, s16, s26, s27c |
 | `win32.nim` | s6b, s4, s14a (first of the block), s11b, s11c3, s12a, s12b, s12c, s12d, s13a, s13b, s14b |
-| `endpoint.nim` | s32, s33, s6a, s11a1, s12a, s22b, s23 |
-| `cli.nim` | s3a, s3b1, s3b2, s3c, s31, s33, s29b, s30a, s11a1, s11a2, s11c3, s12a, s17a, s20a, s22b, s22c, s23, s26, s27a, s27c |
+| `endpoint.nim` | s3c, s32, s33, s6a, s11a1, s12a, s22b, s23 |
+| `cli.nim` | s2b, s3a, s3b1, s3b2, s3c, s31, s33, s29b, s30a, s11a1, s11a2, s11c3, s12a, s17a, s20a, s22b, s22c, s23, s26, s27a, s27c |
 | `engine.nim` | s33, s29a, s6a, s11a1, s11c1, s12a, s22b, s22c, s23, s24, s27a |
 | `help.nim` | s2b, s5a, s21, s18a, s18b, s16 |
 | `devdesc.nim` | s2a, s5b, s7, s15, s22a, s22b |
@@ -1574,11 +1584,11 @@ above), re-derived from the final slice bodies:
 | `win32error.nim` | s3a, s33, s6b, s11a1, s11b, s12c, s12d |
 | `win32file.nim` | s31, s32, s33, s29a, s29b, s30a, s6c, s11a1, s11a2, s11c3, s12d, s13a, s13b, s17b, s22a, s22b, s23 |
 | `win32device.nim` | s3b2, s32, s33, s29b, s6c, s11a1, s11a2, s11c3, s12d, s13a, s14c, s22b, s23 |
-| `faults.nim` | s2b, s3c, s32, s33, s30a, s6c, s11a1, s11b, s11c3, s12a, s12d, s13a, s23 |
+| `faults.nim` | s2b, s3c, s32, s33, s29a, s29b, s30a, s6c, s11a1, s11b, s11c3, s12a, s12d, s13a, s23 |
 | `win32io.nim` | s33, s29a, s6b, s11a1, s11c1, s12a, s12d, s23 |
 | `devquery.nim` | s33, s29a, s29b, s6b, s11a1, s11a2, s11c1, s12a, s12d, s13b, s14c, s22a, s22b |
-| `win32inventory.nim` | s6c, s11a1, s11c2, s12b, s12d, s13a, s14c, s22a |
-| `stop.nim` | s29b, s30a, s6a, s11a1, s11a2, s11b, s11c1, s12a, s12d |
+| `win32inventory.nim` | s29b, s6c, s11a1, s11c2, s12b, s12d, s13a, s14c, s22a |
+| `stop.nim` | s29a, s29b, s30a, s6a, s11a1, s11a2, s11b, s11c1, s12a, s12d |
 | `openplan.nim` | s3c, s31, s33, s6c, s14a, s11a1, s11a2, s11c3, s13a, s17b |
 | `interrupt.nim` | s30a, s6b, s11c3, s12a, s12d |
 | `win32handle.nim` | s33, s29a, s29b, s6c, s11a1, s11c3, s12a, s12d, s13a, s13b |

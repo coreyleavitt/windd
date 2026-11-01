@@ -1,18 +1,27 @@
 # RFC-0007 base hardening — handoff
 
-- **Stage:** 2 architecture review   •   **Round:** 3 closed; a narrow round 4 is warranted before `/tdd`
-- **Slices:** 0 of 66 done (59 before round 3; s29a, s29b, s30a, s30b, s31, s32, s33 are new). State stays `ready`.
-- **Resume:** `/architect docs/rfc/0007-base-hardening.md round 4 with fable`. Scope it to what no lens has reviewed: the seven new slices, s11a1, s11a2 and the A1 sketch.
-- **After that:** `/clear`, then `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/8 done, 4 remaining"); stop when every slice is implemented`, pointed at `docs/rfc/0007-base-hardening.md`.
+- **Stage:** 2 architecture review   •   **Round:** 4 closed; ready for `/tdd`
+- **Slices:** 0 of 66 done. State stays `ready`.
+- **Resume:** `/clear`, then `/loop implement the next unimplemented RFC slice with /tdd, following the standing rules; after each slice report one progress line (e.g. "slice 4/8 done, 4 remaining"); stop when every slice is implemented`, pointed at `docs/rfc/0007-base-hardening.md`.
 - **Open forks:** none.
 
 ## Round 3 decisions (2026-10-31, against d54d53a)
 
-- A stop is not an error value: unit `Stopped`, `Answer[T] = Result[T, Stopped]`, and `Setback` for the pre-copy phase. A call with three outcomes returns `Answer[Result[T, WinddError]]`. This replaces the `OwnReason` route for stops, which would have kept F100's two encodings.
-- F98's "pinned by the type system" is not reachable under the Kept `method` dispatch and the No-custom-macros verdict. s32 uses a `forwardsTo` template and a behavioural test, and the property table lists the rule as test-only.
+- A stop is not an error value: unit `Stopped`, `Answer[T] = Result[T, Stopped]`, and `Setback` for the pre-copy phase. This replaces the `OwnReason` route for stops, which would have kept F100's two encodings.
 - The target-open table lands early (s31) with raw codes, and s11c3 and s17b retype it.
 - `Ioctl` has an input type from s14c: `queryProperty` already passes one.
 - s11c2 deliberately changes one output: an unmapped `windd list` row gets the elevation hint and carries the fallback's failures. This closes two items of https://github.com/coreyleavitt/windd/issues/1.
+
+## Round 4 decisions (2026-11-01, against 362f9ad)
+
+- A1's premise was wrong: `-d:release` keeps the checks (read in the project image, `C:\nim\2.2.10-patched\config\nim.cfg:72-94`). s2b pins a policy and gives a Defect its own exit, where today one exits 1. The Summary, A1, s2a, s2b and fact a are corrected.
+- F98: decorators forward by construction, because each base method's default forwards to a private `inner`. Round 3's `forwardsTo` template could not coexist with overrides, so it and fact v are gone. This replaces round 3's softening of the owner's wording; a decorator's facts follow `inner` too.
+- `Asked[T]` names the three-outcome type, with `through`, `failed` and `answered`, because `?` cannot cross the inner Result. `setback.nim` holds `Setback` and `classOf`. `sbRefused` arrives in s11a2 with its producers.
+- `Cause` carries `text` in every arm: `oOwn | oWin32 | oNt`. No `oNone`, no `OwnReason`: nothing branches on an own reason. The design lens proposed a typed list; declined for that reason.
+- s31's table is a pure step function, `next(plan, facts): Step`, that owns the I/O order, so `openHandle` holds no decision.
+- `shielded(stop, quiet, body)` binds a stop-blind signal, so the shield means one thing to the handler and the waits, and 0002's post-stop ioctls can run. `probeUnbuffered` splits to fit it.
+- s29a: a refused wait becomes a poll on the stop's wake, never a cancel without a stop, which keeps F88.
+- s11a1 closes F31's second clause: an NT access denial on a device gets the hint. A deliberate output change.
 
 ## Known defect in another RFC
 

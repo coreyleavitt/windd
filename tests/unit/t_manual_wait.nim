@@ -65,4 +65,4 @@ suite "waitAny, poll and finish over records the test completes":
     check waitAny([io.wake], timeoutMs) == 0
     let r = e.finish(io)
     check r.isErr
-    if r.isErr: check r.error.code == cancelled
+    if r.isErr: check r.error.cause.code == cancelled

@@ -9,13 +9,17 @@ import errors, wide, win32
 
 {.push raises: [].}
 
-proc win32Error*(op: IoOp; role: Role; offset: int64; code: DWORD;
-                 endpoint = "", context = ""): WinddError =
+proc systemCause*(code: DWORD): Cause =
+  ## A Win32 code with the system's text, resolved here and read from the Cause
+  ## from then on.
+  win32Cause(code, messageFor(code))
+
+proc inContext*(code: DWORD; op: IoOp; role: Role; off: int64; spelling = "";
+                context = ""): WinddError =
+  ## The lift of a failed call's code into the error of what it was part of.
   ## `context` qualifies the reason (what was being done when it failed).
-  let text = messageFor(code)
-  WinddError(op: op, role: role, endpoint: endpoint, offset: offset, code: code,
-             msg: if context.len > 0 and text.len > 0: context & ": " & text
-                  elif context.len > 0: context else: text)
+  WinddError(op: op, role: role, endpoint: spelling, at: off, context: context,
+             cause: systemCause(code))
 
 proc processIsElevated*(): bool =
   ## TokenElevation of this process's token. If the token cannot be opened or
@@ -31,19 +35,27 @@ proc processIsElevated*(): bool =
   discard closeHandle(tok)
   not ok or elevation != 0
 
-proc elevationHintFor*(code: uint32; deviceEndpoint: bool): Option[string] =
+type Elevated* = proc (): bool {.nimcall, raises: [].}
+  ## Whether the token is elevated. A test answers false, because the container's
+  ## is.
+
+proc elevationHintFor*(c: Cause; deviceEndpoint: bool;
+                       elevated: Elevated = processIsElevated): Option[string] =
   ## The elevation hint for a failed open: access denied on a device endpoint
   ## under a token that is not elevated. The token is asked only once the
   ## predicate holds.
-  if elevationHintApplies(code, deviceEndpoint) and not processIsElevated():
+  if elevationHintApplies(c, deviceEndpoint) and not elevated():
     some(elevationHint)
   else:
     none(string)
 
-proc deviceOpenFailure*(role: Role; spelling: string; code: DWORD): WinddError =
-  ## CreateFileW refused a device endpoint. Access denied under a token that
-  ## is not elevated carries the elevation hint (a file endpoint's open never
-  ## does, so it uses win32Error directly).
-  result = win32Error(opOpen, role, 0, code, spelling)
-  let hint = elevationHintFor(code, true)
+proc hintedOnDevice*(e: WinddError; elevated: Elevated = processIsElevated): WinddError =
+  ## A failure opening a device endpoint, with the hint if it applies (a file
+  ## endpoint's open never carries one).
+  result = e
+  let hint = elevationHintFor(e.cause, true, elevated)
   if hint.isSome: result.hint = hint.get
+
+proc deviceOpenFailure*(role: Role; spelling: string; code: DWORD): WinddError =
+  ## CreateFileW refused a device endpoint.
+  hintedOnDevice(inContext(code, opOpen, role, 0, spelling))

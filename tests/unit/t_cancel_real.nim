@@ -50,7 +50,7 @@ suite "the real Win32 cancel":
     let r = finishWin32Io(p.server.h, rSrc, "pipe", p.io)
     check woke == 0
     check r.isErr
-    if r.isErr: check r.error.code == cancelled
+    if r.isErr: check r.error.cause.code == cancelled
     # The same record starts again and completes normally.
     check p.startRead() == stPending
     p.poke()

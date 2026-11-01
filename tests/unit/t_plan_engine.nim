@@ -243,7 +243,7 @@ suite "failure and stop":
         let done = prefix(ts, 2)
         check r.outcome.error.isSome
         let e = r.outcome.error.get
-        check (e.op, e.role, e.offset, e.code) == (opRead, rSrc, bad.srcOff, 33'u32)
+        check (e.op, e.role, e.at, e.cause.code) == (opRead, rSrc, bad.srcOff, 33'u32)
         check r.outcome.bytesOut == done
         check r.outcome.bytesIn == done
         check int64(r.dst.contents.len) == finalEof(r.p, done)
@@ -264,7 +264,7 @@ suite "failure and stop":
         let done = prefix(ts, 2)
         check r.outcome.error.isSome
         let e = r.outcome.error.get
-        check (e.op, e.role, e.offset, e.code) == (opWrite, rDst, bad.dstOff, 33'u32)
+        check (e.op, e.role, e.at, e.cause.code) == (opWrite, rDst, bad.dstOff, 33'u32)
         check r.outcome.bytesOut == done
         check int64(r.dst.contents.len) == finalEof(r.p, done)
         check r.dst.contents == oracle(old, src, s, d, done, nt)
@@ -378,8 +378,8 @@ suite "short reads at the edges":
       let o = copy(probe.p, short, dst, nil, noStop())
       check o.error.isSome
       let e = o.error.get
-      check (e.op, e.role, e.code, e.msg) == (opRead, rSrc, 0'u32, sourceShorterMsg)
-      check e.offset == ts[k].srcOff
+      check (e.op, e.role, e.cause.origin, e.cause.text) == (opRead, rSrc, oOwn, sourceShorterMsg)
+      check e.at == ts[k].srcOff
       check o.bytesOut == prefix(ts, k)
 
   test "a target that shrank under a head merge is an error naming the target":
@@ -393,8 +393,8 @@ suite "short reads at the edges":
       let o = copy(p, src, dst, nil, noStop())
       check o.error.isSome
       let e = o.error.get
-      check (e.op, e.role, e.offset) == (opRead, rDst, int64(2 * u))
-      check e.msg == "target shorter than planned (changed during the copy?)"
+      check (e.op, e.role, e.at) == (opRead, rDst, int64(2 * u))
+      check e.cause.text == "target shorter than planned (changed during the copy?)"
       check o.bytesOut == 0
 
   test "a target that shrank under a tail merge is an error naming the target":
@@ -408,7 +408,7 @@ suite "short reads at the edges":
       let o = copy(p, src, dst, nil, noStop())
       check o.error.isSome
       check (o.error.get.op, o.error.get.role) == (opRead, rDst)
-      check o.error.get.msg == "target shorter than planned (changed during the copy?)"
+      check o.error.get.cause.text == "target shorter than planned (changed during the copy?)"
 
 suite "maxTransfer with a shifted source":
   test "every transfer's source and window length fit the endpoint caps":

@@ -24,7 +24,7 @@ proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
 
 proc badParam(e: Endpoint; io: Io; what: string): Result[int, WinddError] =
   err(WinddError(op: (if io.kind == ioRead: opRead else: opWrite), role: e.role,
-                 offset: io.off, code: errInvalidParameter, msg: what))
+                 at: io.off, cause: win32Cause(errInvalidParameter, what)))
 
 proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
   ## The alignment rules a raw device enforces, so a misaligned write is caught

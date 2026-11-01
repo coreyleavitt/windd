@@ -36,39 +36,78 @@ suite "the internal error":
 suite "rendering":
   test "a read names the operation, the endpoint, the offset and the code":
     let e = WinddError(op: opRead, role: rSrc, endpoint: "C:\\data\\in.img",
-                       offset: 8388608, code: 33, msg: tidyMessage(lockText & ".\r\n"))
+                       at: 8388608, cause: win32Cause(33, tidyMessage(lockText & ".\r\n")))
     check $e == "reading source C:\\data\\in.img at offset 8388608: " & lockText &
                 " (error 33)"
 
   test "a write names the target":
-    let e = WinddError(op: opWrite, role: rDst, endpoint: "out.img", offset: 512,
-                       code: 112, msg: "There is not enough space on the disk")
+    let e = WinddError(op: opWrite, role: rDst, endpoint: "out.img", at: 512,
+                       cause: win32Cause(112, "There is not enough space on the disk"))
     check $e == "writing target out.img at offset 512: " &
                 "There is not enough space on the disk (error 112)"
 
   test "an open has no offset":
-    let e = WinddError(op: opOpen, role: rDst, endpoint: "out.img", code: 32,
-                       msg: "The process cannot access the file")
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "out.img",
+                       cause: win32Cause(32, "The process cannot access the file"))
     check $e == "opening target out.img: The process cannot access the file (error 32)"
 
   test "windd's own conditions carry no code":
-    let e = WinddError(op: opRead, role: rSrc, endpoint: "in.img", offset: 4096,
-                       msg: sourceShorterMsg)
+    let e = WinddError(op: opRead, role: rSrc, endpoint: "in.img", at: 4096,
+                       cause: ownCause(sourceShorterMsg))
     check $e == "reading source in.img at offset 4096: " & sourceShorterMsg
 
   test "the end of the target and a flush say what they did":
-    check $WinddError(op: opSetEof, role: rDst, endpoint: "o", offset: 10,
-                      code: 87, msg: "x") == "setting the end of target o at offset 10: x (error 87)"
-    check $WinddError(op: opFlush, role: rDst, endpoint: "o", code: 6,
-                      msg: "x") == "flushing target o: x (error 6)"
+    check $WinddError(op: opSetEof, role: rDst, endpoint: "o", at: 10,
+                      cause: win32Cause(87, "x")) == "setting the end of target o at offset 10: x (error 87)"
+    check $WinddError(op: opFlush, role: rDst, endpoint: "o",
+                      cause: win32Cause(6, "x")) == "flushing target o: x (error 6)"
 
   test "a code with no system text still shows the code":
-    let e = WinddError(op: opRead, role: rSrc, endpoint: "in", offset: 0, code: 99999)
+    let e = WinddError(op: opRead, role: rSrc, endpoint: "in", at: 0, cause: win32Cause(99999))
     check $e == "reading source in at offset 0: (error 99999)"
 
   test "no endpoint yet renders without a gap":
-    let e = WinddError(op: opOpen, role: rSrc, code: 2, msg: "not found")
+    let e = WinddError(op: opOpen, role: rSrc, cause: win32Cause(2, "not found"))
     check $e == "opening source: not found (error 2)"
+
+suite "the cause of a failure":
+  test "an NTSTATUS is the whole reason: no Win32 code follows it (F31)":
+    let e = WinddError(op: opOpen, role: rSrc, endpoint: "\\\\.\\X:",
+                       cause: ntCause("NtQueryVolumeInformationFile", cast[int32](0xC00000BB'u32)))
+    check $e == "opening source \\\\.\\X:: NtQueryVolumeInformationFile failed (NTSTATUS 0xC00000BB)"
+
+  test "an Nt query cancelled with no stop renders its own status, never 995":
+    let e = WinddError(op: opOpen, role: rSrc, endpoint: "in",
+                       cause: ntCause("NtQueryInformationFile", cast[int32](0xC0000120'u32)))
+    check $e == "opening source in: NtQueryInformationFile failed (NTSTATUS 0xC0000120)"
+
+  test "windd's own words append nothing":
+    check $ownCause("short write") == "short write"
+
+  test "a code beside windd's own words keeps both":
+    check $win32Cause(5, "the file is read-only") == "the file is read-only (error 5)"
+
+  test "a failed call that left no code states none":
+    let e = WinddError(op: opFlush, role: rDst, endpoint: "o", cause: win32Cause(0, "x"))
+    check $e == "flushing target o: x"
+
+  test "the context is a prefix over the text, and the code still ends it":
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "o", context: "querying the sector size",
+                       cause: win32Cause(87, "The parameter is incorrect"))
+    check reason(e) == "querying the sector size: The parameter is incorrect"
+    check $e == "opening target o: querying the sector size: The parameter is incorrect (error 87)"
+
+  test "a context with no text stands alone, with the code":
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "o", context: "doing it",
+                       cause: win32Cause(99999))
+    check reason(e) == "doing it"
+    check $e == "opening target o: doing it (error 99999)"
+
+  test "a step takes the same shape with text and without":
+    check stepFailed("setting up", win32Cause(5, "Access is denied")) ==
+          "setting up: Access is denied (error 5)"
+    check stepFailed("setting up", win32Cause(99999)) == "setting up (error 99999)"
+    check stepFailed("setting up", ownCause("")) == "setting up"
 
 suite "exitCode":
   ## Policy: an error before any I/O (open, buffers) is 2; any other copy error
@@ -88,7 +127,7 @@ suite "exitCode":
 
   test "an error before any I/O (an open, or the buffers) is 2, not 3":
     let open = some(WinddError(op: opOpen, role: rDst))
-    let alloc = some(WinddError(op: opAlloc, code: 8))
+    let alloc = some(WinddError(op: opAlloc, cause: win32Cause(8)))
     for e in [open, alloc]:
       check exitCode(copyClass(e, none(WinddError), false)) == 2
       check exitCode(copyClass(e, none(WinddError), true)) == 2
@@ -117,7 +156,7 @@ suite "exit classes":
     named.endpoint = "out.img"
     check $named == "target changed while opening: out.img"
     # the same words on an ordinary open failure stay a set-up failure
-    check failureClass(WinddError(op: opOpen, msg: "target changed while opening")) == ecOpen
+    check failureClass(WinddError(op: opOpen, cause: ownCause("target changed while opening"))) == ecOpen
 
   test "copyClass: 3 beats 4, a flush failure is 3":
     let fl = some(WinddError(op: opFlush, role: rDst))
@@ -127,20 +166,20 @@ suite "exit classes":
 
 suite "rendering the transfer buffers":
   test "an allocation names neither endpoint nor an offset":
-    let e = WinddError(op: opAlloc, code: 8,
-                       msg: "4294967296 bytes requested: Not enough memory",
+    let e = WinddError(op: opAlloc,
+                       cause: win32Cause(8, "4294967296 bytes requested: Not enough memory"),
                        hint: "use a smaller bs=")
     check $e == "allocating the transfer buffers: 4294967296 bytes requested: " &
                 "Not enough memory (error 8); use a smaller bs="
 
 suite "listing failures are not copy errors (F14)":
   test "a ListFailure renders its step, the system text and the code":
-    let f = ListFailure(step: "enumerating volumes (FindFirstVolumeW)", code: 5,
-                        text: "Access is denied")
+    let f = ListFailure(step: "enumerating volumes (FindFirstVolumeW)",
+                        cause: win32Cause(5, "Access is denied"))
     check $f == "listing disks: enumerating volumes (FindFirstVolumeW): " &
                 "Access is denied (error 5)"
     check reason(f) == "enumerating volumes (FindFirstVolumeW): Access is denied (error 5)"
 
   test "no system text leaves the step and the code":
-    check $ListFailure(step: "enumerating disk devices", code: 99999) ==
+    check $ListFailure(step: "enumerating disk devices", cause: win32Cause(99999)) ==
           "listing disks: enumerating disk devices (error 99999)"

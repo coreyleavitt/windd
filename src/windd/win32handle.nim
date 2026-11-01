@@ -5,7 +5,7 @@
 
 include "warnings.inc"
 
-import std/[options, strutils]
+import std/options
 import vendor/results
 import endpoint, errors, stop, stopwait, wide, win32, win32error
 
@@ -75,7 +75,7 @@ proc settled*(h: Handle; iosb: var IoStatusBlock; status: int32;
     settling(request, true, true):
       waited = awaitOrStop(request, stop)
     final = answer(request)
-  if not ntOk(final) and (waited.isErr or stop.aborted(cast[uint32](final))):
+  if not ntOk(final) and (waited.isErr or stop.aborted(Cause(origin: oNt, status: final))):
     return err(Stopped())
   ok(final)
 
@@ -118,10 +118,10 @@ proc queryIdentity*(h: Handle; stop: StopSignal): Answer[Option[FileIdentity]] =
                                 stream: stream, source: idFileId)))
   # A query the stop cancelled is the stop; it is not "FileIdInfo unsupported",
   # which would fall through to the weaker index identity.
-  if stop.aborted(getLastError()): return err(Stopped())
+  if stop.aborted(win32Cause(getLastError())): return err(Stopped())
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
-    if stop.aborted(getLastError()): return err(Stopped())
+    if stop.aborted(win32Cause(getLastError())): return err(Stopped())
     return ok(none(FileIdentity))
   ok(some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream)))
 
@@ -134,25 +134,24 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
   let status = ?ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
                             FileModeInformationClass, stop)
   if status < 0:
-    return failed(WinddError(op: opOpen, role: role, endpoint: spelling, code: uint32(status),
-                             msg: "NtQueryInformationFile failed (NTSTATUS 0x" &
-                                  toHex(uint32(status)) & ")"))
+    return failed(WinddError(op: opOpen, role: role, endpoint: spelling,
+                             cause: ntCause("NtQueryInformationFile", status)))
   var basic: FileBasicInfo
   let basicOk = getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
                                              DWORD(sizeof basic)) != 0
   if basicOk:
     r.attrs = basic.fileAttributes
-  elif stop.aborted(getLastError()):
+  elif stop.aborted(win32Cause(getLastError())):
     return err(Stopped())
   case kind
   of hkDeviceObject:
     discard
   of hkFileObject:
     if not basicOk:
-      return failed(win32Error(opOpen, role, 0, getLastError(), spelling))
+      return failed(inContext(getLastError(), opOpen, role, 0, spelling))
     var size: int64
     if getFileSizeEx(h, addr size) == 0:
-      return failed(win32Error(opOpen, role, 0, getLastError(), spelling))
+      return failed(inContext(getLastError(), opOpen, role, 0, spelling))
     r.size = some(size)
     let id = ?queryIdentity(h, stop)
     r.identity = if id.isSome: known(id.get) else: unverifiable()

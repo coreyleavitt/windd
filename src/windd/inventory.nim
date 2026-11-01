@@ -62,7 +62,7 @@ include "strict.inc"
 
 import std/[algorithm, strutils]
 from std/unicode import runeLen, runeSubStr
-import summary
+import errors, summary
 
 {.push raises: [], tags: [].}
 
@@ -91,8 +91,7 @@ type
     ## volume list). Not a copy error: a listing has no source, target,
     ## offset or role, so it has its own type and rendering.
     step*: string                        ## what was being done
-    code*: uint32                        ## Win32 error code
-    text*: string                        ## the system's text for the code ("" if none)
+    cause*: Cause                        ## the Win32 code and the system's text ("" if none)
 
   Inventory* = object
     disks*: seq[DiskInfo]
@@ -216,9 +215,7 @@ const
 proc reason*(f: ListFailure): string =
   ## "enumerating volumes (FindFirstVolumeW): Access is denied (error 5)", also
   ## the text a disk or volume carries beside its row.
-  result = f.step
-  if f.text.len > 0: result.add ": " & f.text
-  if f.code != 0: result.add " (error " & $f.code & ")"
+  stepFailed(f.step, f.cause)
 
 proc `$`*(f: ListFailure): string = "listing disks: " & reason(f)
 

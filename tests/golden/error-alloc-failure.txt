@@ -1,0 +1,1 @@
+windd: allocating the transfer buffers: 1048576 bytes requested: Not enough memory resources are available to process this command (error 8); use a smaller bs= or --transfer-size=

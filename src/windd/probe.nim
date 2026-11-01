@@ -4,18 +4,16 @@
 
 include "warnings.inc"
 
-import std/[options, strutils]
+import std/options
 import vendor/results
-import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32handle
+import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle
 
 {.push raises: [].}
 
 export probetypes
 
 proc ntError(what: string; status: int32): WinddError =
-  WinddError(op: opOpen, code: uint32(status),
-             msg: what & " failed (NTSTATUS 0x" &
-                  toHex(uint32(status)) & ")")
+  WinddError(op: opOpen, cause: ntCause(what, status))
 
 proc filesystemObject(h: Handle; useFsAttr: bool; stop: StopSignal): Answer[Option[bool]] =
   ## Step 2: some(isDirectory) when the handle names a filesystem object, none
@@ -77,7 +75,7 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
     let code = getLastError()
     if code == ERROR_FILE_NOT_FOUND or code == ERROR_PATH_NOT_FOUND:
       return answered(Probed(kind: okAbsent))
-    return failed(WinddError(op: opOpen, role: role, code: code, msg: messageFor(code)))
+    return failed(inContext(code, opOpen, role, 0))
   defer: discard closeHandle(h)
   let r = ?classifyHandle(h, useFsAttr = true, stop = stop)
   if r.isErr:

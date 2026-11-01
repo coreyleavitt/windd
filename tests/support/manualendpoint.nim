@@ -54,15 +54,15 @@ proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "completeErr: not pending"
   m.completed = true
-  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
-                                      code: code))
+  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+                                      cause: win32Cause(code)))
   discard setEvent(m.ev.h)
 
 method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
   let ev = createEventW(nil, 1, 0, nil)
   if ev == nil:
     return Result[Io, WinddError].err(WinddError(op: opAlloc, role: e.role,
-                                                 code: getLastError()))
+                                                 cause: win32Cause(getLastError())))
   let m = ManualIo(ev: OsHandle(h: ev))
   m.setWake(Waitable(ev))
   Result[Io, WinddError].ok(Io(m))
@@ -100,7 +100,7 @@ method cancel*(e: ManualEndpoint; io: Io) =
     m.outcome = IoResult.ok(io.len)
     discard setEvent(m.ev.h)
     return
-  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
-                                      code: if e.cancelCode != 0: e.cancelCode
-                                            else: ERROR_OPERATION_ABORTED))
+  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+                                      cause: win32Cause(if e.cancelCode != 0: e.cancelCode
+                                                        else: ERROR_OPERATION_ABORTED)))
   discard setEvent(m.ev.h)

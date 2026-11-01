@@ -48,7 +48,7 @@ proc setback*[T](a: Asked[T]; stop: StopSignal; created = false): Result[T, Setb
   if a.get.isOk:
     return Result[T, Setback].ok(a.get.get)
   let e = a.get.error
-  if e.kind == ekIo and e.op == opOpen and stop.aborted(e.code):
+  if e.kind == ekIo and e.op == opOpen and stop.aborted(e.cause):
     Result[T, Setback].err(Setback(created: created, kind: sbStopped))
   else:
     Result[T, Setback].err(Setback(created: created, kind: sbFailed, err: e))

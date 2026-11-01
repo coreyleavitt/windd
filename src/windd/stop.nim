@@ -24,8 +24,6 @@ import endpoint, errors, win32
 
 const
   errOperationAborted = 995'u32   # ERROR_OPERATION_ABORTED
-  statusCancelled = 0xC0000120'u32
-    # STATUS_CANCELLED, as an Nt query returns it, read as the code it compares to
 
 type
   Region* {.byref.} = object
@@ -95,15 +93,18 @@ proc waitable*(s: StopSignal): Waitable = s.wake
 proc hasWake*(s: StopSignal): bool = pointer(s.wake) != nil
   ## Whether a wait can be woken by a stop (false for `noStop`, or a flag alone).
 
-proc aborted*(code: uint32): bool =
-  ## What a cancelled call comes back with, by its code alone: 995, or the raw
+proc aborted*(c: Cause): bool =
+  ## What a cancelled call comes back with, by its cause alone: 995, or the
   ## STATUS_CANCELLED of an Nt query. For a wait that already knows who asked.
-  code == errOperationAborted or code == statusCancelled
+  case c.origin
+  of oOwn: false
+  of oWin32: c.code == errOperationAborted
+  of oNt: c.status == STATUS_CANCELLED
 
-proc aborted*(s: StopSignal; code: uint32): bool =
+proc aborted*(s: StopSignal; c: Cause): bool =
   ## A call came back cancelled while the stop is set: the stop's own cancel
   ## (CancelSynchronousIo, CancelIoEx) is the only thing that asks for one.
-  s.stopped and aborted(code)
+  s.stopped and aborted(c)
 
 # The region. A template expands in its caller, which cannot see these fields,
 # so each reaches them through a private proc.

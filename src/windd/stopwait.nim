@@ -124,5 +124,5 @@ proc cancel*(p: (Endpoint, Io)) = p[0].cancel(p[1])
 proc settle*(p: (Endpoint, Io)): Settled =
   let r = p[0].finish(p[1])
   if r.isOk: sdOk
-  elif aborted(r.error.code): sdCancelled
+  elif aborted(r.error.cause): sdCancelled
   else: sdFailed

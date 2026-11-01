@@ -10,10 +10,10 @@ import ../support/teststop
 
 const
   cancelledCode = 995'u32
-  cancelledStatus = 0xC0000120'u32   # STATUS_CANCELLED, as an Nt query returns it
+  cancelledStatus = cast[int32](0xC0000120'u32)   # STATUS_CANCELLED, as an Nt query returns it
 
 proc io(op: IoOp; code = cancelledCode): WinddError =
-  WinddError(op: op, role: rDst, code: code, msg: "x")
+  WinddError(op: op, role: rDst, cause: win32Cause(code, "x"))
 
 proc asked(e: WinddError): Asked[int] = failed(e)
 
@@ -25,7 +25,7 @@ suite "a stop that became a setback":
   test "a failure keeps the class of its error":
     check classOf(Setback(kind: sbFailed, err: io(opOpen, 5))) == ecOpen
     check classOf(Setback(kind: sbFailed, err: io(opWrite))) == ecCopy
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: cancelledCode)
+    let changed = WinddError(kind: ekTargetChanged, op: opOpen, cause: win32Cause(cancelledCode))
     check classOf(Setback(kind: sbFailed, err: changed)) == ecUsage
 
   test "the text":
@@ -45,7 +45,7 @@ suite "an independent 995 is an ordinary error":
     check $io(opWrite) == "writing target at offset 0: x (error 995)"
 
   test "a refusal is not a stop":
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: cancelledCode)
+    let changed = WinddError(kind: ekTargetChanged, op: opOpen, cause: win32Cause(cancelledCode))
     check failureClass(changed) == ecUsage
 
 suite "copyClass classifies each error once":
@@ -62,23 +62,39 @@ suite "copyClass classifies each error once":
     check copyClass(none(WinddError), none(WinddError), false) == ecOk
 
 suite "aborted: a call that came back cancelled under the stop":
-  test "either spelling of the cancel, with the stop set":
+  let cancelledWin32 = win32Cause(cancelledCode)
+  let cancelledNt = ntCause("NtQueryInformationFile", cancelledStatus)
+
+  test "either origin of the cancel, with the stop set":
     let ts = newTestStop()
     ts.trigger()
-    check ts.sig.aborted(cancelledCode)
-    check ts.sig.aborted(cancelledStatus)
+    check ts.sig.aborted(cancelledWin32)
+    check ts.sig.aborted(cancelledNt)
+
+  test "either origin of the cancel, by its cause alone, stop or no stop":
+    check aborted(cancelledWin32)
+    check aborted(cancelledNt)
 
   test "no stop, no abort":
     let ts = newTestStop()
-    check not ts.sig.aborted(cancelledCode)
-    check not ts.sig.aborted(cancelledStatus)
-    check not noStop().aborted(cancelledCode)
+    check not ts.sig.aborted(cancelledWin32)
+    check not ts.sig.aborted(cancelledNt)
+    check not noStop().aborted(cancelledWin32)
+    check not noStop().aborted(cancelledNt)
 
   test "another code is never the stop's":
     let ts = newTestStop()
     ts.trigger()
-    check not ts.sig.aborted(5)
-    check not ts.sig.aborted(0)
+    check not ts.sig.aborted(win32Cause(5))
+    check not ts.sig.aborted(win32Cause(0))
+    check not ts.sig.aborted(ntCause("NtQueryInformationFile", cast[int32](0xC0000022'u32)))
+
+  test "each number means its cancel only in its own origin, and windd's words are never one":
+    let ts = newTestStop()
+    ts.trigger()
+    check not ts.sig.aborted(win32Cause(cast[uint32](cancelledStatus)))
+    check not ts.sig.aborted(ntCause("NtQueryInformationFile", int32(cancelledCode)))
+    check not ts.sig.aborted(ownCause("cancelled"))
 
 suite "setback: the one conversion":
   test "Stopped becomes sbStopped, with what the exit knows of the target":
@@ -96,7 +112,7 @@ suite "setback: the one conversion":
   test "an open-class 995 with the stop set is a stop: a synchronous call has no Answer":
     let ts = newTestStop()
     ts.trigger()
-    let r = setback(asked(WinddError(op: opOpen, role: rSrc, endpoint: "a", code: cancelledCode)),
+    let r = setback(asked(WinddError(op: opOpen, role: rSrc, endpoint: "a", cause: win32Cause(cancelledCode))),
                     ts.sig)
     check r.error.kind == sbStopped
 
@@ -115,12 +131,12 @@ suite "setback: the one conversion":
   test "a refusal is never converted, 995 or not":
     let ts = newTestStop()
     ts.trigger()
-    let changed = WinddError(kind: ekTargetChanged, op: opOpen, code: cancelledCode)
+    let changed = WinddError(kind: ekTargetChanged, op: opOpen, cause: win32Cause(cancelledCode))
     check setback(asked(changed), ts.sig).error.kind == sbFailed
 
   test "a failure carries its error and what the exit knows of the target":
     let r = setback(asked(io(opOpen, 5)), noStop(), created = true)
-    check r.error.err.code == 5
+    check r.error.err.cause.code == 5
     check r.error.created
 
 suite "Asked: three outcomes, and the templates that cross them":
@@ -146,7 +162,7 @@ suite "Asked: three outcomes, and the templates that cross them":
 
   test "`through` passes the stop and the failure and leaves the value":
     check passed(fine()).get.get == "3"
-    check passed(refused()).get.error.code == 5
+    check passed(refused()).get.error.cause.code == 5
     check passed(stoppedCall()).isErr
 
   test "the void form":

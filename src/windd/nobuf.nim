@@ -18,11 +18,11 @@ const
   errorNotSupported* = 50'u32          # ERROR_NOT_SUPPORTED
   errorInvalidParameter* = 87'u32      # ERROR_INVALID_PARAMETER
 
-proc fallsBack*(code: uint32; phase: OpenPhase): bool =
+proc fallsBack*(c: Cause; phase: OpenPhase): bool =
   ## Only a refusal at open or at the probe, and only with the two codes
   ## filesystems use for it. A transfer failure is also what a wrong alignment
   ## looks like, so it is never absorbed: it stays a copy error (exit 3).
-  phase in {phOpen, phProbe} and (code == errorInvalidParameter or code == errorNotSupported)
+  phase in {phOpen, phProbe} and (c.isWin32(errorInvalidParameter) or c.isWin32(errorNotSupported))
 
 proc directRefusal*(role: Role; reason: string): string =
   ## The open failure for a refusal that would have fallen back, when the

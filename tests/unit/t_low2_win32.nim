@@ -2,7 +2,7 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, stop, wide, win32,
+import windd/[endpoint, errors, probe, setback, stop, wide, win32, win32error,
               win32handle, win32inventory]
 import ../support/teststop
 
@@ -19,6 +19,75 @@ suite "openZero carries the error code of its own failure (F30, F72)":
     let z = openZero("\\\\.\\C:")
     check z.oh.h != invalidHandleValue
     check z.code == 0
+
+suite "an Nt failure as its own origin (F31)":
+  # A nil handle is the one failure every Nt query answers the same way: both
+  # real producers, through their public doors.
+  test "the handle query renders the NTSTATUS, with no Win32 code after it":
+    let r = queryHandleInfo(nil, rSrc, "in", hkDeviceObject, noStop())
+    check r.isOk and r.get.isErr
+    check $r.get.error == "opening source in: NtQueryInformationFile failed (NTSTATUS 0xC0000008)"
+
+  test "the classifier renders the NTSTATUS, with no Win32 code after it":
+    let r = reclassify(nil, rDst, noStop())
+    check r.isOk and r.get.isErr
+    check $r.get.error == "opening target: NtQueryVolumeInformationFile failed (NTSTATUS 0xC0000008)"
+
+  test "a cancelled status is the stop's only when the stop is up":
+    var iosb: IoStatusBlock
+    check settled(nil, iosb, STATUS_CANCELLED, noStop()).get == STATUS_CANCELLED
+    let ts = newTestStop()
+    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
+    ts.trigger()
+    check settled(nil, iosb, STATUS_CANCELLED, ts.sig).isErr
+
+  test "the adapter's exit reads an Nt cancel like a Win32 one":
+    let cancelled = WinddError(op: opOpen, role: rSrc,
+                               cause: ntCause("NtQueryInformationFile", STATUS_CANCELLED))
+    let failedCall = Asked[int].ok(Result[int, WinddError].err(cancelled))
+    let quiet = setback(failedCall, noStop())
+    check quiet.error.kind == sbFailed
+    check $quiet.error == "opening source: NtQueryInformationFile failed (NTSTATUS 0xC0000120)"
+    let ts = newTestStop()
+    ts.trigger()
+    check setback(failedCall, ts.sig).error.kind == sbStopped
+
+suite "the elevation hint on a device, through the funnel (F31)":
+  # No seam reaches an Nt denial in the real open, and the container's token is
+  # elevated, so the funnel every device failure passes is asked directly, with
+  # the token's answer supplied.
+  proc notElevated(): bool {.raises: [].} = false
+  proc isElevated(): bool {.raises: [].} = true
+  proc neverAsked(): bool {.raises: [].} =
+    doAssert false, "the token is asked only once the predicate holds"
+    false
+
+  let denied = WinddError(op: opOpen, role: rSrc, endpoint: "\\\\.\\PhysicalDrive3",
+                          cause: ntCause("NtQueryInformationFile", STATUS_ACCESS_DENIED))
+
+  test "an NT denial carries the hint under a token that is not elevated":
+    check $hintedOnDevice(denied, notElevated) ==
+      "opening source \\\\.\\PhysicalDrive3: NtQueryInformationFile failed " &
+      "(NTSTATUS 0xC0000022); run from an elevated prompt"
+
+  test "a Win32 denial still does":
+    var e = denied
+    e.cause = win32Cause(5, "Access is denied")
+    check hintedOnDevice(e, notElevated).hint == elevationHint
+
+  test "an elevated token gets no hint":
+    check hintedOnDevice(denied, isElevated).hint == ""
+
+  test "any other failure gets no hint, and the token is not asked":
+    var e = denied
+    e.cause = ntCause("NtQueryInformationFile", STATUS_CANCELLED)
+    check hintedOnDevice(e, neverAsked).hint == ""
+    e.cause = win32Cause(87, "x")
+    check hintedOnDevice(e, neverAsked).hint == ""
+
+  test "the probe's report asks the same predicate, on a file endpoint no":
+    check elevationHintFor(denied.cause, true, notElevated).isSome
+    check elevationHintFor(denied.cause, false, neverAsked).isNone
 
 suite "settled never reads a pending status as the answer (F71, F101)":
   proc pendingIosb(): IoStatusBlock =

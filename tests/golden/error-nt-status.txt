@@ -1,0 +1,1 @@
+windd: opening source \\.\X:: NtQueryVolumeInformationFile failed (NTSTATUS 0xC00000BB)

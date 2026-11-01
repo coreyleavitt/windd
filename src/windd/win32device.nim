@@ -62,14 +62,14 @@ proc volumeExtentsAnswered(h: Handle; stop: StopSignal): Answer[bool] =
   ## stopped query is the stop.
   var buf: array[8 + 24, byte]
   let r = ?ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
-  ok(r.isOk or r.error.code == ERROR_MORE_DATA)
+  ok(r.isOk or r.error.cause.isWin32(ERROR_MORE_DATA))
 
 proc queryFailure(e: WinddError; spelling, context: string): WinddError =
   ## A device query that failed during the open, as the open's error: the
   ## spelling stamped on, in the open's words.
   result = e
   result.endpoint = spelling
-  result.msg = if e.msg.len > 0: context & ": " & e.msg else: context
+  result.context = context
 
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Asked[Win32Device] =
@@ -88,7 +88,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
     return failed(queryFailure(lenQuery.error, spelling, "reading the device length"))
   if lenQuery.get < sizeof length:
     return failed(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
-                             msg: "reading the device length: the reply was truncated"))
+                             cause: ownCause("reading the device length: the reply was truncated")))
 
   let probing = spec == esPath and not isCdromType(deviceType)
   var extents = false
@@ -108,13 +108,15 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   let unitOpt = ?sectorSize(h, stop)
   if unitOpt.isNone:
     return failed(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
-                             msg: "cannot determine the sector size"))
+                             cause: ownCause("cannot determine the sector size")))
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
   let maxXfer = ?adapterMaxTransfer(h, unit, stop)
 
-  let info = through(queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop))
+  let infoQuery = ?queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
+  if infoQuery.isErr: return failed(hintedOnDevice(infoQuery.error))
+  let info = infoQuery.get
 
   let dev = Win32Device(fh: move owned)
   dev.init(OpenInfo(

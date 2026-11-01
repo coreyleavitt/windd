@@ -37,7 +37,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, inventory, wide, win32, win32io
+import devdesc, devquery, errors, inventory, wide, win32, win32error, win32io
 
 {.push raises: [].}
 
@@ -60,11 +60,14 @@ proc openZero*(path: string): ZeroOpen =
   ZeroOpen(oh: OsHandle(h: h), code: code)
 
 proc listError(code: DWORD; what: string): ListFailure =
-  ListFailure(step: what, code: code, text: messageFor(code))
+  ListFailure(step: what, cause: systemCause(code))
+
+proc problemText(step: string; c: Cause): string =
+  ## "reading extents: Access is denied (error 5)", as the other errors read.
+  reason(ListFailure(step: step, cause: c))
 
 proc problemText(step: string; code: DWORD): string =
-  ## "reading extents: Access is denied (error 5)", as the other errors read.
-  reason(listError(code, step))
+  problemText(step, systemCause(code))
 
 proc wideAt(b: openArray[byte]; off: int): string =
   ## A NUL-terminated UTF-16 string at byte offset `off`.
@@ -88,7 +91,7 @@ proc describeDisk(n: int): DiskInfo =
   var geo: array[256, byte]
   let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len)
   if geoQuery.isErr:
-    d.problem = problemText("reading disk geometry", geoQuery.error.code)
+    d.problem = problemText("reading disk geometry", geoQuery.error.cause)
     return d
   let size = parseGeometryEx(geo, geoQuery.get).diskSize
   if size.isNone:
@@ -113,7 +116,7 @@ proc describeDisk(n: int): DiskInfo =
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
     # legitimately lack them; the descriptor is the one every disk answers.
-    d.problem = problemText("reading device properties", descQuery.error.code)
+    d.problem = problemText("reading device properties", descQuery.error.cause)
 
   let logical = sectorSize(h)
   d.logicalSector = logical.get(0)
@@ -170,7 +173,7 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
     let sdnQuery = ioctl(z.oh.h, IOCTL_STORAGE_GET_DEVICE_NUMBER, nil, 0, addr sdn[0], sdn.len)
     if sdnQuery.isErr:
       bad.add Unreadable(name: path,
-                         problem: problemText("reading the device number", sdnQuery.error.code))
+                         problem: problemText("reading the device number", sdnQuery.error.cause))
       continue
     let dn = parseDeviceNumber(sdn, sdnQuery.get)
     if dn.isNone:
@@ -199,9 +202,9 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
       else:
         result.extents = ex.get.extents
       return
-    let e = q.error.code
-    if e != ERROR_MORE_DATA:
-      if e != ERROR_INVALID_FUNCTION:
+    let e = q.error.cause
+    if not e.isWin32(ERROR_MORE_DATA):
+      if not e.isWin32(ERROR_INVALID_FUNCTION):
         result.problem = problemText(step, e)
       return
     # The failed call reports no byte count, but fills NumberOfDiskExtents.
@@ -280,8 +283,8 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
       if q.isOk:
         returned = q.get
         break
-      let e = q.error.code
-      if e != ERROR_INSUFFICIENT_BUFFER and e != ERROR_MORE_DATA: break
+      let e = q.error.cause
+      if not e.isWin32(ERROR_INSUFFICIENT_BUFFER) and not e.isWin32(ERROR_MORE_DATA): break
       buf = newSeq[byte](buf.len * 2)
     if returned < 0: continue
     for p in parseDriveLayout(buf, returned):

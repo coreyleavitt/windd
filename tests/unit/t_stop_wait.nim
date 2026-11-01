@@ -65,7 +65,7 @@ suite "awaitOverlapped":
     check r.get.isErr
     if r.isOk and r.get.isErr:
       check r.get.error.kind == ekIo
-      check r.get.error.code == cancelled
+      check r.get.error.cause.code == cancelled
     p.close()
 
   test "a completion beats a stop that is also signalled":

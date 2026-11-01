@@ -37,8 +37,8 @@ proc contents*(e: MemEndpoint): seq[byte] = e.data
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)
 
 proc badParam(e: Endpoint; io: Io; what: string): Result[int, WinddError] =
-  err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
-                 code: errInvalidParameter, msg: what))
+  err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+                 cause: win32Cause(errInvalidParameter, what)))
 
 proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
   let unit = e.geo.unit
@@ -58,8 +58,8 @@ proc transfer(e: MemEndpoint; io: Io): IoResult =
   if rules.isErr:
     return rules
   if e.failAt.isSome and e.failAt.get >= io.off and e.failAt.get < io.off + io.len:
-    return IoResult.err(WinddError(op: ioOp(io), role: e.role, offset: io.off,
-                                   code: errLockViolation, msg: "lock violation"))
+    return IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+                                   cause: win32Cause(errLockViolation, "lock violation")))
   let size = int64(e.data.len)
   if e.strictReads and io.kind == ioRead and
      io.off + io.len > (size + e.geo.unit - 1) div e.geo.unit * e.geo.unit:

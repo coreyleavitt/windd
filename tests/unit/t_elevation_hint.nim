@@ -4,25 +4,47 @@
 import std/unittest
 import windd/errors
 
+const
+  ntDenied = cast[int32](0xC0000022'u32)   # STATUS_ACCESS_DENIED
+
 suite "elevationHintApplies":
   test "access denied on a device endpoint: applies":
-    check elevationHintApplies(5, true)
+    check elevationHintApplies(win32Cause(5), true)
+
+  test "an NT access denial on a device endpoint: applies (F31)":
+    check elevationHintApplies(ntCause("NtQueryInformationFile", ntDenied), true)
 
   test "access denied on a file endpoint: does not apply":
-    check not elevationHintApplies(5, false)
+    check not elevationHintApplies(win32Cause(5), false)
+    check not elevationHintApplies(ntCause("NtQueryInformationFile", ntDenied), false)
 
   test "other codes on a device: do not apply":
     for code in [0'u32, 2, 3, 19, 32, 33, 87, 1117]:
-      check not elevationHintApplies(code, true)
+      check not elevationHintApplies(win32Cause(code), true)
+
+  test "other statuses on a device: do not apply":
+    for status in [cast[int32](0xC00000BB'u32), cast[int32](0xC0000120'u32)]:
+      check not elevationHintApplies(ntCause("NtQueryInformationFile", status), true)
+
+  test "each number means a denial only in its own origin, and windd's words are never one":
+    check not elevationHintApplies(win32Cause(cast[uint32](ntDenied)), true)
+    check not elevationHintApplies(ntCause("NtQueryInformationFile", 5), true)
+    check not elevationHintApplies(ownCause("access denied"), true)
 
 suite "rendering the hint":
   test "the normal form is kept and the hint follows the code":
     let e = WinddError(op: opOpen, role: rSrc, endpoint: "\\\\.\\PhysicalDrive3",
-                       code: 5, msg: "Access is denied", hint: elevationHint)
+                       cause: win32Cause(5, "Access is denied"), hint: elevationHint)
     check $e == "opening source \\\\.\\PhysicalDrive3: Access is denied (error 5); " &
                 "run from an elevated prompt"
 
+  test "the hint follows an NTSTATUS the same way":
+    let e = WinddError(op: opOpen, role: rSrc, endpoint: "\\\\.\\PhysicalDrive3",
+                       cause: ntCause("NtQueryInformationFile", ntDenied), hint: elevationHint)
+    check $e == "opening source \\\\.\\PhysicalDrive3: NtQueryInformationFile failed " &
+                "(NTSTATUS 0xC0000022); run from an elevated prompt"
+
   test "no hint, no change":
-    let e = WinddError(op: opOpen, role: rSrc, endpoint: "x", code: 5,
-                       msg: "Access is denied")
+    let e = WinddError(op: opOpen, role: rSrc, endpoint: "x",
+                       cause: win32Cause(5, "Access is denied"))
     check $e == "opening source x: Access is denied (error 5)"

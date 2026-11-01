@@ -100,12 +100,12 @@ proc fileUnit(h: Handle; role: Role; spelling: string;
   var storage: FileStorageInfo
   let code = hooks.storage(spelling, h, storage)
   if code != 0:
-    return err(win32Error(opOpen, role, 0, code, spelling, "querying the sector size"))
+    return err(inContext(code, opOpen, role, 0, spelling, "querying the sector size"))
   if not isUnit(storage.logicalBytesPerSector):
     return err(WinddError(op: opOpen, role: role, endpoint: spelling,
-                          code: errorInvalidParameter,
-                          msg: "the file system reported an unusable sector size (" &
-                               $storage.logicalBytesPerSector & ")"))
+                          cause: win32Cause(errorInvalidParameter,
+                                            "the file system reported an unusable sector size (" &
+                                            $storage.logicalBytesPerSector & ")")))
   ok(int(storage.logicalBytesPerSector))
 
 type
@@ -131,14 +131,14 @@ proc fatal(e: WinddError): OpenFailure =
 
 proc changed(role: Role; why = ""): OpenFailure =
   ## The target is not what the probe saw: a refusal, nothing was written.
-  fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role, msg: why))
+  fatal(WinddError(kind: ekTargetChanged, op: opOpen, role: role, cause: ownCause(why)))
 
 proc danglingLink(role: Role; spelling: string): OpenFailure =
   ## The leaf the probe saw absent is a link to nothing: not a race, and not
   ## something to create through (that would create the link's target).
   fatal(WinddError(kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
-                   msg: "the target is a symbolic link or junction whose target " &
-                        "does not exist; windd does not create a file through a link"))
+                   cause: ownCause("the target is a symbolic link or junction whose target " &
+                                   "does not exist; windd does not create a file through a link")))
 
 proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
   ## A verdict, in the failure it reports.
@@ -148,13 +148,13 @@ proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
   of vDangling: failed(danglingLink(role, spelling))
   of vStreamOnLink:
     failed(fatal(WinddError(kind: ekTargetRefused, op: opOpen, role: role, endpoint: spelling,
-                            msg: "the target names a new stream of a symbolic link or junction; " &
-                                 "windd does not create a stream on a link")))
+                            cause: ownCause("the target names a new stream of a symbolic link or " &
+                                            "junction; windd does not create a stream on a link"))))
   of vReadOnly:
     failed(refusal(WinddError(op: opOpen, role: role, endpoint: spelling,
-                              code: v.code, msg: "the file is read-only"), phOpen))
+                              cause: win32Cause(v.code, "the file is read-only")), phOpen))
   of vFailed:
-    failed(refusal(win32Error(opOpen, role, 0, v.code, spelling), phOpen))   # a file open never carries the elevation hint
+    failed(refusal(inContext(v.code, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
 
 proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
                 hooks: OpenHooks; stop: StopSignal): OpenStep[Handle] =
@@ -242,12 +242,12 @@ proc issueProbe(h: Handle; kind: IoKind; role: Role; spelling: string; unit: int
       waited = awaitOrStop(op, stop)
     let r = finishWin32Io(ph, role, spelling, io)
     if r.isErr:
-      if waited.isErr or stop.aborted(r.error.code):
+      if waited.isErr or stop.aborted(r.error.cause):
         return err(Stopped())
-      code = r.error.code
+      return failed(refusal(r.error, phProbe))
   if code != 0:
-    return failed(refusal(win32Error(if kind == ioWrite: opWrite else: opRead, role, 0, code,
-                                     spelling), phProbe))
+    return failed(refusal(inContext(code, if kind == ioWrite: opWrite else: opRead, role, 0,
+                                    spelling), phProbe))
   answered()
 
 proc probeRead(h: Handle; role: Role; spelling: string; unit: int;
@@ -267,8 +267,8 @@ proc probeWrite(h: Handle; role: Role; spelling: string; unit: int;
     var eof = FileEndOfFileInfo(endOfFile: 0)
     if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
                                   DWORD(sizeof eof)) == 0:
-      return failed(fatal(win32Error(opOpen, role, 0, getLastError(), spelling,
-                                     "could not restore the empty target after the write probe")))
+      return failed(fatal(inContext(getLastError(), opOpen, role, 0, spelling,
+                                    "could not restore the empty target after the write probe")))
     return answered()
 
 proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
@@ -290,14 +290,14 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ##    which is an open failure (exit 2) and never a silent success.
   let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
   if pbr.isErr:
-    return failed(fatal(win32Error(opOpen, role, 0, pbr.error, spelling,
-                                   "allocating the probe buffer")))
+    return failed(fatal(inContext(pbr.error, opOpen, role, 0, spelling,
+                                  "allocating the probe buffer")))
   let pb = pbr.get
   if size == 0:
     hooks.beforeProbe(spelling, h)
     var now: int64
     if getFileSizeEx(h, addr now) == 0:
-      return failed(fatal(win32Error(opOpen, role, 0, getLastError(), spelling)))
+      return failed(fatal(inContext(getLastError(), opOpen, role, 0, spelling)))
     if now == 0: return probeWrite(h, role, spelling, unit, pb.data, hooks, stop)
   probeRead(h, role, spelling, unit, pb.data, hooks, stop)
 
@@ -314,8 +314,8 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   var hi = through(readInfo(h, role, spelling, stop))
   let rb = hooks.readback(spelling, hi)
   if rb != 0:
-    if stop.aborted(rb): return err(Stopped())
-    return failed(fatal(win32Error(opOpen, role, 0, rb, spelling)))
+    if stop.aborted(win32Cause(rb)): return err(Stopped())
+    return failed(fatal(inContext(rb, opOpen, role, 0, spelling)))
   through(settle(afterInfo(plan, hi.identity), role, spelling))     # step 4
   # From here the handle is known, so a refusal carries what it was: the pin
   # for the buffered reopen of what this run opened or created.
@@ -368,7 +368,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   let first = ?openOnce(path, spelling, plan, bfUnbuffered, "", false, hooks, stop, made)
   if first.isOk: return answered(first.get)
   let refused = first.error
-  if not fallsBack(refused.err.code, refused.phase):
+  if not fallsBack(refused.err.cause, refused.phase):
     return failed(refused.err)
   if opts.direct:
     # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
@@ -376,7 +376,8 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
     var e = refused.err
     e.op = opOpen
     e.endpoint = spelling
-    e.msg = directRefusal(role, e.msg)
+    e.cause.text = directRefusal(role, reason(e))
+    e.context = ""
     return failed(e)
   # The probe failed after the open created or found the file: reopen it as
   # it now is, whatever disposition asked for, and pinned to the identity of
@@ -392,7 +393,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
       return failed(e)
     again = reopenPinned(plan, refused.opened.get)
   var remade = false
-  let second = openOnce(path, spelling, again, bfBuffered, refused.err.msg,
+  let second = openOnce(path, spelling, again, bfBuffered, reason(refused.err),
                         made, hooks, stop, remade)
   made = made or remade     # a reopen that created the file leaves it there too
   let s = ?second
@@ -429,10 +430,10 @@ method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
   var info = FileEndOfFileInfo(endOfFile: n)
   if setFileInformationByHandle(e.fh.h, FileEndOfFileInfoClass, addr info,
                                 DWORD(sizeof info)) == 0:
-    return VoidResult.err(win32Error(opSetEof, e.role, n, getLastError(), e.spelling))
+    return VoidResult.err(inContext(getLastError(), opSetEof, e.role, n, e.spelling))
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
   if flushFileBuffers(e.fh.h) == 0:
-    return VoidResult.err(win32Error(opFlush, e.role, 0, getLastError(), e.spelling))
+    return VoidResult.err(inContext(getLastError(), opFlush, e.role, 0, e.spelling))
   VoidResult.ok()

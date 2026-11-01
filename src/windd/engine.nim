@@ -48,8 +48,9 @@ proc allocFailure(size: int; code: uint32): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
   ## open-class failure (exit 2), with the way out in the hint.
   let text = messageFor(code)
-  WinddError(op: opAlloc, code: code,
-             msg: $size & " bytes requested" & (if text.len > 0: ": " & text else: ""),
+  WinddError(op: opAlloc,
+             cause: win32Cause(code, $size & " bytes requested" &
+                                     (if text.len > 0: ": " & text else: "")),
              hint: "use a smaller bs= or --transfer-size=")
 
 proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
@@ -142,8 +143,8 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
             result.error = some(got.error)
             leave = true
           elif got.get < r.need:
-            result.error = some(WinddError(op: opRead, role: rDst, offset: t.dstOff + r.at,
-                                           msg: targetShorterMsg))
+            result.error = some(WinddError(op: opRead, role: rDst, at: t.dstOff + r.at,
+                                           cause: ownCause(targetShorterMsg)))
             leave = true
         if leave: break
       if leave: break
@@ -159,8 +160,8 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
         result.error = some(read.error)
         break
       if read.get < t.srcSkip + t.payload:
-        result.error = some(WinddError(op: opRead, role: rSrc, offset: t.srcOff,
-                                       msg: sourceShorterMsg))
+        result.error = some(WinddError(op: opRead, role: rSrc, at: t.srcOff,
+                                       cause: ownCause(sourceShorterMsg)))
         break
       result.bytesIn += t.payload
 
@@ -174,8 +175,8 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
         result.error = some(put.error)
         break
       if put.get != t.len:
-        result.error = some(WinddError(op: opWrite, role: rDst, offset: t.dstOff,
-                                       msg: "short write"))
+        result.error = some(WinddError(op: opWrite, role: rDst, at: t.dstOff,
+                                       cause: ownCause("short write")))
         break
       result.bytesOut += t.payload
       if obs != nil:

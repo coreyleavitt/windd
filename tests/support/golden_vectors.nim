@@ -16,8 +16,11 @@
 import std/[options, os, osproc, strutils, times]
 import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands, setback,
-              outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32file]
+              outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32]
 import windd/cli {.all.}
+import windd/engine {.all.}
+import windd/nullendpoint
+import windd/win32file {.all.}
 import scratch
 
 type Vector* = tuple[name, text: string]
@@ -180,6 +183,14 @@ proc errorVectors(): seq[Vector] =
   result.add ("error-target-changed",
               complained(WinddError(kind: ekTargetChanged, op: opOpen, role: rDst), "out.bin"))
   result.add ("error-bad-argument", usageLine(badArgumentMsg(3)))
+  result.add ("error-nt-status",
+              complained(WinddError(op: opOpen, role: rSrc,
+                                    cause: ntCause("NtQueryVolumeInformationFile",
+                                                   cast[int32](0xC00000BB'u32))), "\\\\.\\X:"))
+  result.add ("error-nt-access-denied-device",
+              complained(WinddError(op: opOpen, role: rSrc, hint: elevationHint,
+                                    cause: ntCause("NtQueryVolumeInformationFile",
+                                                   STATUS_ACCESS_DENIED)), "\\\\.\\X:"))
   result.add ("error-stopped-before-copy", fromChild("stopped-plain"))
   result.add ("error-stopped-before-copy-created", fromChild("stopped-created"))
   result.add ("error-ctrlc-install-failure", fromChild("install-failure"))
@@ -215,6 +226,30 @@ proc openVectors(): seq[Vector] =
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr
   result.add ("error-open-read-only", complained(r.error, "out.bin"))
+
+proc codedVectors(): seq[Vector] =
+  ## The texts that carry a Win32 code beside windd's own words, with no system
+  ## text: from the real producers, whose wording sits inline in them.
+  var hooks = realHooks()
+  hooks.storage = proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
+    storage.logicalBytesPerSector = 0
+    0'u32
+  let unit = fileUnit(Handle(nil), rDst, "out.bin", hooks)
+  doAssert unit.isErr
+  result.add ("error-open-unusable-sector-size", complained(unit.error, "out.bin"))
+  result.add ("error-alloc-failure", complained(allocFailure(1048576, 8), ""))
+  var bytes: array[1024, byte]
+  let aligned = cast[ptr UncheckedArray[byte]](addr bytes[0])
+  let unaligned = cast[ptr UncheckedArray[byte]](
+    if cast[int](addr bytes[0]) mod 512 == 0: addr bytes[1] else: addr bytes[0])
+  proc refused(off: int64; len: int; buf: ptr UncheckedArray[byte]): string =
+    let e = newNullEndpoint()
+    let io = e.newIo().get
+    discard e.start(io, ioWrite, off, len, buf)
+    complained(e.finish(io).error, "nul")
+  result.add ("error-null-offset", refused(1, 512, aligned))
+  result.add ("error-null-length", refused(0, 511, aligned))
+  result.add ("error-null-buffer", refused(0, 512, unaligned))
 
 # ---- help, summary, progress, list ----------------------------------------
 
@@ -281,8 +316,8 @@ proc listVectors(): seq[Vector] =
   result.add ("list-unclipped", render(disks, 0, unmapped, unreadable))
   result.add ("list-empty", render(@[], 120))
   result.add ("list-failure",
-              usageLine($ListFailure(step: "enumerating volumes (FindFirstVolumeW)", code: 5,
-                                     text: "Access is denied")))
+              usageLine($ListFailure(step: "enumerating volumes (FindFirstVolumeW)",
+                                     cause: win32Cause(5, "Access is denied"))))
 
 proc vectors*(): seq[Vector] =
   result.add ("help", helpText)
@@ -292,6 +327,7 @@ proc vectors*(): seq[Vector] =
   result.add operandsVectors()
   result.add errorVectors()
   result.add openVectors()
+  result.add codedVectors()
   result.add summaryVectors()
   result.add progressVectors()
   result.add listVectors()

@@ -56,7 +56,7 @@ proc reportProbe(s: Setback; spec: OpenSpec): int =
   ## hint (a Mount-DiskImage volume refuses the probe itself).
   var v = s
   if v.kind == sbFailed:
-    let hint = elevationHintFor(v.err.code, isDeviceEndpoint(spec))
+    let hint = elevationHintFor(v.err.cause, isDeviceEndpoint(spec))
     if hint.isSome: v.err.hint = hint.get
   report(v, spec.spelling)
 
@@ -280,8 +280,6 @@ proc runCli*(args: seq[string]; phase: var Phase;
     let installed = installStop()
     if installed != 0:
       # A run that cannot be stopped does not start: nothing has been touched.
-      let why = messageFor(installed)
-      say(sErr, "windd: cannot set up Ctrl+C handling" &
-                (if why.len > 0: ": " & why else: "") & " (error " & $installed & ")")
+      say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", systemCause(installed)))
       return exitCode(ecOpen)
     runCopy(a, phase)

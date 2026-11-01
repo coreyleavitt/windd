@@ -138,8 +138,8 @@ method start*(e: Endpoint; io: Io; kind: IoKind; off: int64; len: int;
   if e.inner != nil: return e.inner.start(io, kind, off, len, buf)
   io.arm(kind, off, len, buf)
   io.settle(IoResult.err(WinddError(op: (if kind == ioRead: opRead else: opWrite),
-                                    role: e.role, offset: off,
-                                    msg: "transfers: " & notImplemented)))
+                                    role: e.role, at: off,
+                                    cause: ownCause("transfers: " & notImplemented))))
   stDone
 
 method poll*(e: Endpoint; io: Io): bool {.base, raises: [], gcsafe.} =
@@ -157,10 +157,10 @@ method cancel*(e: Endpoint; io: Io) {.base, raises: [], gcsafe.} =
 
 method setEof*(e: Endpoint; n: int64): Result[void, WinddError] {.base, raises: [], gcsafe.} =
   if e.inner != nil: return e.inner.setEof(n)
-  VoidResult.err(WinddError(op: opSetEof, role: e.role, offset: n,
-                            msg: "setting the end: " & notImplemented))
+  VoidResult.err(WinddError(op: opSetEof, role: e.role, at: n,
+                            cause: ownCause("setting the end: " & notImplemented)))
 
 method flush*(e: Endpoint): Result[void, WinddError] {.base, raises: [], gcsafe.} =
   if e.inner != nil: return e.inner.flush()
   VoidResult.err(WinddError(op: opFlush, role: e.role,
-                            msg: "flushing: " & notImplemented))
+                            cause: ownCause("flushing: " & notImplemented)))

@@ -91,7 +91,7 @@ proc identityUnreadable*(why: string): WinddError =
   ## A file whose identity cannot be read cannot be checked to be the file the
   ## probe saw. Nothing changed, so it is a refusal and not "target changed"
   ## (exit 1, nothing was written). The caller stamps the endpoint.
-  WinddError(kind: ekTargetRefused, op: opOpen, role: rDst, msg: why)
+  WinddError(kind: ekTargetRefused, op: opOpen, role: rDst, cause: ownCause(why))
 
 const targetNoIdentity = "the probe could not read the file's identity, " &
                          "so it cannot be checked to be the file the probe saw"

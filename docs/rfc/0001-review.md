@@ -122,7 +122,7 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F28 | refuted (matches GNU human.c float path) | reviewer, unverified | `humanReadable` non-exact path may print `0.0 kB/s` for sub-1-unit rates (`summary.nim:89-95`); check GNU human.c. |
 | F29 | refuted (matches GNU parse_integer and xstrtol) | reviewer | `parseGnuSize`: `9223372036854775808z` says too large not invalid; `512cB` accepted. |
 | F30 | fixed (ba34095; t_low2_win32) | reviewer | `openZero` reads `GetLastError` after a destructor runs (`win32inventory.nim:44-48`). |
-| F31 | deferred (RFC-0007 s11a1) | reviewer | NTSTATUS rendered as a Win32 code `(error 3221225506)`, and an NT access denial never gets the hint (`win32file.nim:140`, `win32device.nim:197`, `probe.nim:36`). |
+| F31 | fixed (RFC-0007 s11a1; t_errors_render, t_elevation_hint, t_low2_win32, goldens error-nt-status and error-nt-access-denied-device; the hint on an NT denial is proven through the funnel) | reviewer | NTSTATUS rendered as a Win32 code `(error 3221225506)`, and an NT access denial never gets the hint (`win32file.nim:140`, `win32device.nim:197`, `probe.nim:36`). |
 | F32 | fixed (58153d2; t_spelling) | reviewer | `isDeviceEndpoint` treats `\\?\C:` (no separator) as a file (`spelling.nim:43-46`). |
 | F33 | fixed (58153d2; t_spelling) | reviewer | `disk:007` not normalised to `PhysicalDrive7` (`spelling.nim:54-59`). |
 | F34 | fixed (58153d2; t_wide) | reviewer | Lone surrogates in operands become U+FFFD; refuse with `WC_ERR_INVALID_CHARS` (`wide.nim`). |

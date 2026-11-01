@@ -61,6 +61,8 @@ import std/[algorithm, strutils]
 from std/unicode import runeLen, runeSubStr
 import summary
 
+{.push raises: [], tags: [].}
+
 type
   BusType* = enum
     btUnknown, btScsi, btAtapi, btAta, btFirewire, btSsa, btFibre, btUsb, btRaid,

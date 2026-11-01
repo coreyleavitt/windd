@@ -7,6 +7,8 @@ import std/strutils
 import vendor/results
 import errors
 
+{.push raises: [], tags: [].}
+
 type
   DiskNumber* = range[0 .. 9999]    ## disk:N is at most four digits
 
@@ -88,9 +90,11 @@ func classify*(spelling: string): Result[EndpointSpec, Refusal] =
     if n.len == 0 or n.len > 4 or not n.allCharsInSet(Digits):
       return refuse("bad disk number in '" & spelling & "' (expected disk:N, e.g. disk:0)")
     # disk:007 is disk 7: the device name carries no leading zeros. At most
-    # four digits, so the number is in range.
+    # four digits, so the number is in range. Folded by hand: parseInt raises.
+    var num = 0
+    for c in n: num = num * 10 + (ord(c) - ord('0'))
     return ok(EndpointSpec(spelling: spelling, kind: esDisk,
-                           disk: DiskNumber(parseInt(n))))
+                           disk: DiskNumber(num)))
 
   if lower.startsWith("vol:"):
     let v = spelling[4 .. ^1]

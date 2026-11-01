@@ -9,6 +9,8 @@
 import std/[options, strutils]
 import inventory
 
+{.push raises: [], tags: [].}
+
 # ---- device types (FILE_DEVICE_*) ----
 
 type

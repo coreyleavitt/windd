@@ -146,7 +146,7 @@ body  = "A declared mechanical sweep: one push line per module, plus the fixes t
 [[slice]]
 id    = "s5b"
 title = "{.push raises: [], tags: [].} on the descriptor and planning layer: devdesc, inventory, spelling, probetypes, plan"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "A declared mechanical sweep, same shape as s5a. Modules: devdesc.nim, inventory.nim, spelling.nim, probetypes.nim, plan.nim (plan already carries its s1 push), rules.list. Output unchanged. Needs: s1, s2a, s3b1, s3c. Gate: tests/unit/t_compile_rules.nim."
 

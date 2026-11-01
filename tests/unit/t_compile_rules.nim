@@ -192,9 +192,9 @@ const
   openWordsLines = [3, 4, 5, 6, 7]
   openWordDistinctions = ["Access* = distinct DWORD", "ShareMode* = distinct DWORD",
                           "OpenFlags* = distinct DWORD"]
-  openWordOrs = ["proc `or`*(a, b: Access): Access {.borrow.}\n",
-                 "proc `or`*(a, b: ShareMode): ShareMode {.borrow.}\n",
-                 "proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}\n"]
+  openWordOrs = ["proc `or`*(a, b: Access): Access {.borrow.}",
+                 "proc `or`*(a, b: ShareMode): ShareMode {.borrow.}",
+                 "proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}"]
 
 type
   Row = object

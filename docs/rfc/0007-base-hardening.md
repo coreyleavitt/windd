@@ -656,11 +656,18 @@ certified sha (gates never run in the live checkout):
    s11c2's unmapped row and s11a1's NTSTATUS text and hint.
 4. The bench (`bench/checks.ps1`) re-run at the certified sha is within the s2b
    bound of the s0b baseline (baseline and bound recorded here).
-   Baseline (s0b): median 156 ms process CPU, N = 9, 4096 MiB cached file to
-   nul at bs=1M, release exe `0.0.0-210-g9945ae2` (s0a's commit). Two further
-   runs of the same exe gave 141 and 156 ms; single runs span about 95 to 205
-   ms (process CPU time ticks at about 15.6 ms), so s2b's bound must sit above
-   that spread. The bound is s2b's to record.
+   Baseline (s0b): median 1,707 Mcycles of process CPU (QueryProcessCycleTime,
+   user plus kernel), N = 15, 25,165,824 iterations (a 12 GiB cached file to
+   nul at bs=512, one pinned core, a run about 3 s), (max-min)/median 10.4%,
+   IQR/median 1.8%. Three further invocations gave medians 1,679, 1,677 and
+   1,706 Mcycles with IQR/median 4.1%, 2.2% and 1.6%: invocation medians agree
+   within 2%, and a single invocation resolves roughly 2 to 4%. The exe is the
+   code of s0a's commit 9945ae2: measured from the HEAD build `0.0.0-211-g61cedf1`,
+   whose `src`, `Dockerfile`, `nim.cfg`, `tools` and `dev.ps1` are unchanged from
+   9945ae2 (`git diff` empty). Unpinned runs of the same exe read lower by
+   unrelated drift and spread up to 37% IQR, so s2b must compare its two builds
+   back to back in one session. The bound is s2b's to record; it must exceed the
+   spread above, not be fitted to a reading.
 5. The full container gate (`dev.ps1 test`, every test file, from a
    worktree at the certified sha) is green, and `host.yml` is dispatched
    green at that sha, after the interim dispatches named in Testing.

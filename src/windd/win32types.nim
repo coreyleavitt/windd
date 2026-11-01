@@ -197,12 +197,23 @@ const
   PIPE_TYPE_BYTE* = 0'u32
   PIPE_WAIT* = 0'u32
 
+type
+  # Only the arms a control code here uses; the numbers are the SDK's.
+  DeviceType* = enum dtDisk = 7, dtFileSystem = 9, dtStorage = 0x2D, dtVolume = 0x56
+  IoMethod* = enum imBuffered = 0, imNeither = 3
+  CtlAccess* = enum caAny = 0, caRead = 1  ## FILE_*_ACCESS of a code; not the handle `Access`
+
+func ctlCode*(dev: DeviceType, fn: uint16, meth: IoMethod, acc: CtlAccess): uint32 =
+  ## CTL_CODE. Each operand is widened to uint32 before it is shifted.
+  (uint32(ord(dev)) shl 16) or (uint32(ord(acc)) shl 14) or (uint32(fn) shl 2) or
+    uint32(ord(meth))
+
 const
-  IOCTL_DISK_GET_DRIVE_GEOMETRY_EX* = 0x000700A0'u32
-  IOCTL_DISK_GET_PARTITION_INFO_EX* = 0x00070048'u32
-  IOCTL_DISK_GET_LENGTH_INFO* = 0x0007405C'u32
-  IOCTL_STORAGE_QUERY_PROPERTY* = 0x002D1400'u32
-  FSCTL_ALLOW_EXTENDED_DASD_IO* = 0x00090083'u32
+  IOCTL_DISK_GET_DRIVE_GEOMETRY_EX* = ctlCode(dtDisk, 0x28, imBuffered, caAny)
+  IOCTL_DISK_GET_PARTITION_INFO_EX* = ctlCode(dtDisk, 0x12, imBuffered, caAny)
+  IOCTL_DISK_GET_LENGTH_INFO* = ctlCode(dtDisk, 0x17, imBuffered, caRead)
+  IOCTL_STORAGE_QUERY_PROPERTY* = ctlCode(dtStorage, 0x500, imBuffered, caAny)
+  FSCTL_ALLOW_EXTENDED_DASD_IO* = ctlCode(dtFileSystem, 0x20, imNeither, caAny)
 
   StorageAdapterProperty* = 1'u32
   StorageAccessAlignmentProperty* = 6'u32
@@ -228,8 +239,8 @@ static: doAssert sizeof(ConsoleScreenBufferInfo) == 22   # CONSOLE_SCREEN_BUFFER
 # ---- inventory (windd list): volumes, extents, disk interfaces ----
 
 const
-  IOCTL_STORAGE_GET_DEVICE_NUMBER* = 0x002D1080'u32
-  IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS* = 0x00560000'u32
+  IOCTL_STORAGE_GET_DEVICE_NUMBER* = ctlCode(dtStorage, 0x420, imBuffered, caAny)
+  IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS* = ctlCode(dtVolume, 0, imBuffered, caAny)
   StorageDeviceProperty* = 0'u32
 
 
@@ -240,7 +251,7 @@ const
 # links in the object namespace, and the partition table.
 
 const
-  IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = 0x00070050'u32
+  IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = ctlCode(dtDisk, 0x14, imBuffered, caAny)
   SYMBOLIC_LINK_QUERY* = 0x0001'u32
   OBJ_CASE_INSENSITIVE* = 0x40'u32
 

@@ -3,7 +3,8 @@
 ## unit. Pure arithmetic, so it runs in the container (RFC-0001 s8).
 
 import std/[options, unittest]
-import windd/[devdesc, spelling, win32device]
+import windd/[devdesc, spelling, win32device, win32types]
+import ../support/[bigfile, teststop]
 
 proc cap(mtl, mpp: uint32; pageSize, unit: int): int =
   deviceMaxTransfer(AdapterLimits(maxTransferLength: some(mtl),
@@ -87,3 +88,23 @@ suite "deviceKind":
     check $evExtents == "extents"
     check $evLayout == "layout"
     check $evNone == "none"
+
+# Each literal below is the value the code carried before ctlCode replaced it;
+# none is computed from ctlCode, or the vector would prove nothing.
+suite "ctlCode":
+  test "every production control code equals the literal it replaced":
+    check IOCTL_DISK_GET_DRIVE_GEOMETRY_EX == 0x000700A0'u32
+    check IOCTL_DISK_GET_PARTITION_INFO_EX == 0x00070048'u32
+    check IOCTL_DISK_GET_LENGTH_INFO == 0x0007405C'u32
+    check IOCTL_STORAGE_QUERY_PROPERTY == 0x002D1400'u32
+    check FSCTL_ALLOW_EXTENDED_DASD_IO == 0x00090083'u32
+    check IOCTL_STORAGE_GET_DEVICE_NUMBER == 0x002D1080'u32
+    check IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS == 0x00560000'u32
+    check IOCTL_DISK_GET_DRIVE_LAYOUT_EX == 0x00070050'u32
+  test "the test-only control codes equal the literals they replaced":
+    check FSCTL_REQUEST_OPLOCK == 0x00090240'u32
+    check FSCTL_SET_SPARSE == 0x000900C4'u32
+  test "the access bits sit above the function number, the device type above both":
+    check ctlCode(dtDisk, 0x17, imBuffered, caRead) == 0x0007405C'u32
+    check ctlCode(dtFileSystem, 0x20, imNeither, caAny) == 0x00090083'u32
+    check ctlCode(dtVolume, 0, imBuffered, caAny) == 0x00560000'u32

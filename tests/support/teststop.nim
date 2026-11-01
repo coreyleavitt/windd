@@ -7,7 +7,7 @@ import std/atomics
 import vendor/results
 import windd/[stop, win32, win32own]
 
-const FSCTL_REQUEST_OPLOCK* = 0x00090240'u32
+const FSCTL_REQUEST_OPLOCK* = ctlCode(dtFileSystem, 0x90, imBuffered, caAny)
   ## Pends on a granted oplock until another open breaks it.
 
 type

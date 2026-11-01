@@ -9,6 +9,8 @@
 
 import windd/win32
 
+const FSCTL_SET_SPARSE* = ctlCode(dtFileSystem, 0x31, imBuffered, caAny)
+
 {.push stdcall, dynlib: "kernel32".}
 proc SetFilePointerEx(h: WinFileHandle; dist: int64; newPos: ptr int64; whence: uint32): int32 {.importc.}
 proc SetEndOfFile(h: WinFileHandle): int32 {.importc.}
@@ -23,7 +25,6 @@ proc extendSparse*(path: string; size: int64) =
   var w = newSeq[uint16]()
   for c in path: w.add uint16(ord(c))          # scratch names are ASCII
   w.add 0
-  const fsctlSetSparse = 0x000900C4'u32
   let h = createFile(addr w[0], GENERIC_WRITE,
                      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL)
@@ -31,7 +32,7 @@ proc extendSparse*(path: string; size: int64) =
     raise newException(CatchableError, "open " & path & " failed, error " & $GetLastError())
   defer: discard closeHandle(h)
   var returned: DWORD
-  if deviceIoControl(h, fsctlSetSparse, nil, 0, nil, 0, addr returned, nil) == 0:
+  if deviceIoControl(h, FSCTL_SET_SPARSE, nil, 0, nil, 0, addr returned, nil) == 0:
     raise newException(CatchableError, "FSCTL_SET_SPARSE on " & path &
                        " failed, error " & $GetLastError())
   var pos: int64

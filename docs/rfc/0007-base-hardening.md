@@ -314,7 +314,7 @@ body  = "ExInfoClass, NtFileClass and NtFsClass enums (FileStorageInfoClass and 
 [[slice]]
 id    = "s14b"
 title = "ctlCode takes enums: an equality vector against every literal it replaces"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "`func ctlCode(dev: DeviceType, fn: uint16, meth: IoMethod, acc: CtlAccess): uint32` in win32types.nim replaces the hex IOCTL/FSCTL literals: ten today (win32.nim:223-229, :272-273, :317), of which FSCTL_SET_SPARSE and FSCTL_REQUEST_OPLOCK (:228-229) are test-only and moved to tests/support in s14a, so eight production literals and eight equality vectors here, and the two test constants get the same vector in their own test. `CtlAccess` is a separate enum, distinct from s13a's file `Access` DWORD type. Unit vector: every ctlCode result equals the literal it replaces. Modules: win32types.nim, win32.nim, tests/unit/t_devicecap.nim. Needs: s13a. Gate: tests/unit/t_devicecap.nim."
 

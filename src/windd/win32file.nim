@@ -290,11 +290,12 @@ proc probeUnbuffered(h: Handle; role: Role; spelling: string; size: int64;
   ok()
 
 proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
-           bufferedWhy: string; hooks: OpenHooks;
+           bufferedWhy: string; madeBefore: bool; hooks: OpenHooks;
            stop: StopSignal): OpenStep[Win32File] =
   ## Steps 2 to 6 on a handle that exists. The handle is owned from here, so
   ## any step's failure closes it; the endpoint is made once, at the end, with
-  ## all its facts. `bufferedWhy` is the refusal behind a buffered reopen.
+  ## all its facts. `bufferedWhy` is the refusal behind a buffered reopen;
+  ## `madeBefore` is that the first open of a reopen made the file.
   let role = plan.role
   var owned = OsHandle(h: h)
   if role == rDst: ? verifyIsFile(h, role, stop)
@@ -320,22 +321,25 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
       return err(e)
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
-  ok(Win32File(fh: move owned, facts: OpenInfo(
+  let f = Win32File(fh: move owned)
+  f.init(OpenInfo(
     role: role, spelling: spelling, kind: ekFile,
     geo: Geometry(length: some(size), unit: unit,
                   maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit),
     caps: if role == rSrc: {cRead} else: {cRead, cWrite, cResize},
     identity: hi.identity, mode: hi.mode, attrs: hi.attrs,
     buffered: buffered, bufferedWhy: bufferedWhy,
-    created: plan.createDisposition == CREATE_NEW)))
+    created: madeBefore or plan.createDisposition == CREATE_NEW))
+  ok(f)
 
 proc openOnce(path, spelling: string; plan: OpenPlan;
-              buffering: Buffering; bufferedWhy: string; hooks: OpenHooks;
-              stop: StopSignal): OpenStep[Win32File] =
+              buffering: Buffering; bufferedWhy: string; madeBefore: bool;
+              hooks: OpenHooks; stop: StopSignal): OpenStep[Win32File] =
   ## Step 1, then the rest. A failure after the handle exists says whether the
   ## handle had created the file.
   let h = ?openHandle(path, spelling, plan, buffering, hooks, stop)
-  let r = adopt(h, spelling, plan, buffering == bfBuffered, bufferedWhy, hooks, stop)
+  let r = adopt(h, spelling, plan, buffering == bfBuffered, bufferedWhy,
+                madeBefore, hooks, stop)
   if r.isOk: return r
   var f = r.error
   f.created = plan.createDisposition == CREATE_NEW
@@ -347,7 +351,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
   ## other failure is the caller's.
   let role = plan.role
-  let first = openOnce(path, spelling, plan, bfUnbuffered, "", hooks, stop)
+  let first = openOnce(path, spelling, plan, bfUnbuffered, "", false, hooks, stop)
   if first.isOk: return ok(first.get)
   let refused = first.error
   let madeIt = refused.created
@@ -375,11 +379,9 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
       return err(OpenError(created: madeIt, err: e))
     again = reopenPinned(plan, refused.opened.get)
   let second = openOnce(path, spelling, again, bfBuffered, refused.err.msg,
-                        hooks, stop)
+                        madeIt, hooks, stop)
   if second.isErr: return err(OpenError(err: second.error.err, created: madeIt))
-  let f = second.get
-  f.facts.created = f.facts.created or madeIt     # the first open made it; the reopen found it
-  ok(f)
+  ok(second.get)
 
 proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                  hooks: OpenHooks; stop: StopSignal): Result[Win32File, OpenError] =

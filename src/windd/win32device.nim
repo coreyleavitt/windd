@@ -126,7 +126,8 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   let info = queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   if info.isErr: return err(info.error)
 
-  ok(Win32Device(fh: move owned, facts: OpenInfo(
+  let dev = Win32Device(fh: move owned)
+  dev.init(OpenInfo(
     role: rSrc, spelling: spelling,
     kind: case cls.kind
           of dkDisk: ekDisk
@@ -134,7 +135,8 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
           of dkCdrom: ekCdrom,
     geo: Geometry(length: some(length), unit: unit, maxTransfer: maxXfer),
     caps: {cRead}, mode: info.get.mode, attrs: info.get.attrs,
-    evidence: some(cls.evidence))))
+    evidence: some(cls.evidence)))
+  ok(dev)
 
 proc openDevice*(path, spelling: string; stop: StopSignal; spec = esPath;
                  deviceType = 0'u32): Result[Win32Device, WinddError] =

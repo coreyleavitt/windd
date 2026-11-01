@@ -23,12 +23,14 @@ const
   errLockViolation = 33'u32
 
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
-                     role: Role): MemEndpoint =
-  MemEndpoint(
-    facts: OpenInfo(
-      geo: Geometry(length: some(int64(data.len)), unit: unit, maxTransfer: maxTransfer),
-      caps: {cRead, cWrite, cResize}, role: role),
-    data: data)
+                     role: Role; length = none(int64);
+                     caps = {cRead, cWrite, cResize}): MemEndpoint =
+  ## `length` is what the endpoint reports where that differs from `data`.
+  result = MemEndpoint(data: data)
+  result.init(OpenInfo(
+    geo: Geometry(length: if length.isSome: length else: some(int64(data.len)),
+                  unit: unit, maxTransfer: maxTransfer),
+    caps: caps, role: role))
 
 proc contents*(e: MemEndpoint): seq[byte] = e.data
 

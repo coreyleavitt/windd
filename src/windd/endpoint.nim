@@ -102,30 +102,42 @@ type
     created*: bool           # a file target this open made (CREATE_NEW succeeded, in either of its two opens)
 
   Endpoint* = ref object of RootObj
-    facts*: OpenInfo         # set once by the adapter's open; read through the accessors below
+    facts: OpenInfo          # set once, at the end of the adapter's open (`init`); a decorator holds none
+    inner: Endpoint          # the endpoint a decorator wraps (`decorate`); nil for an adapter
 
-template role*(e: Endpoint): Role = e.facts.role
-template spelling*(e: Endpoint): string = e.facts.spelling
-template geo*(e: Endpoint): Geometry = e.facts.geo
-template caps*(e: Endpoint): set[Cap] = e.facts.caps
-template identity*(e: Endpoint): Identity = e.facts.identity
+proc init*(e: Endpoint; oi: OpenInfo) =
+  ## An adapter's one write of what it is, at the end of its open.
+  e.facts = oi
+
+proc decorate*(e, wrapped: Endpoint) =
+  ## Makes `e` a decorator of `wrapped`: every base method it does not override
+  ## forwards there, and its facts are `wrapped`'s.
+  e.inner = wrapped
+
+proc inner*(e: Endpoint): Endpoint = e.inner
+
+proc facts*(e: Endpoint): lent OpenInfo =
+  if e.inner != nil: result = facts(e.inner)
+  else: result = e.facts
+
+proc role*(e: Endpoint): Role = facts(e).role
+proc spelling*(e: Endpoint): string = facts(e).spelling
+proc geo*(e: Endpoint): Geometry = facts(e).geo
+proc caps*(e: Endpoint): set[Cap] = facts(e).caps
+proc identity*(e: Endpoint): Identity = facts(e).identity
 
 proc info*(e: Endpoint): EndpointInfo =
-  EndpointInfo(geo: e.facts.geo, caps: e.facts.caps, identity: e.facts.identity)
+  EndpointInfo(geo: geo(e), caps: caps(e), identity: identity(e))
 
 # The interface is total. Nim cannot make a method's override mandatory at
-# compile time, so no base method crashes: each default is an ordinary value
-# (a plain Io, a start that settles with a typed "not implemented" error), and an
-# endpoint that forgets an override fails that operation as a reported error
-# in words. Capabilities are checked by the planner before any I/O; the engine
-# calls setEof only for cResize.
-
-const baseMethods* = ["newIo", "start", "poll", "finish", "cancel", "setEof", "flush"]
-  ## Every base method declared below (t_faultmethods.nim counts the pragma
-  ## occurrences in this file against this list). A decorator (faults.nim) must override
-  ## each, or the seam build serves the not-implemented default for it.
-  ## ADDING A BASE METHOD: add its name here, override it in FaultEndpoint, and
-  ## call it in t_faultmethods.nim; that test fails until all three are done.
+# compile time, so no base method crashes: each default either forwards to the
+# endpoint a decorator wraps (so a decorator forwards what it does not
+# intercept, with nothing to remember) or is an ordinary value (a plain Io, a
+# start that settles with a typed "not implemented" error), and an endpoint
+# that forgets an override fails that operation as a reported error in words.
+# A new base method carries its forward on the line beside it. Capabilities are
+# checked by the planner before any I/O; the engine calls setEof only for
+# cResize.
 
 const notImplemented = "this endpoint does not implement it"
 
@@ -148,10 +160,12 @@ proc settle*(io: Io; r: IoResult): IoResult {.raises: [], gcsafe, discardable.} 
 method newIo*(e: Endpoint): Result[Io, WinddError] {.base, raises: [], gcsafe.} =
   ## One reusable transfer record. Failing to make one (an event could not be
   ## created) is an allocation failure, reported before any I/O.
+  if e.inner != nil: return e.inner.newIo()
   Result[Io, WinddError].ok(Io())
 
 method start*(e: Endpoint; io: Io; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Started {.base, raises: [], gcsafe.} =
+  if e.inner != nil: return e.inner.start(io, kind, off, len, buf)
   io.arm(kind, off, len, buf)
   io.settle(IoResult.err(WinddError(op: (if kind == ioRead: opRead else: opWrite),
                                     role: e.role, offset: off,
@@ -161,18 +175,22 @@ method start*(e: Endpoint; io: Io; kind: IoKind; off: int64; len: int;
 method poll*(e: Endpoint; io: Io): bool {.base, raises: [], gcsafe.} =
   ## Has the transfer completed? Never blocks; true for a record that is
   ## settled or was never started.
+  if e.inner != nil: return e.inner.poll(io)
   true
 
 method finish*(e: Endpoint; io: Io): Result[int, WinddError] {.base, raises: [], gcsafe.} =
+  if e.inner != nil: return e.inner.finish(io)
   io.res
 
 method cancel*(e: Endpoint; io: Io) {.base, raises: [], gcsafe.} =
-  discard
+  if e.inner != nil: e.inner.cancel(io)
 
 method setEof*(e: Endpoint; n: int64): Result[void, WinddError] {.base, raises: [], gcsafe.} =
+  if e.inner != nil: return e.inner.setEof(n)
   VoidResult.err(WinddError(op: opSetEof, role: e.role, offset: n,
                             msg: "setting the end: " & notImplemented))
 
 method flush*(e: Endpoint): Result[void, WinddError] {.base, raises: [], gcsafe.} =
+  if e.inner != nil: return e.inner.flush()
   VoidResult.err(WinddError(op: opFlush, role: e.role,
                             msg: "flushing: " & notImplemented))

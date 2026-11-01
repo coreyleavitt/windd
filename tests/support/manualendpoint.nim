@@ -11,6 +11,7 @@
 ## of the record's buffer, which is read at that moment so a buffer freed too
 ## early faults instead of passing silently.
 
+import std/options
 import windd/[endpoint, win32, win32io]
 
 type
@@ -26,9 +27,12 @@ type
     blindPoll*: bool        # poll reports false for a pending record even once it has completed
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
 
-proc newManualEndpoint*(unit = 512; role = rSrc): ManualEndpoint =
-  ManualEndpoint(facts: OpenInfo(geo: Geometry(unit: unit, maxTransfer: int.high),
-                                 caps: {cRead, cWrite}, role: role))
+proc newManualEndpoint*(unit = 512; role = rSrc;
+                        length = none(int64);
+                        caps = {cRead, cWrite}): ManualEndpoint =
+  result = ManualEndpoint()
+  result.init(OpenInfo(geo: Geometry(length: length, unit: unit, maxTransfer: int.high),
+                       caps: caps, role: role))
 
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)
 

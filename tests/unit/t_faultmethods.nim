@@ -1,11 +1,11 @@
-## The fault decorator forwards every method of the Endpoint interface (F81).
-## Nim cannot enumerate methods, so the set is pinned two ways: `baseMethods`
-## (kept beside the base type in endpoint.nim) must name every {.base.} method
-## declared there, and every name on it must reach the wrapped endpoint when
-## called on a decorated one. A base method added without an override in
-## FaultEndpoint fails the second half; one added without a list entry, the first.
+## A decorator forwards every method of the Endpoint interface (F81, F98). It
+## holds that by construction: each base method's default forwards to the
+## wrapped endpoint when there is one, so a decorator that overrides nothing
+## still reaches every method. The proof is behavioural, so it needs no list of
+## methods and no scan of the source: a bare decorator over a recording
+## endpoint, every method called, each one seen to arrive.
 
-import std/[os, strutils, unittest]
+import std/unittest
 import vendor/results
 import windd/[alignedbuf, endpoint, faults]
 
@@ -13,10 +13,14 @@ type
   Recorder = ref object of Endpoint
     log: seq[string]
 
+  Bare = ref object of Endpoint
+    ## A decorator that overrides nothing.
+
 proc newRecorder(spelling: string): Recorder =
-  Recorder(facts: OpenInfo(role: rSrc, spelling: spelling,
-                           geo: Geometry(unit: 512, maxTransfer: int.high),
-                           caps: {cRead, cWrite, cResize}))
+  result = Recorder()
+  result.init(OpenInfo(role: rSrc, spelling: spelling,
+                       geo: Geometry(unit: 512, maxTransfer: int.high),
+                       caps: {cRead, cWrite, cResize}))
 
 method newIo(e: Recorder): Result[Io, WinddError] =
   e.log.add "newIo"
@@ -48,24 +52,64 @@ method flush(e: Recorder): Result[void, WinddError] =
   e.log.add "flush"
   VoidResult.ok()
 
-const endpointSource = staticRead("../../src/windd/endpoint.nim")
+proc callEvery(d: Endpoint) =
+  ## Every method of the interface, once.
+  let io = d.newIo().get
+  let buf = newAlignedBuf(512).get
+  check d.start(io, ioRead, 0, 512, buf.data) == stDone
+  discard d.poll(io)
+  discard d.finish(io)
+  d.cancel(io)
+  check d.setEof(0).isOk
+  check d.flush().isOk
 
-suite "the decorator's method set (F81)":
-  test "baseMethods names every base method declared in endpoint.nim":
-    check endpointSource.count("{.base") == baseMethods.len
-    for m in baseMethods: check ("method " & m & "*(") in endpointSource
+const everyMethod = ["newIo", "start", "poll", "finish", "cancel", "setEof", "flush"]
+  ## What `callEvery` calls. A base method added to endpoint.nim is added here
+  ## with its call; the forwarding default beside the method is review.
 
-  test "each base method called on a decorated endpoint reaches the wrapped one":
+suite "a decorator forwards by construction (F81, F98)":
+  test "a decorator with no overrides delivers every method to the wrapped endpoint":
+    let inner = newRecorder("m.bin")
+    let d = Bare()
+    d.decorate(inner)
+    callEvery(d)
+    check inner.log == @everyMethod
+
+  test "a decorator holds no facts of its own: it answers with the wrapped endpoint's":
+    let inner = newRecorder("m.bin")
+    let d = Bare()
+    d.decorate(inner)
+    check d.spelling == "m.bin"
+    check d.role == rSrc
+    check d.caps == {cRead, cWrite, cResize}
+    check d.geo.unit == 512
+    check d.inner == Endpoint(inner)
+    check inner.inner == nil
+
+  test "FaultEndpoint, which intercepts only some methods, still reaches the rest":
     let inner = newRecorder("m.midfail.bin")
     let d = withFaults(inner)
     check d != Endpoint(inner)       # it really is decorated
+    callEvery(d)
+    check inner.log == @everyMethod
+
+  test "an endpoint with no wrapped one still answers with typed errors":
+    let bare = Bare()
+    bare.init(OpenInfo(role: rDst))
+    check bare.setEof(1).isErr
+    check bare.flush().isErr
+
+  test "a hung source answers the transfer methods itself and forwards the rest":
+    let inner = newRecorder("m.hang.bin")
+    let d = withFaults(inner)
+    check d != Endpoint(inner)
     let io = d.newIo().get
     let buf = newAlignedBuf(512).get
-    check d.start(io, ioRead, 0, 512, buf.data) == stDone
-    discard d.poll(io)
-    discard d.finish(io)
+    check d.start(io, ioRead, 0, 512, buf.data) == stPending
+    check not d.poll(io)
     d.cancel(io)
+    check d.finish(io).isErr
+    check d.poll(io)
     check d.setEof(0).isOk
     check d.flush().isOk
-    check inner.log.len == baseMethods.len
-    for m in baseMethods: check m in inner.log
+    check inner.log == @["setEof", "flush"]

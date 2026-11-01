@@ -109,18 +109,18 @@ proc overflowedSum(spelling: string): int64 {.raises: [].} =
   result += int64(spelling.len) + 1
 
 type FaultEndpoint* = ref object of Endpoint
-  inner: Endpoint
   faults: FaultSpec
   indexDefectSpent: bool
 
 proc withFaults*(ep: Endpoint): Endpoint =
   ## `ep` itself when its spelling carries no run-time fault; otherwise a
-  ## decorator that shares its facts (one value, so none can be dropped),
-  ## forwards every I/O method and injects the faults. The methods it must
-  ## forward are `baseMethods` (endpoint.nim); t_faultmethods.nim pins them.
+  ## decorator that shares its facts (one value, so none can be dropped) and
+  ## injects the faults. It overrides only what it intercepts; the base
+  ## methods' defaults forward the rest (t_faultmethods.nim).
   let fs = parseFaults(ep.spelling) * runtimeFaults
   if fs == {}: return ep
-  FaultEndpoint(inner: ep, faults: fs, facts: ep.facts)
+  result = FaultEndpoint(faults: fs)
+  result.decorate(ep)
 
 method newIo*(e: FaultEndpoint): Result[Io, WinddError] =
   ## A ".hang." source's record is an ordinary transfer record whose event
@@ -177,9 +177,6 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
                                              e.role, io.off, errorInvalidParameter,
                                              e.spelling)))
   real
-
-method setEof*(e: FaultEndpoint; n: int64): Result[void, WinddError] =
-  e.inner.setEof(n)
 
 method flush*(e: FaultEndpoint): Result[void, WinddError] =
   if fFlushFail in e.faults and e.role == rDst:

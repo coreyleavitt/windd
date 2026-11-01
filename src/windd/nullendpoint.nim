@@ -12,7 +12,8 @@ type
 const errInvalidParameter = 87'u32
 
 proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
-  NullEndpoint(facts: OpenInfo(
+  result = NullEndpoint()
+  result.init(OpenInfo(
     role: rDst, spelling: spelling, kind: ekNull,
     geo: Geometry(length: none(int64), unit: unit, maxTransfer: int.high),
     caps: {cWrite}))

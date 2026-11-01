@@ -14,17 +14,19 @@ type Rig = object
   src, dst: ManualEndpoint
   p: CopyPlan
 
-proc rig(): Rig =
+proc rig(dstResizes = true): Rig =
   ## One staged transfer with a head merge: the engine issues the source read,
   ## then reads the target's first sector, so the source record is in flight
   ## while the target read runs.
-  let src = newManualEndpoint(512, rSrc)
-  let dst = newManualEndpoint(512, rDst)
-  dst.geo.length = some(4096'i64)
-  src.geo.length = some(4096'i64)
-  dst.caps.incl cResize
+  let src = newManualEndpoint(512, rSrc, some(4096'i64))
+  let dst = newManualEndpoint(512, rDst, some(4096'i64),
+                              if dstResizes: {cRead, cWrite, cResize} else: {cRead, cWrite})
+  # The plan is made as for a resizable target either way; a target that then
+  # does not resize is how a test keeps the final setEof from adding an error.
+  var planned = dst.info
+  planned.caps.incl cResize
   let p = plan(PlanRequest(dstOff: 5, count: some(1000'i64), notrunc: true),
-               src.info, dst.info).get
+               src.info, planned).get
   Rig(src: src, dst: dst, p: p)
 
 suite "the engine's single exit":
@@ -51,10 +53,8 @@ suite "the engine's single exit":
     check r.src.log == @["start", "cancel", "finish"]
 
   test "stop during a pending read cancels it; 995 is a stop, not an error":
-    let src = newManualEndpoint(512, rSrc)
-    let dst = newManualEndpoint(512, rDst)
-    dst.geo.length = some(4096'i64)
-    src.geo.length = some(4096'i64)
+    let src = newManualEndpoint(512, rSrc, some(4096'i64))
+    let dst = newManualEndpoint(512, rDst, some(4096'i64))
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
     let ts = newTestStop()
@@ -68,10 +68,8 @@ suite "the engine's single exit":
     check dst.log.len == 0
 
   test "a 995 read with no stop is an ordinary error, not a stop (F76)":
-    let src = newManualEndpoint(512, rSrc)
-    let dst = newManualEndpoint(512, rDst)
-    dst.geo.length = some(4096'i64)
-    src.geo.length = some(4096'i64)
+    let src = newManualEndpoint(512, rSrc, some(4096'i64))
+    let dst = newManualEndpoint(512, rDst, some(4096'i64))
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
     src.onStart = proc (e: ManualEndpoint; io: Io) =
@@ -87,8 +85,7 @@ suite "the engine's single exit":
     # The stop wins the wait, the engine cancels, and the read settles with a
     # genuine failure (the device died first): that error is the outcome.
     for onSource in [true, false]:
-      let r = rig()
-      r.dst.caps.excl cResize                 # no final setEof to add its own error
+      let r = rig(dstResizes = false)         # no final setEof to add its own error
       let ts = newTestStop()
       let ep = if onSource: r.src else: r.dst
       ep.cancelCode = lockViolation
@@ -119,10 +116,8 @@ suite "the engine's single exit":
     check r.dst.log == @["start", "cancel", "finish"]
 
   test "a stop whose cancel fails settles the record and is still a stop (F51)":
-    let src = newManualEndpoint(512, rSrc)
-    let dst = newManualEndpoint(512, rDst)
-    dst.geo.length = some(4096'i64)
-    src.geo.length = some(4096'i64)
+    let src = newManualEndpoint(512, rSrc, some(4096'i64))
+    let dst = newManualEndpoint(512, rDst, some(4096'i64))
     src.cancelFails = true
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
@@ -138,10 +133,8 @@ suite "the engine's single exit":
     # The source's record has no usable wake (a nil handle), so waitAny reports
     # waitFailed. A stop exists and is never set: the failed wait must not be
     # taken for the stop's index, and the read must still be finished.
-    let src = newManualEndpoint(512, rSrc)
-    let dst = newManualEndpoint(512, rDst)
-    dst.geo.length = some(4096'i64)
-    src.geo.length = some(4096'i64)
+    let src = newManualEndpoint(512, rSrc, some(4096'i64))
+    let dst = newManualEndpoint(512, rDst, some(4096'i64))
     src.blindPoll = true                    # poll says pending, so the engine waits
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
@@ -159,10 +152,8 @@ suite "the engine's single exit":
     check "cancel" notin src.log
 
   test "a read already complete is finished without entering the wait (F55)":
-    let src = newManualEndpoint(512, rSrc)
-    let dst = newManualEndpoint(512, rDst)
-    dst.geo.length = some(4096'i64)
-    src.geo.length = some(4096'i64)
+    let src = newManualEndpoint(512, rSrc, some(4096'i64))
+    let dst = newManualEndpoint(512, rDst, some(4096'i64))
     let p = plan(PlanRequest(count: some(1024'i64), notrunc: true),
                  src.info, dst.info).get
     let ts = newTestStop()

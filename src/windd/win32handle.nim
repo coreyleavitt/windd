@@ -135,16 +135,17 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
   var basic: FileBasicInfo
   let basicOk = getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
                                              DWORD(sizeof basic)) != 0
+  let basicCode = lastError()
   if basicOk:
     r.attrs = basic.fileAttributes
-  elif stop.aborted(win32Cause(lastError())):
+  elif stop.aborted(win32Cause(basicCode)):
     return err(Stopped())
   case kind
   of hkDeviceObject:
     discard
   of hkFileObject:
     if not basicOk:
-      return failed(inContext(lastError(), opOpen, role, 0, spelling))
+      return failed(inContext(basicCode, opOpen, role, 0, spelling))
     var size: int64
     if getFileSizeEx(h, addr size) == 0:
       return failed(inContext(lastError(), opOpen, role, 0, spelling))

@@ -46,11 +46,13 @@ proc deviceKind*(spec: SpecKind; isCdrom, extentsAnswered,
   elif wholeDiskLayout: DeviceClass(kind: dkDisk, evidence: evLayout)
   else: DeviceClass(kind: dkVolume, evidence: evNone)
 
+const ioctlPartitionInfo = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_PARTITION_INFO_EX)
+
 proc isWholeDiskLayout(h: WinFileHandle; length: int64; stop: StopSignal): Answer[bool] =
   ## Positive evidence of a disk: partition-zero info starts at offset 0 and
   ## spans the length. A refused query is "no"; a stopped one is the stop.
   var p: array[256, byte]
-  let r = ?ioctl(h, IOCTL_DISK_GET_PARTITION_INFO_EX, nil, 0, addr p[0], p.len, stop)
+  let r = ?callBytes(h, ioctlPartitionInfo, p, stop)
   if r.isErr: return ok(false)
   let span = parsePartitionInfo(p, r.get)
   ok(span.isSome and span.get.off == 0 and span.get.len == length)
@@ -61,7 +63,7 @@ proc volumeExtentsAnswered(h: WinFileHandle; stop: StopSignal): Answer[bool] =
   ## one-extent buffer holds and answers ERROR_MORE_DATA: still a volume. A
   ## stopped query is the stop.
   var buf: array[8 + 24, byte]
-  let r = ?ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len, stop)
+  let r = ?callBytes(h, ioctlVolumeDiskExtents, buf, stop)
   ok(r.isOk or r.error.cause.isWin32(errMoreData))
 
 proc queryFailure(c: Cause; spelling, context: string): WinddError =

@@ -10,6 +10,9 @@ import windd/[stop, win32, win32own]
 const FSCTL_REQUEST_OPLOCK* = ctlCode(dtFileSystem, 0x90, imBuffered, caAny)
   ## Pends on a granted oplock until another open breaks it.
 
+const fsctlRequestOplock* = Ioctl[array[12, byte], ReplyBytes](FSCTL_REQUEST_OPLOCK)
+  ## The request is a 12-byte REQUEST_OPLOCK_INPUT_BUFFER; the reply is read as bytes.
+
 type
   TestStop* = ref object
     flag: Atomic[bool]      # a ref: the signal holds this field's address

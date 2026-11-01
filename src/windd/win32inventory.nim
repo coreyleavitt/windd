@@ -60,7 +60,9 @@ proc problemText(step: string; c: Cause): string =
   ## "reading extents: Access is denied (error 5)", as the other errors read.
   reason(ListFailure(step: step, cause: c))
 
-const ioctlDeviceNumber = Ioctl[void, DeviceNumber](IOCTL_STORAGE_GET_DEVICE_NUMBER)
+const
+  ioctlDeviceNumber = Ioctl[void, DeviceNumber](IOCTL_STORAGE_GET_DEVICE_NUMBER)
+  ioctlDriveLayoutEx = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_LAYOUT_EX)
 
 static: doAssert sizeof(DeviceNumber) == 12   # STORAGE_DEVICE_NUMBER
 
@@ -84,7 +86,7 @@ proc describeDisk(n: int): DiskInfo =
   let h = borrow(z.get)
 
   var geo: array[256, byte]
-  let geoQuery = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len)
+  let geoQuery = callBytes(h, ioctlDriveGeometryEx, geo)
   if geoQuery.isErr:
     d.problem = problemText("reading disk geometry", geoQuery.error.cause)
     return d
@@ -189,7 +191,7 @@ proc diskExtents(h: WinFileHandle): tuple[extents: Extents, problem: string] =
   const step = "reading extents"
   var buf = newSeq[byte](8 + 24)
   for attempt in 0 .. 2:
-    let q = ioctl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nil, 0, addr buf[0], buf.len)
+    let q = callBytes(h, ioctlVolumeDiskExtents, buf)
     if q.isOk:
       let ex = parseDiskExtents(buf, q.get)
       if ex.isNone:
@@ -303,7 +305,7 @@ proc partitionTable*(disks: openArray[int]): PartitionTable =
     var returned = -1
     var why = ownCause("the layout kept growing")
     for attempt in 0 .. 2:
-      let q = ioctl(borrow(z.get), IOCTL_DISK_GET_DRIVE_LAYOUT_EX, nil, 0, addr buf[0], buf.len)
+      let q = callBytes(borrow(z.get), ioctlDriveLayoutEx, buf)
       if q.isOk:
         returned = q.get
         break

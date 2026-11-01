@@ -60,7 +60,7 @@ proc runMain(r: ptr Run) {.thread.} =
     input[8] = byte(requestFlag)
     var output: array[24, byte]
     discard setEvent(r.ready)
-    let res = ioctl(r.file, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24, r.stop)
+    let res = callBytes(r.file, fsctlRequestOplock, input, output, r.stop)
     r.outcome.store(if res.isErr: stoppedMark elif res.get.isOk: 0 else: 1)
   of wSettled:
     var ov = Overlapped()                      # no event: the file object is signalled

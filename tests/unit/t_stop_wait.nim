@@ -240,13 +240,13 @@ suite "a shielded step issues its ioctls after the stop":
     var output: array[24, byte]
     let ts = newTestStop()
     ts.trigger()
-    check ioctl(h, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24, ts.sig).isErr
+    check callBytes(h, fsctlRequestOplock, input, output, ts.sig).isErr
       # the stop refuses it
     var answer: Asked[int]
     ts.sig.shielded(quiet):
       check ts.sig.isShielded
       createThread(b.thread, breakOplock, addr b)
-      answer = ioctl(h, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0], 24, quiet)
+      answer = callBytes(h, fsctlRequestOplock, input, output, quiet)
     b.answered.store(true)
     joinThread(b.thread)
     discard closeHandle(h)

@@ -56,4 +56,4 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     check queryProperty(h, StorageAdapterProperty, buf).isErr
-    check ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr buf[0], buf.len).isErr
+    check callBytes(h, Ioctl[void, ReplyBytes](IOCTL_DISK_GET_LENGTH_INFO), buf).isErr

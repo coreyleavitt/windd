@@ -41,9 +41,11 @@ proc awaitOverlapped*(h: WinFileHandle; ov: ptr Overlapped; stop: StopSignal;
   if waited.isErr: return err(Stopped())
   ioctlFailure(stop, systemCause(code))
 
-proc ioctl*(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
+proc ioctl(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
            outBuf: pointer; outSize: int; stop: StopSignal): Asked[int] =
   ## DeviceIoControl: the bytes the driver returned, the stop, or why it failed.
+  ## Private: the typed `call` and `callBytes` are the only ways in, so a code
+  ## always arrives with its input and reply types.
   ## Works on a synchronous handle (windd list's) and on an overlapped one
   ## (the copy path's data handles): the call always carries an OVERLAPPED with
   ## its own event, which a synchronous handle ignores, and an overlapped
@@ -86,21 +88,34 @@ proc callWith[O](h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
     elif r.get < sizeof O: ok(Result[O, Cause].err(truncatedReply()))
     else: ok(Result[O, Cause].ok(reply))
 
-proc call*[O](h: WinFileHandle; c: Ioctl[void, O]; stop: StopSignal): Answer[Result[O, Cause]] =
-  ## A control code that takes no input.
+proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O];
+                              stop: StopSignal): Answer[Result[O, Cause]] =
+  ## A fixed-size reply to a control code that takes no input.
   callWith[O](h, uint32(c), nil, 0, stop)
 
-proc call*[I, O](h: WinFileHandle; c: Ioctl[I, O]; input: I;
-                 stop: StopSignal): Answer[Result[O, Cause]] =
-  ## A control code that takes `input`.
+# The variable-length replies are a second family beside `call`, with the marker
+# `ReplyBytes` for the reply type: the caller's buffer is the reply, so what is
+# asked of the driver is the buffer's length and what comes back is the count.
+# The code still carries its input type, so the pairing is checked as it is for
+# `call`; `I = void` is a code that takes none.
+
+proc callBytes*(h: WinFileHandle; c: Ioctl[void, ReplyBytes]; buf: var openArray[byte];
+                stop: StopSignal): Asked[int] =
+  ioctl(h, uint32(c), nil, 0, addr buf[0], buf.len, stop)
+
+proc callBytes*[I: not void](h: WinFileHandle; c: Ioctl[I, ReplyBytes]; input: I;
+                             buf: var openArray[byte]; stop: StopSignal): Asked[int] =
   var arg = input
-  callWith[O](h, uint32(c), addr arg, sizeof I, stop)
+  ioctl(h, uint32(c), addr arg, sizeof I, addr buf[0], buf.len, stop)
+
+const ioctlQueryProperty = Ioctl[StoragePropertyQuery, ReplyBytes](IOCTL_STORAGE_QUERY_PROPERTY)
 
 proc queryProperty*(h: WinFileHandle; propertyId: uint32; buf: var openArray[byte];
                     stop: StopSignal): Asked[int] =
   ## IOCTL_STORAGE_QUERY_PROPERTY, standard query; the bytes returned.
-  var q = StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery)
-  ioctl(h, IOCTL_STORAGE_QUERY_PROPERTY, addr q, sizeof q, addr buf[0], buf.len, stop)
+  callBytes(h, ioctlQueryProperty,
+            StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery),
+            buf, stop)
 
 proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
   ## StorageAccessAlignmentProperty's BytesPerLogicalSector; where the device
@@ -112,7 +127,7 @@ proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
     let n = parseAccessAlignment(buf, q.get).logicalSector
     if n.isSome and isUnit(n.get): return ok(some(int(n.get)))
   var geo: array[256, byte]
-  let g = ?ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nil, 0, addr geo[0], geo.len, stop)
+  let g = ?callBytes(h, ioctlDriveGeometryEx, geo, stop)
   if g.isOk:
     let n = parseGeometryEx(geo, g.get).bytesPerSector
     if n.isSome and isUnit(n.get): return ok(some(int(n.get)))
@@ -145,15 +160,15 @@ proc unstoppable[T](a: Answer[T]): T =
   doAssert a.isOk, "a question asked with no stop signal came back stopped"
   a.get
 
-proc ioctl*(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
-            outBuf: pointer; outSize: int): Result[int, WinddError] =
-  unstoppable(ioctl(h, code, inBuf, inSize, outBuf, outSize, noStop()))
+proc callBytes*(h: WinFileHandle; c: Ioctl[void, ReplyBytes];
+                buf: var openArray[byte]): Result[int, WinddError] =
+  unstoppable(callBytes(h, c, buf, noStop()))
 
 proc queryProperty*(h: WinFileHandle; propertyId: uint32;
                     buf: var openArray[byte]): Result[int, WinddError] =
   unstoppable(queryProperty(h, propertyId, buf, noStop()))
 
-proc call*[O](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Cause] =
+proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Cause] =
   unstoppable(call(h, c, noStop()))
 
 proc sectorSize*(h: WinFileHandle): Option[int] =

@@ -212,7 +212,11 @@ type
   Ioctl*[I, O] = distinct uint32
     ## A control code with the input it takes and the reply it gives, so a call
     ## cannot send one code another's structure. `void` is no input or no
-    ## reply. The code is `uint32(c)`; a bare `uint32` code is the bytes path's.
+    ## reply. The code is `uint32(c)`; no call takes a bare `uint32`.
+
+  ReplyBytes* = object
+    ## The reply type of a code whose reply varies in length: the caller's
+    ## buffer is the reply and the byte count is the answer (`callBytes`).
 
 const
   IOCTL_DISK_GET_DRIVE_GEOMETRY_EX* = ctlCode(dtDisk, 0x28, imBuffered, caAny)
@@ -258,6 +262,10 @@ const
 
 const
   IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = ctlCode(dtDisk, 0x14, imBuffered, caAny)
+
+  # The variable-length codes shared by more than one module, typed.
+  ioctlDriveGeometryEx* = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_GEOMETRY_EX)
+  ioctlVolumeDiskExtents* = Ioctl[void, ReplyBytes](IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS)
   SYMBOLIC_LINK_QUERY* = 0x0001'u32
   OBJ_CASE_INSENSITIVE* = 0x40'u32
 

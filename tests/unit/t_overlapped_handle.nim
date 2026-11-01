@@ -83,11 +83,11 @@ suite "queries on an overlapped handle":
                          FILE_ATTRIBUTE_NORMAL or flags)
       check pointer(h) != invalidHandleValue
       if pointer(h) != invalidHandleValue:
-        let r = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr lengths[k],
-                      sizeof lengths[k])
+        let r = call(h, Ioctl[void, int64](IOCTL_DISK_GET_LENGTH_INFO), noStop())
         discard closeHandle(h)
         check r.isOk
-        if r.isOk: check r.get == 8
+        if r.isOk and r.get.isOk: lengths[k] = r.get.get
+        else: check false
       inc k
     check lengths[0] > 0
     check lengths[0] == lengths[1]

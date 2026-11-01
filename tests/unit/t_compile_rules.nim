@@ -211,25 +211,34 @@ const
                     "discard ntQueryVolumeInformationFile(WinFileHandle(nil), nil, nil, 0, FileFsAttributeInformationClass)\n"
   infoClassLines = [3, 4, 5, 6]
 
-  # RFC-0007 s14c: a control code carries its input and reply types, so `call` takes
-  # no other. Line 6 gives a no-input code an input, 7 withholds a code's input, 8 gives
-  # it another's, 9 asks for another reply type, 10 passes a bare code. Lines 11 to 13
-  # are the controls, a correct call each.
+  # RFC-0007 s14c: a control code carries its input and reply types, so `call` (a fixed
+  # reply) and `callBytes` (a variable one, reply type ReplyBytes) take no other. Lines 8
+  # to 11 are the fixed path: an input to a code that takes none, a variable-reply code,
+  # another reply type, a bare code. Lines 12 to 17 are the bytes path: a fixed-reply
+  # code, a withheld input, another input, an input to a code that takes none, a bare
+  # code with and without an input. Lines 18 to 20 are the controls, a correct call each.
   ioctlPairModule = "cfIoctlPair.nim"
   ioctlPairSource = "import vendor/results\n" &
                     "import devquery, errors, stop, win32\n" &
                     "const cfDisk = Ioctl[void, int64](IOCTL_DISK_GET_LENGTH_INFO)\n" &
-                    "const cfQuery = Ioctl[StoragePropertyQuery, int64](IOCTL_STORAGE_QUERY_PROPERTY)\n" &
+                    "const cfBytes = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_GEOMETRY_EX)\n" &
+                    "const cfQuery = Ioctl[StoragePropertyQuery, ReplyBytes](IOCTL_STORAGE_QUERY_PROPERTY)\n" &
                     "let cfH = WinFileHandle(nil)\n" &
+                    "var cfBuf: array[8, byte]\n" &
                     "discard call(cfH, cfDisk, 1'i64, noStop())\n" &
-                    "discard call(cfH, cfQuery, noStop())\n" &
-                    "discard call(cfH, cfQuery, 5'i32, noStop())\n" &
+                    "discard call(cfH, cfBytes, noStop())\n" &
                     "let cfWrongReply: Answer[Result[int32, Cause]] = call(cfH, cfDisk, noStop())\n" &
                     "discard call(cfH, IOCTL_DISK_GET_LENGTH_INFO, noStop())\n" &
-                    "discard call(cfH, cfDisk, noStop())\n" &
-                    "discard call(cfH, cfQuery, StoragePropertyQuery(), noStop())\n" &
-                    "let cfRightReply: Answer[Result[int64, Cause]] = call(cfH, cfDisk, noStop())\n"
-  ioctlPairLines = [6, 7, 8, 9, 10]
+                    "discard callBytes(cfH, cfDisk, cfBuf, noStop())\n" &
+                    "discard callBytes(cfH, cfQuery, cfBuf, noStop())\n" &
+                    "discard callBytes(cfH, cfQuery, 5'i32, cfBuf, noStop())\n" &
+                    "discard callBytes(cfH, cfBytes, 1'i64, cfBuf, noStop())\n" &
+                    "discard callBytes(cfH, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, cfBuf, noStop())\n" &
+                    "discard callBytes(cfH, IOCTL_STORAGE_QUERY_PROPERTY, StoragePropertyQuery(), cfBuf, noStop())\n" &
+                    "let cfRightReply: Answer[Result[int64, Cause]] = call(cfH, cfDisk, noStop())\n" &
+                    "discard callBytes(cfH, cfBytes, cfBuf, noStop())\n" &
+                    "discard callBytes(cfH, cfQuery, StoragePropertyQuery(), cfBuf, noStop())\n"
+  ioctlPairLines = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 
   # A structure with no class registered is refused with the message written for it, at
   # the `{.error.}` in each query (win32handle.nim), and the control (line 6, a registered

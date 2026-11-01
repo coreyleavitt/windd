@@ -25,6 +25,8 @@
 ## by the stop; a read that fails on its own with ERROR_OPERATION_ABORTED, with
 ## no stop, is an ordinary error.
 
+include "warnings.inc"
+
 import std/options
 import alignedbuf, endpoint, outcome, plan, stop, stopwait, wide
 export outcome

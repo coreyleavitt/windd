@@ -1,6 +1,8 @@
 ## When a refusal of unbuffered I/O means "this filesystem cannot do it".
 ## Pure: no handles, no I/O.
 
+include "warnings.inc"
+
 import openinfo
 
 {.push raises: [].}

@@ -2,6 +2,9 @@
 ## exit policy consume it. A leaf, so the pure renderers do not import the
 ## executor.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/options
 import errors
 

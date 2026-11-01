@@ -4,6 +4,8 @@
 ## final flush included, goes through it. A trace that cannot be written is
 ## dropped, never an error of the copy it describes.
 
+include "warnings.inc"
+
 import std/[os, strutils]
 import endpoint, probetypes, spelling, trace
 

@@ -25,6 +25,8 @@
 ## what it reads is the one process global here, `state`. It touches only that
 ## object's flag, events and region, indexes nothing and allocates nothing.
 
+include "warnings.inc"
+
 import std/atomics
 import endpoint, stop, win32
 

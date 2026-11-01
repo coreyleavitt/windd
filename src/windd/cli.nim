@@ -3,6 +3,8 @@
 ## an operand gets, or why none, is admit.nim's; every exit number is
 ## errors.exitCode's.
 
+include "warnings.inc"
+
 import std/[monotimes, options, os]
 import errors, setback, wide, win32error
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,

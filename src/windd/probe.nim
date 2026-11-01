@@ -2,6 +2,8 @@
 ## docs/research/0001-endpoint-classification.md). The probe opens with zero
 ## access, so it cannot write; the two steps then read the kernel's answers.
 
+include "warnings.inc"
+
 import std/[options, strutils]
 import vendor/results
 import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32handle

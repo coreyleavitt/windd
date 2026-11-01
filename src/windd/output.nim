@@ -5,6 +5,8 @@
 ## A console gets UTF-16 through WriteConsoleW; anything else (a file, a
 ## pipe) gets the UTF-8 bytes through WriteFile.
 
+include "warnings.inc"
+
 import wide, win32
 
 {.push raises: [].}

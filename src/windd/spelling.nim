@@ -3,6 +3,9 @@
 ## It resolves no path either: `classify` reads the text, the caller resolves
 ## an esPath operand (wide.resolve), and `qualify` builds the path to open.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/strutils
 import vendor/results
 import errors

@@ -4,6 +4,9 @@
 ## The formatters are pure. tracewriter.nim is the one place that writes: the
 ## CLI makes a `Tracer` per run and every event goes through it.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/[options, strutils]
 import errors, openinfo, probetypes
 

@@ -1,5 +1,7 @@
 ## Page-aligned memory for unbuffered I/O, owned by one value.
 
+include "warnings.inc"
+
 import vendor/results
 import win32
 

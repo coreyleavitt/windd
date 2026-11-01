@@ -2,6 +2,8 @@
 ## talks to the kernel: the error value built from a Win32 code, whether this
 ## process is elevated, and the open failure that combines them.
 
+include "warnings.inc"
+
 import std/options
 import errors, wide, win32
 

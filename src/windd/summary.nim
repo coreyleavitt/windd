@@ -6,6 +6,9 @@
 ## (human_autoscale | human_round_to_nearest | human_space_before_unit |
 ## human_SI | human_B; the IEC form adds human_base_1024).
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/times
 import operands, outcome
 
@@ -18,7 +21,7 @@ proc snprintf(buf: cstring; n: csize_t; fmt: cstring): cint
 
 func cFormat(fmt: string; v: float64): string =
   ## C printf of one double; the exact digits GNU would print.
-  var buf: array[64, char]
+  var buf = default(array[64, char])
   let n = snprintf(cast[cstring](addr buf[0]), csize_t(buf.len), fmt.cstring, v)
   result = newString(max(n, 0))
   for i in 0 ..< result.len: result[i] = buf[i]
@@ -37,7 +40,7 @@ func humanReadable(n, fromBlock, toBlock: uint64; base1024: bool): string =
   ## gnulib human_readable with dd's options.
   let base = if base1024: 1024'u64 else: 1000'u64
   let exponentMax = powerLetter.len - 2
-  var amt, tenths, rounding: uint64
+  var amt, tenths, rounding = 0'u64
   var exact = false
   if toBlock <= fromBlock:
     if fromBlock mod toBlock == 0:

@@ -19,6 +19,8 @@
 ##  - Every base method is `raises: []` and `gcsafe`: no override raises, so
 ##    an executor's single exit path cannot be skipped by an exception.
 
+include "warnings.inc"
+
 import vendor/results
 import errors, identity, openinfo
 

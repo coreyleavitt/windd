@@ -3,6 +3,9 @@
 ## the planner-side modules (plan, admit, openplan, nobuf, trace) name them
 ## without the method machinery or the Io transfer record.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/options
 import errors, identity
 export errors, identity

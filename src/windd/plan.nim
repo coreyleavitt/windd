@@ -1,5 +1,8 @@
 ## The pure planner: operands and endpoint geometry in, a schedule out.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/options
 import vendor/results
 import openinfo
@@ -90,7 +93,7 @@ func windowAt(p: CopyPlan; wd: int64): Transfer =
   # The head and tail sectors that keep bytes. A one-unit window whose
   # head and tail share the sector is read once.
   let tailAt = dstSkip + payload      # window offset of the payload end
-  var reads: seq[TargetRead]
+  var reads: seq[TargetRead] = @[]
   if head > 0 and tail > 0 and wl == p.unit:
     reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
   else:
@@ -126,6 +129,7 @@ func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   ## unit-aligned in the target, so every window between the first and the
   ## last has the second's skew: the first, the second and the last decide
   ## both answers. (Exported for the test that checks it against the walk.)
+  result = (targetRead: false, stage: false)
   if p.len <= 0: return
   let a = floorTo(p.dstOff, p.unit)
   let b = ceilTo(p.dstOff + p.len, p.unit)
@@ -196,8 +200,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
-  if src.identity.kind == idKnown and dst.identity.kind == idKnown and
-     sameFile(src.identity.file, dst.identity.file):
+  if sameIdentity(src.identity, dst.identity):
     if not r.notrunc:
       return err(Refusal(msg: "source and target are the same file " &
                               "(copying a file onto itself needs conv=notrunc)"))

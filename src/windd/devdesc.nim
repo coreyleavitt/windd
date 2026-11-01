@@ -6,6 +6,9 @@
 ## has one) is absent, never 0: a driver that answers short must not look like
 ## one that answered "unbounded" or "no sectors".
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/[options, strutils]
 import inventory
 
@@ -82,6 +85,7 @@ func asciiAt(b: openArray[byte]; limit, off: int): string =
   ## absent, as does an offset the reply did not reach.
   if off <= 0 or off >= limit: return ""
   var i = off
+  result = ""
   while i < limit and b[i] != 0:
     result.add char(b[i])
     inc i
@@ -141,6 +145,7 @@ type
 func parseGeometryEx*(b: openArray[byte]; returned: int): GeometryEx =
   ## DISK_GEOMETRY (Cylinders @0 (8), MediaType @8, TracksPerCylinder @12,
   ## SectorsPerTrack @16, BytesPerSector @20; 24 bytes), then DiskSize @24.
+  result = default(GeometryEx)
   let n = validBytes(b, returned)
   if n >= 24: result.bytesPerSector = some(u32At(b, 20))
   if n >= 32: result.diskSize = some(i64At(b, 24))
@@ -173,6 +178,7 @@ func parseDriveLayout*(b: openArray[byte]; returned: int): seq[PartitionSpan] =
   ## style union to @48, then PARTITION_INFORMATION_EX entries. The used
   ## partitions (PartitionNumber 0 is an unused MBR slot or an extended
   ## container) whose whole entry was returned.
+  result = @[]
   let n = validBytes(b, returned)
   if n < layoutHeaderSize: return
   for i in 0 ..< int(min(u32At(b, 4), 1024'u32)):

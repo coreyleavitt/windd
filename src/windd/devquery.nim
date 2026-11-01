@@ -3,9 +3,17 @@
 ## copy path (win32device) and `windd list` (win32inventory) share it; the
 ## decoding is devdesc.nim's and pure.
 
+include "warnings.inc"
+
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, stop, stopwait, win32, win32error, win32io
+import devdesc, endpoint, errors, stop, stopwait, win32, win32error
+# Nothing here names win32io: it is imported for the `pending` and `wake` overloads
+# that stopwait's generic awaitOrStop resolves where it is instantiated, which the
+# compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
+{.push warning[UnusedImport]: off.}
+import win32io
+{.pop.}
 
 {.push raises: [].}
 

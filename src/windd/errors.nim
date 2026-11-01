@@ -1,5 +1,8 @@
 ## The error value carried through the copy path. Nothing here raises.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/options
 
 {.push raises: [], tags: [].}

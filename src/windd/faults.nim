@@ -13,6 +13,8 @@
 ##    which wraps the opened endpoint;
 ##  - the buffer allocator is the engine's own injection point.
 
+include "warnings.inc"
+
 import std/[atomics, os, strutils]
 import alignedbuf, endpoint, nobuf, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
 

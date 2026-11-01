@@ -3,6 +3,8 @@
 ## cancel serve a record that never pends). MemEndpoint, its in-memory sibling, is a test
 ## fixture and lives in tests/support.
 
+include "warnings.inc"
+
 import std/options
 import endpoint
 

@@ -1,5 +1,7 @@
 # Win32 declarations. Every importc in windd lives here.
 
+include "warnings.inc"
+
 {.push raises: [].}
 
 # A unit that must stay off Win32 (the modules with a poison row in rules.list)

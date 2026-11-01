@@ -4,6 +4,8 @@
 ## (stop.nim's `Asked`), and it becomes `sbStopped` here, once, at each adapter's
 ## exit.
 
+include "warnings.inc"
+
 import vendor/results
 import errors, stop
 

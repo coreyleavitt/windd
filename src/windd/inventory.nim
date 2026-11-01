@@ -57,6 +57,9 @@
 ## links and the tables (disks open for a standard user). It covers basic
 ## volumes; a volume no partition link names stays unmapped with its reason.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/[algorithm, strutils]
 from std/unicode import runeLen, runeSubStr
 import summary
@@ -132,6 +135,7 @@ proc extentsByPartition*(volumeDevice: string; parts: openArray[PartitionEntry])
   ## The extents of the volume whose device object is `volumeDevice`: every
   ## partition whose link names that device (object names compare without
   ## case). An empty name is unknown and matches nothing.
+  result = @[]
   if volumeDevice.len == 0: return
   for p in parts:
     if p.device.len > 0 and cmpIgnoreCase(p.device, volumeDevice) == 0:
@@ -255,10 +259,12 @@ proc clip(line: string; width, keep: int): string =
     line.runeSubStr(0, at) & "~"
 
 proc extentsOn(v: VolumeInfo; disk: int): seq[tuple[off, len: int64]] =
+  result = @[]
   for e in v.extents:
     if e.disk == disk: result.add (e.off, e.len)
 
 proc otherDisks(v: VolumeInfo; disk: int): seq[int] =
+  result = @[]
   for e in v.extents:
     if e.disk != disk and e.disk notin result: result.add e.disk
   result.sort()
@@ -266,6 +272,7 @@ proc otherDisks(v: VolumeInfo; disk: int): seq[int] =
 proc render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
              unreadable: seq[Unreadable] = @[]): string =
   proc trailing(): string =
+    result = ""
     if unmapped.len > 0:
       result.add "\nvolumes not mapped to a disk:\n"
       for v in unmapped:
@@ -284,13 +291,14 @@ proc render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
     return "no disks found\n" & trailing()
 
   # ---- disk table ----
-  var rows: seq[array[11, string]]
+  var rows: seq[array[11, string]] = @[]
   for d in disks: rows.add diskCells(d)
-  var w: array[11, int]
+  var w = default(array[11, int])
   for c in 0 .. 10:
     w[c] = headers[c].len
     for r in rows: w[c] = max(w[c], r[c].len)
   proc total(): int =
+    result = 0
     for c in 0 .. 10: result += w[c]
     result += colSep.len * 10
   while width > 0 and total() > width:
@@ -300,7 +308,7 @@ proc render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
     if widest < 0: break
     dec w[widest]
   proc line(cells: openArray[string]): string =
-    var parts: seq[string]
+    var parts: seq[string] = @[]
     for c in 0 .. 10: parts.add cell(cells[c], w[c], aligns[c])
     parts.join(colSep).strip(leading = false)
 

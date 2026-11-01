@@ -15,6 +15,8 @@
 ## and its calls are not refused, so the cleanup that runs after a stop can
 ## still issue its ioctls.
 
+include "warnings.inc"
+
 import std/atomics
 import endpoint, errors, win32
 

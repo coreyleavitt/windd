@@ -15,6 +15,9 @@
 ##  - The console line is clipped to one column short of the console width, so
 ##    a full-width write never wraps and scrolls the redraw.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/[strutils, times]
 import summary
 
@@ -58,6 +61,7 @@ func tick*(p: var Progress; bytes: int64; elapsed: Duration; width: int): string
 
 func finish*(p: var Progress): string =
   ## Ends a console line left unfinished, before the summary (GNU print_stats).
+  result = ""
   if p.shown > 0:
     p.shown = 0
     return "\n"

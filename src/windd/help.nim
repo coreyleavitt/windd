@@ -2,6 +2,9 @@
 ## live in one table that renders the help, and carry a runnable example so a
 ## gate can prove that what the help lists is what the parser accepts.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/strutils
 import operands
 

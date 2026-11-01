@@ -3,6 +3,8 @@
 ## not compiled at all; in the seam build (-d:winddNobufSeam) they inject the
 ## faults the operand spellings ask for.
 
+include "warnings.inc"
+
 import alignedbuf, endpoint, stop, win32file
 
 {.push raises: [].}

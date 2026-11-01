@@ -3,6 +3,8 @@
 ## FileModeInformation readback (and its error text), the basic-info
 ## attributes, the size, and the identity.
 
+include "warnings.inc"
+
 import std/[options, strutils]
 import vendor/results
 import endpoint, errors, stop, stopwait, wide, win32, win32error

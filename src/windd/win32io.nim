@@ -13,6 +13,8 @@
 ## A record must not be destroyed while its transfer is pending: the kernel
 ## holds pointers into it and into the caller's buffer until the completion.
 
+include "warnings.inc"
+
 import endpoint, stopwait, win32, win32error
 
 {.push raises: [].}

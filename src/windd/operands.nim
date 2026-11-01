@@ -10,6 +10,9 @@
 ## The letters are case-sensitive exactly as there: `m`, `g` and `t` are not
 ## suffixes.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/[options, strutils]
 import vendor/results
 import plan, probetypes
@@ -187,6 +190,7 @@ const
   oflagRefusals = [("append", outOfScope)]
 
 proc refusalFor(operand, value: string; table: openArray[(string, Owner)]): Option[string] =
+  result = none(string)
   for (name, owner) in table:
     if value == name:
       let spelled = operand & "=" & value
@@ -222,7 +226,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     return ok(Operands(action: aList))
 
   var o = Operands(action: aCopy)
-  var bs, ibs, obs: Option[int64]
+  var bs, ibs, obs = none(int64)
   var haveSrc, haveDst = false
   var skipB, seekB, countB = false
 

@@ -33,6 +33,8 @@
 ## volume on each; inventory.extentsByPartition joins the two. The tables are
 ## read only once a volume has refused the open.
 
+include "warnings.inc"
+
 import std/[algorithm, options, strutils]
 import vendor/results
 import devdesc, devquery, inventory, wide, win32, win32io

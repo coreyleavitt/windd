@@ -1,5 +1,7 @@
 ## UTF-8 <-> UTF-16 conversion for the Win32 wide-character entry points.
 
+include "warnings.inc"
+
 import std/[options, strutils]
 import vendor/results
 import errors, spelling, win32

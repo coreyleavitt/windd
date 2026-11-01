@@ -3,6 +3,9 @@
 ## modules (admit, operands, openplan, trace) name the kinds without reaching
 ## the Win32 queries that produce them.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/options
 import identity
 

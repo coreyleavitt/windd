@@ -5,6 +5,8 @@
 ## Length, sector size and the per-call transfer cap are all asked of the
 ## device. A device is never opened for write here (RFC-0002).
 
+include "warnings.inc"
+
 import std/options
 import devdesc, devquery, endpoint, setback, spelling, stop, wide, win32, win32error, win32handle, win32io
 

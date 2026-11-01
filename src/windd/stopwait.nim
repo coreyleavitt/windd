@@ -32,6 +32,8 @@
 ##     a try/finally because a Defect through `raises: []` frames runs `finally`
 ##     and skips destructors (t_stop_wait).
 
+include "warnings.inc"
+
 import endpoint, stop, win32
 
 {.push raises: [].}

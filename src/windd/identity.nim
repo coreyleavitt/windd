@@ -2,6 +2,9 @@
 ## "Same file and overlap"). Pure: the probe supplies the values, the planner
 ## decides on them.
 
+include "warnings.inc"
+include "strict.inc"
+
 import std/strutils
 
 {.push raises: [], tags: [].}
@@ -82,3 +85,14 @@ func sameFile*(a, b: FileIdentity): bool =
   for i in 8 ..< 16:
     if wide.fileId[i] != 0: return false
   true
+
+func sameIdentity*(a, b: Identity): bool =
+  ## Both are known and name one file; a device or nul is never the same file.
+  ## Nested cases, not an `and` chain: strictCaseObjects proves a variant field
+  ## only under the branch that guards it (RFC-0007 fact h).
+  case a.kind
+  of idKnown:
+    case b.kind
+    of idKnown: sameFile(a.file, b.file)
+    else: false
+  else: false

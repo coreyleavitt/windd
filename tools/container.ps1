@@ -37,6 +37,9 @@ Write-Host "windd version $($version.Str)"
 $versionDef = "-d:winddVersion=$($version.Str)"
 # The flags of the real build, in one place: t_compile_rules reads them from the
 # environment, so a nim check that passes there passes the build.
+# Hints stay off here and in the test builds (they override nim.cfg); no hint is an error
+# (RFC-0007 s10 drops the hint rule): the warnings that matter are errors per module, in
+# src/windd/warnings.inc, so these flags need not carry them.
 $buildFlags = @('--hints:off', '-d:release', $versionDef)
 
 function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]] $extra = @()) {

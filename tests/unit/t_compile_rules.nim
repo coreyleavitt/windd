@@ -11,8 +11,13 @@
 ##             the row holds: a pragma name (`raises`, `tags`), `func`, or `poison`: the
 ##             module reaches no Win32 (its define is winddPure, which win32.nim and
 ##             wide.nim turn into an error), or `init`: a type is declared
-##             `{.requiresInit.}`, so a default-constructed one is refused.
-##   module    a file name in src/windd.
+##             `{.requiresInit.}`, so a default-constructed one is refused. `warning`:
+##             the module includes warnings.inc, whose `{.warningAsError[X]: on.}` line
+##             for the warning X makes it an error in this module and in no other
+##             (the exe and a unit test compile the module itself, so they agree).
+##             `strict`: the module includes strict.inc, whose `{.experimental: "X".}`
+##             line turns on strictDefs or strictCaseObjects here.
+##   module   a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
 ##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
 ##             declaration, and no `{.pop.}` in the file.
@@ -24,6 +29,9 @@
 ##             row never claims a module avoids win32.
 ##             `init:T=expr`: the type `T` is declared `{.requiresInit.}`; `expr` is
 ##             the module's own constructor call, the positive control.
+##             `warn:X`: the module has the `include "warnings.inc"` line and that file
+##             has X's line. `strict:X`: likewise for strict.inc (X = strictDefs or
+##             strictCaseObjects).
 ##   mutation  `raise`: a raise inserted into the first non-generic proc with a
 ##             block body (when there is one), and one in an appended proc.
 ##             `getenv`: an appended
@@ -34,6 +42,12 @@
 ##             `effect`: a call to a `.sideEffect` proc inserted into the body of
 ##             the first listed func with a block body. The rule's removal turns
 ##             the listed funcs back into procs, and the same call is then accepted.
+##             `warn`: an appended routine that triggers the lint's warning. The
+##             rule's removal drops that warning's line from warnings.inc (and the
+##             lines that fire with it, `firesWith`), and the same routine is then
+##             accepted.
+##             `strict`: an appended routine that only the lint's strict analysis
+##             refuses; the rule's removal drops its line from strict.inc.
 ##             `import`: the module imports win32 directly, and a bridge module that
 ##             imports wide (which imports win32). The message comes from win32.nim
 ##             and wide.nim, not from the mutated module. The rule's removal strips
@@ -56,6 +70,22 @@ const
   mutantMark = "cfMutant"
   funcLint = "func:"
   initLint = "init:"
+  warnLint = "warn:"
+  strictLint = "strict:"
+  # RFC-0007 s10: the files a module includes to hold the rule, and the line each
+  # rule owns in them.
+  warningsInc = "warnings.inc"
+  strictInc = "strict.inc"
+  includeWarnings = "include \"warnings.inc\""
+  includeStrict = "include \"strict.inc\""
+  # Modules the mutants import, so an unused import names something of its own. One
+  # beside the src/windd modules, one beside vendor/results.nim.
+  stubModule = "cfWarnStub"
+  vendorStub = "cfWarnVendor"
+  # setLen's body calls default(T), so the two warnings fire together: a tree
+  # without the one must lose the other to accept the mutant.
+  firesWith = {"UnsafeSetLen": "UnsafeDefault"}
+  strictPragmas = ["strictDefs", "strictCaseObjects"]
   # The poison (RFC-0007 s4): win32.nim and wide.nim refuse to compile under this
   # define, so a unit that reaches either, directly or through any import chain,
   # is rejected. Neither tags: [] nor func sees an importc (fact o).
@@ -91,11 +121,13 @@ type
     lint, mutation, expected: string
     funcs: seq[string]        # the routines a `func:` lint names
     initType, initControl: string   # the type, and its constructor call, an `init:` lint names
+    pragma: string                  # the warning or strict analysis a `warn:` or `strict:` lint names
 
   Mutant = object
     id, expected: string
     named: string             # what the message names instead of the id, when it cannot
     followOn: string          # a second message the compiler gives for the same line, if any
+    viaLib: string            # a file outside the tree whose messages naming `named` belong to it too
     file: string              # the file the message is in, when not the mutated module's
     first, last: int          # 1-based lines of that file, inclusive
 
@@ -143,7 +175,18 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
         else:
           row.initType = spec[0]
           row.initControl = spec[1]
+      elif row.lint.startsWith(warnLint) or row.lint.startsWith(strictLint):
+        let warn = row.lint.startsWith(warnLint)
+        row.pragma = row.lint[(if warn: warnLint.len else: strictLint.len) .. ^1]
+        if row.pragma.len == 0 or row.rule != (if warn: "warning" else: "strict"):
+          result.add at & "a warn lint belongs to a warning row and a strict lint to a strict row, each naming its pragma"
       elif row.lint notin ["push", "pure"]: result.add at & "unknown lint '" & row.lint & "'"
+      if (row.rule == "warning") != row.lint.startsWith(warnLint) or
+         (row.rule == "strict") != row.lint.startsWith(strictLint):
+        result.add at & "the warning and strict rules take their own lint, and only it"
+      if (row.rule == "warning") != (row.mutation == "warn") or
+         (row.rule == "strict") != (row.mutation == "strict"):
+        result.add at & "the warn mutation belongs to the warning rule and strict to the strict rule"
       if (row.rule == "poison") != (row.lint == "pure"):
         result.add at & "the pure lint belongs to the poison rule, and only to it"
       if row.rule == "poison" and row.defines != @[poisonDefine]:
@@ -158,10 +201,10 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
         result.add at & "the construct mutation belongs to the init rule, and only to it"
       if (row.rule == "init") != (row.initType.len > 0):
         result.add at & "the init rule names its type in an init lint, and only it"
-      if row.mutation notin ["raise", "getenv", "effect", "import", "construct"]:
+      if row.mutation notin ["raise", "getenv", "effect", "import", "construct", "warn", "strict"]:
         result.add at & "unknown mutation '" & row.mutation & "'"
       if row.expected.len == 0: result.add at & "a real row names its expected message"
-    let key = row.rule & " " & row.module
+    let key = row.rule & " " & row.module & (if row.pragma.len > 0: " " & row.pragma else: "")
     if key in seen: result.add at & "duplicate row: " & key
     seen.incl key
     rows.add row
@@ -199,6 +242,21 @@ proc poisonProblems(rows: seq[Row]): seq[string] =
   for m in poisoned:
     if m notin tagged: result.add m & " has a poison row and no tags row"
 
+proc strictProblems(rows: seq[Row]): seq[string] =
+  ## The strict analyses are held on the pure set (RFC-0007 s10), both of them: every
+  ## poison row's module has a strict row for each, and no other module has one.
+  var poisoned = initHashSet[string]()
+  for r in rows:
+    if r.rule == "poison": poisoned.incl r.module
+  var strict = initHashSet[string]()
+  for r in rows:
+    if r.rule == "strict": strict.incl r.module & " " & r.pragma
+  for m in poisoned:
+    for p in strictPragmas:
+      if m & " " & p notin strict: result.add m & " is pure and has no strict row for " & p
+  for s in strict:
+    if s.split(' ')[0] notin poisoned: result.add s & ": a strict row on a module that is not pure"
+
 proc selectRows(rows: seq[Row]; full: bool; added: HashSet[string]): seq[Row] =
   ## The rows whose mutations this run proves, in table order.
   var ruleSeen = initHashSet[string]()
@@ -223,9 +281,14 @@ proc pushProblem(source, rule: string): string =
   var declared = false
   for n, raw in source.splitLines.toSeq:
     let line = raw.code
-    if "{.pop.}" in line: return "{.pop.} at line " & $(n + 1)
+    if "{.pop.}" in line:
+      # A pop in the preamble closes a push of its own (an import with its warning
+      # switched off); one after the rule's push could be closing that.
+      if pushed: return "{.pop.} at line " & $(n + 1)
+      continue
     if declared or line.strip.len == 0 or line[0] in {' ', '\t'}: continue
-    if line.startsWith("import ") or line.startsWith("from ") or line.startsWith("export "):
+    if line.startsWith("import ") or line.startsWith("from ") or line.startsWith("export ") or
+       line.startsWith("include "):
       continue
     if line.startsWith("{.push "):
       if (rule & ": []") in line: pushed = true
@@ -352,6 +415,60 @@ proc withoutFuncs(source: string; names: seq[string]): string =
         l = "proc" & l[len("func") .. ^1]
   lines.join("\n")
 
+# ---- The include files (RFC-0007 s10) -------------------------------------------
+
+proc pragmaLine(row: Row): string =
+  ## The line of its include file that a warning or strict row owns.
+  if row.rule == "warning": "{.warningAsError[" & row.pragma & "]: on.}"
+  else: "{.experimental: \"" & row.pragma & "\".}"
+
+proc includeLine(row: Row): string =
+  if row.rule == "warning": includeWarnings else: includeStrict
+
+proc incLines(text: string): seq[string] =
+  text.splitLines.mapIt(it.code.strip).filterIt(it.len > 0)
+
+proc incProblem(source, inc: string; row: Row): string =
+  ## Why `row`'s module does not hold its rule through the include file, or "".
+  if row.includeLine notin incLines(source):
+    return row.module & " does not carry " & row.includeLine
+  if row.pragmaLine notin incLines(inc):
+    return (if row.rule == "warning": warningsInc else: strictInc) & " has no line " & row.pragmaLine
+
+proc withoutIncLines(inc: string; row: Row): string =
+  ## The include file with `row`'s line gone, and the line that fires with it: what
+  ## a slice dropping the rule would leave.
+  var drop = @[row.pragmaLine]
+  if row.rule == "warning":
+    for (k, v) in firesWith:
+      if k == row.pragma: drop.add Row(rule: "warning", pragma: v).pragmaLine
+  inc.splitLines.filterIt(it.code.strip notin drop).join("\n")
+
+proc includeProblems(rows: seq[Row]; modules: seq[(string, string)]; warnings, strict: string):
+    seq[string] =
+  ## `modules`: (file name, source) of every src/windd module. All include
+  ## warnings.inc; exactly the poisoned ones include strict.inc; and each include
+  ## file holds the pragma lines of its rows and no other.
+  var poisoned = initHashSet[string]()
+  var owned = {"warnings": initHashSet[string](), "strict": initHashSet[string]()}.toTable
+  for r in rows:
+    if r.rule == "poison": poisoned.incl r.module
+    if r.rule == "warning": owned["warnings"].incl r.pragmaLine
+    if r.rule == "strict": owned["strict"].incl r.pragmaLine
+  for (name, source) in modules:
+    let lines = incLines(source)
+    if includeWarnings notin lines: result.add name & " does not carry " & includeWarnings
+    if (includeStrict in lines) != (name in poisoned):
+      result.add name & (if name in poisoned: " is pure and does not carry " else: " carries ") &
+                 includeStrict & (if name in poisoned: "" else: " and is not pure")
+  for (file, text, key, prefix) in [(warningsInc, warnings, "warnings", "{.warningAsError["),
+                                    (strictInc, strict, "strict", "{.experimental:")]:
+    for l in incLines(text):
+      if not l.startsWith(prefix): result.add file & ": a line that is no pragma of the rule: " & l
+      elif l notin owned[key]: result.add file & ": " & l & " has no row"
+    for l in owned[key]:
+      if l notin incLines(text): result.add file & " lacks " & l
+
 # ---- The mutations ------------------------------------------------------------
 
 proc blockBody(lines: seq[string]; i: int; last: var int): int =
@@ -455,6 +572,62 @@ proc appendLines(lines: var seq[string]; add: openArray[string]; id: string;
   for l in add: lines.add l
   mutants.add Mutant(id: id, expected: expected, first: first, last: lines.len)
 
+type Trigger = object
+  lines: seq[string]    # an appended routine only the rule refuses
+  named: string         # what the compiler's message names (the mutant's own identifier, or its text)
+  viaLib: string        # the stdlib file that reports the same fault where it instantiates
+
+proc trigger(name, id: string): Trigger =
+  ## What each warning of warnings.inc, and each strict analysis, refuses, as a
+  ## routine to append. Each line is one the compiler accepts without the rule:
+  ## the rule's removal turns the same routine green.
+  let t = id & "T"
+  case name
+  of "ProveInit":
+    # A not-nil local assigned on one branch only: the use cannot be proven initialized.
+    Trigger(lines: @["{.experimental: \"notnil\".}", "type " & t & " = ref object", "  a: int",
+                     "proc " & id & "(c: bool): " & t & " not nil =", "  var p: " & t & " not nil",
+                     "  if c: p = " & t & "()", "  p"],
+            named: "Cannot prove that 'p' is initialized")
+  of "UnsafeDefault":
+    Trigger(lines: @["type " & t & " {.requiresInit.} = object", "  a: int",
+                     "proc " & id & "(): " & t & " =", "  result = default(" & t & ")"], named: t)
+  of "UnsafeSetLen":
+    Trigger(lines: @["type " & t & " {.requiresInit.} = object", "  a: int",
+                     "proc " & id & "() =", "  var s: seq[" & t & "]", "  s.setLen(3)"],
+            named: t, viaLib: "seqs_v2.nim")
+  of "Uninit":
+    Trigger(lines: @["proc " & id & "() =", "  var " & id & "V: int", "  discard " & id & "V + 1"],
+            named: id & "V")
+  of "ResultShadowed":
+    Trigger(lines: @["proc " & id & "(): int =", "  var result = 3", "  result"],
+            named: "Special variable 'result' is shadowed")
+  of "UnreachableCode":
+    Trigger(lines: @["proc " & id & "(): int =", "  return 1", "  discard 2"],
+            named: "unreachable code")
+  of "CStringConv":
+    Trigger(lines: @["proc " & id & "Take(c: cstring) = discard", "proc " & id & "() =",
+                     "  var " & id & "S = \"abc\"", "  " & id & "Take(" & id & "S)"],
+            named: id & "S")
+  of "PtrToCStringConv":
+    Trigger(lines: @["proc " & id & "(p: ptr char): cstring =", "  p"],
+            named: "unsafe conversion to 'cstring' from 'ptr char'")
+  of "Deprecated":
+    Trigger(lines: @["proc " & id & "Old() {.deprecated.} = discard", "proc " & id & "() =",
+                     "  " & id & "Old()"], named: id & "Old")
+  of "UnusedImport":
+    Trigger(lines: @["import " & stubModule], named: stubModule)
+  of "strictDefs":
+    Trigger(lines: @["proc " & id & "() =", "  var " & id & "V: int", "  discard " & id & "V + 1"],
+            named: id & "V")
+  of "strictCaseObjects":
+    Trigger(lines: @["type " & t & " = object", "  case k: bool", "  of true: a: int",
+                     "  else: b: string", "proc " & id & "(o: " & t & "): int =", "  o.a"],
+            named: "field access outside of valid case branch")
+  else:
+    doAssert false, "no trigger for " & name
+    Trigger()
+
 proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
             inserted = true): string =
   ## `source` with every row's mutants in it. The ids make one nim check able to
@@ -488,14 +661,23 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
       mutants[^1].followOn = "has no type"
       # The control is no mutant: it must compile, and a message on it binds to nothing.
       lines.add "proc " & stem & "Control*(): " & r.initType & " = " & r.initControl
+    of "warn", "strict":
+      let id = stem & r.pragma
+      let t = trigger(r.pragma, id)
+      appendLines(lines, t.lines, id, mutants, r.expected)
+      mutants[^1].named = t.named
+      mutants[^1].viaLib = t.viaLib
     of "effect":
       insertEffect(lines, stem & "Effect", r.funcs, mutants, r.expected)
     of "import":
-      # The bare imports bring in no name, so nothing in the module can clash. The
+      # The bare imports bring in no name, so nothing in the module can clash; they are
+      # unused, which warnings.inc would refuse, so the warning is off around each. The
       # messages are in the poison carriers: the caller binds each mutant to its line.
-      appendLines(lines, ["from win32 import nil"], stem & "Direct", mutants, r.expected)
-      appendLines(lines, ["from " & bridgeModule & " import nil"], stem & "Bridge", mutants,
-                  r.expected)
+      appendLines(lines, ["{.push warning[UnusedImport]: off.}", "from win32 import nil", "{.pop.}"],
+                  stem & "Direct", mutants, r.expected)
+      appendLines(lines, ["{.push warning[UnusedImport]: off.}",
+                          "from " & bridgeModule & " import nil", "{.pop.}"],
+                  stem & "Bridge", mutants, r.expected)
     else:
       doAssert false, "unknown mutation " & r.mutation
   lines.join("\n")
@@ -615,6 +797,9 @@ proc rejectionProblems(run: ChildRun; file: string; mutants: seq[Mutant]): seq[s
       if e.file.extractFilename == where and e.line in m.first .. m.last and names in e.text:
         bound[i] = true
         if m.expected in e.text: hit = true
+      elif m.viaLib.len > 0 and e.file.extractFilename == m.viaLib and names in e.text:
+        # The stdlib routine the mutant instantiates reports under the mutant's options.
+        bound[i] = true
       elif m.followOn.len > 0 and e.file.extractFilename == (if m.file.len > 0: m.file else: file) and
            e.line in m.first .. m.last and m.followOn in e.text:
         bound[i] = true
@@ -661,6 +846,9 @@ proc copyTree(name: string): string =
   result = scratchPath("rules", name)
   copyDir(repo / "src", result / "src")
   copyFile(repo / "nim.cfg", result / "nim.cfg")
+  # What the unused-import mutants import, one beside src/windd and one beside vendor.
+  writeFile(result / "src" / "windd" / (stubModule & ".nim"), "const cfWarnStubValue* = 1\n")
+  writeFile(result / "src" / "vendor" / (vendorStub & ".nim"), "const cfWarnVendorValue* = 1\n")
 
 proc addBridge(tree: string) =
   ## The module the bridge mutant imports: it reaches win32 only through wide.
@@ -776,6 +964,63 @@ suite "the push lint":
     check pushProblem(withoutRule(good, "raises"), "raises") != ""
     check pushProblem(withoutRule(good, "raises"), "tags") == ""
     check "{.push" notin withoutRule("{.push raises: [].}\nproc f() = discard\n", "raises")
+
+suite "the include files":
+  let warnRow = Row(rule: "warning", module: "nobuf.nim", pragma: "UnsafeSetLen")
+  let strictRow = Row(rule: "strict", module: "help.nim", pragma: "strictDefs")
+  const warnInc = "# why\n{.warningAsError[UnsafeSetLen]: on.}\n{.warningAsError[UnsafeDefault]: on.}\n{.warningAsError[Deprecated]: on.}\n"
+  const strictIncText = "{.experimental: \"strictDefs\".}\n"
+  const body = "## doc\ninclude \"warnings.inc\"\n\nimport a\n{.push raises: [].}\n"
+
+  test "warning and strict rows parse, and a lint on the wrong rule is refused":
+    var rows: seq[Row]
+    check parseRows("warning | nobuf.nim | - | warn:Deprecated | warn | [Deprecated]\n" &
+                    "strict | help.nim | - | strict:strictDefs | strict | [Uninit]\n", rows).len == 0
+    check rows[0].pragma == "Deprecated" and rows[1].pragma == "strictDefs"
+    check parsed("warning | nobuf.nim | - | push | warn | x").len > 0
+    check parsed("raises | nobuf.nim | - | warn:Deprecated | raise | x").len > 0
+    check parsed("warning | nobuf.nim | - | warn: | warn | x").len > 0
+    check parsed("warning | nobuf.nim | - | warn:Deprecated | raise | x").len > 0
+
+  test "two warning rows on one module are not duplicates, the same warning twice is":
+    check parsed("warning | a.nim | - | warn:A | warn | x\nwarning | a.nim | - | warn:B | warn | x").len == 0
+    check parsed("warning | a.nim | - | warn:A | warn | x\nwarning | a.nim | - | warn:A | warn | x").len == 1
+
+  test "a module holds a rule through its include line and the file's pragma line":
+    check incProblem(body, warnInc, warnRow) == ""
+    check incProblem("import a\n", warnInc, warnRow) != ""
+    check incProblem("# include \"warnings.inc\"\n", warnInc, warnRow) != ""
+    check incProblem(body, "{.warningAsError[Deprecated]: on.}\n", warnRow) != ""
+    check incProblem(body.replace("warnings", "strict"), strictIncText, strictRow) == ""
+
+  test "removing a rule drops its line, and the line that fires with it":
+    let gone = withoutIncLines(warnInc, warnRow)
+    check "UnsafeSetLen" notin gone and "UnsafeDefault" notin gone and "Deprecated" in gone
+    check "strictDefs" notin withoutIncLines(strictIncText, strictRow)
+
+  test "every module includes warnings, exactly the pure ones strict, and the files hold the rows":
+    let rows = @[warnRow, strictRow, Row(rule: "poison", module: "help.nim")]
+    let inc = "{.warningAsError[UnsafeSetLen]: on.}\n"
+    let pure = body.replace("include \"warnings.inc\"", "include \"warnings.inc\"\ninclude \"strict.inc\"")
+    check includeProblems(rows, @[("nobuf.nim", body), ("help.nim", pure)], inc, strictIncText).len == 0
+    check includeProblems(rows, @[("nobuf.nim", "import a\n"), ("help.nim", pure)], inc, strictIncText).len == 1
+    check includeProblems(rows, @[("nobuf.nim", pure), ("help.nim", pure)], inc, strictIncText).len == 1
+    check includeProblems(rows, @[("nobuf.nim", body), ("help.nim", body)], inc, strictIncText).len == 1
+    check includeProblems(rows, @[("nobuf.nim", body), ("help.nim", pure)],
+                          inc & "{.warningAsError[Deprecated]: on.}\n", strictIncText).len == 1
+    check includeProblems(rows, @[("nobuf.nim", body), ("help.nim", pure)], "", strictIncText).len == 1
+
+  test "every trigger names the mutant it belongs to":
+    for name in ["ProveInit", "UnsafeDefault", "UnsafeSetLen", "Uninit", "ResultShadowed",
+                 "UnreachableCode", "CStringConv", "PtrToCStringConv", "Deprecated",
+                 "UnusedImport", "strictDefs", "strictCaseObjects"]:
+      let t = trigger(name, "cfMutantX" & name)
+      check t.lines.len > 0 and t.named.len > 0
+
+  test "a pop before the rule's push closes a push of its own, one after it does not":
+    const pre = "include \"warnings.inc\"\nimport a\n{.push warning[UnusedImport]: off.}\nimport b\n{.pop.}\n"
+    check pushProblem(pre & "{.push raises: [].}\nproc f() = discard\n", "raises") == ""
+    check pushProblem(pre & "{.push raises: [].}\nproc f() = discard\n{.pop.}\n", "raises") != ""
 
 suite "the raise's target":
   proc target(s: string): int = firstProcBody(s.splitLines)
@@ -1110,7 +1355,7 @@ suite "the rules hold on the real sources":
     check problems.len == 0
 
   test "the poison rows are the pure modules":
-    let problems = poisonProblems(rows)
+    let problems = poisonProblems(rows) & strictProblems(rows)
     for p in problems: echo p
     check problems.len == 0
 
@@ -1132,6 +1377,15 @@ suite "the rules hold on the real sources":
     check problems.len == 0
     for t in pureTests: check fileExists(repo / "tests" / "unit" / t)
 
+  test "every module includes warnings.inc, the pure ones strict.inc, and each include file holds its rows' lines":
+    var modules: seq[(string, string)]
+    for f in walkFiles(repo / "src" / "windd" / "*.nim"):
+      modules.add (f.extractFilename, readFile(f))
+    let problems = includeProblems(rows, modules, readFile(repo / "src" / "windd" / warningsInc),
+                                   readFile(repo / "src" / "windd" / strictInc))
+    for p in problems: echo p
+    check problems.len == 0
+
   test "every real row's lint holds":
     for r in rows:
       let source = readFile(repo / "src" / "windd" / r.module)
@@ -1143,6 +1397,10 @@ suite "the rules hold on the real sources":
         let problems = funcProblems(source, r.funcs)
         for p in problems: echo r.module, ": ", p
         check problems.len == 0
+      elif r.pragma.len > 0:
+        let why = incProblem(source, readFile(repo / "src" / "windd" / (if r.rule == "warning": warningsInc else: strictInc)), r)
+        if why.len > 0: echo r.module, ": ", why
+        check why.len == 0
       elif r.initType.len > 0:
         let why = initProblem(source, r.initType)
         if why.len > 0: echo r.module, ": ", why
@@ -1181,6 +1439,23 @@ suite "the rules hold on the real sources":
         bindPoison(mutants, b.carriers, b.lines)
       expected[jobs.len] = (module, mutants)
       jobs.add checkJob("mutants: " & key, tree, module, group[0].defines)
+    # The strict analyses and the warnings are errors in the exe and in a unit test as
+    # they are in the module's own check: the same mutants, rejected where windd.nim
+    # is the root and where a test-like file importing the module is.
+    let strictRows = group.filterIt(it.rule in ["warning", "strict"])
+    if strictRows.len > 0:
+      for root in ["exe", "unit"]:
+        let tree = copyTree(root)
+        var mutants: seq[Mutant]
+        writeFile(tree / "src" / "windd" / module, mutate(source, strictRows, mutants))
+        var job = checkJob(root & " build: " & key, tree, module, group[0].defines)
+        if root == "exe":
+          job.args[^1] = tree / "src" / "windd.nim"
+        else:
+          writeFile(tree / "cfUnitRoot.nim", "import windd/" & module.changeFileExt("") & "\n")
+          job.args[^1] = tree / "cfUnitRoot.nim"
+        expected[jobs.len] = (module, mutants)
+        jobs.add job
     for r in group:
       let tree = copyTree("removed")
       var mutants: seq[Mutant]
@@ -1188,11 +1463,15 @@ suite "the rules hold on the real sources":
         of "func": withoutFuncs(source, r.funcs)
         of "poison": source        # the rule lives in the carriers
         of "init": withoutInit(source, r.initType)
+        of "warning", "strict": source   # the rule lives in the include file
         else: withoutRule(source, r.rule)
       writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants, inserted = false))
       if r.rule == "poison":
         addBridge(tree)
         stripPoison(tree)
+      if r.pragma.len > 0:
+        let inc = tree / "src" / "windd" / (if r.rule == "warning": warningsInc else: strictInc)
+        writeFile(inc, withoutIncLines(readFile(inc), r))
       mustPass.incl jobs.len
       jobs.add checkJob("rule " & r.rule & " removed: " & key, tree, module, r.defines)
 
@@ -1239,6 +1518,21 @@ suite "the rules hold on the real sources":
     mustPass.incl jobs.len
     jobs.add generateJob("OsHandle copy allowed once =copy is not an error", allowed, copierModule)
 
+  # The scope (RFC-0007 s10): a warning outside src/windd stays a warning. An unused
+  # import appended to vendor/results.nim, and one in a test-like root that imports
+  # a windd module, are reported and do not fail the check, in the tree whose
+  # windd modules turn the same warning into an error.
+  let scopeAt = jobs.len
+  block scope:
+    let tree = copyTree("scope")
+    let results = tree / "src" / "vendor" / "results.nim"
+    writeFile(results, readFile(results) & "\nimport " & vendorStub & "\n")
+    writeFile(tree / "cfScopeRoot.nim", "import windd/" & stubModule & "\nimport windd/nobuf\n" &
+                                         "import vendor/results\n")
+    var job = checkJob("warnings outside src/windd stay warnings", tree, "nobuf.nim", @[])
+    job.args[^1] = tree / "cfScopeRoot.nim"
+    jobs.add job
+
   let runs = runAll(jobs)
 
   test "every unmutated module and fact fixture passes, and every mutant passes once its rule is gone":
@@ -1256,6 +1550,13 @@ suite "the rules hold on the real sources":
   test "a test that reaches wide is refused by the poison, so the pure tests prove something":
     check runs[refusedAt].code != 0
     check poisonText in runs[refusedAt].outp
+
+  test "a warning outside src/windd is still a warning (vendor and a test-like root)":
+    check runs[scopeAt].code == 0
+    check not runs[scopeAt].timedOut
+    for (file, stub) in [("results.nim", vendorStub), ("cfScopeRoot.nim", stubModule)]:
+      check runs[scopeAt].outp.splitLines.anyIt(it.contains(file) and it.contains("Warning:") and
+                                                "'" & stub & "'" in it and "[UnusedImport]" in it)
 
   test "every mutant is rejected for the expected reason":
     for i, e in expected:

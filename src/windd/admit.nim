@@ -3,6 +3,9 @@
 ## probe found (probetypes.nim's ObjectKind), and returns the role's route or the one
 ## canonical Refusal. The CLI opens, prints and exits; it decides nothing here.
 
+include "warnings.inc"
+include "strict.inc"
+
 import vendor/results
 import errors, openinfo, probetypes, spelling
 

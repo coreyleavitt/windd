@@ -1,6 +1,8 @@
 ## The Win32 file endpoint: unbuffered, sector-aligned, positional I/O.
 ## The I/O itself is win32io's.
 
+include "warnings.inc"
+
 import std/options
 import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, setback, stop, stopwait, wide, win32,
        win32error, win32handle, win32io

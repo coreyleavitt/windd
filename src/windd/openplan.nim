@@ -4,6 +4,8 @@
 ## itself: `next` says what to ask, in what order, and what the answers mean.
 ## win32file makes the calls.
 
+include "warnings.inc"
+
 import std/[options, strutils]
 import vendor/results
 import errors, identity, openinfo, probetypes, win32

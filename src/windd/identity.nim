@@ -32,7 +32,7 @@ type
     of idNotApplicable, idUnverifiable: discard
     of idKnown: file*: FileIdentity
 
-proc streamOf*(finalName: string): string =
+func streamOf*(finalName: string): string =
   ## The alternate data stream a name selects, lowercase; empty for the default
   ## stream. FileNameInformation spells it `\dir\f:s:$DATA`, and no filesystem
   ## path component can contain a colon.
@@ -42,7 +42,7 @@ proc streamOf*(finalName: string): string =
   if result.endsWith(":$DATA"): result.setLen(result.len - 6)
   result = result.toLowerAscii
 
-proc indexIdentity*(volumeSerial, indexLow, indexHigh: uint32;
+func indexIdentity*(volumeSerial, indexLow, indexHigh: uint32;
                     stream: string): FileIdentity =
   ## The 32-bit serial and 64-bit index of GetFileInformationByHandle (FAT and
   ## exFAT have no FileIdInfo), zero-extended into the 128-bit id.
@@ -51,11 +51,11 @@ proc indexIdentity*(volumeSerial, indexLow, indexHigh: uint32;
     result.fileId[i] = uint8(indexLow shr (8 * i))
     result.fileId[4 + i] = uint8(indexHigh shr (8 * i))
 
-proc known*(f: FileIdentity): Identity = Identity(kind: idKnown, file: f)
+func known*(f: FileIdentity): Identity = Identity(kind: idKnown, file: f)
 
-proc unverifiable*(): Identity = Identity(kind: idUnverifiable)
+func unverifiable*(): Identity = Identity(kind: idUnverifiable)
 
-proc sourceName*(i: Identity): string =
+func sourceName*(i: Identity): string =
   ## The trace's `id=` value: where the identity came from.
   case i.kind
   of idKnown:
@@ -64,7 +64,7 @@ proc sourceName*(i: Identity): string =
     of idIndex: "index"
   of idNotApplicable, idUnverifiable: "none"
 
-proc sameFile*(a, b: FileIdentity): bool =
+func sameFile*(a, b: FileIdentity): bool =
   ## The common denominator of the two providers. Two ids of one source are
   ## equal exactly. Across sources (one file reached through providers that
   ## answer differently) only what both can say is compared: the low 32 bits

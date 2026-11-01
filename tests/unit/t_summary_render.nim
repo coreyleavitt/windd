@@ -4,7 +4,7 @@
 ## human_space_before_unit | human_SI | human_B), not read back from windd.
 
 import std/[strutils, times, unittest]
-import windd/[engine, operands, summary]
+import windd/[operands, outcome, summary]
 
 proc outcome(n: int64): Outcome =
   Outcome(bytesIn: n, bytesOut: n)

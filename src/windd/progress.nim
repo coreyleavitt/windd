@@ -45,7 +45,7 @@ proc due(p: var Progress; elapsed: Duration): bool =
   p.nextNs = (now div p.intervalNs + 1) * p.intervalNs
   true
 
-proc tick*(p: var Progress; bytes: int64; elapsed: Duration; width: int): string =
+func tick*(p: var Progress; bytes: int64; elapsed: Duration; width: int): string =
   ## The text to write for this sample, or "" when no line is due. `width` is
   ## the console width in columns, or 0 for a redirected stream.
   if not p.due(elapsed): return ""
@@ -56,7 +56,7 @@ proc tick*(p: var Progress; bytes: int64; elapsed: Duration; width: int): string
   p.shown = text.len
   "\r" & text & repeat(' ', pad)
 
-proc finish*(p: var Progress): string =
+func finish*(p: var Progress): string =
   ## Ends a console line left unfinished, before the summary (GNU print_stats).
   if p.shown > 0:
     p.shown = 0

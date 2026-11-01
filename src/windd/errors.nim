@@ -42,7 +42,7 @@ type
     ecStopped   ## 4: interrupted
     ecInternal  ## 6: a Defect, or a CatchableError that escaped the shell (5 is RFC-0004's)
 
-proc exitCode*(c: ExitClass): int =
+func exitCode*(c: ExitClass): int =
   case c
   of ecOk: 0
   of ecUsage: 1
@@ -61,7 +61,7 @@ type
     phDuringCopy    ## inside the engine
     phAfterCopy     ## the engine returned; the final flush and the summary are still ahead
 
-proc internalErrorMessage*(msg: string; phase: Phase): string =
+func internalErrorMessage*(msg: string; phase: Phase): string =
   ## What exit 6 prints: the Defect's own text and what it means for the target.
   ## Never a stack: this is a tool's message, and the release build has none.
   case phase
@@ -76,7 +76,7 @@ proc internalErrorMessage*(msg: string; phase: Phase): string =
     "windd: internal error after the copy: " & msg &
       "; the copy loop had finished, the final flush or the summary did not"
 
-proc failureClass*(e: WinddError): ExitClass =
+func failureClass*(e: WinddError): ExitClass =
   ## The class of an error value, a function of the value alone. A target that
   ## changed under the open, or one windd refuses, is a refusal (nothing was
   ## written); an error before the first byte moved (an open, or the transfer
@@ -85,7 +85,7 @@ proc failureClass*(e: WinddError): ExitClass =
   elif e.op in {opOpen, opAlloc}: ecOpen
   else: ecCopy
 
-proc copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass =
+func copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass =
   ## The class of a finished copy, each error classified once: the copy's
   ## error; else the final flush's (a failed flush is 3 and beats an interrupt);
   ## else 4 if the engine ended early; else 0.
@@ -100,7 +100,7 @@ const interruptedWhileOpening* = "interrupted while opening"
 
 const elevationHint* = "run from an elevated prompt"
 
-proc badArgumentMsg*(position: int): string =
+func badArgumentMsg*(position: int): string =
   ## A command-line argument that is not valid UTF-16 (usage error, exit 1).
   "argument " & $position & " is not valid Unicode (unpaired surrogate)"
 
@@ -113,7 +113,7 @@ func elevationHintApplies*(code: uint32; deviceEndpoint: bool): bool =
 const targetChangedMsg = "target changed while opening"
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
 
-proc tidyMessage*(raw: string): string =
+func tidyMessage*(raw: string): string =
   ## System message text as one line without the CRLF FormatMessage appends
   ## and without a final period, so "text (error N)" reads the same whichever
   ## message supplied the text. Interior text is left alone.
@@ -125,7 +125,7 @@ proc tidyMessage*(raw: string): string =
     while result.len > 0 and result[^1] in {' ', '\t'}:
       result.setLen(result.len - 1)
 
-proc `$`*(e: WinddError): string =
+func `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
   ## offset where one applies, then the reason and the Win32 code. The
   ## transfer buffers belong to neither endpoint, so an allocation names none.

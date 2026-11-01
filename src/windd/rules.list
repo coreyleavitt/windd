@@ -23,14 +23,18 @@ raises | stopwait.nim | - | push | raise | can raise an unlisted exception: ref 
 raises | setback.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | errors.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | errors.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | errors.nim | - | func:exitCode,internalErrorMessage,failureClass,copyClass,badArgumentMsg,tidyMessage,`$` | effect | can have side effects
 raises | identity.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | identity.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | identity.nim | - | func:streamOf,indexIdentity,known,unverifiable,sourceName,sameFile | effect | can have side effects
 raises | outcome.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | outcome.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | summary.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | summary.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | summary.nim | - | func:cFormat,suffix,humanReadable,humanIec,abbreviationLacksPrefix,records,transferLine,render | effect | can have side effects
 raises | progress.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | progress.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | progress.nim | - | func:tick,finish | effect | can have side effects
 raises | help.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | help.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | devdesc.nim | - | push | raise | can raise an unlisted exception: ref IOError

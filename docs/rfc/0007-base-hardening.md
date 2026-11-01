@@ -188,7 +188,7 @@ body  = "plan roundUp/floorTo/ceilTo/finalEof/windowBytes/windowAt/staged/schedu
 [[slice]]
 id    = "s8"
 title = "func on the rest of the pure set, and the snprintf importc made effect-honest"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_summary_render.nim"
 body  = "errors exitCode/failureClass/copyClass/badArgumentMsg/tidyMessage/$ (errors.nim:43, :60, :70, :84, :98, :110), identity, progress tick/finish (progress.nim:46, :57), summary become `func`, with func-listed rows in rules.list and the lint rejecting a `proc` declaration of any of them. Blocker: summary.nim:12-13's snprintf importc lacks noSideEffect (and tags); first try dropping it for formatFloat (accepted only if every t_summary_render vector is bit-exact), else mark it noSideEffect and move it into win32.nim or a cstd.nim. Modules: summary.nim, errors.nim, progress.nim, identity.nim (a one-line change), tests/unit/t_summary_render.nim, rules.list. t_summary_render.nim imports outcome instead of engine (it needs only the Outcome type) so the test is pure. Summary and progress output byte-identical. Needs: s5a, s7. Gate: tests/unit/t_summary_render.nim."
 
@@ -1016,7 +1016,7 @@ slices become `func`, so a side effect in them is a compile error (this
 needs strictFuncs off globally, hence per-module use). Blocker:
 `summary.nim:12` `snprintf` is an `importc` without `noSideEffect`; drop it
 for `formatFloat` if every summary vector stays bit-exact, else mark it and
-move it to `win32.nim` or a `cstd.nim`. `compose` (a proc in `plan.nim:112`)
+move it to `win32.nim` or a `cstd.nim`. (s8: `formatFloat` is not bit-exact against `%.0f` and `%g`, so the call stays; `noSideEffect` on it changes nothing the compiler checks, a func calling the importc compiles marked or not, so only the funcs' own bodies are proven.) `compose` (a proc in `plan.nim:112`)
 stays a `proc` (it mutates through a `ptr`). Eases 0003 (ring arithmetic
 provably effect-free).
 

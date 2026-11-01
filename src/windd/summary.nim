@@ -11,10 +11,12 @@ import operands, outcome
 
 {.push raises: [], tags: [].}
 
+# Writes only `buf`. The compiler exempts every importc from the effect check, so
+# the noSideEffect states the fact; the funcs below are checked on their own bodies.
 proc snprintf(buf: cstring; n: csize_t; fmt: cstring): cint
-  {.importc: "snprintf", header: "<stdio.h>", varargs.}
+  {.importc: "snprintf", header: "<stdio.h>", varargs, noSideEffect.}
 
-proc cFormat(fmt: string; v: float64): string =
+func cFormat(fmt: string; v: float64): string =
   ## C printf of one double; the exact digits GNU would print.
   var buf: array[64, char]
   let n = snprintf(cast[cstring](addr buf[0]), csize_t(buf.len), fmt.cstring, v)
@@ -23,7 +25,7 @@ proc cFormat(fmt: string; v: float64): string =
 
 const powerLetter = "\0KMGTPEZY"
 
-proc suffix(exponent: int; base1024: bool): string =
+func suffix(exponent: int; base1024: bool): string =
   ## human_SI | human_B | human_space_before_unit.
   result = " "
   if exponent > 0:
@@ -31,7 +33,7 @@ proc suffix(exponent: int; base1024: bool): string =
     if base1024: result.add 'i'
   result.add 'B'
 
-proc humanReadable(n, fromBlock, toBlock: uint64; base1024: bool): string =
+func humanReadable(n, fromBlock, toBlock: uint64; base1024: bool): string =
   ## gnulib human_readable with dd's options.
   let base = if base1024: 1024'u64 else: 1000'u64
   let exponentMax = powerLetter.len - 2
@@ -100,18 +102,18 @@ proc humanReadable(n, fromBlock, toBlock: uint64; base1024: bool): string =
     num = cFormat("%.0f", (scaled * 10) / 10)
   num & suffix(exponent, base1024)
 
-proc humanIec*(n: int64): string =
+func humanIec*(n: int64): string =
   ## The IEC form of the summary line ("64 MiB", "1.5 GiB", "512 B").
   humanReadable(uint64(max(n, 0)), 1, 1, true)
 
-proc abbreviationLacksPrefix(s: string): bool =
+func abbreviationLacksPrefix(s: string): bool =
   s[s.len - 2] == ' '
 
-proc records(n: int64; bs: int): tuple[full, partial: int64] =
+func records(n: int64; bs: int): tuple[full, partial: int64] =
   if n <= 0 or bs <= 0: return
   (n div bs, int64(n mod bs > 0))
 
-proc transferLine*(bytes: int64; elapsed: Duration; progress = false): string =
+func transferLine*(bytes: int64; elapsed: Duration; progress = false): string =
   ## print_xfer_stats(0), or with `progress` print_xfer_stats(progress_time):
   ## whole seconds ("%.0f s") instead of "%g s"; the caller adds the framing.
   let w = uint64(max(bytes, 0))
@@ -133,7 +135,7 @@ proc transferLine*(bytes: int64; elapsed: Duration; progress = false): string =
   else:
     $w & " bytes (" & si & ", " & iec & ") copied, " & secs & ", " & rate
 
-proc render*(o: Outcome; ibs, obs: int; elapsed: Duration; status: Status): string =
+func render*(o: Outcome; ibs, obs: int; elapsed: Duration; status: Status): string =
   ## print_stats: records in and out, then the transfer line. Records are
   ## counted as GNU would have by reading in ibs units and writing in obs
   ## units: full blocks plus at most one partial.

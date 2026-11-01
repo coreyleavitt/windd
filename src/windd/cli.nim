@@ -6,7 +6,7 @@
 import std/[monotimes, options, os]
 import errors, setback, wide, win32error
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
-       spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory
+       spelling, summary, tracewriter, version, win32device, win32file, win32inventory
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error

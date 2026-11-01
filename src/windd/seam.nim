@@ -5,6 +5,8 @@
 
 import alignedbuf, endpoint, stop, win32file
 
+{.push raises: [].}
+
 when defined(winddNobufSeam):
   import faults
 

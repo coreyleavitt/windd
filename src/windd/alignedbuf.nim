@@ -3,6 +3,8 @@
 import vendor/results
 import win32
 
+{.push raises: [].}
+
 type
   AlignedBufObj = object
     p: ptr UncheckedArray[byte]
@@ -16,7 +18,7 @@ type
     ## The buffer, or the Win32 code VirtualAlloc failed with (8 and 1455 are
     ## the usual ones on a commit-limited machine).
 
-  BufAlloc* = proc (size: int): AllocResult {.closure.}
+  BufAlloc* = proc (size: int): AllocResult {.closure, raises: [], gcsafe.}
     ## The allocation seam: the engine takes one so a test can make an
     ## allocation fail where a real machine would have to be exhausted.
 

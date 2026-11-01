@@ -3,6 +3,8 @@
 
 import openinfo
 
+{.push raises: [].}
+
 type
   OpenPhase* = enum
     phOpen       ## CreateFileW with FILE_FLAG_NO_BUFFERING

@@ -6,6 +6,8 @@
 import std/options
 import endpoint
 
+{.push raises: [].}
+
 type
   NullEndpoint* = ref object of Endpoint
 

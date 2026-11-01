@@ -38,20 +38,20 @@ raises | spelling.nim | - | push | raise | can raise an unlisted exception: ref 
 tags | spelling.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | trace.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | trace.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-pending | alignedbuf.nim | - | - | - | -
+raises | version.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | seam.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | nobuf.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | nullendpoint.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | alignedbuf.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | stop.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | endpoint.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | engine.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | devquery.nim | - | - | - | -
-pending | endpoint.nim | - | - | - | -
-pending | engine.nim | - | - | - | -
 pending | faults.nim | winddNobufSeam | - | - | -
 pending | interrupt.nim | - | - | - | -
-pending | nobuf.nim | - | - | - | -
-pending | nullendpoint.nim | - | - | - | -
 pending | openplan.nim | - | - | - | -
 pending | output.nim | - | - | - | -
 pending | probe.nim | - | - | - | -
-pending | seam.nim | - | - | - | -
-pending | stop.nim | - | - | - | -
-pending | version.nim | - | - | - | -
 pending | wide.nim | - | - | - | -
 pending | win32.nim | - | - | - | -
 pending | win32device.nim | - | - | - | -

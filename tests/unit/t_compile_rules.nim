@@ -164,7 +164,8 @@ proc firstProcBody(lines: seq[string]): int =
     let line = lines[i]
     if line.startsWith("proc ") or line.startsWith("func "):
       let open = line.find({'(', '[', ':', '='}, 5)
-      if open < 0 or line[open] != '[':
+      # A hook (`=destroy`) is only warned about when it raises, never refused.
+      if (open < 0 or line[open] != '[') and not line.startsWith("proc `="):
         var j = i
         while j < lines.len:
           let c = lines[j].code.strip(leading = false)

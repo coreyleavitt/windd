@@ -21,6 +21,8 @@
 
 import vendor/results
 import errors, identity, openinfo
+
+{.push raises: [].}
 export results, errors, identity, openinfo
 
 type

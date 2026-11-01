@@ -18,6 +18,8 @@
 import std/atomics
 import endpoint, errors, win32
 
+{.push raises: [].}
+
 const
   errOperationAborted = 995'u32   # ERROR_OPERATION_ABORTED
   statusCancelled = 0xC0000120'u32

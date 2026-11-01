@@ -29,6 +29,8 @@ import std/options
 import alignedbuf, endpoint, outcome, plan, stop, stopwait, wide
 export outcome
 
+{.push raises: [].}
+
 type
   Observer* = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.}
     ## blockDone: called once per transfer, in plan order, after the write is

@@ -4,7 +4,7 @@
 ## argument in `scheduleNeeds` cannot drift from `transfers`.
 
 import std/unittest
-import windd/[endpoint, plan]
+import windd/plan
 
 proc walked(p: CopyPlan): tuple[targetRead, stage: bool] =
   for t in transfers(p):

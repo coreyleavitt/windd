@@ -5,7 +5,7 @@
 ## CLI makes a `Tracer` per run and every event goes through it.
 
 import std/[options, strutils]
-import endpoint, errors, probetypes
+import errors, openinfo, probetypes
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 

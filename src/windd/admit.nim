@@ -4,7 +4,7 @@
 ## canonical Refusal. The CLI opens, prints and exits; it decides nothing here.
 
 import vendor/results
-import endpoint, errors, probetypes, spelling
+import errors, openinfo, probetypes, spelling
 
 {.push raises: [], tags: [].}
 

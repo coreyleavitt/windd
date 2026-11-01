@@ -64,7 +64,7 @@ method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
     return Result[Io, WinddError].err(WinddError(op: opAlloc, role: e.role,
                                                  code: getLastError()))
   let m = ManualIo(ev: OsHandle(h: ev))
-  m.wake = Waitable(ev)
+  m.setWake(Waitable(ev))
   Result[Io, WinddError].ok(Io(m))
 
 method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;

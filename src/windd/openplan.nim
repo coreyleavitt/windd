@@ -6,7 +6,7 @@
 
 import std/[options, strutils]
 import vendor/results
-import endpoint, errors, identity, probetypes, win32
+import errors, identity, openinfo, probetypes, win32
 
 type
   ExpectKind* = enum

@@ -38,7 +38,7 @@ proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
       win32Error(opAlloc, role, 0, getLastError(), spelling, "creating the transfer event"))
   let w = Win32Io(ev: OsHandle(h: ev))
   w.ov.hEvent = ev
-  w.wake = Waitable(ev)
+  w.setWake(Waitable(ev))
   Result[Io, WinddError].ok(Io(w))
 
 proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind;

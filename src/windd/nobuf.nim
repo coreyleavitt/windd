@@ -1,7 +1,7 @@
 ## When a refusal of unbuffered I/O means "this filesystem cannot do it".
 ## Pure: no handles, no I/O.
 
-import endpoint
+import openinfo
 
 type
   OpenPhase* = enum

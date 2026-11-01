@@ -2,7 +2,7 @@
 
 import std/options
 import vendor/results
-import endpoint
+import openinfo
 
 {.push raises: [], tags: [].}
 

@@ -140,7 +140,7 @@ suite "the engine's single exit":
                  src.info, dst.info).get
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead:
-        io.wake = Waitable(nil)
+        io.setWake(Waitable(nil))
         complete(io, io.len)
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioWrite: complete(io, io.len)

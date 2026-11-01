@@ -104,7 +104,7 @@ body  = "Closes F98. A decorator forwards by construction, with no macro and no 
 [[slice]]
 id    = "s33"
 title = "endpoint.nim split: a pure openinfo.nim holds the value types, and Io's state is private to endpoint.nim"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_aligned.nim"
 body  = "Closes F73's endpoint half. A declared mechanical move. New pure openinfo.nim takes Geometry, Cap, EndpointInfo, OpenInfo, EndpointKind and Evidence (endpoint.nim:31-109; ObjectKind has already gone to probetypes.nim in s3c, with the `Probed` it describes), so trace, plan, nobuf, openplan and admit import a module with no method machinery; endpoint.nim keeps Endpoint, Io, Waitable, Started, IoState, `arm`, `settle` and the methods (stop.nim and interrupt.nim still import it for `Waitable` until s12a moves that to win32types). Io's fields (endpoint.nim:71-77) are read-only outside endpoint.nim: `arm` (:139) and `settle` (:149) write the transfer's fields, and one exported `setWake(io, wake)` is what a `newIo` calls for `wake` (win32io.nim:41, tests/support/manualendpoint.nim:63; t_engine_slots.nim:150 uses it for the F88 vector). `Win32Io` (win32io.nim) keeps its own `ov`. s19a, s22b and s23 cite openinfo.nim for the types it now holds. openinfo.nim joins rules.list (raises and tags) in this commit. Modules: endpoint.nim, openinfo.nim (new), rules.list, and every importer of the moved types (admit, cli, devquery, engine, faults, nobuf, nullendpoint, openplan, plan, probe, seam, trace, win32device, win32error, win32file, win32handle, win32io, tests/support, tests/unit/t_engine_slots.nim). Behaviour and output unchanged. Needs: s32. Gate: tests/unit/t_engine_aligned.nim."
 

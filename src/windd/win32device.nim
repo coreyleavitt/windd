@@ -8,7 +8,7 @@
 import std/options
 import devdesc, devquery, endpoint, spelling, stop, wide, win32, win32error, win32handle, win32io
 
-export endpoint.Evidence
+export openinfo.Evidence
 
 type
   DeviceKind* = enum

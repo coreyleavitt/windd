@@ -19,29 +19,13 @@
 ##  - Every base method is `raises: []` and `gcsafe`: no override raises, so
 ##    an executor's single exit path cannot be skipped by an exception.
 
-import std/options
 import vendor/results
-import errors, identity
-export results, errors, identity
+import errors, identity, openinfo
+export results, errors, identity, openinfo
 
 type
   IoResult* = Result[int, WinddError]
   VoidResult* = Result[void, WinddError]
-
-  Cap* = enum cRead, cWrite, cResize
-
-  Geometry* = object
-    length*: Option[int64]   # none for nul
-    unit*: int               # power of two
-    maxTransfer*: int        # int.high when unbounded
-
-  EndpointInfo* = object
-    ## Everything the planner may know of one side: what it can do, how it is
-    ## laid out, and which data it is. Every refusal is made from these, so the
-    ## engine runs a plan without second-guessing it.
-    geo*: Geometry
-    caps*: set[Cap]
-    identity*: Identity
 
   IoKind* = enum ioRead, ioWrite
 
@@ -61,45 +45,15 @@ type
   Io* = ref object of RootObj
     ## One transfer record, re-armed by every start. The caller owns `buf` and
     ## must keep the record, its buffer and its endpoint alive until finish.
-    off*: int64
-    len*: int
-    buf*: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
-    kind*: IoKind
-    state*: IoState
-    wake*: Waitable                  # set by newIo; consulted only after stPending
-    res*: Result[int, WinddError]    # valid once state == ioSettled
-
-  EndpointKind* = enum
-    ## What an endpoint is, for the `kind=` word of the `open` trace line.
-    ekFile = "file", ekDisk = "disk", ekVolume = "volume", ekCdrom = "cdrom",
-    ekNull = "null"
-
-  Evidence* = enum
-    ## The signal that decided a device's kind; the `evidence=` word on the
-    ## device open line (RFC-0001 Trace).
-    evHint = "hint"        ## the spelling said (disk:N, vol:X)
-    evCdrom = "cdrom"      ## the probe's device type
-    evExtents = "extents"  ## the volume stack answered the extents ioctl
-    evLayout = "layout"    ## partition-zero info spans the whole device
-    evNone = "none"        ## neither signal: a volume by default
-
-  OpenInfo* = object
-    ## Everything an endpoint is, as one value decided when it opened and held
-    ## nowhere else: the planner's view (geo, caps, identity), the `open` trace
-    ## line (all of it) and the buffered notice. An adapter makes it once, at
-    ## the end of its open; the reporter formats it; a decorator shares it.
-    ## Adapter fields hold only operational state (a handle).
-    role*: Role
-    spelling*: string        # the operand as the user gave it
-    kind*: EndpointKind
-    geo*: Geometry
-    caps*: set[Cap]
-    identity*: Identity      # a file's; not applicable for a device or nul; its source names the `id=` word
-    mode*, attrs*: uint32    # raw FileModeInformation and FileAttributes; 0 where none
-    buffered*: bool          # opened without FILE_FLAG_NO_BUFFERING (s19)
-    bufferedWhy*: string     # the refusal that caused it; empty unless buffered
-    evidence*: Option[Evidence]   # devices only
-    created*: bool           # a file target this open made (CREATE_NEW succeeded, in either of its two opens)
+    ## The fields are read through the accessors below; only `arm`, `settle`
+    ## and `setWake` write them, so no endpoint can leave a record half-armed.
+    off: int64
+    len: int
+    buf: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
+    kind: IoKind
+    state: IoState
+    wake: Waitable                  # set by newIo; consulted only after stPending
+    res: Result[int, WinddError]    # valid once state == ioSettled
 
   Endpoint* = ref object of RootObj
     facts: OpenInfo          # set once, at the end of the adapter's open (`init`); a decorator holds none
@@ -140,6 +94,18 @@ proc info*(e: Endpoint): EndpointInfo =
 # cResize.
 
 const notImplemented = "this endpoint does not implement it"
+
+proc off*(io: Io): int64 = io.off
+proc len*(io: Io): int = io.len
+proc buf*(io: Io): ptr UncheckedArray[byte] = io.buf
+proc kind*(io: Io): IoKind = io.kind
+proc state*(io: Io): IoState = io.state
+proc wake*(io: Io): Waitable = io.wake
+proc res*(io: Io): Result[int, WinddError] = io.res
+
+proc setWake*(io: Io; wake: Waitable) =
+  ## What a `newIo` calls once for the event its transfers signal.
+  io.wake = wake
 
 proc arm*(io: Io; kind: IoKind; off: int64; len: int;
           buf: ptr UncheckedArray[byte]) {.raises: [], gcsafe.} =

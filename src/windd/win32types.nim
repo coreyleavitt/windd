@@ -107,8 +107,21 @@ type
     numberOfLinks*: uint32
     fileIndexHigh*, fileIndexLow*: uint32
 
+template sdkLayout*(T: typedesc; f: untyped; off, size: int) =
+  ## Field `f` of the hand-laid `T` is at byte `off` and `size` bytes long in the
+  ## SDK structure it stands for, or the build fails naming the field. The size
+  ## of the whole catches a field that grew; only this catches two fields of one
+  ## size swapped, which leaves the size and every other field's size as they
+  ## were. Each number is the x64 SDK's, never read back from this compiler.
+  static:
+    doAssert offsetOf(T, f) == off,
+      "sdkLayout: " & astToStr(T) & "." & astToStr(f) & " is not at its SDK offset"
+    doAssert sizeof(default(T).f) == size,
+      "sdkLayout: " & astToStr(T) & "." & astToStr(f) & " is not its SDK size"
+
 # Hand-laid structs are only as right as their size: each is checked against
-# the x64 SDK size of the structure it stands for.
+# the x64 SDK size of the structure it stands for, and the fields something
+# reads against their SDK offsets just below it.
 static:
   doAssert sizeof(Overlapped) == 32            # OVERLAPPED
   doAssert sizeof(IoStatusBlock) == 16         # IO_STATUS_BLOCK
@@ -122,6 +135,35 @@ static:
   doAssert sizeof(FileFsAttributeInfo) == 512  # the buffer the attribute query was always given
   doAssert sizeof(FileTime) == 8              # FILETIME
   doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
+
+# Offset, then size, from a C program run against the SDK headers in the
+# container image (offsetof/sizeof on the x64 structures); the two NT structures
+# the SDK does not ship (FILE_FS_DEVICE_INFORMATION, FILE_MODE_INFORMATION) are
+# from their ntifs.h definitions. The Nim name is the SDK's with the Hungarian
+# prefix dropped (dwFileAttributes, nNumberOfLinks). Left unasserted because
+# nothing reads them: FileStorageInfo's other six members, FileBasicInfo's four
+# times, FileStandardInfo's allocationSize, endOfFile, numberOfLinks and
+# deletePending (directory, which follows them, pins their widths),
+# FileFsDeviceInfo.characteristics, FileTime and ByHandleFileInformation's times,
+# size, link count and attributes, and FileFsAttributeInfo's bytes.
+sdkLayout(Overlapped, internal, 0, 8)             # Internal
+sdkLayout(Overlapped, internalHigh, 8, 8)         # InternalHigh
+sdkLayout(Overlapped, offset, 16, 4)              # Offset
+sdkLayout(Overlapped, offsetHigh, 20, 4)          # OffsetHigh
+sdkLayout(Overlapped, hEvent, 24, 8)
+sdkLayout(IoStatusBlock, status, 0, 8)            # Status/Pointer union
+sdkLayout(IoStatusBlock, information, 8, 8)       # Information
+sdkLayout(FileStorageInfo, logicalBytesPerSector, 0, 4)   # LogicalBytesPerSector
+sdkLayout(FileBasicInfo, fileAttributes, 32, 4)   # FileAttributes
+sdkLayout(FileEndOfFileInfo, endOfFile, 0, 8)     # EndOfFile
+sdkLayout(FileFsDeviceInfo, deviceType, 0, 4)     # DeviceType
+sdkLayout(FileStandardInfo, directory, 21, 1)     # Directory
+sdkLayout(FileIdInfo, volumeSerialNumber, 0, 8)   # VolumeSerialNumber
+sdkLayout(FileIdInfo, fileId, 8, 16)              # FileId (FILE_ID_128)
+sdkLayout(FileModeInfo, mode, 0, 4)               # Mode
+sdkLayout(ByHandleFileInformation, volumeSerialNumber, 28, 4)  # dwVolumeSerialNumber
+sdkLayout(ByHandleFileInformation, fileIndexHigh, 44, 4)       # nFileIndexHigh
+sdkLayout(ByHandleFileInformation, fileIndexLow, 48, 4)        # nFileIndexLow
 
 type
   # The class words of the info APIs. FileStorageInfoClass and
@@ -236,6 +278,11 @@ type
 
 static: doAssert sizeof(StoragePropertyQuery) == 12
 
+sdkLayout(StoragePropertyQuery, propertyId, 0, 4)          # PropertyId
+sdkLayout(StoragePropertyQuery, queryType, 4, 4)           # QueryType
+# AdditionalParameters[1] is one byte at 8; the array is its tail padding, to the SDK's 12.
+sdkLayout(StoragePropertyQuery, additional, 8, 4)
+
 const FILE_ATTRIBUTE_READONLY* = 0x1'u32
 
 type ConsoleScreenBufferInfo* = object
@@ -245,6 +292,11 @@ type ConsoleScreenBufferInfo* = object
   maxX*, maxY*: int16
 
 static: doAssert sizeof(ConsoleScreenBufferInfo) == 22   # CONSOLE_SCREEN_BUFFER_INFO
+
+# The COORD and SMALL_RECT members are flattened: srWindow.Left and .Right. The
+# rest are not read.
+sdkLayout(ConsoleScreenBufferInfo, windowLeft, 10, 2)
+sdkLayout(ConsoleScreenBufferInfo, windowRight, 14, 2)
 
 # ---- inventory (windd list): volumes, extents, disk interfaces ----
 
@@ -284,6 +336,17 @@ type
 static:
   doAssert sizeof(UnicodeString) == 16     # UNICODE_STRING
   doAssert sizeof(ObjectAttributes) == 48  # OBJECT_ATTRIBUTES
+
+# The kernel reads every member of both, so every member is held.
+sdkLayout(UnicodeString, length, 0, 2)                       # Length
+sdkLayout(UnicodeString, maximumLength, 2, 2)                # MaximumLength
+sdkLayout(UnicodeString, buffer, 8, 8)                       # Buffer
+sdkLayout(ObjectAttributes, length, 0, 4)                    # Length
+sdkLayout(ObjectAttributes, rootDirectory, 8, 8)             # RootDirectory
+sdkLayout(ObjectAttributes, objectName, 16, 8)               # ObjectName
+sdkLayout(ObjectAttributes, attributes, 24, 4)               # Attributes
+sdkLayout(ObjectAttributes, securityDescriptor, 32, 8)       # SecurityDescriptor
+sdkLayout(ObjectAttributes, securityQualityOfService, 40, 8) # SecurityQualityOfService
 
 const
   TOKEN_QUERY* = 0x0008'u32

@@ -328,7 +328,7 @@ body  = "`Ioctl[I, O] = distinct uint32` with `call[I, O](h, c, input: I): Resul
 [[slice]]
 id    = "s14d"
 title = "sdkLayout: offsetOf asserts beside the sizeof asserts for hand-laid structs"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "A `sdkLayout` template puts `offsetOf` asserts beside the existing `sizeof` asserts (win32.nim:59-69, which move to win32types.nim in s14a) for consumed fields of hand-laid structs. These are static checks, not a gated rule (no rules.list row; they fail the build of win32types.nim). Reuses s15's fact e outcome (it does not probe it first). Modules: win32types.nim. Needs: s14a, s15. Gate: tests/unit/t_devicecap.nim."
 

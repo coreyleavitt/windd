@@ -11,6 +11,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import inventory, layout
+from win32types import sdkLayout
 
 {.push raises: [], tags: [].}
 
@@ -84,6 +85,26 @@ type
     cylinders: uint64
     mediaType, tracksPerCylinder, sectorsPerTrack, bytesPerSector: uint32
     diskSize: uint64
+
+# The members a decoder reads, at the offsets winioctl.h gives them (a C
+# program's offsetof against the container's SDK; the Nim names drop nothing
+# but the capital). DiskGeometryExRaw flattens DISK_GEOMETRY_EX.Geometry, whose
+# members are at their DISK_GEOMETRY offsets. Not asserted, as nothing reads
+# them: version, deviceType, deviceTypeModifier, commandQueueing,
+# productRevisionOffset, and the cache-line members, cylinders, mediaType,
+# tracksPerCylinder and sectorsPerTrack.
+sdkLayout(StorageDescriptorHeader, size, 4, 4)
+sdkLayout(StorageDeviceDescriptorRaw, removableMedia, 10, 1)
+sdkLayout(StorageDeviceDescriptorRaw, vendorIdOffset, 12, 4)
+sdkLayout(StorageDeviceDescriptorRaw, productIdOffset, 16, 4)
+sdkLayout(StorageDeviceDescriptorRaw, serialNumberOffset, 24, 4)
+sdkLayout(StorageDeviceDescriptorRaw, busType, 28, 4)
+sdkLayout(StorageAccessAlignmentRaw, bytesPerLogicalSector, 16, 4)
+sdkLayout(StorageAccessAlignmentRaw, bytesPerPhysicalSector, 20, 4)
+sdkLayout(StorageAdapterRaw, maximumTransferLength, 8, 4)
+sdkLayout(StorageAdapterRaw, maximumPhysicalPages, 12, 4)
+sdkLayout(DiskGeometryExRaw, bytesPerSector, 20, 4)   # Geometry.BytesPerSector
+sdkLayout(DiskGeometryExRaw, diskSize, 24, 8)         # DiskSize
 
 template optField(b: openArray[byte]; limit: int; T: typedesc; f: untyped): untyped =
   ## The field `f` of `T` when it lies inside `limit`, else none.
@@ -248,6 +269,11 @@ func parseDiskExtents*(b: openArray[byte]; returned: int): Option[VolumeExtents]
 type
   DeviceNumber* = object
     deviceType*, deviceNumber*, partitionNumber*: uint32
+
+# STORAGE_DEVICE_NUMBER, the reply itself (win32inventory holds its size).
+sdkLayout(DeviceNumber, deviceType, 0, 4)
+sdkLayout(DeviceNumber, deviceNumber, 4, 4)
+sdkLayout(DeviceNumber, partitionNumber, 8, 4)
 
 func deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
   ## The largest single ReadFile for a device: the adapter's

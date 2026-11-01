@@ -5,6 +5,8 @@
 import std/strutils
 import operands
 
+{.push raises: [], tags: [].}
+
 type Doc* = tuple[name, example, text: string]
   ## `name` as printed; `example` is one operand that must parse (empty for
   ## `if=` and `of=`, which every copy carries); `text` is the explanation.
@@ -103,4 +105,4 @@ Notes:
   (a scheduled task, a service) receives no such events.
 """
 
-const helpText* = buildHelp()
+let helpText* = buildHelp()

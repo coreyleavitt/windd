@@ -4,6 +4,8 @@
 
 import std/strutils
 
+{.push raises: [], tags: [].}
+
 type
   IdSource* = enum
     idFileId  ## FileIdInfo: 64-bit volume serial and 128-bit id

@@ -2,6 +2,8 @@
 
 import std/options
 
+{.push raises: [], tags: [].}
+
 type
   IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc
   Role* = enum rSrc, rDst

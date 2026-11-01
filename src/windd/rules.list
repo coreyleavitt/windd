@@ -18,28 +18,34 @@ raises | operands.nim | - | push | raise | can raise an unlisted exception: ref 
 tags | operands.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | stopwait.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | setback.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | errors.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | errors.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | identity.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | identity.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | outcome.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | outcome.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | summary.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | summary.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | progress.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | progress.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | help.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | help.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 pending | alignedbuf.nim | - | - | - | -
 pending | devdesc.nim | - | - | - | -
 pending | devquery.nim | - | - | - | -
 pending | endpoint.nim | - | - | - | -
 pending | engine.nim | - | - | - | -
-pending | errors.nim | - | - | - | -
 pending | faults.nim | winddNobufSeam | - | - | -
-pending | help.nim | - | - | - | -
-pending | identity.nim | - | - | - | -
 pending | interrupt.nim | - | - | - | -
 pending | inventory.nim | - | - | - | -
 pending | nobuf.nim | - | - | - | -
 pending | nullendpoint.nim | - | - | - | -
 pending | openplan.nim | - | - | - | -
-pending | outcome.nim | - | - | - | -
 pending | output.nim | - | - | - | -
 pending | probe.nim | - | - | - | -
-pending | progress.nim | - | - | - | -
 pending | seam.nim | - | - | - | -
 pending | spelling.nim | - | - | - | -
 pending | stop.nim | - | - | - | -
-pending | summary.nim | - | - | - | -
 pending | trace.nim | - | - | - | -
 pending | version.nim | - | - | - | -
 pending | wide.nim | - | - | - | -

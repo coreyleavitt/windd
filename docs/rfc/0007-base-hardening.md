@@ -139,7 +139,7 @@ body  = "Closes F97's second half. Test-only: `hooks.refuseProbe` runs inside th
 [[slice]]
 id    = "s5a"
 title = "{.push raises: [], tags: [].} on the pure leaves: errors, identity, outcome, summary, progress, help"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "A declared mechanical sweep: one push line per module, plus the fixes the compiler forces; the modules and their rows are added to rules.list in the same commit so the lint and the mutation proof cover them. Modules: errors.nim, identity.nim, outcome.nim, summary.nim, progress.nim, help.nim. summary.nim:12's snprintf importc is s8's problem; if it blocks `tags: []` here, this slice leaves summary.nim to s8. Output unchanged. Needs: s1, s3a, s2b. Gate: tests/unit/t_compile_rules.nim."
 

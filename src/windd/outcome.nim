@@ -5,6 +5,8 @@
 import std/options
 import errors
 
+{.push raises: [], tags: [].}
+
 type
   Outcome* = object
     bytesIn*, bytesOut*: int64    # bytesOut = the confirmed payload prefix

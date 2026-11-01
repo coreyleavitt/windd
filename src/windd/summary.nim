@@ -9,6 +9,8 @@
 import std/times
 import operands, outcome
 
+{.push raises: [], tags: [].}
+
 proc snprintf(buf: cstring; n: csize_t; fmt: cstring): cint
   {.importc: "snprintf", header: "<stdio.h>", varargs.}
 

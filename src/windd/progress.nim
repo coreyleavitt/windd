@@ -18,6 +18,8 @@
 import std/[strutils, times]
 import summary
 
+{.push raises: [], tags: [].}
+
 type Progress* = object
   intervalNs: int64
   nextNs: int64         # elapsed at which the next line is due

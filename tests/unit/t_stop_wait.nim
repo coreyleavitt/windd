@@ -26,10 +26,10 @@ type Pending = object
 
 proc open(p: var Pending; name: string): bool =
   let wname = toWide(name)
-  p.server = createNamedPipeW(unsafeAddr wname[0], PIPE_ACCESS_INBOUND or FILE_FLAG_OVERLAPPED,
+  p.server = createNamedPipeW(unsafeAddr wname[0], PIPE_ACCESS_INBOUND or DWORD(FILE_FLAG_OVERLAPPED),
                               PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
   if pointer(p.server) == invalidHandleValue: return false
-  p.client = createFileW(unsafeAddr wname[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
+  p.client = createFile(unsafeAddr wname[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS)
   if pointer(p.client) == invalidHandleValue: return false
   p.ev = createEventW(nil, 1, 0, nil)
   p.ov = Overlapped(hEvent: p.ev)
@@ -211,9 +211,9 @@ type Breaker = object
 
 proc breakOplock(b: ptr Breaker) {.thread.} =
   while not b.answered.load():
-    let h = createFileW(unsafeAddr b.path[0], GENERIC_WRITE,
-                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
-                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
+    let h = createFile(unsafeAddr b.path[0], GENERIC_WRITE,
+                       FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL)
     var one = [byte 9]
     var n: DWORD
     discard writeFile(h, addr one[0], 1, addr n, nil)
@@ -232,9 +232,9 @@ suite "a shielded step issues its ioctls after the stop":
     defer: removeFile(path)
     var b: Breaker
     b.path = toWide(path)
-    let h = createFileW(unsafeAddr b.path[0], GENERIC_READ,
-                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
-                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
+    let h = createFile(unsafeAddr b.path[0], GENERIC_READ,
+                       FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED)
     doAssert pointer(h) != invalidHandleValue
     var input = oplockInput
     var output: array[24, byte]

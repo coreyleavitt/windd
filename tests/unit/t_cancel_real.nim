@@ -18,11 +18,11 @@ type Pipe = object
 
 proc openPipe(p: var Pipe; name: string): bool =
   let wname = toWide(name)
-  var s = adopt(createNamedPipeW(unsafeAddr wname[0], PIPE_ACCESS_INBOUND or FILE_FLAG_OVERLAPPED,
+  var s = adopt(createNamedPipeW(unsafeAddr wname[0], PIPE_ACCESS_INBOUND or DWORD(FILE_FLAG_OVERLAPPED),
                                  PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil))
   if s.isErr: return false
   p.server = move(s.get)
-  var c = adopt(createFileW(unsafeAddr wname[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil))
+  var c = adopt(createFile(unsafeAddr wname[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS))
   if c.isErr: return false
   p.client = move(c.get)
   p.io = newWin32Io(rSrc, name).get

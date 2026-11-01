@@ -77,7 +77,7 @@ proc pressDuringReport(args: seq[string]): Report =
   let server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND,
                                 PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, pipeQuota, 0, nil)
   doAssert pointer(server) != invalidHandleValue
-  let client = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
+  let client = createFile(unsafeAddr name[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS)
   doAssert pointer(client) != invalidHandleValue
   let savedErr = pointer(getStdHandle(stdErrorHandle))
   doAssert SetStdHandle(stdErrorHandle, pointer(client)) != 0

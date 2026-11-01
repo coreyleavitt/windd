@@ -175,6 +175,27 @@ const
   eventOwnerHooks = [("proc release*(h: EventHandle) =", "proc releaseEvent*(h: EventHandle) ="),
                      ("proc failure*(_: typedesc[EventHandle])", "proc failureEvent*(_: typedesc[EventHandle])")]
 
+  # RFC-0007 s13a: FILE_FLAG_WRITE_THROUGH is GENERIC_READ bit for bit, so CreateFileW's
+  # five DWORDs would take one for the other. Line 3 gives the access where the flags
+  # are wanted, line 4 the flag where the access is, line 5 the access where the share
+  # is, and lines 6 and 7 combine words of two types. Line 2 is the control, a correct
+  # call. With the three types the same DWORD (and their `or`s gone, the system's being
+  # enough) the same module compiles, so the refusal is that distinction.
+  openWordsModule = "cfOpenWords.nim"
+  openWordsSource = "import win32\n" &
+                    "discard createFile(nil, GENERIC_READ, NO_SHARE, OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH)\n" &
+                    "discard createFile(nil, GENERIC_READ, NO_SHARE, OPEN_EXISTING, GENERIC_READ)\n" &
+                    "discard createFile(nil, FILE_FLAG_WRITE_THROUGH, NO_SHARE, OPEN_EXISTING, NO_FLAGS)\n" &
+                    "discard createFile(nil, GENERIC_READ, GENERIC_READ, OPEN_EXISTING, NO_FLAGS)\n" &
+                    "discard GENERIC_READ or FILE_FLAG_WRITE_THROUGH\n" &
+                    "discard FILE_SHARE_READ or GENERIC_READ\n"
+  openWordsLines = [3, 4, 5, 6, 7]
+  openWordDistinctions = ["Access* = distinct DWORD", "ShareMode* = distinct DWORD",
+                          "OpenFlags* = distinct DWORD"]
+  openWordOrs = ["proc `or`*(a, b: Access): Access {.borrow.}\n",
+                 "proc `or`*(a, b: ShareMode): ShareMode {.borrow.}\n",
+                 "proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}\n"]
+
 type
   Row = object
     rule, module: string
@@ -1654,6 +1675,34 @@ suite "the rules hold on the real sources":
     writeFile(owner, ownerText)
     mustPass.incl jobs.len
     jobs.add checkJob("the same module compiles once the event is the file", aliased, ownedKindsModule, @[])
+
+  # The open words (RFC-0007 s13a): each wrong-typed line is a type mismatch, and with
+  # the types one DWORD the module compiles.
+  block openWords:
+    let refused = copyTree("openWords")
+    writeFile(refused / "src" / "windd" / openWordsModule, openWordsSource)
+    var found: seq[Mutant]
+    for i, line in openWordsLines:
+      found.add Mutant(id: "cfOpenWords" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (openWordsModule, found)
+    jobs.add checkJob("a flag, access or share word in another's place refused", refused,
+                      openWordsModule, @[])
+    let aliased = copyTree("openWordsAliased")
+    writeFile(aliased / "src" / "windd" / openWordsModule, openWordsSource)
+    let types = aliased / "src" / "windd" / kindsTypesModule
+    var text = readFile(types)
+    for d in openWordDistinctions:
+      doAssert d in text, d
+      text = text.replace(d, d.replace("distinct ", ""))
+    for o in openWordOrs:
+      doAssert o in text, o
+      text = text.replace(o, "")
+    writeFile(types, text)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same module compiles once the words are one DWORD", aliased,
+                      openWordsModule, @[])
 
   # The scope (RFC-0007 s10): a warning outside src/windd stays a warning. An unused
   # import appended to vendor/results.nim, and one in a test-like root that imports

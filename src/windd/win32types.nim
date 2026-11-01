@@ -27,6 +27,22 @@ type
     ## GetStdHandle's. Borrowed: the process owns it, so it has no `release` and
     ## no owner, and cannot reach the close.
 
+  # CreateFileW's access, share and flags words are all DWORDs, and
+  # FILE_FLAG_WRITE_THROUGH is GENERIC_READ bit for bit, so as plain integers an
+  # access passed as the flags compiles and opens something else. Three types,
+  # each combined with itself only.
+  Access* = distinct DWORD       ## GENERIC_*: what the handle may do
+  ShareMode* = distinct DWORD    ## FILE_SHARE_*: what others may do meanwhile
+  OpenFlags* = distinct DWORD
+    ## FILE_FLAG_*, FILE_ATTRIBUTE_* and SECURITY_SQOS_*, which CreateFileW takes in
+    ## one word
+
+  Disposition* = enum
+    ## What CreateFileW does about a file that is or is not there. The values are
+    ## the API's, and only the ones windd asks for are named.
+    CREATE_NEW = 1
+    OPEN_EXISTING = 3
+
   Waitable* = distinct pointer
     ## What a wait waits on, of whatever kind: an event, or the file object
     ## win32handle waits on beside the stop. Nil when a record settles inside start.
@@ -95,8 +111,11 @@ static:
   doAssert sizeof(FileTime) == 8               # FILETIME
   doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
 
+proc `or`*(a, b: Access): Access {.borrow.}
+proc `or`*(a, b: ShareMode): ShareMode {.borrow.}
+proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}
+
 const
-  FILE_FLAG_BACKUP_SEMANTICS* =0x02000000'u32
   FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32
 
   # FS_INFORMATION_CLASS and FILE_INFORMATION_CLASS values for the Nt calls
@@ -111,19 +130,20 @@ const
   MEM_RELEASE* = 0x8000'u32
   PAGE_READWRITE* = 0x04'u32
 
-  GENERIC_READ* = 0x80000000'u32
-  GENERIC_WRITE* = 0x40000000'u32
-  FILE_SHARE_READ* = 0x1'u32
-  FILE_SHARE_WRITE* = 0x2'u32
-  FILE_SHARE_DELETE* = 0x4'u32
-  CREATE_NEW* = 1'u32
-  OPEN_EXISTING* = 3'u32
-  OPEN_ALWAYS* = 4'u32
-  FILE_ATTRIBUTE_NORMAL* = 0x80'u32
-  FILE_FLAG_OPEN_REPARSE_POINT* = 0x00200000'u32
-  FILE_FLAG_NO_BUFFERING* = 0x20000000'u32
-  FILE_FLAG_OVERLAPPED* = 0x40000000'u32
-  FILE_FLAG_WRITE_THROUGH* = 0x80000000'u32
+  NO_ACCESS* = Access(0)         ## attributes and identity only: no data access
+  GENERIC_READ* = Access(0x80000000'u32)
+  GENERIC_WRITE* = Access(0x40000000'u32)
+  NO_SHARE* = ShareMode(0)
+  FILE_SHARE_READ* = ShareMode(0x1'u32)
+  FILE_SHARE_WRITE* = ShareMode(0x2'u32)
+  FILE_SHARE_DELETE* = ShareMode(0x4'u32)
+  NO_FLAGS* = OpenFlags(0)
+  FILE_ATTRIBUTE_NORMAL* = OpenFlags(0x80'u32)
+  FILE_FLAG_BACKUP_SEMANTICS* = OpenFlags(0x02000000'u32)
+  FILE_FLAG_OPEN_REPARSE_POINT* = OpenFlags(0x00200000'u32)
+  FILE_FLAG_NO_BUFFERING* = OpenFlags(0x20000000'u32)
+  FILE_FLAG_OVERLAPPED* = OpenFlags(0x40000000'u32)
+  FILE_FLAG_WRITE_THROUGH* = OpenFlags(0x80000000'u32)
 
 
   FileBasicInfoClass* = 0'i32

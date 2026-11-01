@@ -50,8 +50,8 @@ proc loadedPipe(server, client: var WinFileHandle): bool =
   server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
                             PIPE_TYPE_BYTE or PIPE_WAIT, 1, 65536, 65536, 0, nil)
   if pointer(server) == invalidHandleValue: return false
-  client = createFileW(unsafeAddr name[0], GENERIC_READ, 0, nil, OPEN_EXISTING,
-                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
+  client = createFile(unsafeAddr name[0], GENERIC_READ, NO_SHARE, OPEN_EXISTING,
+                      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED)
   if pointer(client) == invalidHandleValue: return false
   var data = newString(65536)
   var n: DWORD

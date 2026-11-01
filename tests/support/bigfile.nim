@@ -23,13 +23,10 @@ proc extendSparse*(path: string; size: int64) =
   var w = newSeq[uint16]()
   for c in path: w.add uint16(ord(c))          # scratch names are ASCII
   w.add 0
-  const
-    genericWrite = 0x40000000'u32
-    shareAll = 7'u32
-    openExisting = 3'u32
-    normal = 0x80'u32
-    fsctlSetSparse = 0x000900C4'u32
-  let h = createFileW(addr w[0], genericWrite, shareAll, nil, openExisting, normal, nil)
+  const fsctlSetSparse = 0x000900C4'u32
+  let h = createFile(addr w[0], GENERIC_WRITE,
+                     FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL)
   if pointer(h) == cast[pointer](-1):
     raise newException(CatchableError, "open " & path & " failed, error " & $GetLastError())
   defer: discard closeHandle(h)

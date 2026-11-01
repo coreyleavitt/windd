@@ -21,9 +21,9 @@ proc openPlain(name: string): WinFileHandle =
   let path = scratchDir("windd-l5-devquery", name) / "f.bin"
   writeFile(path, newString(4096))
   let w = toWide(path)
-  createFileW(unsafeAddr w[0], GENERIC_READ,
-              FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
-              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil)
+  createFile(unsafeAddr w[0], GENERIC_READ,
+             FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL)
 
 suite "sectorSize and adapterMaxTransfer fall back when the device does not answer":
   test "a handle that answers neither device query gets the file system's sector size":

@@ -9,6 +9,9 @@ import windd/[endpoint, errors, identity, openplan, probetypes, win32types]
 proc someId(stream = ""): FileIdentity =
   FileIdentity(volume: 1, source: idFileId, stream: stream)
 
+func raw(x: Access | ShareMode | OpenFlags): DWORD = DWORD(x)
+  ## The words are compared as the DWORDs CreateFileW is given.
+
 const reparse = FILE_FLAG_OPEN_REPARSE_POINT
 
 type Row = object
@@ -62,10 +65,10 @@ suite "the target open plan":
       check p.role == rDst
       check (cell, p.createDisposition) ==
             (cell, if row.create: CREATE_NEW else: OPEN_EXISTING)
-      check p.access == (GENERIC_READ or GENERIC_WRITE)
-      check p.share == FILE_SHARE_READ
-      check (cell, (p.flags and reparse) != 0) == (cell, row.create)
-      check (p.flags and FILE_FLAG_OVERLAPPED) != 0
+      check raw(p.access) == raw(GENERIC_READ or GENERIC_WRITE)
+      check raw(p.share) == raw(FILE_SHARE_READ)
+      check (cell, (raw(p.flags) and raw(reparse)) != 0) == (cell, row.create)
+      check (raw(p.flags) and raw(FILE_FLAG_OVERLAPPED)) != 0
       # conv=excl adopts nothing, so it has no identity to verify (F87, F101)
       check (cell, p.expect.kind) == (cell, row.expect)
 
@@ -76,19 +79,19 @@ suite "the target open plan":
   test "a source is read-only, shares everything, follows links, and decides nothing":
     let p = sourcePlan()
     check p.role == rSrc
-    check p.access == GENERIC_READ
-    check p.share == (FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE)
+    check raw(p.access) == raw(GENERIC_READ)
+    check raw(p.share) == raw(FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE)
     check p.createDisposition == OPEN_EXISTING
-    check (p.flags and reparse) == 0
+    check (raw(p.flags) and raw(reparse)) == 0
     check p.expect.kind == exNothing
     check not p.writeThrough
 
   test "the open's flags add buffering and write-through to the plan's":
     for wt in [false, true]:
       let p = targetPlan(tdAlways, pinOf(pkAbsent), writeThrough = wt).get
-      let w = if wt: FILE_FLAG_WRITE_THROUGH else: 0'u32
-      check openFlags(p, buffered = false) == (p.flags or FILE_FLAG_NO_BUFFERING or w)
-      check openFlags(p, buffered = true) == (p.flags or w)
+      let w = if wt: FILE_FLAG_WRITE_THROUGH else: NO_FLAGS
+      check raw(openFlags(p, buffered = false)) == raw(p.flags or FILE_FLAG_NO_BUFFERING or w)
+      check raw(openFlags(p, buffered = true)) == raw(p.flags or w)
 
   test "the reopen after a refused probe opens what this run opened, write-through kept":
     for wt in [false, true]:
@@ -101,8 +104,8 @@ suite "the target open plan":
         check again.expect.kind == exPinned
         check again.expect.id.stream == "s"
         check again.writeThrough == wt
-        check (again.role, again.access, again.share, again.flags) ==
-              (same.role, same.access, same.share, same.flags)
+        check (again.role, raw(again.access), raw(again.share), raw(again.flags)) ==
+              (same.role, raw(same.access), raw(same.share), raw(same.flags))
 
 suite "the pin of a probed target":
   test "a file pins its identity":

@@ -77,10 +77,10 @@ suite "queries on an overlapped handle":
     let w = toWide("\\\\.\\C:")
     var lengths: array[2, int64]
     var k = 0
-    for flags in [FILE_FLAG_OVERLAPPED, 0'u32]:
-      let h = createFileW(addr w[0], GENERIC_READ,
-                          FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING,
-                          FILE_ATTRIBUTE_NORMAL or flags, nil)
+    for flags in [FILE_FLAG_OVERLAPPED, NO_FLAGS]:
+      let h = createFile(addr w[0], GENERIC_READ,
+                         FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL or flags)
       check pointer(h) != invalidHandleValue
       if pointer(h) != invalidHandleValue:
         let r = ioctl(h, IOCTL_DISK_GET_LENGTH_INFO, nil, 0, addr lengths[k],

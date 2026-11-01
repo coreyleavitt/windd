@@ -158,7 +158,7 @@ proc pressedAgainstBlocked(sc: Scenario; attempts, waitMs: int;
     if released: break
   if not released:
     # Unblock the thread so it can be joined: connect a client.
-    let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
+    let c = createFile(unsafeAddr name[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS)
     discard closeHandle(c)
     discard waitForSingleObject(waitable(b.done), boundMs)
   joinThread(b.thread)
@@ -279,7 +279,7 @@ suite "the press repeats its cancel (R4a, F89)":
       released = waitForSingleObject(waitable(b.done), boundMs) == WAIT_OBJECT_0
     release(addr p)
     if not released:
-      let c = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
+      let c = createFile(unsafeAddr name[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS)
       discard closeHandle(c)
       discard waitForSingleObject(waitable(b.done), boundMs)
     joinThread(b.thread)

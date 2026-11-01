@@ -199,9 +199,8 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
         if refused != 0:
           facts.outcome = some(failed(Win32Code(refused), attempted = false))
         else:
-          var made = adopt(createFileW(addr w[0], plan.access, plan.share, nil,
-                                       plan.createDisposition,
-                                       openFlags(plan, buffering == bfBuffered), nil))
+          var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
+                                       openFlags(plan, buffering == bfBuffered)))
           if made.isOk:
             owner = move(made.get)
             facts.outcome = some(opened())

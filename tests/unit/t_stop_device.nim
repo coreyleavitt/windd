@@ -81,9 +81,9 @@ proc scratchFile(name: string): seq[uint16] =
   toWide(dir / name)
 
 proc openForOplock(path: seq[uint16]): WinFileHandle =
-  createFileW(unsafeAddr path[0], GENERIC_READ,
-              FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
-              FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
+  createFile(unsafeAddr path[0], GENERIC_READ,
+             FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, OPEN_EXISTING,
+             FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED)
 
 proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool =
   ## True when the call came back within the bound on its own (the stop ended

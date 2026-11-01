@@ -74,9 +74,9 @@ proc queryFailure(e: WinddError; spelling, context: string): WinddError =
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Asked[Win32Device] =
   let w = toWide(path)
-  var made = adopt(createFileW(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
-                               nil, OPEN_EXISTING,
-                               FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING, nil))
+  var made = adopt(createFile(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                              OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING))
   if made.isErr:
     # openDevice is only ever reached for device endpoints.
     return failed(deviceOpenFailure(rSrc, spelling, made.error))

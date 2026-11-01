@@ -69,8 +69,9 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
   ## The probe short of its exit: what an open calls when it probes again, so
   ## that the open's own exit stays the one conversion.
   let w = toWide(path)
-  var made = adopt(createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
-                               nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nil))
+  var made = adopt(createFile(addr w[0], NO_ACCESS,
+                              FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS))
   if made.isErr:
     let why = made.error
     if why.isWin32(errFileNotFound) or why.isWin32(errPathNotFound):

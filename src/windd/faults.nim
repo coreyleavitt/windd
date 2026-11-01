@@ -91,8 +91,8 @@ proc hungReadHandle*(): WinFileHandle =
   let server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
                                 PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)
   if pointer(server) == invalidHandleValue: return server
-  createFileW(unsafeAddr name[0], GENERIC_READ, 0, nil, OPEN_EXISTING,
-              FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED, nil)
+  createFile(unsafeAddr name[0], GENERIC_READ, NO_SHARE, OPEN_EXISTING,
+             FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED)
 
 proc parseFaults*(spelling: string): FaultSpec =
   for f in Fault:

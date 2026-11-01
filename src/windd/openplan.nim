@@ -31,9 +31,10 @@ type
 
   OpenPlan* = object
     role*: Role
-    access*, share*: uint32
-    createDisposition*: uint32
-    flags*: uint32
+    access*: Access
+    share*: ShareMode
+    createDisposition*: Disposition
+    flags*: OpenFlags
       ## The flags independent of buffering and write-through, which `openFlags`
       ## adds. FILE_FLAG_OPEN_REPARSE_POINT is set for every creating target
       ## open: CREATE_NEW through a dangling link would create the link's
@@ -110,7 +111,7 @@ proc writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
   OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
            share: FILE_SHARE_READ,
            createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
-           flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT else: 0'u32),
+           flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT else: NO_FLAGS),
            writeThrough: writeThrough, expect: expect)
 
 proc targetPlan*(disposition: TargetDisposition; pin: TargetPin; writeThrough: bool
@@ -151,9 +152,9 @@ proc reopenPinned*(plan: OpenPlan; id: FileIdentity): OpenPlan =
   ## now is, whatever disposition asked for, held to the handle this run opened.
   writePlan(false, Expect(kind: exPinned, id: id), plan.writeThrough)
 
-proc openFlags*(plan: OpenPlan; buffered: bool): uint32 =
-  plan.flags or (if buffered: 0'u32 else: FILE_FLAG_NO_BUFFERING) or
-    (if plan.writeThrough: FILE_FLAG_WRITE_THROUGH else: 0'u32)
+proc openFlags*(plan: OpenPlan; buffered: bool): OpenFlags =
+  plan.flags or (if buffered: NO_FLAGS else: FILE_FLAG_NO_BUFFERING) or
+    (if plan.writeThrough: FILE_FLAG_WRITE_THROUGH else: NO_FLAGS)
 
 proc opened*(): OpenOutcome = OpenOutcome(succeeded: true)
 

@@ -50,8 +50,8 @@ proc openZero*(path: string): Result[Owned[WinFileHandle], Cause] =
   ## error code is taken before this proc returns: the wide name is freed on
   ## the way out, and the caller must not read GetLastError after that.
   let w = toWide(path)
-  adopt(createFileW(addr w[0], 0, FILE_SHARE_READ or FILE_SHARE_WRITE, nil,
-                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nil))
+  adopt(createFile(addr w[0], NO_ACCESS, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL))
 
 proc listError(code: Win32Code; what: string): ListFailure =
   ListFailure(step: what, cause: systemCause(code))

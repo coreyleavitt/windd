@@ -32,9 +32,17 @@ proc getConsoleMode*(h: StdHandle; mode: ptr DWORD): int32
 proc writeConsoleW*(h: StdHandle; buf: pointer; chars: DWORD; written: ptr DWORD;
                     reserved: pointer): int32 {.importc: "WriteConsoleW".}
 
-proc createFileW*(name: pointer; access, share: DWORD; security: pointer;
-                  disposition, flags: DWORD; templateFile: pointer): WinFileHandle
+proc createFileRaw(name: pointer; access, share: DWORD; security: pointer;
+                   disposition, flags: DWORD; templateFile: pointer): WinFileHandle
   {.importc: "CreateFileW".}
+
+proc createFile*(name: pointer; access: Access; share: ShareMode;
+                 disposition: Disposition; flags: OpenFlags): WinFileHandle =
+  ## CreateFileW with its five words in five types, so none can stand in another's
+  ## place. Adopt the result as the argument, so nothing runs before its failure
+  ## code is read. `disposition` is 1 or 3, so the conversion cannot truncate.
+  createFileRaw(name, DWORD(access), DWORD(share), nil, DWORD(ord(disposition)),
+                DWORD(flags), nil)
 
 proc closeKernelObject(h: pointer): int32 {.importc: "CloseHandle".}
 

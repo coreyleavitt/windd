@@ -300,7 +300,7 @@ body  = "Files fail with INVALID_HANDLE_VALUE (-1). `Handle = pointer` (win32.ni
 [[slice]]
 id    = "s13a"
 title = "A typed createFile(path, Access, ShareMode, Disposition, OpenFlags) over the raw importc"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Access, ShareMode and OpenFlags as distinct DWORD types with `or` borrowed within a type only (FILE_FLAG_WRITE_THROUGH == GENERIC_READ bitwise, win32.nim:108 and :96; createFileW takes five DWORDs), a Disposition enum. The four words live in `OpenPlan` today as `access`, `share`, `createDisposition` and `flags: uint32` (openplan.nim:30-32, built at :80-108, combined at win32file.nim:155-157 and passed raw at :176), so openplan.nim is the first module to change; the name is OpenFlags because that word mixes FILE_FLAG_*, FILE_ATTRIBUTE_* and SECURITY_SQOS, and OVERLAPPED is now always present (R1h1). The other raw `createFileW` calls go through the wrapper too: win32device.nim:76-78, probe.nim:82-83, win32inventory.nim:57-58, faults.nim:88-89. Mutation row: an Access passed where OpenFlags is expected is rejected. Modules: win32types.nim, win32.nim, openplan.nim, win32file.nim, win32device.nim, win32inventory.nim, win32handle.nim, probe.nim, faults.nim, tests/unit/t_open_plan.nim. Trace output unchanged (the mode DWORD is still the raw value). Needs: s12d. Gate: tests/unit/t_compile_rules.nim."
 

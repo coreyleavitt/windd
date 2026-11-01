@@ -34,7 +34,7 @@ body  = "A declared mechanical sweep, test-only, early so every later e2e slice 
 [[slice]]
 id    = "s0c"
 title = "Trace goldens from the first-commit exe, compared by decoded fields with the environment-dependent fields masked"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_golden_trace.nim"
 body  = "Creates tests/e2e/t_golden_trace.nim and tests/golden/trace/ (both new). Runs the exe (the one built at s0a's commit; no src change has landed since) for the e2e copy vectors with WINDD_TRACE set, decodes each line into key/value fields through spawn.nim's `field` (s20b), and compares to the committed transcripts with these fields masked because they depend on the machine and not on the code: `endpoint` (a temp path), `id` (the identity source, fileid or index, depends on the filesystem), `mode` and `attrs` (raw kernel DWORDs of the handle) and any file id the transcript carries. Everything else (line order, `probe`, `open`, `xfer` and `flush` lines, `role`, `kind`, `unit`, `maxxfer`, `buffered`, `devtype`, `evidence`, `size`) is compared exactly. `unit` stays exact: the test asserts once, with a named message, that the scratch volume has 512-byte sectors, so a run on a 4Kn disk fails for that reason and not on a golden mismatch. The goldens come from the release exe, so the seam exe's `fault <name> pending` lines (faults.nim:51-61, written outside the Tracer) never appear in them. This is the oracle for every slice that says trace output is byte-identical. Modules: tests/e2e/t_golden_trace.nim, tests/golden/trace/. Needs: s0a (the exe), s20b (the spawn helpers). Gate: tests/e2e/t_golden_trace.nim."
 

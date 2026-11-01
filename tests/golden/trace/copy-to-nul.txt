@@ -1,0 +1,5 @@
+probe role=src kind=file devtype=0x07
+probe role=dst kind=null devtype=0x15
+open role=src endpoint=* kind=file unit=512 maxxfer=4294966784 mode=* attrs=* buffered=0 id=*
+open role=dst endpoint=* kind=null unit=512 maxxfer=9223372036854775807 mode=* attrs=* buffered=0 id=*
+xfer size=1048576

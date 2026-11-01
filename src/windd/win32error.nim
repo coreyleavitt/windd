@@ -5,6 +5,8 @@
 import std/options
 import errors, wide, win32
 
+{.push raises: [].}
+
 proc win32Error*(op: IoOp; role: Role; offset: int64; code: DWORD;
                  endpoint = "", context = ""): WinddError =
   ## `context` qualifies the reason (what was being done when it failed).

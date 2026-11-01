@@ -46,17 +46,17 @@ raises | alignedbuf.nim | - | push | raise | can raise an unlisted exception: re
 raises | stop.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | endpoint.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | engine.nim | - | push | raise | can raise an unlisted exception: ref IOError
-pending | devquery.nim | - | - | - | -
+raises | devquery.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | faults.nim | winddNobufSeam | - | - | -
-pending | interrupt.nim | - | - | - | -
+raises | interrupt.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | openplan.nim | - | - | - | -
-pending | output.nim | - | - | - | -
+raises | output.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | probe.nim | - | - | - | -
-pending | wide.nim | - | - | - | -
-pending | win32.nim | - | - | - | -
+raises | wide.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | win32.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | win32device.nim | - | - | - | -
-pending | win32error.nim | - | - | - | -
+raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 pending | win32file.nim | - | - | - | -
 pending | win32handle.nim | - | - | - | -
 pending | win32inventory.nim | - | - | - | -
-pending | win32io.nim | - | - | - | -
+raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref IOError

@@ -15,6 +15,8 @@
 
 import endpoint, stopwait, win32, win32error
 
+{.push raises: [].}
+
 type
   OsHandle* = object
     h*: Handle

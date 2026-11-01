@@ -7,6 +7,8 @@ import std/options
 import vendor/results
 import devdesc, endpoint, errors, stop, stopwait, win32, win32error, win32io
 
+{.push raises: [].}
+
 proc ioctlFailure(stop: StopSignal; code: uint32): Asked[int] =
   ## One failed call, classified where it failed: cancelled while the stop is
   ## set is the stop's doing; anything else, 995 included, is the device's. The

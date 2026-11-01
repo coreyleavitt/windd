@@ -4,6 +4,8 @@ import std/[options, strutils]
 import vendor/results
 import errors, spelling, win32
 
+{.push raises: [].}
+
 proc toWide*(s: string): seq[uint16] =
   ## NUL-terminated.
   let n = multiByteToWideChar(CP_UTF8, 0, cstring(s), int32(s.len), nil, 0)

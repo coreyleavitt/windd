@@ -28,6 +28,8 @@
 import std/atomics
 import endpoint, stop, win32
 
+{.push raises: [].}
+
 type Interrupt = object
   flag: Atomic[bool]
   handling: Atomic[bool]   # a press is being handled; the next one is the override

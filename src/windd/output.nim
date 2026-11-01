@@ -7,6 +7,8 @@
 
 import wide, win32
 
+{.push raises: [].}
+
 type Stream* = enum sOut, sErr
 
 const

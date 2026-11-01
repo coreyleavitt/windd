@@ -1,5 +1,7 @@
 # Win32 declarations. Every importc in windd lives here.
 
+{.push raises: [].}
+
 type
   DWORD* = uint32
   Handle* = pointer

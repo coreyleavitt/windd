@@ -201,15 +201,20 @@ proc appendLines(lines: var seq[string]; add: openArray[string]; id: string;
   for l in add: lines.add l
   mutants.add Mutant(id: id, expected: expected, first: first, last: lines.len)
 
-proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant]): string =
+proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
+            inserted = true): string =
   ## `source` with every row's mutants in it. The ids make one nim check able to
   ## prove them all: each message names its own mutant.
+  ## `inserted` off leaves out the raise placed inside the first proc: with the rule
+  ## gone that raise reaches a method override whose base states `raises: []` (an
+  ## explicit contract the module's own push no longer covers), so only the
+  ## appended proc, which nothing calls, can show the rule alone was the reason.
   var lines = source.splitLines
   for r in rows:
     let stem = mutantMark & capitalizeAscii(r.rule)
     case r.mutation
     of "raise":
-      insertRaise(lines, stem & "Inserted", mutants, r.expected)
+      if inserted: insertRaise(lines, stem & "Inserted", mutants, r.expected)
       let id = stem & "Appended"
       appendLines(lines, ["proc " & id & "*() =", "  raise newException(IOError, \"" & id & "\")"],
                   id, mutants, r.expected)
@@ -684,7 +689,7 @@ suite "the rules hold on the real sources":
     for r in group:
       let tree = copyTree("removed")
       var mutants: seq[Mutant]
-      writeFile(tree / "src" / "windd" / module, mutate(withoutRule(source, r.rule), @[r], mutants))
+      writeFile(tree / "src" / "windd" / module, mutate(withoutRule(source, r.rule), @[r], mutants, inserted = false))
       mustPass.incl jobs.len
       jobs.add checkJob("rule " & r.rule & " removed: " & key, tree, module, r.defines)
 

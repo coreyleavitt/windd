@@ -28,12 +28,13 @@ proc extendSparse*(path: string; size: int64) =
     shareAll = 7'u32
     openExisting = 3'u32
     normal = 0x80'u32
+    fsctlSetSparse = 0x000900C4'u32
   let h = createFileW(addr w[0], genericWrite, shareAll, nil, openExisting, normal, nil)
   if h == cast[Handle](-1):
     raise newException(CatchableError, "open " & path & " failed, error " & $GetLastError())
   defer: discard closeHandle(h)
   var returned: DWORD
-  if deviceIoControl(h, FSCTL_SET_SPARSE, nil, 0, nil, 0, addr returned, nil) == 0:
+  if deviceIoControl(h, fsctlSetSparse, nil, 0, nil, 0, addr returned, nil) == 0:
     raise newException(CatchableError, "FSCTL_SET_SPARSE on " & path &
                        " failed, error " & $GetLastError())
   var pos: int64

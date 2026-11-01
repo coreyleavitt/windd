@@ -5,12 +5,13 @@
 ## win32file makes the calls.
 
 include "warnings.inc"
+include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, identity, openinfo, probetypes, win32
+import errors, identity, openinfo, probetypes, win32types
 
-{.push raises: [].}
+{.push raises: [], tags: [].}
 
 type
   ExpectKind* = enum
@@ -185,31 +186,33 @@ proc next*(plan: OpenPlan; f: OpenFacts): Step =
       if f.baseAttrs.get.has(FILE_ATTRIBUTE_REPARSE_POINT): return says(vStreamOnLink)
     return asks(nOpen)
   let outcome = f.outcome.get
-  if outcome.succeeded: return says(vAccept)
-  let code = outcome.code
-  if outcome.attempted:
-    case plan.expect.kind
-    of exNoLeaf:
-      # Whatever code a leaf that was absent at the probe and is not now gives
-      # (a directory or junction refuses a create with access denied, a file or
-      # a symlink with "exists"), its being there is the answer.
+  case outcome.succeeded
+  of true: return says(vAccept)
+  of false:
+    let code = outcome.code
+    if outcome.attempted:
+      case plan.expect.kind
+      of exNoLeaf:
+        # Whatever code a leaf that was absent at the probe and is not now gives
+        # (a directory or junction refuses a create with access denied, a file or
+        # a symlink with "exists"), its being there is the answer.
+        if f.leafAttrs.isNone: return asks(nLeafAttrs)
+        let attrs = f.leafAttrs.get
+        if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != noAttributes:
+          # A link the probe followed to nothing is not a leaf that appeared.
+          if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
+            if f.reprobed.isNone: return asks(nReprobe)
+            if f.reprobed.get == okAbsent: return says(vDangling)
+          return says(vChanged)
+      of exPinned:
+        if code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]: return says(vChanged)
+      of exNothing, exLeafAppeared: discard
+    if plan.role == rDst and code == ERROR_ACCESS_DENIED:
+      # Say what is wrong rather than "access denied", which suggests elevation.
       if f.leafAttrs.isNone: return asks(nLeafAttrs)
-      let attrs = f.leafAttrs.get
-      if code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS] or attrs != noAttributes:
-        # A link the probe followed to nothing is not a leaf that appeared.
-        if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
-          if f.reprobed.isNone: return asks(nReprobe)
-          if f.reprobed.get == okAbsent: return says(vDangling)
-        return says(vChanged)
-    of exPinned:
-      if code in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]: return says(vChanged)
-    of exNothing, exLeafAppeared: discard
-  if plan.role == rDst and code == ERROR_ACCESS_DENIED:
-    # Say what is wrong rather than "access denied", which suggests elevation.
-    if f.leafAttrs.isNone: return asks(nLeafAttrs)
-    if f.leafAttrs.get.has(FILE_ATTRIBUTE_READONLY):
-      return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly, code: code))
-  Step(kind: sVerdict, verdict: Verdict(kind: vFailed, code: code))
+      if f.leafAttrs.get.has(FILE_ATTRIBUTE_READONLY):
+        return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly, code: code))
+    Step(kind: sVerdict, verdict: Verdict(kind: vFailed, code: code))
 
 proc afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
   ## The checks on a handle, once it is known to be a file and its information
@@ -225,7 +228,8 @@ proc afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
     # what both sources can say across sources, and it includes the stream. The
     # handle follows links, so this is also what sees a symlink or junction
     # swapped in at the leaf.
-    if identity.kind == idKnown and sameFile(identity.file, plan.expect.id):
-      Verdict(kind: vAccept)
-    else:
-      Verdict(kind: vChanged)
+    case identity.kind
+    of idKnown:
+      if sameFile(identity.file, plan.expect.id): Verdict(kind: vAccept)
+      else: Verdict(kind: vChanged)
+    of idNotApplicable, idUnverifiable: Verdict(kind: vChanged)

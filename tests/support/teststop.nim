@@ -6,6 +6,9 @@
 import std/atomics
 import windd/[endpoint, stop, win32, win32io]
 
+const FSCTL_REQUEST_OPLOCK* = 0x00090240'u32
+  ## Pends on a granted oplock until another open breaks it.
+
 type
   TestStop* = ref object
     flag: Atomic[bool]      # a ref: the signal holds this field's address

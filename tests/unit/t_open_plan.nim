@@ -4,7 +4,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, identity, openplan, probetypes, win32]
+import windd/[endpoint, errors, identity, openplan, probetypes, win32types]
 
 proc someId(stream = ""): FileIdentity =
   FileIdentity(volume: 1, source: idFileId, stream: stream)

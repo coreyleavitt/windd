@@ -20,7 +20,7 @@
 ##   module   a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
 ##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
-##             declaration, and no `{.pop.}` in the file.
+##             declaration, and no `{.pop.}` closing it.
 ##             `pure`: the module also has a `tags` row, so the poison rows and the
 ##             tags rows are one list (poisonProblems holds the other direction).
 ##             `func:a,b,c`: each named routine is declared `func` at the top level
@@ -98,7 +98,7 @@ const
   # test cannot be left off; a test importing endpoint (no tags row) may be listed too.
   pureTests = ["t_compose.nim", "t_devdesc.nim", "t_elevation_hint.nim",
                "t_errors_render.nim", "t_identity.nim", "t_inventory_render.nim",
-               "t_layout.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_progress.nim",
+               "t_layout.nim", "t_open_plan.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_progress.nim",
                "t_spelling.nim", "t_summary_render.nim", "t_volume_map.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
@@ -279,19 +279,24 @@ proc pushProblem(source, rule: string): string =
   ## Why `source` does not carry `rule` as the push lint requires, or "".
   var pushed = false
   var declared = false
+  # Every push in the file, true for the rule's own: a pop is refused only when it
+  # closes that one. A balanced push/pop of another pragma (an import with its
+  # warning switched off, a block of declarations sharing a calling convention)
+  # is no reason to doubt the rule still holds.
+  var open: seq[bool]
   for n, raw in source.splitLines.toSeq:
     let line = raw.code
     if "{.pop.}" in line:
-      # A pop in the preamble closes a push of its own (an import with its warning
-      # switched off); one after the rule's push could be closing that.
-      if pushed: return "{.pop.} at line " & $(n + 1)
+      if open.len > 0 and open.pop(): return "{.pop.} at line " & $(n + 1) & " closes the rule's push"
+      continue
+    if line.startsWith("{.push "):
+      let ours = (rule & ": []") in line
+      open.add ours
+      if ours and not declared: pushed = true
       continue
     if declared or line.strip.len == 0 or line[0] in {' ', '\t'}: continue
     if line.startsWith("import ") or line.startsWith("from ") or line.startsWith("export ") or
        line.startsWith("include "):
-      continue
-    if line.startsWith("{.push "):
-      if (rule & ": []") in line: pushed = true
       continue
     declared = true
     if not pushed:

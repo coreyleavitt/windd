@@ -60,10 +60,13 @@ raises | devquery.nim | - | push | raise | can raise an unlisted exception: ref 
 raises | faults.nim | winddNobufSeam | push | raise | can raise an unlisted exception: ref IOError
 raises | interrupt.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | openplan.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | openplan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | output.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | probe.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | wide.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | win32types.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | win32types.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -89,6 +92,8 @@ poison | layout.nim | winddPure | pure | import | impure import in a pure module
 poison | inventory.nim | winddPure | pure | import | impure import in a pure module
 poison | spelling.nim | winddPure | pure | import | impure import in a pure module
 poison | trace.nim | winddPure | pure | import | impure import in a pure module
+poison | openplan.nim | winddPure | pure | import | impure import in a pure module
+poison | win32types.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
@@ -142,3 +147,7 @@ strict | spelling.nim | - | strict:strictDefs | strict | [Uninit]
 strict | spelling.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | trace.nim | - | strict:strictDefs | strict | [Uninit]
 strict | trace.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | openplan.nim | - | strict:strictDefs | strict | [Uninit]
+strict | openplan.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | win32types.nim | - | strict:strictDefs | strict | [Uninit]
+strict | win32types.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch

@@ -1,0 +1,234 @@
+## The types, constants and layout asserts of the Win32 declarations, split
+## from the importc half (win32.nim) so a pure module can name a Win32 structure
+## or a flag without reaching a call. This module imports nothing from Win32: it
+## is not a poison carrier, and win32.nim re-exports it so call sites do not change.
+
+include "warnings.inc"
+include "strict.inc"
+
+{.push raises: [], tags: [].}
+
+type
+  DWORD* = uint32
+  Handle* = pointer
+
+  Overlapped* {.pure.} = object
+    internal*, internalHigh*: uint
+    offset*, offsetHigh*: uint32
+    hEvent*: Handle
+
+  IoStatusBlock* = object
+    status*: pointer
+    information*: uint
+
+  FileStorageInfo* = object
+    logicalBytesPerSector*: uint32
+    physicalBytesPerSectorForAtomicity*: uint32
+    physicalBytesPerSectorForPerformance*: uint32
+    fileSystemEffectivePhysicalBytesPerSectorForAtomicity*: uint32
+    flags*: uint32
+    byteOffsetForSectorAlignment*: uint32
+    byteOffsetForPartitionAlignment*: uint32
+
+  FileBasicInfo* = object
+    creationTime*, lastAccessTime*, lastWriteTime*, changeTime*: int64
+    fileAttributes*: uint32
+    pad: uint32
+
+  FileEndOfFileInfo* = object
+    endOfFile*: int64
+
+  FileFsDeviceInfo* = object
+    deviceType*, characteristics*: uint32
+
+  FileStandardInfo* = object          # FILE_STANDARD_INFORMATION
+    allocationSize*, endOfFile*: int64
+    numberOfLinks*: uint32
+    deletePending*, directory*: uint8
+    pad: uint16
+
+  FileIdInfo* = object                # FILE_ID_INFO
+    volumeSerialNumber*: uint64
+    fileId*: array[16, uint8]
+
+  FileTime* = object
+    low*, high*: uint32
+
+  ByHandleFileInformation* = object   # BY_HANDLE_FILE_INFORMATION
+    fileAttributes*: uint32
+    creationTime*, lastAccessTime*, lastWriteTime*: FileTime
+    volumeSerialNumber*: uint32
+    fileSizeHigh*, fileSizeLow*: uint32
+    numberOfLinks*: uint32
+    fileIndexHigh*, fileIndexLow*: uint32
+
+# Hand-laid structs are only as right as their size: each is checked against
+# the x64 SDK size of the structure it stands for.
+static:
+  doAssert sizeof(Overlapped) == 32            # OVERLAPPED
+  doAssert sizeof(IoStatusBlock) == 16         # IO_STATUS_BLOCK
+  doAssert sizeof(FileStorageInfo) == 28       # FILE_STORAGE_INFO
+  doAssert sizeof(FileBasicInfo) == 40         # FILE_BASIC_INFO
+  doAssert sizeof(FileEndOfFileInfo) == 8      # FILE_END_OF_FILE_INFO
+  doAssert sizeof(FileFsDeviceInfo) == 8       # FILE_FS_DEVICE_INFORMATION
+  doAssert sizeof(FileStandardInfo) == 24      # FILE_STANDARD_INFO
+  doAssert sizeof(FileIdInfo) == 24            # FILE_ID_INFO
+  doAssert sizeof(FileTime) == 8               # FILETIME
+  doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
+
+const
+  FILE_FLAG_BACKUP_SEMANTICS* =0x02000000'u32
+  ERROR_FILE_NOT_FOUND* = 2'u32
+  ERROR_ACCESS_DENIED* = 5'u32
+  ERROR_PATH_NOT_FOUND* = 3'u32
+  ERROR_FILE_EXISTS* = 80'u32
+  ERROR_ALREADY_EXISTS* = 183'u32
+  FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32
+  STATUS_BUFFER_OVERFLOW* = cast[int32](0x80000005'u32)
+  STATUS_CANCELLED* = cast[int32](0xC0000120'u32)
+  STATUS_PENDING* = 0x103'i32
+  STATUS_INVALID_HANDLE* = cast[int32](0xC0000008'u32)
+
+  # FS_INFORMATION_CLASS and FILE_INFORMATION_CLASS values for the Nt calls
+  FileFsDeviceInformationClass* = 4'i32
+  FileFsAttributeInformationClass* = 5'i32
+  FileStandardInformationClass* = 5'i32
+  FileNameInformationClass* = 9'i32
+  FileIdInfoClass* = 18'i32
+
+  MEM_COMMIT* = 0x1000'u32
+  MEM_RESERVE* = 0x2000'u32
+  MEM_RELEASE* = 0x8000'u32
+  PAGE_READWRITE* = 0x04'u32
+
+  GENERIC_READ* = 0x80000000'u32
+  GENERIC_WRITE* = 0x40000000'u32
+  FILE_SHARE_READ* = 0x1'u32
+  FILE_SHARE_WRITE* = 0x2'u32
+  FILE_SHARE_DELETE* = 0x4'u32
+  CREATE_NEW* = 1'u32
+  OPEN_EXISTING* = 3'u32
+  OPEN_ALWAYS* = 4'u32
+  FILE_ATTRIBUTE_NORMAL* = 0x80'u32
+  FILE_FLAG_OPEN_REPARSE_POINT* = 0x00200000'u32
+  FILE_FLAG_NO_BUFFERING* = 0x20000000'u32
+  FILE_FLAG_OVERLAPPED* = 0x40000000'u32
+  FILE_FLAG_WRITE_THROUGH* = 0x80000000'u32
+
+  ERROR_HANDLE_EOF* = 38'u32
+  ERROR_IO_PENDING* = 997'u32
+  ERROR_OPERATION_ABORTED* = 995'u32   # a cancelled transfer's completion
+  ERROR_NOT_FOUND* = 1168'u32          # CancelIoEx: nothing was in flight
+
+  FileBasicInfoClass* = 0'i32
+  FileEndOfFileInfoClass* = 6'i32
+  FileStorageInfoClass* = 16'i32
+  FileModeInformationClass* = 16'i32
+
+  FORMAT_MESSAGE_IGNORE_INSERTS* = 0x200'u32
+  FORMAT_MESSAGE_FROM_SYSTEM* = 0x1000'u32
+
+  CP_UTF8* = 65001'u32
+  WC_ERR_INVALID_CHARS* = 0x80'u32
+
+let invalidHandleValue* = cast[Handle](-1)
+
+const
+  PIPE_ACCESS_INBOUND* = 0x00000001'u32
+  PIPE_ACCESS_OUTBOUND* = 0x00000002'u32
+  PIPE_TYPE_BYTE* = 0'u32
+  PIPE_WAIT* = 0'u32
+  ERROR_INVALID_HANDLE* = 6'u32
+
+const
+  IOCTL_DISK_GET_DRIVE_GEOMETRY_EX* = 0x000700A0'u32
+  IOCTL_DISK_GET_PARTITION_INFO_EX* = 0x00070048'u32
+  IOCTL_DISK_GET_LENGTH_INFO* = 0x0007405C'u32
+  IOCTL_STORAGE_QUERY_PROPERTY* = 0x002D1400'u32
+  FSCTL_ALLOW_EXTENDED_DASD_IO* = 0x00090083'u32
+
+  StorageAdapterProperty* = 1'u32
+  StorageAccessAlignmentProperty* = 6'u32
+  PropertyStandardQuery* = 0'u32
+
+type
+  StoragePropertyQuery* = object      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte
+    propertyId*, queryType*: uint32
+    additional*: array[4, uint8]
+
+static: doAssert sizeof(StoragePropertyQuery) == 12
+
+const FILE_ATTRIBUTE_READONLY* = 0x1'u32
+
+type ConsoleScreenBufferInfo* = object
+  sizeX*, sizeY*, cursorX*, cursorY*: int16
+  attributes*: uint16
+  windowLeft*, windowTop*, windowRight*, windowBottom*: int16
+  maxX*, maxY*: int16
+
+static: doAssert sizeof(ConsoleScreenBufferInfo) == 22   # CONSOLE_SCREEN_BUFFER_INFO
+
+# ---- inventory (windd list): volumes, extents, disk interfaces ----
+
+const
+  IOCTL_STORAGE_GET_DEVICE_NUMBER* = 0x002D1080'u32
+  IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS* = 0x00560000'u32
+  StorageDeviceProperty* = 0'u32
+
+  ERROR_INVALID_FUNCTION* = 1'u32
+  ERROR_MORE_DATA* = 234'u32
+  ERROR_INSUFFICIENT_BUFFER* = 122'u32
+  ERROR_NO_MORE_ITEMS* = 259'u32
+  ERROR_NO_MORE_FILES* = 18'u32
+
+  DIGCF_PRESENT* = 0x2'u32
+  DIGCF_DEVICEINTERFACE* = 0x10'u32
+
+# Mapping a volume without opening it: its \??\ link, the disks' partition
+# links in the object namespace, and the partition table.
+
+const
+  IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = 0x00070050'u32
+  SYMBOLIC_LINK_QUERY* = 0x0001'u32
+  OBJ_CASE_INSENSITIVE* = 0x40'u32
+
+type
+  UnicodeString* = object             # UNICODE_STRING: byte counts, not NUL-terminated
+    length*, maximumLength*: uint16
+    buffer*: pointer
+
+  ObjectAttributes* = object          # OBJECT_ATTRIBUTES
+    length*: uint32
+    rootDirectory*: Handle
+    objectName*: ptr UnicodeString
+    attributes*: uint32
+    securityDescriptor*, securityQualityOfService*: pointer
+
+static:
+  doAssert sizeof(UnicodeString) == 16     # UNICODE_STRING
+  doAssert sizeof(ObjectAttributes) == 48  # OBJECT_ATTRIBUTES
+
+const
+  TOKEN_QUERY* = 0x0008'u32
+  TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation
+
+const DUPLICATE_SAME_ACCESS* = 0x2'u32
+
+# ---- console control events (interrupt) ----
+
+type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}
+
+const
+  CTRL_C_EVENT* = 0'u32
+  CTRL_BREAK_EVENT* = 1'u32
+  CTRL_CLOSE_EVENT* = 2'u32
+  WAIT_OBJECT_0* = 0'u32
+  INFINITE* = 0xFFFFFFFF'u32
+
+type SrwLock* = object
+  word: pointer   # SRWLOCK is one pointer; zero is the initial state
+
+const
+  MAXIMUM_WAIT_OBJECTS* = 64
+  WAIT_TIMEOUT* = 0x102'u32
+  WAIT_FAILED* = 0xFFFFFFFF'u32

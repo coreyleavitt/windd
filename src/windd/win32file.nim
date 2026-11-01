@@ -64,10 +64,12 @@ proc realHooks*(): OpenHooks =
     refuseOpen: proc (spelling: string): uint32 = 0,
     refuseProbe: proc (spelling: string): uint32 = 0,
     storage: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
-      if getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
-                                      DWORD(sizeof storage)) == 0:
-        uint32(lastError())
-      else: 0'u32,
+      let got = getInfoEx[FileStorageInfo](h)
+      if got.isErr:
+        uint32(failedCode(got.error))
+      else:
+        storage = got.get
+        0'u32,
     beforeOpen: proc (spelling: string; role: Role) = discard,
     beforeProbe: proc (spelling: string; h: WinFileHandle) = discard)
 

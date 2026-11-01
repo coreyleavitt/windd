@@ -84,16 +84,26 @@ proc getFullPathNameW*(name: pointer; bufLen: DWORD; buf: pointer;
 proc getFileSizeEx*(h: WinFileHandle; size: ptr int64): int32
   {.importc: "GetFileSizeEx".}
 
-proc getFileInformationByHandleEx*(h: WinFileHandle; cls: int32; info: pointer;
-                                   size: DWORD): int32
+proc getFileInformationByHandleExRaw(h: WinFileHandle; cls: int32; info: pointer;
+                                     size: DWORD): int32
   {.importc: "GetFileInformationByHandleEx".}
+
+proc getFileInformationByHandleEx*(h: WinFileHandle; cls: ExInfoClass; info: pointer;
+                                   size: DWORD): int32 =
+  ## The class is the API's own enum, so another API's word cannot stand in it. The
+  ## typed `getInfoEx` (win32handle) is the way to ask for a structure.
+  getFileInformationByHandleExRaw(h, int32(ord(cls)), info, size)
 
 proc getFileInformationByHandle*(h: WinFileHandle; info: ptr ByHandleFileInformation): int32
   {.importc: "GetFileInformationByHandle".}
 
-proc setFileInformationByHandle*(h: WinFileHandle; cls: int32; info: pointer;
-                                 size: DWORD): int32
+proc setFileInformationByHandleRaw(h: WinFileHandle; cls: int32; info: pointer;
+                                   size: DWORD): int32
   {.importc: "SetFileInformationByHandle".}
+
+proc setFileInformationByHandle*(h: WinFileHandle; cls: ExInfoClass; info: pointer;
+                                 size: DWORD): int32 =
+  setFileInformationByHandleRaw(h, int32(ord(cls)), info, size)
 
 proc formatMessageW*(flags: DWORD; source: pointer; messageId, languageId: DWORD;
                      buf: pointer; size: DWORD; args: pointer): DWORD
@@ -188,12 +198,12 @@ proc waitForMultipleObjects*(count: DWORD; handles: ptr Waitable; waitAll: int32
 
 {.push dynlib: "ntdll".}
 
-proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
-                                   length: uint32; cls: int32): int32
+proc ntQueryVolumeInformationFileRaw(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
+                                     length: uint32; cls: int32): int32
   {.importc: "NtQueryVolumeInformationFile".}
 
-proc ntQueryInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
-                             length: uint32; cls: int32): int32
+proc ntQueryInformationFileRaw(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
+                               length: uint32; cls: int32): int32
   {.importc: "NtQueryInformationFile".}
 
 proc ntOpenSymbolicLinkObject*(h: ptr LinkHandle; access: uint32;
@@ -205,6 +215,14 @@ proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
   {.importc: "NtQuerySymbolicLinkObject".}
 
 {.pop.}
+
+proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
+                                   length: uint32; cls: NtFsClass): int32 =
+  ntQueryVolumeInformationFileRaw(h, iosb, info, length, int32(ord(cls)))
+
+proc ntQueryInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
+                             length: uint32; cls: NtFileClass): int32 =
+  ntQueryInformationFileRaw(h, iosb, info, length, int32(ord(cls)))
 
 {.push dynlib: "shell32".}
 

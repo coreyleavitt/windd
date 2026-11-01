@@ -76,14 +76,50 @@ proc settled*(h: WinFileHandle; iosb: var IoStatusBlock; status: NtStatus;
   ok(final)
 
 proc ntQueryFile*(h: WinFileHandle; iosb: var IoStatusBlock; info: pointer; length: uint32;
-                  cls: int32; stop: StopSignal): Answer[NtStatus] =
-  ## NtQueryInformationFile that is safe on an overlapped handle.
+                  cls: NtFileClass; stop: StopSignal): Answer[NtStatus] =
+  ## NtQueryInformationFile that is safe on an overlapped handle. The raw form, for
+  ## a variable-length answer (a name) whose buffer the caller sizes and whose
+  ## STATUS_BUFFER_OVERFLOW it reads.
   settled(h, iosb, NtStatus(cast[uint32](ntQueryInformationFile(h, addr iosb, info, length, cls))), stop)
 
 proc ntQueryVolume*(h: WinFileHandle; iosb: var IoStatusBlock; info: pointer; length: uint32;
-                    cls: int32; stop: StopSignal): Answer[NtStatus] =
+                    cls: NtFsClass; stop: StopSignal): Answer[NtStatus] =
   ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
   settled(h, iosb, NtStatus(cast[uint32](ntQueryVolumeInformationFile(h, addr iosb, info, length, cls))), stop)
+
+proc getInfoEx*[T](h: WinFileHandle): Result[T, Cause] =
+  ## GetFileInformationByHandleEx for the structure `T`, whose class and size are
+  ## its own. A failure is the Cause read straight after the call, so nothing
+  ## comes between the call and the code; a success builds none.
+  when not compiles(cls(T)):
+    {.error: "no info class registered for this type".}
+  else:
+    static: doAssert sizeof(T) <= 0xFFFF    # the DWORD conversion below cannot truncate
+    var info: T
+    if getFileInformationByHandleEx(h, cls(T), addr info, DWORD(sizeof T)) != 0:
+      return ok(info)
+    err(lastCause())
+
+proc ntQueryInfo*[T](h: WinFileHandle; stop: StopSignal): Answer[Result[T, Cause]] =
+  ## The Nt query for the fixed-size structure `T`, in the buffer `sizeof T`. An
+  ## answer is any status `ntOk` admits, STATUS_BUFFER_OVERFLOW (a name cut to
+  ## the buffer) included; anything else is the Cause of the Nt function that
+  ## was asked, which the class's family decides, with the status. A stop is
+  ## the stop, as in `settled`.
+  when not compiles(cls(T)):
+    {.error: "no info class registered for this type".}
+  else:
+    static: doAssert sizeof(T) <= 0xFFFF    # the uint32 conversion below cannot truncate
+    var iosb: IoStatusBlock
+    var info: T
+    when cls(T) is NtFileClass:
+      const what = "NtQueryInformationFile"
+      let s = ?ntQueryFile(h, iosb, addr info, uint32(sizeof T), cls(T), stop)
+    else:
+      const what = "NtQueryVolumeInformationFile"
+      let s = ?ntQueryVolume(h, iosb, addr info, uint32(sizeof T), cls(T), stop)
+    if ntOk(s): answered(info)
+    else: failed(ntCause(what, s))
 
 proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdentity]] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
@@ -108,13 +144,13 @@ proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdent
     if chars > 0:
       stream = streamOf(fromWide(
         cast[ptr UncheckedArray[uint16]](addr buf[4]).toOpenArray(0, chars - 1)))
-  var info: FileIdInfo
-  if getFileInformationByHandleEx(h, FileIdInfoClass, addr info, DWORD(sizeof info)) != 0:
-    return ok(some(FileIdentity(volume: info.volumeSerialNumber, fileId: info.fileId,
+  let fileId = getInfoEx[FileIdInfo](h)
+  if fileId.isOk:
+    return ok(some(FileIdentity(volume: fileId.get.volumeSerialNumber, fileId: fileId.get.fileId,
                                 stream: stream, source: idFileId)))
   # A query the stop cancelled is the stop; it is not "FileIdInfo unsupported",
   # which would fall through to the weaker index identity.
-  if stop.aborted(win32Cause(lastError())): return err(Stopped())
+  if stop.aborted(fileId.error): return err(Stopped())
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
     if stop.aborted(win32Cause(lastError())): return err(Stopped())
@@ -126,26 +162,23 @@ proc queryHandleInfo*(h: WinFileHandle; role: Role; spelling: string;
   ## Everything an adapter wants from a fresh handle, each asked once. A
   ## failure is an open failure (exit 2); a query the stop aborted is the stop.
   var r: HandleInfo
-  var iosb: IoStatusBlock
-  let status = ?ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
-                            FileModeInformationClass, stop)
-  if ntFailed(status):
-    return failed(WinddError(op: opOpen, role: role, endpoint: spelling,
-                             cause: ntCause("NtQueryInformationFile", status)))
-  var basic: FileBasicInfo
-  let basicOk = getFileInformationByHandleEx(h, FileBasicInfoClass, addr basic,
-                                             DWORD(sizeof basic)) != 0
-  let basicCode = lastError()
-  if basicOk:
-    r.attrs = basic.fileAttributes
-  elif stop.aborted(win32Cause(basicCode)):
+  let mode = ?ntQueryInfo[FileModeInfo](h, stop)
+  if mode.isErr:
+    return failed(WinddError(op: opOpen, role: role, endpoint: spelling, cause: mode.error))
+  r.mode = mode.get.mode
+  # The Cause is read inside the call's wrapper, straight after it fails, so the
+  # stop's question and the file object's error both see the code of this call.
+  let basic = getInfoEx[FileBasicInfo](h)
+  if basic.isOk:
+    r.attrs = basic.get.fileAttributes
+  elif stop.aborted(basic.error):
     return err(Stopped())
   case kind
   of hkDeviceObject:
     discard
   of hkFileObject:
-    if not basicOk:
-      return failed(inContext(basicCode, opOpen, role, 0, spelling))
+    if basic.isErr:
+      return failed(inContext(basic.error, opOpen, role, 0, spelling))
     var size: int64
     if getFileSizeEx(h, addr size) == 0:
       return failed(inContext(lastError(), opOpen, role, 0, spelling))

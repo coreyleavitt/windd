@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, stop, stopwait, win32, win32error, win32own
+import devdesc, endpoint, errors, stop, stopwait, win32, win32error, win32handle, win32own
 # Nothing here names win32io: it is imported for the `pending` and `wake` overloads
 # that stopwait's generic awaitOrStop resolves where it is instantiated, which the
 # compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
@@ -89,13 +89,11 @@ proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
   if g.isOk:
     let n = parseGeometryEx(geo, g.get).bytesPerSector
     if n.isSome and isUnit(n.get): return ok(some(int(n.get)))
-  var storage: FileStorageInfo
-  let got = getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
-                                         DWORD(sizeof storage)) != 0
-  if not got and stop.aborted(win32Cause(lastError())):
+  let storage = getInfoEx[FileStorageInfo](h)
+  if storage.isErr and stop.aborted(storage.error):
     return err(Stopped())
-  if got and isUnit(storage.logicalBytesPerSector):
-    return ok(some(int(storage.logicalBytesPerSector)))
+  if storage.isOk and isUnit(storage.get.logicalBytesPerSector):
+    return ok(some(int(storage.get.logicalBytesPerSector)))
   ok(none(int))
 
 proc pageSize(): int =

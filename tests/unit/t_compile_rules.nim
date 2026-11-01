@@ -196,6 +196,36 @@ const
                  "proc `or`*(a, b: ShareMode): ShareMode {.borrow.}",
                  "proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}"]
 
+  # RFC-0007 s13b: FileStorageInfoClass and FileModeInformationClass are both 16, for
+  # different APIs, so each API has an enum of its own. Line 3 gives GetFileInformationByHandleEx
+  # an NtQueryInformationFile class, lines 4 and 5 give each Nt query the other's, and
+  # line 6 a plain integer. Lines 2, 7 and 8 are the controls, a correct call each.
+  infoClassModule = "cfInfoClasses.nim"
+  infoClassSource = "import win32\n" &
+                    "discard getFileInformationByHandleEx(WinFileHandle(nil), FileIdInfoClass, nil, 0)\n" &
+                    "discard getFileInformationByHandleEx(WinFileHandle(nil), FileModeInformationClass, nil, 0)\n" &
+                    "discard ntQueryInformationFile(WinFileHandle(nil), nil, nil, 0, FileFsDeviceInformationClass)\n" &
+                    "discard ntQueryVolumeInformationFile(WinFileHandle(nil), nil, nil, 0, FileStandardInformationClass)\n" &
+                    "discard ntQueryInformationFile(WinFileHandle(nil), nil, nil, 0, 16'i32)\n" &
+                    "discard ntQueryInformationFile(WinFileHandle(nil), nil, nil, 0, FileModeInformationClass)\n" &
+                    "discard ntQueryVolumeInformationFile(WinFileHandle(nil), nil, nil, 0, FileFsAttributeInformationClass)\n"
+  infoClassLines = [3, 4, 5, 6]
+
+  # A structure with no class registered is refused with the message written for it, at
+  # the `{.error.}` in each query (win32handle.nim), and the control (line 6, a registered
+  # structure) compiles. A `when` inside a generic fires at the instantiation, so the
+  # fixture calls both. With the guard's condition made false the same module is still
+  # refused, by the compiler's own words, which is what ties the message to the guard.
+  noClassModule = "cfNoClass.nim"
+  noClassSource = "import stop, win32, win32handle\n" &
+                  "type CfNoClass = object\n  field: int\n" &
+                  "discard getInfoEx[CfNoClass](WinFileHandle(nil))\n" &
+                  "discard ntQueryInfo[CfNoClass](WinFileHandle(nil), noStop())\n" &
+                  "discard getInfoEx[FileIdInfo](WinFileHandle(nil))\n"
+  noClassHandleModule = "win32handle.nim"
+  noClassText = "no info class registered for this type"
+  noClassGuard = "when not compiles(cls(T)):"
+
 type
   Row = object
     rule, module: string
@@ -1704,6 +1734,47 @@ suite "the rules hold on the real sources":
     jobs.add checkJob("the same module compiles once the words are one DWORD", aliased,
                       openWordsModule, @[])
 
+  # The info classes (RFC-0007 s13b): each wrong-class line is a type mismatch.
+  block infoClasses:
+    let refused = copyTree("infoClasses")
+    writeFile(refused / "src" / "windd" / infoClassModule, infoClassSource)
+    var found: seq[Mutant]
+    for i, line in infoClassLines:
+      found.add Mutant(id: "cfInfoClasses" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (infoClassModule, found)
+    jobs.add checkJob("a class of one info API refused by another's query", refused,
+                      infoClassModule, @[])
+
+  # An unregistered structure is refused with the message written for it.
+  block noClass:
+    let refused = copyTree("noClass")
+    writeFile(refused / "src" / "windd" / noClassModule, noClassSource)
+    var found: seq[Mutant]
+    let handleLines = readFile(refused / "src" / "windd" / noClassHandleModule).splitLines
+    for i, line in handleLines:
+      if noClassText in line and "{.error" in line:
+        found.add Mutant(id: "cfNoClass" & $i, named: noClassText, expected: noClassText,
+                         file: noClassHandleModule, first: i + 1, last: i + 1)
+    doAssert found.len == 2, "one guard in each query"
+    expected[jobs.len] = (noClassModule, found)
+    jobs.add checkJob("an unregistered info structure refused with its own message", refused,
+                      noClassModule, @[])
+
+  # The same module with the guards' condition false: still refused, but by the
+  # compiler's words (the test below reads the output).
+  let unguardedAt = jobs.len
+  block unguarded:
+    let tree = copyTree("noClassUnguarded")
+    writeFile(tree / "src" / "windd" / noClassModule, noClassSource)
+    let handle = tree / "src" / "windd" / noClassHandleModule
+    let text = readFile(handle)
+    doAssert noClassGuard in text
+    writeFile(handle, text.replace(noClassGuard, "when false:"))
+    jobs.add checkJob("the guard's condition false gives the compiler's message", tree,
+                      noClassModule, @[])
+
   # The scope (RFC-0007 s10): a warning outside src/windd stays a warning. An unused
   # import appended to vendor/results.nim, and one in a test-like root that imports
   # a windd module, are reported and do not fail the check, in the tree whose
@@ -1736,6 +1807,12 @@ suite "the rules hold on the real sources":
   test "a test that reaches wide is refused by the poison, so the pure tests prove something":
     check runs[refusedAt].code != 0
     check poisonText in runs[refusedAt].outp
+
+  test "the message for an unregistered info structure is the guard's, and without it the compiler's own":
+    check runs[unguardedAt].code != 0
+    check not runs[unguardedAt].timedOut
+    check noClassText notin runs[unguardedAt].outp
+    check "Error: " in runs[unguardedAt].outp
 
   test "a warning outside src/windd is still a warning (vendor and a test-like root)":
     check runs[scopeAt].code == 0

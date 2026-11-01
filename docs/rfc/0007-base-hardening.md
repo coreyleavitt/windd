@@ -307,7 +307,7 @@ body  = "Access, ShareMode and OpenFlags as distinct DWORD types with `or` borro
 [[slice]]
 id    = "s13b"
 title = "Info classes and getInfoEx[T] / ntQueryInfo[T] returning Cause, with a size taken from sizeof T"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "ExInfoClass, NtFileClass and NtFsClass enums (FileStorageInfoClass and FileModeInformationClass are both 16, for different APIs), `cls(_: typedesc[T])` binding class to struct, `getInfoEx[T](h): Result[T, Cause]` and `ntQueryInfo[T]`, with `when not compiles(cls(T)): {.error: \"no info class registered for this type\".}` as a one-line static error with a custom message. Red-when-removed row: getInfoEx on an unregistered type fails with that message. Modules: win32types.nim, win32.nim, win32file.nim, devquery.nim, win32handle.nim, probe.nim, rules.list. Needs: s11c3, s13a. Gate: tests/unit/t_compile_rules.nim."
 

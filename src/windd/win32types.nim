@@ -86,6 +86,16 @@ type
     volumeSerialNumber*: uint64
     fileId*: array[16, uint8]
 
+  FileModeInfo* = object              # FILE_MODE_INFORMATION
+    mode*: uint32
+
+  FileFsAttributeInfo* = object
+    ## FILE_FS_ATTRIBUTE_INFORMATION in the 512 bytes it has always been asked
+    ## with: its trailing name is variable, and a query that fills the buffer
+    ## answers STATUS_BUFFER_OVERFLOW, which is an answer. Only whether it
+    ## answers is read, so the bytes are not named.
+    raw: array[512, byte]
+
   FileTime* = object
     low*, high*: uint32
 
@@ -108,8 +118,43 @@ static:
   doAssert sizeof(FileFsDeviceInfo) == 8       # FILE_FS_DEVICE_INFORMATION
   doAssert sizeof(FileStandardInfo) == 24      # FILE_STANDARD_INFO
   doAssert sizeof(FileIdInfo) == 24            # FILE_ID_INFO
-  doAssert sizeof(FileTime) == 8               # FILETIME
+  doAssert sizeof(FileModeInfo) == 4           # FILE_MODE_INFORMATION
+  doAssert sizeof(FileFsAttributeInfo) == 512  # the buffer the attribute query was always given
+  doAssert sizeof(FileTime) == 8              # FILETIME
   doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
+
+type
+  # The class words of the info APIs. FileStorageInfoClass and
+  # FileModeInformationClass are both 16, and FileFsAttributeInformationClass and
+  # FileStandardInformationClass both 5, for different calls, so as plain integers
+  # a class of one API compiles in another's query. One enum per API.
+  ExInfoClass* = enum
+    ## FILE_INFO_BY_HANDLE_CLASS: Get/SetFileInformationByHandle
+    FileBasicInfoClass = 0
+    FileEndOfFileInfoClass = 6
+    FileStorageInfoClass = 16
+    FileIdInfoClass = 18
+
+  NtFileClass* = enum
+    ## FILE_INFORMATION_CLASS: NtQueryInformationFile
+    FileStandardInformationClass = 5
+    FileNameInformationClass = 9
+    FileModeInformationClass = 16
+
+  NtFsClass* = enum
+    ## FS_INFORMATION_CLASS: NtQueryVolumeInformationFile
+    FileFsDeviceInformationClass = 4
+    FileFsAttributeInformationClass = 5
+
+# The class a structure is asked with. A structure belongs to one API's family
+# and the type of its class says which; none is asked through both.
+func cls*(_: typedesc[FileBasicInfo]): ExInfoClass = FileBasicInfoClass
+func cls*(_: typedesc[FileStorageInfo]): ExInfoClass = FileStorageInfoClass
+func cls*(_: typedesc[FileIdInfo]): ExInfoClass = FileIdInfoClass
+func cls*(_: typedesc[FileStandardInfo]): NtFileClass = FileStandardInformationClass
+func cls*(_: typedesc[FileModeInfo]): NtFileClass = FileModeInformationClass
+func cls*(_: typedesc[FileFsDeviceInfo]): NtFsClass = FileFsDeviceInformationClass
+func cls*(_: typedesc[FileFsAttributeInfo]): NtFsClass = FileFsAttributeInformationClass
 
 proc `or`*(a, b: Access): Access {.borrow.}
 proc `or`*(a, b: ShareMode): ShareMode {.borrow.}
@@ -117,13 +162,6 @@ proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}
 
 const
   FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32
-
-  # FS_INFORMATION_CLASS and FILE_INFORMATION_CLASS values for the Nt calls
-  FileFsDeviceInformationClass* = 4'i32
-  FileFsAttributeInformationClass* = 5'i32
-  FileStandardInformationClass* = 5'i32
-  FileNameInformationClass* = 9'i32
-  FileIdInfoClass* = 18'i32
 
   MEM_COMMIT* = 0x1000'u32
   MEM_RESERVE* = 0x2000'u32
@@ -144,12 +182,6 @@ const
   FILE_FLAG_NO_BUFFERING* = OpenFlags(0x20000000'u32)
   FILE_FLAG_OVERLAPPED* = OpenFlags(0x40000000'u32)
   FILE_FLAG_WRITE_THROUGH* = OpenFlags(0x80000000'u32)
-
-
-  FileBasicInfoClass* = 0'i32
-  FileEndOfFileInfoClass* = 6'i32
-  FileStorageInfoClass* = 16'i32
-  FileModeInformationClass* = 16'i32
 
   FORMAT_MESSAGE_IGNORE_INSERTS* = 0x200'u32
   FORMAT_MESSAGE_FROM_SYSTEM* = 0x1000'u32

@@ -6,7 +6,7 @@
 
 import std/[strutils, unittest]
 import vendor/results
-import windd/[errors, inventory, win32error, win32inventory]
+import windd/[errors, inventory, win32inventory]
 
 proc notElevated(): bool {.raises: [].} = false
 proc isElevated(): bool {.raises: [].} = true

@@ -2,7 +2,7 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, probe, setback, stop, wide, win32, win32error,
+import windd/[elevation, endpoint, errors, probe, setback, stop, wide, win32, win32error,
               win32handle, win32inventory]
 import ../support/teststop
 

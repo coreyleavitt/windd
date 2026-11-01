@@ -1,5 +1,5 @@
 ## One owner for every kind of Win32 handle. The raw kinds (`EventHandle`,
-## `ThreadHandle`, in win32types.nim) are borrowed views: they are what C-layout
+## `ThreadHandle`, `TokenHandle`, in win32types.nim) are borrowed views: they are what C-layout
 ## fields and call arguments hold. `Owned[K]` holds the lifetime. `adopt` is the
 ## only way in and checks the kind's failure value once, `borrow` is the explicit
 ## way to the view, and the owner releases what it holds when it goes.
@@ -33,9 +33,14 @@ proc release*(h: FindHandle) =
 proc release*(h: DevInfo) =
   discard setupDiDestroyDeviceInfoList(h)
 
+proc release*(h: TokenHandle) =
+  discard closeHandle(Handle(h))
+
 proc failure*(_: typedesc[EventHandle]): EventHandle = EventHandle(nil)
 
 proc failure*(_: typedesc[ThreadHandle]): ThreadHandle = ThreadHandle(nil)
+
+proc failure*(_: typedesc[TokenHandle]): TokenHandle = TokenHandle(nil)
 
 proc failure*(_: typedesc[FindHandle]): FindHandle = FindHandle(invalidHandleValue)
 

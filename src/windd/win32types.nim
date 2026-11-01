@@ -16,6 +16,10 @@ type
   ThreadHandle* = distinct pointer  ## fails with NULL
   FindHandle* = distinct pointer    ## FindFirstVolume's; fails with INVALID_HANDLE_VALUE
   DevInfo* = distinct pointer       ## SetupDiGetClassDevs's; fails with INVALID_HANDLE_VALUE
+  TokenHandle* = distinct pointer   ## OpenProcessToken's out value; fails with NULL
+  StdHandle* = distinct pointer
+    ## GetStdHandle's. Borrowed: the process owns it, so it has no `release` and
+    ## no owner, and cannot reach the kind-erased close.
 
   Waitable* = distinct pointer
     ## What a wait waits on, of whatever kind: an event, or the file object

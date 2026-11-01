@@ -79,7 +79,7 @@ proc pressDuringReport(args: seq[string]): Report =
   doAssert server != invalidHandleValue
   let client = createFileW(unsafeAddr name[0], GENERIC_WRITE, 0, nil, OPEN_EXISTING, 0, nil)
   doAssert client != invalidHandleValue
-  let savedErr = getStdHandle(stdErrorHandle)
+  let savedErr = Handle(getStdHandle(stdErrorHandle))
   doAssert SetStdHandle(stdErrorHandle, client) != 0
   var w: Worker
   w.args = args

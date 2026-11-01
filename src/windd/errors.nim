@@ -139,7 +139,7 @@ func elevationHintApplies*(c: Cause; deviceEndpoint: bool): bool =
   ## Access denied opening a device endpoint, in either spelling:
   ## ERROR_ACCESS_DENIED from a Win32 call, STATUS_ACCESS_DENIED from an Nt one.
   ## Whether the token is elevated is the caller's question
-  ## (`win32error.elevationHintFor` asks it only once this holds, so no token
+  ## (`elevation.elevationHintFor` asks it only once this holds, so no token
   ## query is made on any other error).
   if not deviceEndpoint: return false
   case c.origin

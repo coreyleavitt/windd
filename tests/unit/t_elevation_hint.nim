@@ -1,5 +1,5 @@
 ## s17: when the "run from an elevated prompt" hint is added. The token query
-## is the pure predicate below; the token query lives in win32error.elevationHintFor.
+## is the pure predicate below; the token query lives in elevation.elevationHintFor.
 
 import std/unittest
 import windd/errors

@@ -132,21 +132,28 @@ const
   releaseText = "can raise an unlisted exception: IOError"
 
   # RFC-0007 s12b: a handle of one kind is not accepted where another is wanted. The
-  # module calls the kind-erased close with a find handle (line 3) and the file read
-  # with an event (line 5); the control closes a plain Handle. Kinds are distinct
-  # types in win32types, so the refusal is a type mismatch; with the two aliased to
-  # a plain pointer the same module compiles, which is what keeps the rejection
-  # honest. A file handle is an owned kind only from s12d, which adds its half.
+  # module calls the kind-erased close with a find handle (line 3), and the file read
+  # with an event (line 5); s12c adds the process token (line 7) and a standard handle
+  # (line 9), which the process owns and windd must never close. The control closes a
+  # plain Handle. Kinds are distinct types in win32types, so the refusal is a type
+  # mismatch; with the four aliased to a plain pointer the same module compiles, which
+  # is what keeps the rejection honest. A file handle is an owned kind only from s12d,
+  # which adds its half.
   kindsModule = "cfKinds.nim"
   kindsSource = "import win32\nlet cfKindsFind = FindHandle(nil)\n" &
                 "discard closeHandle(cfKindsFind)\n" &
                 "let cfKindsEvent = EventHandle(nil)\n" &
                 "discard readFile(cfKindsEvent, nil, 0, nil, nil)\n" &
+                "let cfKindsToken = TokenHandle(nil)\n" &
+                "discard closeHandle(cfKindsToken)\n" &
+                "let cfKindsStd = StdHandle(nil)\n" &
+                "discard closeHandle(cfKindsStd)\n" &
                 "discard closeHandle(Handle(nil))\n"
-  kindsLines = [3, 5]
+  kindsLines = [3, 5, 7, 9]
   kindsText = "type mismatch"
   kindsTypesModule = "win32types.nim"
-  kindDistinctions = ["FindHandle* = distinct pointer", "EventHandle* = distinct pointer"]
+  kindDistinctions = ["FindHandle* = distinct pointer", "EventHandle* = distinct pointer",
+                      "TokenHandle* = distinct pointer", "StdHandle* = distinct pointer"]
 
 type
   Row = object

@@ -6,7 +6,7 @@
 include "warnings.inc"
 
 import std/[monotimes, options, os]
-import errors, setback, wide, win32error
+import elevation, errors, setback, wide
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
        spelling, summary, tracewriter, version, win32device, win32file, win32inventory
 

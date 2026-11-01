@@ -286,7 +286,7 @@ body  = "FindHandle (FindFirstVolume) and DevInfo (SetupDiGetClassDevs) are adop
 [[slice]]
 id    = "s12c"
 title = "Token and standard handles typed"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "The process token (TokenHandle, NULL on failure; win32error.nim:15-27, `tok` at :19) and the std handles (output.nim:29, :43, `getStdHandle`). Red-when-removed row: a TokenHandle passed to closeHandle for another kind is rejected. Modules: win32.nim, win32types.nim, win32error.nim, output.nim, rules.list. Needs: s12a. Gate: tests/unit/t_compile_rules.nim."
 

@@ -24,12 +24,12 @@ proc virtualFree*(address: pointer; size: csize_t; freeType: DWORD): int32
 
 proc getLastErrorRaw*(): DWORD {.importc: "GetLastError".}
 
-proc getStdHandle*(which: DWORD): Handle {.importc: "GetStdHandle".}
+proc getStdHandle*(which: DWORD): StdHandle {.importc: "GetStdHandle".}
 
-proc getConsoleMode*(h: Handle; mode: ptr DWORD): int32
+proc getConsoleMode*(h: StdHandle; mode: ptr DWORD): int32
   {.importc: "GetConsoleMode".}
 
-proc writeConsoleW*(h: Handle; buf: pointer; chars: DWORD; written: ptr DWORD;
+proc writeConsoleW*(h: StdHandle; buf: pointer; chars: DWORD; written: ptr DWORD;
                     reserved: pointer): int32 {.importc: "WriteConsoleW".}
 
 proc createFileW*(name: pointer; access, share: DWORD; security: pointer;
@@ -50,6 +50,11 @@ proc readFile*(h: Handle; buf: pointer; toRead: DWORD; read: ptr DWORD;
 
 proc writeFile*(h: Handle; buf: pointer; toWrite: DWORD; written: ptr DWORD;
                 ov: ptr Overlapped): int32 {.importc: "WriteFile".}
+
+proc writeStdFile*(h: StdHandle; buf: pointer; toWrite: DWORD; written: ptr DWORD;
+                ov: ptr Overlapped): int32 =
+  ## The same call for a standard handle, which WriteFile takes like any other.
+  writeFile(Handle(h), buf, toWrite, written, ov)
 
 proc getOverlappedResult*(h: Handle; ov: ptr Overlapped; transferred: ptr DWORD;
                           wait: int32): int32
@@ -106,7 +111,7 @@ proc localFree*(p: pointer): pointer {.importc: "LocalFree".}
 proc flushFileBuffers*(h: Handle): int32
   {.importc: "FlushFileBuffers".}
 
-proc getConsoleScreenBufferInfo*(h: Handle; info: ptr ConsoleScreenBufferInfo): int32
+proc getConsoleScreenBufferInfo*(h: StdHandle; info: ptr ConsoleScreenBufferInfo): int32
   {.importc: "GetConsoleScreenBufferInfo".}
 
 proc findFirstVolumeW*(name: pointer; len: DWORD): FindHandle
@@ -213,10 +218,10 @@ proc setupDiDestroyDeviceInfoList*(devs: DevInfo): int32
 
 {.push dynlib: "advapi32".}
 
-proc openProcessToken*(process: Handle; access: DWORD; token: ptr Handle): int32
+proc openProcessToken*(process: Handle; access: DWORD; token: ptr TokenHandle): int32
   {.importc: "OpenProcessToken".}
 
-proc getTokenInformation*(token: Handle; infoClass: uint32; info: pointer;
+proc getTokenInformation*(token: TokenHandle; infoClass: uint32; info: pointer;
                           infoLen: DWORD; returned: ptr DWORD): int32
   {.importc: "GetTokenInformation".}
 

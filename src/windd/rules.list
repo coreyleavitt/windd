@@ -70,6 +70,7 @@ tags | win32types.nim | - | push | getenv | can have an unlisted effect: ReadEnv
 raises | wincodes.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | wincodes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | elevation.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32handle.nim | - | push | raise | can raise an unlisted exception: ref IOError

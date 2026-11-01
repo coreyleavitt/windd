@@ -37,7 +37,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, errors, inventory, wide, win32, win32error, win32io, win32own
+import devdesc, devquery, elevation, errors, inventory, wide, win32, win32error, win32io, win32own
 
 {.push raises: [].}
 

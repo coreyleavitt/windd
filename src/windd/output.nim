@@ -17,12 +17,12 @@ const
   stdOutputHandle = 0xFFFFFFF5'u32    # STD_OUTPUT_HANDLE, (DWORD)-11
   stdErrorHandle = 0xFFFFFFF4'u32     # STD_ERROR_HANDLE, (DWORD)-12
 
-proc writeAllBytes(h: Handle; p: pointer; len: int) =
+proc writeAllBytes(h: StdHandle; p: pointer; len: int) =
   var done = 0
   while done < len:
     var n: DWORD
     let chunk = DWORD(min(len - done, 1 shl 20))
-    if writeFile(h, cast[pointer](cast[int](p) + done), chunk, addr n, nil) == 0 or
+    if writeStdFile(h, cast[pointer](cast[int](p) + done), chunk, addr n, nil) == 0 or
        n == 0:
       return
     done += int(n)
@@ -31,7 +31,7 @@ proc emit*(s: Stream; text: string) =
   ## Writes text exactly as given, as one call.
   if text.len == 0: return
   let h = getStdHandle(if s == sOut: stdOutputHandle else: stdErrorHandle)
-  if h == nil or h == invalidHandleValue: return
+  if pointer(h) == nil or pointer(h) == invalidHandleValue: return
   var mode: DWORD
   if getConsoleMode(h, addr mode) != 0:
     let w = toWide(text)
@@ -45,7 +45,7 @@ proc consoleWidth*(s: Stream): int =
   ## Columns of the console window behind the stream, or 0 when it is not a
   ## console (a file or a pipe).
   let h = getStdHandle(if s == sOut: stdOutputHandle else: stdErrorHandle)
-  if h == nil or h == invalidHandleValue: return 0
+  if pointer(h) == nil or pointer(h) == invalidHandleValue: return 0
   var mode: DWORD
   if getConsoleMode(h, addr mode) == 0: return 0
   var info: ConsoleScreenBufferInfo

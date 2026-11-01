@@ -1,0 +1,1 @@
+windd: opening target out.bin: the file is read-only (error 5)

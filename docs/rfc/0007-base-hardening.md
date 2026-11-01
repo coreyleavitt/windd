@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0007"
 title      = "RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land"
-state      = "ready"
+state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
@@ -13,7 +13,7 @@ blocked_by = ["0001"]
 [[slice]]
 id    = "s0a"
 title = "Pure goldens from the first-commit exe: help text, every refusal message, summary and progress vectors with a fixed Duration, committed before any slice changes output"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "Creates tests/golden/ and tests/unit/t_golden.nim (both new). Captured from the exe built at the commit s0a lands on, which is 0007's first commit and already contains R1h1-R1h3: `windd --help` (the text help.nim renders); every refusal message (one vector per refusal site in spelling, admit, plan and operands) and every exit-1 and exit-2 text produced outside those four modules (openplan.nim:49-56 `identityUnreadable` and `targetNoIdentity`; win32file.nim:141-146 the dangling link, :170-173 the stream on a link, :201-202 the read-only target; cli.nim:33-34 and :65-70 `emptyTargetNote` and `stoppedBeforeCopy`, :276-278 the install failure; errors.nim:79 `interruptedWhileOpening`, :84-86 `badArgumentMsg`, :95 `targetChangedMsg`), because s11a1, s29b and s17b claim them byte-identical; the summary and progress line vectors, rendered with a fixed Duration so no clock enters; and the inventory render from a fixed value (a mapped disk, an unmapped section and a ListFailure row), because s2a, s11c2, s12b, s14c and s19b claim list byte-identity and only a host regex pins it today. t_golden.nim compares the pure renderers to those files and has no I/O beyond reading them. Modules: none in src/windd. Every later byte-identical claim in this RFC is asserted against these files; the deliberate differences are s2b's exit-6 help line and s11c2's unmapped-row cause, which those slices regenerate and state. Needs: none (first commit). Gate: tests/unit/t_golden.nim."
 

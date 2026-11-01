@@ -1,0 +1,1 @@
+windd: source and target are the same file and their ranges overlap with the target ahead of the source: a forward copy would overwrite bytes it has not read yet

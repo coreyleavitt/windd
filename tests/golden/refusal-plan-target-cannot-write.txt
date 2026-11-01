@@ -1,0 +1,1 @@
+windd: the target does not support writing: out.bin

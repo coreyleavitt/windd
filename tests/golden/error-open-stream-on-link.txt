@@ -1,0 +1,1 @@
+windd: opening target out.bin: the target names a new stream of a symbolic link or junction; windd does not create a stream on a link

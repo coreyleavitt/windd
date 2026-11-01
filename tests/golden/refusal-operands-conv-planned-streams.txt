@@ -1,0 +1,1 @@
+windd: conv=sparse is not supported yet (planned: RFC-0006, streams and images)

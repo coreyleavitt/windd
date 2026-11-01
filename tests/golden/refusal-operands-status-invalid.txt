@@ -1,0 +1,6 @@
+windd: invalid status level: bogus
+usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]
+             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]
+             [--transfer-size=N]
+       windd list
+       windd --help | --version

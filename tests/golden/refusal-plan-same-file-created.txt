@@ -1,0 +1,1 @@
+windd: source and target are the same file (copying a file onto itself needs conv=notrunc); the empty target out.bin was created

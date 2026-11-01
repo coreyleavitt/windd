@@ -1,0 +1,295 @@
+## The golden vectors: every user-visible text the base renders today, as
+## (file name, text) pairs. t_golden compares them to tests/golden/*.txt;
+## golden_regen writes those files from them. The files are the pin, so a
+## slice that changes a text on purpose regenerates the file and says so in
+## its commit.
+##
+## Each text is what the exe prints, framing included ("windd: ", the newline,
+## the synopsis after a usage error). The three one-line frames below
+## (`usageLine`, `parseText`, `complained`) are the exe's own, which cli.nim
+## keeps inside procs that write to the stream; the exe-side e2e tests cover
+## that framing end to end. Five texts are produced by code that only writes:
+## they are captured from a child process running the real procs (see
+## `childMain`). Three are produced by a real file open, in a scratch
+## directory, because their wording sits inline in the opener.
+
+import std/[options, os, osproc, strutils, times]
+import vendor/results
+import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands,
+              outcome, plan, probe, progress, spelling, stop, summary, wide, win32file]
+import windd/cli {.all.}
+import scratch
+
+type Vector* = tuple[name, text: string]
+
+const childVar = "WINDD_GOLDEN_CHILD"
+
+proc goldenDir*(): string = currentSourcePath().parentDir.parentDir / "golden"
+
+# ---- the exe's frames -----------------------------------------------------
+
+proc usageLine(msg: string): string = "windd: " & msg & "\n"
+  ## cli.usageFail
+
+proc parseText(e: UsageError): string =
+  ## runCli, on a parse failure.
+  result = if e.msg.len > 0: "windd: " & e.msg & "\n" else: ""
+  if e.showUsage: result.add usageSynopsis & "\n"
+
+proc complained(e: WinddError; spelling: string; note = ""): string =
+  ## cli.complain
+  var v = e
+  if v.endpoint.len == 0: v.endpoint = spelling
+  "windd: " & $v & note & "\n"
+
+# ---- children: the texts only a writer produces ---------------------------
+
+proc childMain*() =
+  ## Run first by every program that uses the vectors. In the child it runs
+  ## one real proc, which writes its text to stderr, and exits.
+  let mode = getEnv(childVar)
+  if mode.len == 0: return
+  case mode
+  of "stopped-plain": discard stoppedBeforeCopy("out.bin", false)
+  of "stopped-created": discard stoppedBeforeCopy("out.bin", true)
+  of "install-failure":
+    proc failing(): uint32 = 5
+    discard runCli(@["if=in.bin", "of=out.bin"], failing)
+  else: quit "unknown golden child mode: " & mode, 99
+  quit 0
+
+proc fromChild(mode: string): string =
+  putEnv(childVar, mode)
+  defer: delEnv(childVar)
+  let (text, code) = execCmdEx(quoteShell(getAppFilename()), {poStdErrToStdOut})
+  doAssert code == 0, "golden child " & mode & " exited " & $code & ": " & text
+  text
+
+# ---- spelling, admit, plan, operands --------------------------------------
+
+proc spellingVectors(): seq[Vector] =
+  for (name, s) in [("stdio", "-"), ("bad-disk", "disk:x"), ("bad-volume", "vol:??"),
+                    ("drive-relative", "C:"),
+                    # GetFullPathNameW refuses a path over 32767 characters.
+                    ("invalid-path", repeat('x', 33000))]:
+    let r = classify(s)
+    doAssert r.isErr, name
+    result.add ("refusal-spelling-" & name, usageLine(r.error.msg))
+
+proc admitVectors(): seq[Vector] =
+  template src(name, spelling: string; kind: ObjectKind) =
+    result.add ("refusal-admit-source-" & name, usageLine(admitSource(spelling, kind).error.msg))
+  template dst(name, spelling: string; kind: ObjectKind) =
+    result.add ("refusal-admit-target-" & name, usageLine(admitTarget(spelling, kind).error.msg))
+  src("null", "nul", okNull)
+  src("directory", "C:\\data", okDirectory)
+  src("pipe", "\\\\.\\pipe\\p", okPipe)
+  src("char-device", "\\\\.\\COM1", okCharDevice)
+  dst("device", "\\\\.\\PhysicalDrive1", okStorageDevice)
+  dst("directory", "C:\\data", okDirectory)
+  dst("pipe", "\\\\.\\pipe\\p", okPipe)
+  dst("char-device", "\\\\.\\COM1", okCharDevice)
+  result.add ("refusal-admit-target-spelling",
+              usageLine(deviceTargetRefusal("disk:1").msg))
+
+proc fileId(n: uint8; source = idFileId): Identity =
+  var f = FileIdentity(volume: 7, source: source)
+  f.fileId[0] = n
+  known(f)
+
+proc side(role: Role; length = some(4096'i64); caps = {cRead, cWrite};
+          identity = fileId(1); maxTransfer = int.high): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: length, unit: 512, maxTransfer: maxTransfer),
+               caps: caps, identity: identity)
+
+proc planVectors(): seq[Vector] =
+  proc refused(name: string; r: PlanRequest; src, dst: EndpointInfo;
+               created = false): Vector =
+    let p = plan(r, src, dst)
+    doAssert p.isErr, name
+    ("refusal-plan-" & name, usageLine(planRefusalText(p.error, "in.bin", "out.bin", created)))
+  let base = PlanRequest(count: some(1024'i64))
+  result.add refused("source-unverifiable", base, side(rSrc, identity = unverifiable()),
+                     side(rDst, identity = fileId(2)))
+  result.add refused("target-unverifiable", base, side(rSrc, identity = fileId(1)),
+                     side(rDst, identity = unverifiable()))
+  result.add refused("source-cannot-read", base, side(rSrc, caps = {}), side(rDst))
+  result.add refused("target-cannot-write", base, side(rSrc), side(rDst, caps = {cRead}))
+  result.add refused("transfer-too-small", base, side(rSrc, maxTransfer = 256), side(rDst))
+  result.add refused("no-length", PlanRequest(), side(rSrc, length = none(int64)),
+                     side(rDst, identity = fileId(2)))
+  result.add refused("same-file", base, side(rSrc), side(rDst))
+  result.add refused("overlap", PlanRequest(notrunc: true, dstOff: 512, count: some(2048'i64)),
+                     side(rSrc), side(rDst))
+  result.add refused("target-cannot-read", PlanRequest(dstOff: 100, notrunc: true,
+                     count: some(1024'i64)), side(rSrc), side(rDst, caps = {cWrite},
+                     identity = fileId(2)))
+  # A refusal after the open created the target says so (F109).
+  result.add refused("same-file-created", base, side(rSrc), side(rDst), created = true)
+  result.add ("warning-skip-past-end",
+              skipWarning("skip=10", "in.bin", 5120, some(4096'i64), false).get & "\n")
+
+proc operandsVectors(): seq[Vector] =
+  proc text(args: openArray[string]): string =
+    let p = parse(args)
+    if p.isErr: return parseText(p.error)
+    let r = toPlanRequest(p.get)
+    doAssert r.isErr, "no refusal for " & args.join(" ")
+    usageLine(r.error.msg)
+  const copy = ["if=in.bin", "of=out.bin"]
+  for (name, args) in [
+      ("no-arguments", newSeq[string]()),
+      ("list-with-arguments", @["list", "x"]),
+      ("number-invalid", @["bs=abc"]),
+      ("number-too-large", @["bs=99999999999999999999"]),
+      ("number-below-minimum", @["bs=0"]),
+      ("transfer-size-too-large", @["--transfer-size=2T"]),
+      ("unrecognized-option", @["--bogus"]),
+      ("unrecognized-operand-bare", @["foo"]),
+      ("unrecognized-operand-named", @["foo=bar"]),
+      ("source-empty", @["if="]),
+      ("target-empty", @["of="]),
+      ("input-flag-invalid", @["iflag=bogus"]),
+      ("output-flag-out-of-scope", @["oflag=append"]),
+      ("output-flag-invalid", @["oflag=bogus"]),
+      ("conv-planned-rescue", @["conv=noerror"]),
+      ("conv-planned-streams", @["conv=sparse"]),
+      ("conv-out-of-scope", @["conv=ascii"]),
+      ("conv-invalid", @["conv=bogus"]),
+      ("status-invalid", @["status=bogus"]),
+      ("missing-source", @["of=out.bin"]),
+      ("missing-target", @["if=in.bin"]),
+      ("excl-and-nocreat", @copy & "conv=excl,nocreat"),
+      ("direct-and-nocache-input", @copy & "iflag=direct,nocache"),
+      ("direct-and-nocache-output", @copy & "oflag=direct,nocache"),
+      ("skip-overflow", @copy & "skip=9999999999999999"),
+      ("seek-overflow", @copy & "seek=9999999999999999")]:
+    result.add ("refusal-operands-" & name, text(args))
+
+# ---- errors outside those modules -----------------------------------------
+
+proc errorVectors(): seq[Vector] =
+  let unread = targetPlan(tdAlways, TargetPin(seen: pkUnidentified))
+  doAssert unread.isErr
+  result.add ("error-identity-unreadable", complained(unread.error, "out.bin"))
+  result.add ("error-interrupted-while-opening", complained(stoppedAt(rSrc), "in.bin"))
+  result.add ("error-interrupted-created",
+              complained(stoppedAt(rDst), "out.bin", emptyTargetNote("out.bin")))
+  result.add ("error-target-changed",
+              complained(WinddError(kind: ekTargetChanged, op: opOpen, role: rDst), "out.bin"))
+  result.add ("error-bad-argument", usageLine(badArgumentMsg(3)))
+  result.add ("error-stopped-before-copy", fromChild("stopped-plain"))
+  result.add ("error-stopped-before-copy-created", fromChild("stopped-created"))
+  result.add ("error-ctrlc-install-failure", fromChild("install-failure"))
+
+proc openVectors(): seq[Vector] =
+  ## The three wordings that sit inline in win32file's opener, from real opens.
+  let dir = scratchDir("windd-golden", "open")
+  proc openAs(path: string; pin: TargetPin): Result[Win32File, WinddError] =
+    let r = openTargetFile(path, "out.bin", pin, noStop())
+    if r.isOk: ok(r.get) else: err(r.error.err)
+  # A symbolic link to nothing.
+  let dangling = dir / "dangling.bin"
+  let (o, c) = execCmdEx("cmd /c mklink \"" & dangling & "\" \"" & dir / "gone.bin" & "\"")
+  doAssert c == 0, "mklink failed (privilege?): " & o
+  let a = openAs(classify(dangling).get.path, TargetPin(seen: pkAbsent))
+  doAssert a.isErr
+  result.add ("error-open-dangling-link", complained(a.error, "out.bin"))
+  # A new stream named through a junction.
+  createDir(dir / "victim")
+  let (o2, c2) = execCmdEx("cmd /c mklink /J \"" & dir / "junction" & "\" \"" &
+                           dir / "victim" & "\"")
+  doAssert c2 == 0, "mklink /J failed: " & o2
+  let s = openAs(classify(dir / "junction:s").get.path, TargetPin(seen: pkAbsent))
+  doAssert s.isErr
+  result.add ("error-open-stream-on-link", complained(s.error, "out.bin"))
+  # A read-only file.
+  let ro = dir / "readonly.bin"
+  writeFile(ro, "x")
+  setFilePermissions(ro, {fpUserRead})
+  let spec = classify(ro).get
+  let pin = targetPin(probe(spec.path, rDst, noStop()).get)
+  let r = openAs(spec.path, pin)
+  setFilePermissions(ro, {fpUserRead, fpUserWrite})
+  doAssert r.isErr
+  result.add ("error-open-read-only", complained(r.error, "out.bin"))
+
+# ---- help, summary, progress, list ----------------------------------------
+
+proc summaryVectors(): seq[Vector] =
+  func secs(s: float): Duration = initDuration(milliseconds = int(s * 1000))
+  for (name, bytes, ibs, obs, elapsed, status) in [
+      ("default", 3 * 512 + 17'i64, 512, 512, secs(2), stDefault),
+      ("unequal-blocks", 9000'i64, 512, 4096, secs(1), stDefault),
+      ("noxfer", 4096'i64, 512, 512, secs(1), stNoxfer),
+      ("none", 4096'i64, 512, 512, secs(1), stNone),
+      ("zero-bytes-no-time", 0'i64, 512, 512, DurationZero, stDefault),
+      ("one-byte", 1'i64, 512, 512, secs(1), stDefault),
+      ("below-a-kilobyte", 999'i64, 512, 512, secs(1), stDefault),
+      ("kilobyte-only-si", 1000'i64, 512, 512, secs(1), stDefault),
+      ("fractional-seconds", 1048576'i64, 4096, 4096, secs(1.5), stDefault),
+      ("gibibytes", 5368709137'i64, 1048576, 1048576, secs(90), stDefault)]:
+    result.add ("summary-" & name,
+                render(Outcome(bytesIn: bytes, bytesOut: bytes), ibs, obs, elapsed, status))
+
+proc progressVectors(): seq[Vector] =
+  func ms(n: int): Duration = initDuration(milliseconds = n)
+  # A redirected stream: whole lines, one per interval, none between.
+  var p = initProgress(ms(1000))
+  var t = ""
+  for (at, bytes) in [(500, 10'i64), (1000, 1048576), (1400, 2000000), (2600, 5000000)]:
+    t.add p.tick(bytes, ms(at), 0)
+  t.add p.finish()
+  result.add ("progress-redirected", t)
+  # A console: redrawn in place, clipped to one short of the width, ended by
+  # finish with a newline.
+  var c = initProgress(ms(1000))
+  var u = ""
+  for (at, bytes) in [(1000, 1048576'i64), (2000, 123456789), (3000, 5)]:
+    u.add c.tick(bytes, ms(at), 40)
+  u.add c.finish()
+  result.add ("progress-console-clipped", u)
+
+proc listVectors(): seq[Vector] =
+  func vol(guid: string; mounts: seq[string]; extents: seq[tuple[disk: int, off, len: int64]];
+           problem = ""): VolumeInfo =
+    VolumeInfo(guidPath: "\\\\?\\Volume{" & guid & "}\\", mountPoints: mounts,
+               extents: extents, problem: problem)
+  const mib = 1024'i64 * 1024
+  let disks = @[
+    DiskInfo(number: 0, vendor: "ACME", product: "FastDisk", serial: "SN0001",
+             size: 512'i64 * 1024 * mib, bus: btNvme, removable: false,
+             logicalSector: 512, physicalSector: 4096, maxTransfer: 2 * int(mib),
+             volumes: @[vol("11111111-2222-3333-4444-555555555555", @["C:\\"],
+                            @[(0, mib, 100 * mib)]),
+                        vol("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", @[],
+                            @[(0, 101 * mib, 10 * mib), (1, 0, 5 * mib)])]),
+    DiskInfo(number: 1, vendor: "", product: "", serial: "", size: 32'i64 * 1024 * mib,
+             bus: btUsb, removable: true, logicalSector: 512, physicalSector: 512,
+             maxTransfer: int(mib),
+             problem: "reading device properties: Access is denied (error 5)")]
+  let unmapped = @[
+    vol("01234567-89ab-cdef-0123-456789abcdef", @["D:\\"], @[]),
+    vol("fedcba98-7654-3210-fedc-ba9876543210", @[], @[],
+        "opening volume: The device is not ready (error 21)")]
+  let unreadable = @[Unreadable(name: "\\\\?\\usbstor#disk&ven_x#1#{guid}",
+                                problem: "opening: Access is denied (error 5)")]
+  result.add ("list-wide", render(disks, 120, unmapped, unreadable))
+  result.add ("list-clipped", render(disks, 60, unmapped, unreadable))
+  result.add ("list-unclipped", render(disks, 0, unmapped, unreadable))
+  result.add ("list-empty", render(@[], 120))
+  result.add ("list-failure",
+              usageLine($ListFailure(step: "enumerating volumes (FindFirstVolumeW)", code: 5,
+                                     text: "Access is denied")))
+
+proc vectors*(): seq[Vector] =
+  result.add ("help", helpText)
+  result.add spellingVectors()
+  result.add admitVectors()
+  result.add planVectors()
+  result.add operandsVectors()
+  result.add errorVectors()
+  result.add openVectors()
+  result.add summaryVectors()
+  result.add progressVectors()
+  result.add listVectors()

@@ -1,0 +1,13 @@
+DISK       SIZE         BYTES  BUS   REM  LOG  PHYS  MAXXFER  VENDOR  PRODUCT   SERIAL
+disk:0  512 GiB  549755813888  NVMe  no   512  4096  2.0 MiB  ACME    FastDisk  SN0001
+  vol:C                                       off   1048576  len 104857600  C:\
+  vol:{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}  off 105906176  len  10485760  spanned with disk 1  -
+disk:1   32 GiB   34359738368  USB   yes  512   512  1.0 MiB  -       -         -
+  ! reading device properties: Access is denied (error 5)
+
+volumes not mapped to a disk:
+  vol:D  D:\  not on a disk
+  vol:{fedcba98-7654-3210-fedc-ba9876543210}  -  opening volume: The device is not ready (error 21)
+
+disk interfaces that could not be read:
+  \\?\usbstor#disk&ven_x#1#{guid}  opening: Access is denied (error 5)

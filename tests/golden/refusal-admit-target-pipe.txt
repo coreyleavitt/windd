@@ -1,0 +1,1 @@
+windd: pipes and character devices are not supported (planned: RFC-0006, streams): \\.\pipe\p

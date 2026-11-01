@@ -44,14 +44,16 @@ type
       ## The probe an open makes again to tell a dangling link from a leaf that
       ## appeared; a test makes it fail or stop. It is the probe short of its
       ## exit, so the open's own exit stays the one conversion.
-    readback*: proc (spelling: string; info: var HandleInfo)
+    readback*: proc (spelling: string; info: var HandleInfo): uint32
       ## After the open handle's size, attributes, mode and identity are read:
       ## a test replaces what a provider could not have answered (an identity
-      ## no query can establish), which no filesystem of a container does.
+      ## no query can establish), which no filesystem of a container does. A
+      ## nonzero code is a query of the handle that failed, or that the stop
+      ## aborted, once the file exists.
 
 proc realHooks*(): OpenHooks =
   OpenHooks(
-    readback: proc (spelling: string; info: var HandleInfo) = discard,
+    readback: proc (spelling: string; info: var HandleInfo): uint32 = 0,
     probeHandle: proc (spelling: string; h: Handle): Handle = h,
     reprobe: proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
       probeSteps(path, role, stop),
@@ -306,7 +308,10 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   var owned = OsHandle(h: h)
   if role == rDst: through(verifyIsFile(h, role, stop))
   var hi = through(readInfo(h, role, spelling, stop))
-  hooks.readback(spelling, hi)
+  let rb = hooks.readback(spelling, hi)
+  if rb != 0:
+    if stop.aborted(rb): return err(Stopped())
+    return failed(fatal(win32Error(opOpen, role, 0, rb, spelling)))
   through(settle(afterInfo(plan, hi.identity), role, spelling))     # step 4
   # From here the handle is known, so a refusal carries what it was: the pin
   # for the buffered reopen of what this run opened or created.
@@ -352,7 +357,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                hooks: OpenHooks; stop: StopSignal; made: var bool): Asked[Win32File] =
   ## Unbuffered first. Only a refusal at the open or at the open-time probe,
   ## with the codes `fallsBack` accepts, reopens the same file buffered; any
-  ## other failure is the caller's. `made` is whether the first open created the
+  ## other failure is the caller's. `made` is whether an open created the
   ## file, which stays true through a reopen that then fails: it is how a stopped
   ## open can say that an empty target was left behind.
   let role = plan.role
@@ -382,11 +387,13 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
       e.endpoint = spelling
       return failed(e)
     again = reopenPinned(plan, refused.opened.get)
-  var remade = false      # only the first open's creation is reported
-  let second = ?openOnce(path, spelling, again, bfBuffered, refused.err.msg,
-                         made, hooks, stop, remade)
-  if second.isErr: return failed(second.error.err)
-  answered(second.get)
+  var remade = false
+  let second = openOnce(path, spelling, again, bfBuffered, refused.err.msg,
+                        made, hooks, stop, remade)
+  made = made or remade     # a reopen that created the file leaves it there too
+  let s = ?second
+  if s.isErr: return failed(s.error.err)
+  answered(s.get)
 
 proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
                  hooks: OpenHooks; stop: StopSignal): Result[Win32File, Setback] =

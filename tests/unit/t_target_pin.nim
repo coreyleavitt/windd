@@ -232,6 +232,23 @@ suite "an open that created the target says so (R4a, F91)":
     check r.error.err.kind == ekTargetChanged
     check r.error.created
 
+  test "a stop after the buffered reopen created the file reports it, the first open having made nothing":
+    let path = fresh("reopenstop") / "t.bin"
+    let ts = newTestStop()
+    var hooks = realHooks()
+    hooks.refuseOpen = proc (spelling: string): uint32 = 87'u32      # the first open is refused
+    var opens = 0
+    hooks.beforeOpen = proc (spelling: string; role: Role) = inc opens
+    hooks.readback = proc (spelling: string; info: var HandleInfo): uint32 =
+      ts.trigger()                         # read once, of the reopen's handle
+      995'u32                              # the cancelled call
+    let r = openRaw(path, hooks, ts.sig)
+    check opens == 2
+    check r.isErr
+    check r.error.kind == sbStopped
+    check r.error.created
+    check fileExists(path) and getFileSize(path) == 0
+
   test "an open of an existing target created nothing":
     let path = fresh("existing") / "t.bin"
     writeFile(path, "OLD")
@@ -287,8 +304,9 @@ suite "the buffered reopen of a file whose identity was never read (F105)":
     let path = fresh("noidreopen") / "t.bin"
     var hooks = realHooks()
     hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
-    hooks.readback = proc (spelling: string; info: var HandleInfo) =
+    hooks.readback = proc (spelling: string; info: var HandleInfo): uint32 =
       info.identity = Identity(kind: idUnverifiable)
+      0'u32
     let r = openTargetFile(path, path, pinOf(path), hooks = hooks, stop = noStop())
     check r.isErr
     check r.error.err.kind == ekTargetRefused
@@ -522,8 +540,9 @@ suite "the open table, for what no other test reaches (F96)":
     let path = fresh("pinnednoid") / "t.bin"
     writeFile(path, "DATA")
     var hooks = realHooks()
-    hooks.readback = proc (s: string; info: var HandleInfo) =
+    hooks.readback = proc (s: string; info: var HandleInfo): uint32 =
       info.identity = Identity(kind: idUnverifiable)
+      0'u32
     let r = openPinned(path, hooks)
     check r.isChanged
     check readFile(path) == "DATA"

@@ -62,7 +62,7 @@ body  = "Evidenced before this slice: the compiler's config (C:/nim/2.2.10-patch
 [[slice]]
 id    = "s3a"
 title = "elevationHintApplies: one pure predicate and one combined helper used by both callers"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_elevation_hint.nim"
 body  = "errors.wantsElevationHint (errors.nim:88-93, which takes the effectful `elevated` closure) becomes `func elevationHintApplies(code: uint32; deviceEndpoint: bool): bool`; ONE combined helper in win32error.nim (`elevationHintFor`: applies, and not processIsElevated(), returns the hint) replaces the two copies of the pattern, `reportProbe` (cli.nim:57) and `deviceOpenFailure` (win32error.nim:29-35; a file open never asks, win32file.nim:203). The predicate keeps `uint32` here: s11a1 re-signs it on `Cause` (a double edit, accepted so this slice stays a pure split of purity from typing). Modules: errors.nim, win32error.nim, cli.nim. t_elevation_hint.nim keeps its vectors on the pure predicate. Output byte-identical. Needs: s2b. Gate: tests/unit/t_elevation_hint.nim."
 

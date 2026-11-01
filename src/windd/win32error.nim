@@ -2,6 +2,7 @@
 ## talks to the kernel: the error value built from a Win32 code, whether this
 ## process is elevated, and the open failure that combines them.
 
+import std/options
 import errors, wide, win32
 
 proc win32Error*(op: IoOp; role: Role; offset: int64; code: DWORD;
@@ -26,10 +27,19 @@ proc processIsElevated*(): bool =
   discard closeHandle(tok)
   not ok or elevation != 0
 
+proc elevationHintFor*(code: uint32; deviceEndpoint: bool): Option[string] =
+  ## The elevation hint for a failed open: access denied on a device endpoint
+  ## under a token that is not elevated. The token is asked only once the
+  ## predicate holds.
+  if elevationHintApplies(code, deviceEndpoint) and not processIsElevated():
+    some(elevationHint)
+  else:
+    none(string)
+
 proc deviceOpenFailure*(role: Role; spelling: string; code: DWORD): WinddError =
   ## CreateFileW refused a device endpoint. Access denied under a token that
   ## is not elevated carries the elevation hint (a file endpoint's open never
   ## does, so it uses win32Error directly).
   result = win32Error(opOpen, role, 0, code, spelling)
-  if wantsElevationHint(code, true, processIsElevated):
-    result.hint = elevationHint
+  let hint = elevationHintFor(code, true)
+  if hint.isSome: result.hint = hint.get

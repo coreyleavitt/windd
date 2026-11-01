@@ -239,7 +239,7 @@ suite "elevation hint (s17): the container is elevated, so none appears":
   ##
   ## What these vectors do and do not prove. Every `hintText notin err` check
   ## here is satisfied by ANY implementation, because under an elevated token
-  ## wantsElevationHint is false whatever the endpoint kind or spelling: a
+  ## the hint is withheld whatever the endpoint kind or spelling: a
   ## decision that hints on every device, or on every file, still passes them.
   ## They are NOT mutation killers for the hint. They prove only the other
   ## facts asserted beside it: the exit code (2), `(error 5)`, the message
@@ -273,7 +273,7 @@ suite "elevation hint (s17): the container is elevated, so none appears":
     # from the trace, which proves the denial came from the probe and not from
     # the later open.
     # Limit (by construction: the token here is elevated, so
-    # wantsElevationHint is false whatever isDeviceEndpoint says): passing
+    # the hint is withheld whatever isDeviceEndpoint says): passing
     # `true` for it at cli.nim's source complainProbe leaves this vector green.
     # It proves the probe-stage denial (exit 2, error 5, no probe line) and the
     # message, and NOT the absence of the hint, which is killable only under a

@@ -54,8 +54,8 @@ proc reportProbe(e: WinddError; spec: EndpointSpec): int =
   ## is, so the spelling decides whether access denied carries the elevation
   ## hint (a Mount-DiskImage volume refuses the probe itself).
   var v = e
-  if wantsElevationHint(v.code, isDeviceEndpoint(spec), processIsElevated):
-    v.hint = elevationHint
+  let hint = elevationHintFor(v.code, isDeviceEndpoint(spec))
+  if hint.isSome: v.hint = hint.get
   report(v, spec.spelling)
 
 proc usageFail(msg: string): int =

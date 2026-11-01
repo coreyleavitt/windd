@@ -112,12 +112,11 @@ proc badArgumentMsg*(position: int): string =
   ## A command-line argument that is not valid UTF-16 (usage error, exit 1).
   "argument " & $position & " is not valid Unicode (unpaired surrogate)"
 
-proc wantsElevationHint*(code: uint32; deviceEndpoint: bool;
-                         elevated: proc (): bool): bool =
-  ## ERROR_ACCESS_DENIED (5) opening a device endpoint under a token that is
-  ## not elevated. `elevated` is asked only once the other two conditions hold,
-  ## so no token query is made on any other error.
-  code == 5'u32 and deviceEndpoint and not elevated()
+func elevationHintApplies*(code: uint32; deviceEndpoint: bool): bool =
+  ## ERROR_ACCESS_DENIED (5) opening a device endpoint. Whether the token is
+  ## elevated is the caller's question (`win32error.elevationHintFor` asks it
+  ## only once this holds, so no token query is made on any other error).
+  code == 5'u32 and deviceEndpoint
 
 const targetChangedMsg = "target changed while opening"
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"

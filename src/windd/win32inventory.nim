@@ -203,8 +203,8 @@ proc diskExtents(h: Handle): tuple[extents: Extents, problem: string] =
         result.extents = ex.get.extents
       return
     let e = q.error.cause
-    if not e.isWin32(ERROR_MORE_DATA):
-      if not e.isWin32(ERROR_INVALID_FUNCTION):
+    if not e.isWin32(Win32Code(ERROR_MORE_DATA)):
+      if not e.isWin32(Win32Code(ERROR_INVALID_FUNCTION)):
         result.problem = problemText(step, e)
       return
     # The failed call reports no byte count, but fills NumberOfDiskExtents.
@@ -284,7 +284,7 @@ proc partitionTable(disks: openArray[int]): seq[PartitionEntry] =
         returned = q.get
         break
       let e = q.error.cause
-      if not e.isWin32(ERROR_INSUFFICIENT_BUFFER) and not e.isWin32(ERROR_MORE_DATA): break
+      if not e.isWin32(Win32Code(ERROR_INSUFFICIENT_BUFFER)) and not e.isWin32(Win32Code(ERROR_MORE_DATA)): break
       buf = newSeq[byte](buf.len * 2)
     if returned < 0: continue
     for p in parseDriveLayout(buf, returned):

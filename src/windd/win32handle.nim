@@ -22,17 +22,13 @@ type
     size*: Option[int64]    ## GetFileSizeEx; files only
     identity*: Identity     ## files only; idNotApplicable for a device
 
-proc ntOk*(status: int32): bool =
-  ## Success, or the warning that a long name was truncated into the buffer.
-  status >= 0 or status == STATUS_BUFFER_OVERFLOW
-
 # The stop-aware wait's adapter for an Nt request on an overlapped handle: the
 # file object is what signals, and the IOSB is what answers.
 
 type NtRequest = (Handle, ptr IoStatusBlock)
 
-proc iosbStatus(p: NtRequest): int32 =
-  cast[int32](cast[uint](p[1].status) and 0xFFFFFFFF'u)
+proc iosbStatus(p: NtRequest): NtStatus =
+  NtStatus(uint32(cast[uint](p[1].status) and 0xFFFFFFFF'u))
 
 proc pending(p: NtRequest): bool =
   ## The zero-timeout wait makes a handle the OS refuses to wait on not pending:
@@ -43,7 +39,7 @@ proc wake(p: NtRequest): Waitable = Waitable(p[0])
 
 proc cancel(p: NtRequest) = discard cancelIoEx(p[0], nil)
 
-proc answer(p: NtRequest): int32 =
+proc answer(p: NtRequest): NtStatus =
   ## The rule of F71 and F101: a pending status is never read as the answer. An
   ## IOSB still pending once the wait is over means the wait was refused.
   let status = iosbStatus(p)
@@ -57,8 +53,8 @@ proc settle(p: NtRequest): Settled =
   elif ntOk(status): sdOk
   else: sdFailed
 
-proc settled*(h: Handle; iosb: var IoStatusBlock; status: int32;
-              stop: StopSignal): Answer[int32] =
+proc settled*(h: Handle; iosb: var IoStatusBlock; status: NtStatus;
+              stop: StopSignal): Answer[NtStatus] =
   ## An Nt query on an overlapped handle may answer STATUS_PENDING: the
   ## request completes later and signals the file object. Wait for it, then
   ## read the status the kernel left in the IOSB. A synchronous handle never
@@ -80,14 +76,14 @@ proc settled*(h: Handle; iosb: var IoStatusBlock; status: int32;
   ok(final)
 
 proc ntQueryFile*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
-                  cls: int32; stop: StopSignal): Answer[int32] =
+                  cls: int32; stop: StopSignal): Answer[NtStatus] =
   ## NtQueryInformationFile that is safe on an overlapped handle.
-  settled(h, iosb, ntQueryInformationFile(h, addr iosb, info, length, cls), stop)
+  settled(h, iosb, NtStatus(cast[uint32](ntQueryInformationFile(h, addr iosb, info, length, cls))), stop)
 
 proc ntQueryVolume*(h: Handle; iosb: var IoStatusBlock; info: pointer; length: uint32;
-                    cls: int32; stop: StopSignal): Answer[int32] =
+                    cls: int32; stop: StopSignal): Answer[NtStatus] =
   ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
-  settled(h, iosb, ntQueryVolumeInformationFile(h, addr iosb, info, length, cls), stop)
+  settled(h, iosb, NtStatus(cast[uint32](ntQueryVolumeInformationFile(h, addr iosb, info, length, cls))), stop)
 
 proc queryIdentity*(h: Handle; stop: StopSignal): Answer[Option[FileIdentity]] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
@@ -118,10 +114,10 @@ proc queryIdentity*(h: Handle; stop: StopSignal): Answer[Option[FileIdentity]] =
                                 stream: stream, source: idFileId)))
   # A query the stop cancelled is the stop; it is not "FileIdInfo unsupported",
   # which would fall through to the weaker index identity.
-  if stop.aborted(win32Cause(getLastError())): return err(Stopped())
+  if stop.aborted(win32Cause(Win32Code(getLastError()))): return err(Stopped())
   var bh: ByHandleFileInformation
   if getFileInformationByHandle(h, addr bh) == 0:
-    if stop.aborted(win32Cause(getLastError())): return err(Stopped())
+    if stop.aborted(win32Cause(Win32Code(getLastError()))): return err(Stopped())
     return ok(none(FileIdentity))
   ok(some(indexIdentity(bh.volumeSerialNumber, bh.fileIndexLow, bh.fileIndexHigh, stream)))
 
@@ -133,7 +129,7 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
   var iosb: IoStatusBlock
   let status = ?ntQueryFile(h, iosb, addr r.mode, uint32(sizeof r.mode),
                             FileModeInformationClass, stop)
-  if status < 0:
+  if ntFailed(status):
     return failed(WinddError(op: opOpen, role: role, endpoint: spelling,
                              cause: ntCause("NtQueryInformationFile", status)))
   var basic: FileBasicInfo
@@ -141,7 +137,7 @@ proc queryHandleInfo*(h: Handle; role: Role; spelling: string;
                                              DWORD(sizeof basic)) != 0
   if basicOk:
     r.attrs = basic.fileAttributes
-  elif stop.aborted(win32Cause(getLastError())):
+  elif stop.aborted(win32Cause(Win32Code(getLastError()))):
     return err(Stopped())
   case kind
   of hkDeviceObject:

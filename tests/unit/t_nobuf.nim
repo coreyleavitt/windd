@@ -8,18 +8,18 @@ import ../support/scratch
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
     for phase in [phOpen, phProbe]:
-      check fallsBack(win32Cause(87'u32), phase)
-      check fallsBack(win32Cause(50'u32), phase)
+      check fallsBack(win32Cause(Win32Code(87)), phase)
+      check fallsBack(win32Cause(Win32Code(50)), phase)
       for code in [0'u32, 2, 3, 5, 32, 38, 112, 1117, 1784]:
-        check not fallsBack(win32Cause(code), phase)
+        check not fallsBack(win32Cause(Win32Code(code)), phase)
       # Only a Win32 code is one of the two: an NTSTATUS of the same number is not,
       # and neither are windd's own words.
-      check not fallsBack(Cause(origin: oNt, status: 87), phase)
+      check not fallsBack(Cause(origin: oNt, status: NtStatus(87)), phase)
       check not fallsBack(ownCause("87"), phase)
 
   test "a failure during the transfer never falls back":
     for code in [87'u32, 50, 5, 0, 1117]:
-      check not fallsBack(win32Cause(code), phTransfer)
+      check not fallsBack(win32Cause(Win32Code(code)), phTransfer)
 
 suite "direct refusal":
   test "names the operand of the role and keeps the system reason":
@@ -75,12 +75,12 @@ suite "an injected transfer error settles the record (F61)":
     check d.start(io, ioRead, int64(unit), unit, buf.data) in {stDone, stPending}
     let first = d.finish(io)
     check first.isErr
-    check first.error.cause.code == 87'u32
+    check first.error.cause.code == errInvalidParameter
     check io.state == ioSettled
     check io.res.isErr
     let second = d.finish(io)
     check second.isErr
-    check second.error.cause.code == 87'u32
+    check second.error.cause.code == errInvalidParameter
 
 suite "a decorator shares the endpoint's one facts value (F61, F81)":
   test "the wrapper's facts are the wrapped endpoint's, whatever they hold":

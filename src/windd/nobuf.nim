@@ -14,15 +14,11 @@ type
                  ## unit query and the one-unit aligned probe
     phTransfer   ## any read or write of the copy itself
 
-const
-  errorNotSupported* = 50'u32          # ERROR_NOT_SUPPORTED
-  errorInvalidParameter* = 87'u32      # ERROR_INVALID_PARAMETER
-
 proc fallsBack*(c: Cause; phase: OpenPhase): bool =
   ## Only a refusal at open or at the probe, and only with the two codes
   ## filesystems use for it. A transfer failure is also what a wrong alignment
   ## looks like, so it is never absorbed: it stays a copy error (exit 3).
-  phase in {phOpen, phProbe} and (c.isWin32(errorInvalidParameter) or c.isWin32(errorNotSupported))
+  phase in {phOpen, phProbe} and (c.isWin32(errInvalidParameter) or c.isWin32(errNotSupported))
 
 proc directRefusal*(role: Role; reason: string): string =
   ## The open failure for a refusal that would have fallen back, when the

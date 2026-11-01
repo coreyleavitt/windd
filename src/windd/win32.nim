@@ -22,7 +22,10 @@ proc virtualAlloc*(address: pointer; size: csize_t; allocType, protect: DWORD): 
 proc virtualFree*(address: pointer; size: csize_t; freeType: DWORD): int32
   {.importc: "VirtualFree".}
 
-proc getLastError*(): DWORD {.importc: "GetLastError".}
+proc getLastErrorRaw*(): DWORD {.importc: "GetLastError".}
+
+proc getLastError*(): DWORD = getLastErrorRaw()
+  ## The layers read the code as a DWORD until each moves to `win32error.lastError`.
 
 proc getStdHandle*(which: DWORD): Handle {.importc: "GetStdHandle".}
 

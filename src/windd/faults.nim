@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, nobuf, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
+import alignedbuf, endpoint, stop, stopwait, tracewriter, wide, win32, win32error, win32file, win32io
 
 {.push raises: [].}
 
@@ -53,8 +53,6 @@ const
   runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang, fIndexDefect, fOverflowDefect}
   stallBoundMs = 60000
   swapContent* = "THEIRS"
-  errIoDevice = 1117'u32
-  errNotEnoughMemory = 8'u32
 
 proc faultTrace(line: string) {.raises: [].} =
   ## A fault announcing that it is in effect, appended to WINDD_TRACE: the
@@ -78,7 +76,7 @@ proc blockInSyncCall(announce: string): uint32 =
   if pipe == invalidHandleValue: return getLastError()
   defer: discard closeHandle(pipe)
   faultTrace announce
-  if connectNamedPipe(pipe, nil) != 0: return errorInvalidParameter   # cannot happen: no client
+  if connectNamedPipe(pipe, nil) != 0: return uint32(errInvalidParameter)   # cannot happen: no client
   getLastError()
 
 var hungPipes: Atomic[int]
@@ -177,14 +175,14 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off > 0):
     # The injected error becomes the record's outcome, so a second finish
     # returns it too (the Io contract).
-    return io.settle(IoResult.err(inContext(errorInvalidParameter,
+    return io.settle(IoResult.err(inContext(uint32(errInvalidParameter),
                                             if io.kind == ioRead: opRead else: opWrite,
                                             e.role, io.off, e.spelling)))
   real
 
 method flush*(e: FaultEndpoint): Result[void, WinddError] =
   if fFlushFail in e.faults and e.role == rDst:
-    return VoidResult.err(inContext(errIoDevice, opFlush, e.role, 0, e.spelling))
+    return VoidResult.err(inContext(uint32(errIoDevice), opFlush, e.role, 0, e.spelling))
   if fOverflowDefect in e.faults and e.role == rDst:
     # Printed so the sum is used; with --overflowChecks:off it wraps and the
     # flush goes on, which is how t_internal_error proves the cfg's line is live.
@@ -214,10 +212,10 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
     refuseOpen: proc (spelling: string): uint32 =
       let fs = parseFaults(spelling)
       if fBlockOpen in fs: blockInSyncCall("fault blockopen pending")
-      elif fNoBuf in fs: errorInvalidParameter
+      elif fNoBuf in fs: uint32(errInvalidParameter)
       else: real.refuseOpen(spelling),
     refuseProbe: proc (spelling: string): uint32 =
-      if {fProbeFail, fIoRef} * parseFaults(spelling) != {}: errorInvalidParameter
+      if {fProbeFail, fIoRef} * parseFaults(spelling) != {}: uint32(errInvalidParameter)
       else: real.refuseProbe(spelling),
     probeHandle: proc (spelling: string; h: Handle): Handle =
       if fHangProbe in parseFaults(spelling):
@@ -232,7 +230,7 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
     storage: proc (spelling: string; h: Handle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)
       if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")
-      if fUnitFail in fs: return errorInvalidParameter
+      if fUnitFail in fs: return uint32(errInvalidParameter)
       if fAssertDefect in fs: doAssert spelling.len == 0, "fault assertdefect"
       result = real.storage(spelling, h, storage)
       if result == 0 and fUnitZero in fs: storage.logicalBytesPerSector = 0)
@@ -241,5 +239,5 @@ proc faultAlloc*(dst: string): BufAlloc =
   ## The engine's buffer allocator, failing as VirtualAlloc does under a commit
   ## limit when the target's spelling says so.
   if fAllocFail in parseFaults(dst):
-    return proc (size: int): AllocResult = AllocResult.err(errNotEnoughMemory)
+    return proc (size: int): AllocResult = AllocResult.err(uint32(errNotEnoughMemory))
   newAlignedBuf

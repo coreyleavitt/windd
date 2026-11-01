@@ -187,7 +187,7 @@ proc errorVectors(): seq[Vector] =
   result.add ("error-nt-status",
               complained(WinddError(op: opOpen, role: rSrc,
                                     cause: ntCause("NtQueryVolumeInformationFile",
-                                                   cast[int32](0xC00000BB'u32))), "\\\\.\\X:"))
+                                                   NtStatus(0xC00000BB'u32))), "\\\\.\\X:"))
   result.add ("error-nt-access-denied-device",
               complained(WinddError(op: opOpen, role: rSrc, hint: elevationHint,
                                     cause: ntCause("NtQueryVolumeInformationFile",
@@ -329,7 +329,7 @@ proc listVectors(): seq[Vector] =
   result.add ("list-empty", render(@[], 120))
   result.add ("list-failure",
               usageLine($ListFailure(step: "enumerating volumes (FindFirstVolumeW)",
-                                     cause: win32Cause(5, "Access is denied"))))
+                                     cause: win32Cause(Win32Code(5), "Access is denied"))))
 
 proc vectors*(): seq[Vector] =
   result.add ("help", helpText)

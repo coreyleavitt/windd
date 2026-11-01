@@ -73,7 +73,7 @@ proc startWin32Io*(h: Handle; role: Role; spelling: string; io: Io; kind: IoKind
 
 proc pollWin32Io*(io: Io): bool =
   ## The kernel marks the status word before it signals the event.
-  io.state != ioPending or Win32Io(io).ov.internal != uint(STATUS_PENDING)
+  io.state != ioPending or Win32Io(io).ov.internal != uint(uint32(STATUS_PENDING))
 
 proc finishWin32Io*(h: Handle; role: Role; spelling: string; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res
@@ -111,7 +111,7 @@ proc overlappedOp*(h: Handle; io: Io): (Handle, ptr Overlapped) =
   (h, addr Win32Io(io).ov)
 
 proc pending*(p: (Handle, ptr Overlapped)): bool =
-  p[1].internal == uint(STATUS_PENDING)
+  p[1].internal == uint(uint32(STATUS_PENDING))
 
 proc wake*(p: (Handle, ptr Overlapped)): Waitable = Waitable(p[1].hEvent)
 

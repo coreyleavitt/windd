@@ -36,7 +36,7 @@ suite "the engine's single exit":
       if io.kind == ioRead: e.completeErr(io, lockViolation)
     let o = copy(r.p, r.src, r.dst, nil, noStop())
     check o.error.isSome
-    check o.error.get.cause.code == lockViolation
+    check o.error.get.cause.code == Win32Code(lockViolation)
     check r.src.log == @["start", "cancel", "finish"]
     check r.dst.log == @["start", "finish"]
 
@@ -77,7 +77,7 @@ suite "the engine's single exit":
     let ts = newTestStop()                            # a stop exists, never set
     let o = copy(p, src, dst, nil, ts.sig)
     check o.error.isSome
-    check o.error.get.cause.code == cancelled
+    check o.error.get.cause.code == Win32Code(cancelled)
     check not o.stopped
 
   test "a real error from the cancelled read is reported, not hidden by the stop (R3c)":
@@ -96,7 +96,7 @@ suite "the engine's single exit":
       let o = copy(r.p, r.src, r.dst, nil, ts.sig)
       check o.error.isSome
       if o.error.isSome:
-        check o.error.get.cause.code == lockViolation
+        check o.error.get.cause.code == Win32Code(lockViolation)
       check not o.stopped
 
   test "a cancel that fails still leaves both records finished (F51)":

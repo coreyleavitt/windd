@@ -18,10 +18,6 @@ type
     onRead*: proc (e: MemEndpoint; reads: int) {.closure, raises: [], gcsafe.}    # as each read is issued, before it returns data
     reads: int
 
-const
-  errInvalidParameter = 87'u32
-  errLockViolation = 33'u32
-
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
                      role: Role; length = none(int64);
                      caps = {cRead, cWrite, cResize}): MemEndpoint =

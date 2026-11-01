@@ -12,7 +12,7 @@ import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32e
 
 export probetypes
 
-proc ntError(what: string; status: int32): WinddError =
+proc ntError(what: string; status: NtStatus): WinddError =
   WinddError(op: opOpen, cause: ntCause(what, status))
 
 proc filesystemObject(h: Handle; useFsAttr: bool; stop: StopSignal): Answer[Option[bool]] =
@@ -42,7 +42,7 @@ proc classifyHandle(h: Handle; useFsAttr: bool; stop: StopSignal): Asked[Probed]
   var dev: FileFsDeviceInfo
   let s = ?ntQueryVolume(h, iosb, addr dev, uint32(sizeof dev),
                          FileFsDeviceInformationClass, stop)
-  if s < 0:
+  if ntFailed(s):
     return failed(ntError("NtQueryVolumeInformationFile", s))
   let t = dev.deviceType
   case deviceTypeClass(t)

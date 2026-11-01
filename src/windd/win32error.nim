@@ -12,7 +12,18 @@ import errors, wide, win32
 proc systemCause*(code: DWORD): Cause =
   ## A Win32 code with the system's text, resolved here and read from the Cause
   ## from then on.
-  win32Cause(code, messageFor(code))
+  win32Cause(Win32Code(code), messageFor(code))
+
+proc lastError*(): Win32Code =
+  ## The calling thread's last error. Call it first after the failed call: every
+  ## other call may overwrite it.
+  Win32Code(getLastErrorRaw())
+
+proc lastCause*(): Cause =
+  ## The last error as a Cause, with the system's text. GetLastError is read
+  ## before FormatMessageW runs (it is the argument of `systemCause`, evaluated
+  ## before its body), so the lookup cannot change the code it reports.
+  systemCause(getLastErrorRaw())
 
 proc inContext*(code: DWORD; op: IoOp; role: Role; off: int64; spelling = "";
                 context = ""): WinddError =

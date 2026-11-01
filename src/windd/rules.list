@@ -67,6 +67,8 @@ raises | wide.nim | - | push | raise | can raise an unlisted exception: ref IOEr
 raises | win32.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32types.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | win32types.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | wincodes.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | wincodes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -94,6 +96,7 @@ poison | spelling.nim | winddPure | pure | import | impure import in a pure modu
 poison | trace.nim | winddPure | pure | import | impure import in a pure module
 poison | openplan.nim | winddPure | pure | import | impure import in a pure module
 poison | win32types.nim | winddPure | pure | import | impure import in a pure module
+poison | wincodes.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
@@ -151,3 +154,5 @@ strict | openplan.nim | - | strict:strictDefs | strict | [Uninit]
 strict | openplan.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | win32types.nim | - | strict:strictDefs | strict | [Uninit]
 strict | win32types.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | wincodes.nim | - | strict:strictDefs | strict | [Uninit]
+strict | wincodes.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch

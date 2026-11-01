@@ -29,17 +29,17 @@ suite "MemEndpoint enforces unbuffered rules":
   test "a misaligned offset, length or buffer address is error 87":
     let e = newMemEndpoint(pattern(8192), 4096, role = rSrc)
     let b = newAlignedBuf(8192).get
-    check readAt(e, b, 512, 4096).error.cause.code == 87
-    check readAt(e, b, 0, 512).error.cause.code == 87
+    check readAt(e, b, 512, 4096).error.cause.code == errInvalidParameter
+    check readAt(e, b, 0, 512).error.cause.code == errInvalidParameter
     let io = e.newIo().get
     discard e.start(io, ioRead, 0, 4096,
                     cast[ptr UncheckedArray[byte]](cast[int](b.data) + 512))
-    check e.finish(io).error.cause.code == 87
+    check e.finish(io).error.cause.code == errInvalidParameter
 
   test "a transfer longer than maxTransfer is error 87":
     let e = newMemEndpoint(pattern(8192), 512, maxTransfer = 4096, role = rSrc)
     let b = newAlignedBuf(8192).get
-    check readAt(e, b, 0, 8192).error.cause.code == 87
+    check readAt(e, b, 0, 8192).error.cause.code == errInvalidParameter
     check readAt(e, b, 0, 4096).isOk
 
   test "a read crossing the end returns only the bytes up to the end":
@@ -305,7 +305,7 @@ suite "engine allocation (F1)":
     let r = attempt(1, 8)
     check r.o.error.isSome
     check r.o.error.get.op == opAlloc
-    check r.o.error.get.cause.code == 8
+    check r.o.error.get.cause.code == errNotEnoughMemory
     check r.o.error.get.cause.text.startsWith("32768 bytes requested")
     check r.o.error.get.hint.len > 0
     check r.o.bytesIn == 0
@@ -322,7 +322,7 @@ suite "engine allocation (F1)":
     let r = attempt(2, 1455, srcOff = 512)    # a shifted source stages
     check r.o.error.isSome
     check r.o.error.get.op == opAlloc
-    check r.o.error.get.cause.code == 1455
+    check r.o.error.get.cause.code == Win32Code(1455)
     check r.o.error.get.cause.text.startsWith("36864 bytes requested")
     check r.sizes[] == @[32768, 36864]
     check r.dst.writeLog.len == 0

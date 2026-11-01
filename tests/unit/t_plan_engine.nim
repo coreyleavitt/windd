@@ -243,7 +243,7 @@ suite "failure and stop":
         let done = prefix(ts, 2)
         check r.outcome.error.isSome
         let e = r.outcome.error.get
-        check (e.op, e.role, e.at, e.cause.code) == (opRead, rSrc, bad.srcOff, 33'u32)
+        check (e.op, e.role, e.at, e.cause.code) == (opRead, rSrc, bad.srcOff, Win32Code(33))
         check r.outcome.bytesOut == done
         check r.outcome.bytesIn == done
         check int64(r.dst.contents.len) == finalEof(r.p, done)
@@ -264,7 +264,7 @@ suite "failure and stop":
         let done = prefix(ts, 2)
         check r.outcome.error.isSome
         let e = r.outcome.error.get
-        check (e.op, e.role, e.at, e.cause.code) == (opWrite, rDst, bad.dstOff, 33'u32)
+        check (e.op, e.role, e.at, e.cause.code) == (opWrite, rDst, bad.dstOff, Win32Code(33))
         check r.outcome.bytesOut == done
         check int64(r.dst.contents.len) == finalEof(r.p, done)
         check r.dst.contents == oracle(old, src, s, d, done, nt)

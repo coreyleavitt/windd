@@ -116,7 +116,7 @@ suite "N overlapped records on one handle":
     discard r.src.start(r.ios[0], ioRead, 0, MiB, r.bufs[0].data)
     r.src.cancel(r.ios[0])
     let c = r.src.finish(r.ios[0])
-    check c.isOk or c.error.cause.code == cancelled
+    check c.isOk or c.error.cause.code == Win32Code(cancelled)
     discard r.src.start(r.ios[0], ioRead, 3 * int64(MiB), MiB, r.bufs[0].data)
     let again = r.src.finish(r.ios[0])
     check again.isOk

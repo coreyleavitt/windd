@@ -23,7 +23,7 @@ proc ioctlFailure(stop: StopSignal; code: uint32): Asked[int] =
   ## failure is open-class, carrying the Win32 code read at the call and never
   ## later; endpoint is the caller's to stamp (the queries are the device
   ## source's).
-  if stop.aborted(win32Cause(code)): err(Stopped())
+  if stop.aborted(win32Cause(Win32Code(code))): err(Stopped())
   else: failed(inContext(code, opOpen, rSrc, 0))
 
 proc awaitOverlapped*(h: Handle; ov: ptr Overlapped; stop: StopSignal;
@@ -93,7 +93,7 @@ proc sectorSize*(h: Handle; stop: StopSignal): Answer[Option[int]] =
   var storage: FileStorageInfo
   let got = getFileInformationByHandleEx(h, FileStorageInfoClass, addr storage,
                                          DWORD(sizeof storage)) != 0
-  if not got and stop.aborted(win32Cause(getLastError())):
+  if not got and stop.aborted(win32Cause(Win32Code(getLastError()))):
     return err(Stopped())
   if got and isUnit(storage.logicalBytesPerSector):
     return ok(some(int(storage.logicalBytesPerSector)))

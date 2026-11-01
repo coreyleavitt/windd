@@ -72,7 +72,7 @@ suite "the elevation hint on a device, through the funnel (F31)":
 
   test "a Win32 denial still does":
     var e = denied
-    e.cause = win32Cause(5, "Access is denied")
+    e.cause = win32Cause(Win32Code(5), "Access is denied")
     check hintedOnDevice(e, notElevated).hint == elevationHint
 
   test "an elevated token gets no hint":
@@ -82,7 +82,7 @@ suite "the elevation hint on a device, through the funnel (F31)":
     var e = denied
     e.cause = ntCause("NtQueryInformationFile", STATUS_CANCELLED)
     check hintedOnDevice(e, neverAsked).hint == ""
-    e.cause = win32Cause(87, "x")
+    e.cause = win32Cause(Win32Code(87), "x")
     check hintedOnDevice(e, neverAsked).hint == ""
 
   test "the probe's report asks the same predicate, on a file endpoint no":
@@ -91,13 +91,13 @@ suite "the elevation hint on a device, through the funnel (F31)":
 
 suite "settled never reads a pending status as the answer (F71, F101)":
   proc pendingIosb(): IoStatusBlock =
-    IoStatusBlock(status: cast[pointer](uint(STATUS_PENDING)))
+    IoStatusBlock(status: cast[pointer](uint(uint32(STATUS_PENDING))))
 
   test "a wait the OS refuses on a request still pending is a failure":
     var iosb = pendingIosb()
     let st = settled(nil, iosb, STATUS_PENDING, noStop())
     check st.get == STATUS_INVALID_HANDLE
-    check st.get < 0
+    check ntFailed(st.get)
 
   test "the same with a stop that can wake the wait":
     var iosb = pendingIosb()
@@ -107,7 +107,7 @@ suite "settled never reads a pending status as the answer (F71, F101)":
 
   test "a refused wait on a request that did complete reads its status":
     var iosb = IoStatusBlock(status: cast[pointer](0'u))
-    check settled(nil, iosb, STATUS_PENDING, noStop()).get == 0
+    check settled(nil, iosb, STATUS_PENDING, noStop()).get == NtStatus(0)
 
 suite "queryIdentity keeps the stream of a very long name (F35, F70)":
   proc longDir(): string =

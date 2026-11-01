@@ -22,9 +22,6 @@ import endpoint, errors, win32
 
 {.push raises: [].}
 
-const
-  errOperationAborted = 995'u32   # ERROR_OPERATION_ABORTED
-
 type
   Region* {.byref.} = object
     ## What the handler reads to decide whether it may cancel. By reference: the

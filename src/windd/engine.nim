@@ -49,7 +49,7 @@ proc allocFailure(size: int; code: uint32): WinddError =
   ## open-class failure (exit 2), with the way out in the hint.
   let text = messageFor(code)
   WinddError(op: opAlloc,
-             cause: win32Cause(code, $size & " bytes requested" &
+             cause: win32Cause(Win32Code(code), $size & " bytes requested" &
                                      (if text.len > 0: ": " & text else: "")),
              hint: "use a smaller bs= or --transfer-size=")
 

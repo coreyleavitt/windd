@@ -158,7 +158,7 @@ suite "a probed file is opened as it is, never recreated (F54)":
                            stop = noStop())
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
+    check r.error.err.cause.code in [Win32Code(ERROR_FILE_EXISTS), Win32Code(ERROR_ALREADY_EXISTS)]
     check classOf(r.error) == ecOpen
     check readFile(path) == "DATA"
 
@@ -297,7 +297,7 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
     let r = openPinned(path, hooks)
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == 5'u32
+    check r.error.err.cause.code == errAccessDenied
     check "target changed" notin $r.error
 
 suite "the buffered reopen of a file whose identity was never read (F105)":
@@ -457,7 +457,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
                            hooks = refusing(87'u32, proc () = writeFile(path, "KEEP")))
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == 87'u32
+    check r.error.err.cause.code == errInvalidParameter
     check "oflag=direct" in reason(r.error.err)
     check readFile(path) == "KEEP"
 
@@ -467,7 +467,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     let r = openPinned(path, refusing(ERROR_FILE_NOT_FOUND))
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_FILE_NOT_FOUND
+    check r.error.err.cause.code == Win32Code(ERROR_FILE_NOT_FOUND)
     check readFile(path) == "DATA"
 
   test "a leaf that appeared read-only, the open refused with access denied: read-only, not changed":
@@ -478,7 +478,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_ACCESS_DENIED
+    check r.error.err.cause.code == Win32Code(ERROR_ACCESS_DENIED)
     check "the file is read-only" in $r.error
 
   test "a pinned file, access denied: read-only only if the file is":
@@ -486,13 +486,13 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     writeFile(path, "DATA")
     let plain = openPinned(path, refusing(ERROR_ACCESS_DENIED))
     check plain.isErr
-    check plain.error.err.cause.code == ERROR_ACCESS_DENIED
+    check plain.error.err.cause.code == Win32Code(ERROR_ACCESS_DENIED)
     check "read-only" notin $plain.error
     setFilePermissions(path, {fpUserRead})
     let ro = openPinned(path, refusing(ERROR_ACCESS_DENIED))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check ro.isErr
-    check ro.error.err.cause.code == ERROR_ACCESS_DENIED
+    check ro.error.err.cause.code == Win32Code(ERROR_ACCESS_DENIED)
     check "the file is read-only" in $ro.error
 
   test "conv=excl of a probed file, access denied: nothing expected, read-only still said":
@@ -512,7 +512,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_ACCESS_DENIED
+    check r.error.err.cause.code == Win32Code(ERROR_ACCESS_DENIED)
     check "read-only" notin $r.error
 
 suite "the open table, for what no other test reaches (F96)":
@@ -521,14 +521,14 @@ suite "the open table, for what no other test reaches (F96)":
     let r = openSourceFile(path, path, stop = noStop(), hooks = realHooks())
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_FILE_NOT_FOUND
+    check r.error.err.cause.code == Win32Code(ERROR_FILE_NOT_FOUND)
 
   test "conv=nocreat, absent and still absent: the open's own failure, nothing created":
     let path = fresh("nocreatabsent") / "t.bin"
     let r = openTargetFile(path, path, pinOf(path), stop = noStop(), disposition = tdExisting)
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_FILE_NOT_FOUND
+    check r.error.err.cause.code == Win32Code(ERROR_FILE_NOT_FOUND)
     check not r.error.created
     check not fileExists(path)
 
@@ -550,7 +550,7 @@ suite "the open table, for what no other test reaches (F96)":
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_ACCESS_DENIED
+    check r.error.err.cause.code == Win32Code(ERROR_ACCESS_DENIED)
     check "the file is read-only" in $r.error
 
   test "conv=excl of a probed file that is still there collides, with no pin to report it changed":
@@ -559,7 +559,7 @@ suite "the open table, for what no other test reaches (F96)":
     let r = openPinned(path, realHooks(), tdCreateNew)
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code in [ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS]
+    check r.error.err.cause.code in [Win32Code(ERROR_FILE_EXISTS), Win32Code(ERROR_ALREADY_EXISTS)]
     check readFile(path) == "DATA"
 
   test "a pinned file whose directory went: path not found is a changed target too":
@@ -603,7 +603,7 @@ suite "the open table, for what no other test reaches (F96)":
     let r = openPinned(path, raceHooks(proc () = removeDir(sub)))
     check r.isErr
     check r.error.kind == sbFailed
-    check r.error.err.cause.code == ERROR_PATH_NOT_FOUND
+    check r.error.err.cause.code == Win32Code(ERROR_PATH_NOT_FOUND)
 
 suite "a new stream asks about its file before anything else (F87, F96)":
   test "on a plain file it is created, and the file keeps its data":

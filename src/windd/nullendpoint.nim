@@ -13,8 +13,6 @@ import endpoint
 type
   NullEndpoint* = ref object of Endpoint
 
-const errInvalidParameter = 87'u32
-
 proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
   result = NullEndpoint()
   result.init(OpenInfo(

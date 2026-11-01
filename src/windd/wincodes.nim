@@ -1,0 +1,42 @@
+## The two kinds of status a Win32 call answers with, as types that cannot be
+## mixed: a Win32 error code (GetLastError, a DWORD) and an NTSTATUS (an Nt call's
+## return, whose high bit says it failed). Each code windd names has one spelling
+## here. Imports nothing from Win32: a pure module can state and compare a code
+## without reaching a call.
+
+include "warnings.inc"
+include "strict.inc"
+
+{.push raises: [], tags: [].}
+
+type
+  Win32Code* = distinct uint32
+  NtStatus* = distinct uint32
+
+proc `==`*(a, b: Win32Code): bool {.borrow.}
+proc `$`*(a: Win32Code): string {.borrow.}
+proc `==`*(a, b: NtStatus): bool {.borrow.}
+
+const
+  errAccessDenied* = Win32Code(5)
+  errNotEnoughMemory* = Win32Code(8)
+  errLockViolation* = Win32Code(33)
+  errNotSupported* = Win32Code(50)
+  errInvalidParameter* = Win32Code(87)
+  errOperationAborted* = Win32Code(995)
+  errIoDevice* = Win32Code(1117)
+
+  STATUS_PENDING* = NtStatus(0x103'u32)
+  STATUS_BUFFER_OVERFLOW* = NtStatus(0x80000005'u32)
+  STATUS_ACCESS_DENIED* = NtStatus(0xC0000022'u32)
+  STATUS_INVALID_HANDLE* = NtStatus(0xC0000008'u32)
+  STATUS_CANCELLED* = NtStatus(0xC0000120'u32)
+
+func ntFailed*(s: NtStatus): bool =
+  ## The severity bit: an error or a warning. What an NTSTATUS read as a signed
+  ## integer called negative.
+  (uint32(s) and 0x80000000'u32) != 0
+
+func ntOk*(s: NtStatus): bool =
+  ## Success, or the warning that a long name was truncated into the buffer.
+  not ntFailed(s) or s == STATUS_BUFFER_OVERFLOW

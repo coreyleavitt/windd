@@ -64,7 +64,7 @@ suite "awaitOverlapped":
     check r.isOk
     check r.get.isErr
     if r.isOk and r.get.isErr:
-      check r.get.error.cause.code == cancelled
+      check r.get.error.cause.code == Win32Code(cancelled)
     p.close()
 
   test "a completion beats a stop that is also signalled":
@@ -134,8 +134,8 @@ proc completeLate(l: ptr LateCompletion) {.thread.} =
 
 proc startLate(l: var LateCompletion) =
   l.ev = createEventW(nil, 1, 0, nil)
-  l.ov = Overlapped(hEvent: l.ev, internal: uint(STATUS_PENDING))
-  l.iosb = IoStatusBlock(status: cast[pointer](uint(STATUS_PENDING)))
+  l.ov = Overlapped(hEvent: l.ev, internal: uint(uint32(STATUS_PENDING)))
+  l.iosb = IoStatusBlock(status: cast[pointer](uint(uint32(STATUS_PENDING))))
   createThread(l.thread, completeLate, addr l)
 
 suite "an operation that completes despite the cancel stays a success":
@@ -160,7 +160,7 @@ suite "an operation that completes despite the cancel stays a success":
     joinThread(l.thread)
     discard closeHandle(l.ev)
     check r.isOk
-    if r.isOk: check r.get == 0
+    if r.isOk: check r.get == NtStatus(0)
 
   test "settled answers the stop for a status the stop's cancel left, pending or not":
     var iosb: IoStatusBlock
@@ -168,7 +168,7 @@ suite "an operation that completes despite the cancel stays a success":
     check settled(nil, iosb, STATUS_CANCELLED, ts.sig).get == STATUS_CANCELLED
     ts.trigger()
     check settled(nil, iosb, STATUS_CANCELLED, ts.sig).isErr
-    check settled(nil, iosb, 0, ts.sig).get == 0
+    check settled(nil, iosb, NtStatus(0), ts.sig).get == NtStatus(0)
 
 # An operation the test scripts: what it answers, and what was asked of it. It
 # stays pending until something settles it, unless `pollsLeft` says otherwise.

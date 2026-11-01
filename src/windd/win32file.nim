@@ -103,7 +103,7 @@ proc fileUnit(h: Handle; role: Role; spelling: string;
     return err(inContext(code, opOpen, role, 0, spelling, "querying the sector size"))
   if not isUnit(storage.logicalBytesPerSector):
     return err(WinddError(op: opOpen, role: role, endpoint: spelling,
-                          cause: win32Cause(errorInvalidParameter,
+                          cause: win32Cause(errInvalidParameter,
                                             "the file system reported an unusable sector size (" &
                                             $storage.logicalBytesPerSector & ")")))
   ok(int(storage.logicalBytesPerSector))
@@ -162,7 +162,7 @@ proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
                              "junction; windd does not create a stream on a link"))
   of vReadOnly:
     failed(atPhase(WinddError(op: opOpen, role: role, endpoint: spelling,
-                              cause: win32Cause(v.code, "the file is read-only")), phOpen))
+                              cause: win32Cause(Win32Code(v.code), "the file is read-only")), phOpen))
   of vFailed:
     failed(atPhase(inContext(v.code, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
 
@@ -331,7 +331,7 @@ proc adopt(h: Handle; spelling: string; plan: OpenPlan; buffered: bool;
   var hi = through(readInfo(h, role, spelling, stop))
   let rb = hooks.readback(spelling, hi)
   if rb != 0:
-    if stop.aborted(win32Cause(rb)): return err(Stopped())
+    if stop.aborted(win32Cause(Win32Code(rb))): return err(Stopped())
     return failed(fatal(inContext(rb, opOpen, role, 0, spelling)))
   through(settle(afterInfo(plan, hi.identity), role, spelling))     # step 4
   # From here the handle is known, so a refusal carries what it was: the pin

@@ -4,7 +4,8 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import win32types
+import wincodes
+export wincodes
 
 {.push raises: [], tags: [].}
 
@@ -23,8 +24,8 @@ type
     text*: string
     case origin*: Origin
     of oOwn: discard
-    of oWin32: code*: uint32
-    of oNt: status*: int32
+    of oWin32: code*: Win32Code
+    of oNt: status*: NtStatus
 
   WinddError* = object
     op*: IoOp
@@ -57,17 +58,17 @@ type
 func ownCause*(text: string): Cause =
   Cause(origin: oOwn, text: text)
 
-func win32Cause*(code: uint32; text = ""): Cause =
+func win32Cause*(code: Win32Code; text = ""): Cause =
   ## A code, with windd's own words or none. `win32error.systemCause` is the one
   ## that resolves the system's text.
   Cause(origin: oWin32, code: code, text: text)
 
-func ntCause*(what: string; status: int32): Cause =
+func ntCause*(what: string; status: NtStatus): Cause =
   ## A failed Nt call: its text is the whole reason, the status included.
   Cause(origin: oNt, status: status,
-        text: what & " failed (NTSTATUS 0x" & toHex(cast[uint32](status)) & ")")
+        text: what & " failed (NTSTATUS 0x" & toHex(uint32(status)) & ")")
 
-func isWin32*(c: Cause; code: uint32): bool =
+func isWin32*(c: Cause; code: Win32Code): bool =
   ## This Win32 code, and no other origin.
   case c.origin
   of oWin32: c.code == code
@@ -143,7 +144,7 @@ func elevationHintApplies*(c: Cause; deviceEndpoint: bool): bool =
   if not deviceEndpoint: return false
   case c.origin
   of oOwn: false
-  of oWin32: c.code == ERROR_ACCESS_DENIED
+  of oWin32: c.code == errAccessDenied
   of oNt: c.status == STATUS_ACCESS_DENIED
 
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
@@ -167,7 +168,7 @@ func withCode(reason: string; c: Cause): string =
   case c.origin
   of oOwn, oNt: discard
   of oWin32:
-    if c.code != 0:
+    if uint32(c.code) != 0:
       if result.len > 0: result.add " "
       result.add "(error " & $c.code & ")"
 

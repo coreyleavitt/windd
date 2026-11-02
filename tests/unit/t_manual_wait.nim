@@ -4,7 +4,7 @@
 import std/unittest
 import vendor/results
 import windd/[endpoint, stopwait, win32io]
-import ../support/manualendpoint
+import ../support/[manualendpoint, rawoff]
 
 const
   n = 4
@@ -15,7 +15,7 @@ proc fleet(e: ManualEndpoint): seq[Io] =
   ## A `check` inside a helper does not fail the test; doAssert does.
   for i in 0 ..< n:
     let io = e.newIo().get
-    doAssert e.start(io, ioRead, int64(i) * 512, 512, nil) == stPending
+    doAssert e.start(io, ioRead, rawOff(int64(i) * 512), 512, nil) == stPending
     result.add io
 
 proc wakesOf(ios: seq[Io]; idx: openArray[int]): seq[Waitable] =
@@ -45,12 +45,12 @@ suite "waitAny, poll and finish over records the test completes":
   test "finish is idempotent once settled, and a record re-arms":
     let e = newManualEndpoint()
     let io = e.newIo().get
-    check e.start(io, ioWrite, 0, 512, nil) == stPending
+    check e.start(io, ioWrite, rawOff(0), 512, nil) == stPending
     complete(io, 512)
     check e.finish(io).get == 512
     check e.finish(io).get == 512
     check io.state == ioSettled
-    check e.start(io, ioRead, 512, 512, nil) == stPending      # re-armed
+    check e.start(io, ioRead, rawOff(512), 512, nil) == stPending      # re-armed
     check io.state == ioPending
     check not e.poll(io)
     check waitAny([io.wake], 0) == -1                          # the event was reset
@@ -60,7 +60,7 @@ suite "waitAny, poll and finish over records the test completes":
   test "cancel completes a pending record with the cancelled code":
     let e = newManualEndpoint()
     let io = e.newIo().get
-    check e.start(io, ioRead, 0, 512, nil) == stPending
+    check e.start(io, ioRead, rawOff(0), 512, nil) == stPending
     e.cancel(io)
     check waitAny([io.wake], timeoutMs) == 0
     let r = e.finish(io)

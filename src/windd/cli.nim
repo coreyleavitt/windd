@@ -197,7 +197,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
   let width = consoleWidth(sErr)
   var obs: Observer
   if a.status == some(stProgress):
-    obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
+    obs = proc (dstOff: Pos[spDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
   phase = phDuringCopy

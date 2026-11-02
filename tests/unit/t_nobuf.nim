@@ -3,7 +3,7 @@
 import std/[os, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, faults, nobuf, stop, win32file]
-import ../support/scratch
+import ../support/[rawoff, scratch]
 
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
@@ -72,7 +72,7 @@ suite "an injected transfer error settles the record (F61)":
     let unit = int(f.geo.unit)
     let io = d.newIo().get
     let buf = newAlignedBuf(unit).get
-    check d.start(io, ioRead, int64(unit), unit, buf.data) in {stDone, stPending}
+    check d.start(io, ioRead, rawOff(int64(unit)), unit, buf.data) in {stDone, stPending}
     let first = d.finish(io)
     check first.isErr
     check first.error.cause.code == errInvalidParameter

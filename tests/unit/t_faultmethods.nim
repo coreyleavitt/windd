@@ -8,6 +8,7 @@
 import std/unittest
 import vendor/results
 import windd/[alignedbuf, endpoint, faults]
+import ../support/rawoff
 
 type
   Recorder = ref object of Endpoint
@@ -26,7 +27,7 @@ method newIo(e: Recorder): Result[Io, WinddError] =
   e.log.add "newIo"
   Result[Io, WinddError].ok(Io())
 
-method start(e: Recorder; io: Io; kind: IoKind; off: int64; len: int;
+method start(e: Recorder; io: Io; kind: IoKind; off: FileOff; len: int;
              buf: ptr UncheckedArray[byte]): Started =
   e.log.add "start"
   io.arm(kind, off, len, buf)
@@ -56,7 +57,7 @@ proc callEvery(d: Endpoint) =
   ## Every method of the interface, once.
   let io = d.newIo().get
   let buf = newAlignedBuf(512).get
-  check d.start(io, ioRead, 0, 512, buf.data) == stDone
+  check d.start(io, ioRead, rawOff(0), 512, buf.data) == stDone
   discard d.poll(io)
   discard d.finish(io)
   d.cancel(io)
@@ -105,7 +106,7 @@ suite "a decorator forwards by construction (F81, F98)":
     check d != Endpoint(inner)
     let io = d.newIo().get
     let buf = newAlignedBuf(512).get
-    check d.start(io, ioRead, 0, 512, buf.data) == stPending
+    check d.start(io, ioRead, rawOff(0), 512, buf.data) == stPending
     check not d.poll(io)
     d.cancel(io)
     check d.finish(io).isErr

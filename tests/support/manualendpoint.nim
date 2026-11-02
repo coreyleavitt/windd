@@ -55,7 +55,7 @@ proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "completeErr: not pending"
   m.completed = true
-  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off.bytes,
                                       cause: win32Cause(Win32Code(code))))
   discard setEvent(borrow(m.ev))
 
@@ -68,7 +68,7 @@ method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
   m.setWake(waitable(borrow(m.ev)))
   Result[Io, WinddError].ok(Io(m))
 
-method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+method start*(e: ManualEndpoint; io: Io; kind: IoKind; off: FileOff; len: int;
               buf: ptr UncheckedArray[byte]): Started =
   let m = ManualIo(io)
   io.arm(kind, off, len, buf)
@@ -102,6 +102,6 @@ method cancel*(e: ManualEndpoint; io: Io) =
     discard setEvent(borrow(m.ev))
     return
   let code = if e.cancelCode != 0: Win32Code(e.cancelCode) else: errOperationAborted
-  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+  m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off.bytes,
                                       cause: win32Cause(code)))
   discard setEvent(borrow(m.ev))

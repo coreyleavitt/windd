@@ -33,12 +33,12 @@ proc contents*(e: MemEndpoint): seq[byte] = e.data
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)
 
 proc badParam(e: Endpoint; io: Io; what: string): Result[int, WinddError] =
-  err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+  err(WinddError(op: ioOp(io), role: e.role, at: io.off.bytes,
                  cause: win32Cause(errInvalidParameter, what)))
 
 proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
   let unit = e.geo.unit
-  if io.off mod unit != 0:
+  if io.off.bytes mod unit != 0:
     return badParam(e, io, "offset not a multiple of the sector size")
   if io.len mod unit != 0:
     return badParam(e, io, "length not a multiple of the sector size")
@@ -56,34 +56,34 @@ proc transfer(e: MemEndpoint; io: Io): IoResult =
   let rules = checkRules(e, io)
   if rules.isErr:
     return rules
-  if e.failAt.isSome and e.failAt.get >= io.off and e.failAt.get < io.off + io.len:
-    return IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
+  if e.failAt.isSome and e.failAt.get >= io.off.bytes and e.failAt.get < io.off.bytes + io.len:
+    return IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off.bytes,
                                    cause: win32Cause(errLockViolation, "lock violation")))
   let size = int64(e.data.len)
   if e.strictReads and io.kind == ioRead and
-     io.off + io.len > (size + int64(e.geo.unit) - 1) div e.geo.unit * int64(e.geo.unit):
+     io.off.bytes + io.len > (size + int64(e.geo.unit) - 1) div e.geo.unit * int64(e.geo.unit):
     return badParam(e, io, "read past the end of the device")
   case io.kind
   of ioRead:
     inc e.reads
     if e.onRead != nil:
       e.onRead(e, e.reads)
-    let n = if io.off >= size: 0 else: int(min(int64(io.len), size - io.off))
+    let n = if io.off.bytes >= size: 0 else: int(min(int64(io.len), size - io.off.bytes))
     if n > 0:
-      copyMem(io.buf, addr e.data[int(io.off)], n)
+      copyMem(io.buf, addr e.data[int(io.off.bytes)], n)
     result = IoResult.ok(n)
   of ioWrite:
-    let endAt = io.off + io.len
+    let endAt = io.off.bytes + io.len
     if endAt > size:
       e.data.setLen(int(endAt))
     if io.len > 0:
-      copyMem(addr e.data[int(io.off)], io.buf, io.len)
+      copyMem(addr e.data[int(io.off.bytes)], io.buf, io.len)
     result = IoResult.ok(io.len)
-    e.writeLog.add (off: io.off, data: @(toOpenArray(io.buf, 0, io.len - 1)))
+    e.writeLog.add (off: io.off.bytes, data: @(toOpenArray(io.buf, 0, io.len - 1)))
     if e.onWrite != nil:
       e.onWrite(e, e.writeLog.len)
 
-method start*(e: MemEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+method start*(e: MemEndpoint; io: Io; kind: IoKind; off: FileOff; len: int;
               buf: ptr UncheckedArray[byte]): Started =
   ## Settles inside start: no wake, poll true, cancel a no-op (the base's).
   io.arm(kind, off, len, buf)

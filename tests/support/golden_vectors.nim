@@ -21,7 +21,7 @@ import windd/cli {.all.}
 import windd/engine {.all.}
 import windd/nullendpoint
 import windd/win32file {.all.}
-import scratch
+import rawoff, scratch
 
 type Vector* = tuple[name, text: string]
 
@@ -257,7 +257,7 @@ proc codedVectors(): seq[Vector] =
   proc refused(off: int64; len: int; buf: ptr UncheckedArray[byte]): string =
     let e = newNullEndpoint()
     let io = e.newIo().get
-    discard e.start(io, ioWrite, off, len, buf)
+    discard e.start(io, ioWrite, rawOff(off), len, buf)
     complained(e.finish(io).error, "nul")
   result.add ("error-null-offset", refused(1, 512, aligned))
   result.add ("error-null-length", refused(0, 511, aligned))

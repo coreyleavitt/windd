@@ -34,7 +34,7 @@ export outcome
 {.push raises: [].}
 
 type
-  Observer* = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.}
+  Observer* = proc (dstOff: Pos[spDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.}
     ## blockDone: called once per transfer, in plan order, after the write is
     ## confirmed and before the slot is reused. `dstOff` is the window's offset
     ## in the target; `payload` is a view of the bytes the transfer copied, as
@@ -66,25 +66,6 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   if io.state != ioPending: return
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
-
-# The one place a position meets the method calls, which take a bare offset: the
-# source is read at a source position, the target at a target position, and no
-# transfer leaves the engine another way.
-
-proc issueRead(src: Endpoint; io: Io; off: Pos[spSrc]; len: int;
-               buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  src.start(io, ioRead, int64(off), len, buf)
-
-proc issueMergeRead(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
-                    buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  dst.start(io, ioRead, int64(off), len, buf)
-
-proc issueWrite(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
-                buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  dst.start(io, ioWrite, int64(off), len, buf)
-
-proc issueEof(dst: Endpoint; at: Pos[spDst]): VoidResult {.inline.} =
-  dst.setEof(int64(at))
 
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
@@ -204,7 +185,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
         break
       result.bytesOut += t.payload
       if obs != nil:
-        obs(int64(t.dstOff), toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
+        obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
   finally:
     # Each slot is drained on its own: drain is total, and the loop has no
     # exit but its end, so one slot can never skip the other.

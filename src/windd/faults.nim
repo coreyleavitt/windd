@@ -140,7 +140,7 @@ method newIo*(e: FaultEndpoint): Result[Io, WinddError] =
     return e.inner.newIo()         # a decorator never subclasses Io
   newWin32Io(e.role, e.spelling)
 
-method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: FileOff; len: int;
               buf: ptr UncheckedArray[byte]): Started =
   if fHang in e.faults:
     io.arm(kind, off, len, buf)
@@ -165,7 +165,7 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
     # What says the drain reached this slot: nothing else watches a record whose
     # transfer never existed.
     faultTrace "hang", "finished"
-    return io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
+    return io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off.bytes,
                                             e.spelling)))
   # The transfer completes first so its resources are released; its outcome is
   # then replaced. A refusal past the first transfer has the shape of an
@@ -179,12 +179,12 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
     e.indexDefectSpent = true
     faultTrace "indexdefect", "raising"
     discard indexPastEnd(e.spelling)
-  if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off > 0):
+  if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off.bytes > 0):
     # The injected error becomes the record's outcome, so a second finish
     # returns it too (the Io contract).
     return io.settle(IoResult.err(inContext(errInvalidParameter,
                                             if io.kind == ioRead: opRead else: opWrite,
-                                            e.role, io.off, e.spelling)))
+                                            e.role, io.off.bytes, e.spelling)))
   real
 
 method flush*(e: FaultEndpoint): Result[void, WinddError] =

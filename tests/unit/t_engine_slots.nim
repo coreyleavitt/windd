@@ -178,9 +178,9 @@ suite "the observer's payload view":
                  src.info, dst.info).get
     var seen: seq[byte]
     var offs: seq[int64]
-    let obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
+    let obs = proc (dstOff: Pos[spDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       {.cast(gcsafe).}:      # test-level vars are globals; the test is single-threaded
-        offs.add dstOff
+        offs.add int64(dstOff)
         for b in payload: seen.add b
     let o = copy(p, src, dst, obs, noStop())
     check o.error.isNone

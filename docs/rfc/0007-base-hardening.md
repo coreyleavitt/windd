@@ -426,7 +426,7 @@ body  = "A declared atomic, mechanical sweep. Phantom `Pos[S: static Space]` (`S
 [[slice]]
 id    = "s23"
 title = "Io.off and start retyped at the endpoint boundary, in one atomic sweep"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_aligned.nim"
 body  = "A declared atomic, mechanical sweep. `Io.off` (endpoint.nim:71), `arm`'s `off` (endpoint.nim:139) and the `off` parameter of `start` (the base method at endpoint.nim:160; `startWin32Io` at win32io.nim:44-45, called from win32file.nim:289, win32io.nim:152-154 and faults.nim:117) become a space-erased `FileOff` (a byte offset into the endpoint's own object; the method is shared by both roles, so the tag is erased exactly here and only the engine's typed issuers (s22c) can construct one from a Pos[S]); the Observer's `dstOff` (engine.nim:33) becomes Pos[spDst]. The adapters that build an OVERLAPPED split the offset from FileOff (win32io.nim:52-53). Modules: faults.nim, nullendpoint.nim, win32io.nim, win32device.nim, win32file.nim, endpoint.nim, engine.nim, cli.nim (the Observer closure, cli.nim:209-213), tests/support/memendpoint.nim, tests/support/manualendpoint.nim and the unit tests that call start. Unchanged e2e; trace byte-identical. Needs: s22c, s12d. Gate: tests/e2e/t_copy_aligned.nim."
 

@@ -6,7 +6,7 @@
 ##
 ## A byte position in one side of a copy: the source or the target. The two are
 ## different types, so one cannot stand where the other is wanted; the plan's
-## named functions and the engine's issuers are the only places the sides meet.
+## named functions and endpoint.nim's issuers are the only places the sides meet.
 ## Imports nothing from Win32.
 
 include "warnings.inc"

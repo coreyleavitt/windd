@@ -295,19 +295,35 @@ const
               ("discard dst.issueMergeRead(dstIo, t.dstOff + r.at,",
                "discard dst.issueMergeRead(dstIo, t.srcOff + r.at,"),
               ("discard dst.issueWrite(dstIo, t.dstOff,", "discard dst.issueWrite(dstIo, t.srcOff,")]
-  posIssuerTags = [("proc issueRead(src: Endpoint; io: Io; off: Pos[spSrc];",
-                    "proc issueRead(src: Endpoint; io: Io; off: Pos[spDst];"),
-                   ("proc issueMergeRead(dst: Endpoint; io: Io; off: Pos[spDst];",
-                    "proc issueMergeRead(dst: Endpoint; io: Io; off: Pos[spSrc];"),
-                   ("proc issueWrite(dst: Endpoint; io: Io; off: Pos[spDst];",
-                    "proc issueWrite(dst: Endpoint; io: Io; off: Pos[spSrc];")]
+  posText = "type mismatch"
+  posIssuers = "endpoint.nim"
+  posIssuerTags = [("proc issueRead*(src: Endpoint; io: Io; off: Pos[spSrc];",
+                    "proc issueRead*(src: Endpoint; io: Io; off: Pos[spDst];"),
+                   ("proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spDst];",
+                    "proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spSrc];"),
+                   ("proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spDst];",
+                    "proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spSrc];")]
   posDirectAfter = "discard src.issueRead(srcIo, t.dstOff,"
-  posDirect = "discard src.start(srcIo, ioRead, t.dstOff, t.srcLen, into)"
-  posDirectErased = "discard src.start(srcIo, ioRead, int64(t.dstOff), t.srcLen, into)"
+  # RFC-0007 s23: every way a direct `start` from the engine could spell an offset
+  # out of a position or a number, with what the compiler says on its line (the
+  # name the messages share, the one that must appear, the one that may follow).
+  posDirects = [
+    ("discard src.start(srcIo, ioRead, t.dstOff, t.srcLen, into)", posText, posText, "has no type"),
+    ("discard src.start(srcIo, ioRead, int64(t.dstOff), t.srcLen, into)", posText, posText, "has no type"),
+    ("discard src.start(srcIo, ioRead, 4096, t.srcLen, into)", posText, posText, "has no type"),
+    ("discard src.start(srcIo, ioRead, FileOff(t.dstOff), t.srcLen, into)", posText, posText, "has no type"),
+    ("discard src.start(srcIo, ioRead, FileOff(int64(t.dstOff)), t.srcLen, into)", posText, posText,
+     "has no type"),
+    ("discard src.start(srcIo, ioRead, FileOff(bytes: 4096), t.srcLen, into)", "'bytes'",
+     "is not accessible", "has no type"),
+    ("discard src.start(srcIo, ioRead, fromPos(t.dstOff), t.srcLen, into)", "'fromPos'",
+     "undeclared", "has no type")]
+  # A direct `start` that does compile, at the same line: the offset is already a
+  # FileOff, so the spellings above are refused for the offset and nothing else.
+  posDirectControl = "discard src.start(srcIo, ioRead, srcIo.off, t.srcLen, into)"
   posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
   posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
   posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[spDst](int64(r.srcOff)), len: len,"
-  posText = "type mismatch"
 
   # RFC-0007 s18a: a member of Conv, IFlag, OFlag, Status, Operand or Switch needs a row
   # in its table, and an Operand or Switch also an arm in the parse loop's `case`. A member appended to a
@@ -973,6 +989,21 @@ proc forbiddenFlagProblems(name, text: string): seq[string] =
     for f in forbiddenFlags:
       if f in line: result.add name & " sets " & f & ": " & raw.strip
 
+proc fileOffEscapes(name, text: string): seq[string] =
+  ## What the private field cannot refuse: a cast, reaching past `private` on
+  ## purpose, and the zero an object always has. windd has no use for any; the tests
+  ## have tests/support/rawoff.nim. The engine goes through the issuers, so it does
+  ## not name the type at all.
+  const anywhere = ["privateAccess", "{.all.}", "rawOff", "cast[FileOff]", "FileOff()", "default(FileOff)"]
+  const inEngine = ["FileOff", "fileStart"]
+  for raw in text.splitLines:
+    let line = raw.split('#')[0]
+    for s in anywhere:
+      if s in line: result.add name & " spells " & s & ": " & raw.strip
+    if name == posEngine:
+      for s in inEngine:
+        if s in line: result.add name & " spells " & s & ": " & raw.strip
+
 proc seamBuildProblems(container: string): seq[string] =
   ## The release exe and the seam exe are the one Build function, once with no
   ## extra flag and once with -d:winddNobufSeam alone, so nothing else can differ.
@@ -1133,11 +1164,20 @@ proc whyTree(name: string; arm: bool): tuple[tree: string; caseLine: int] =
   doAssert result.caseLine > 0
   writeFile(path, lines.join("\n"))
 
-proc posEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[int]] =
+proc posEngineTree(name: string; erased: bool):
+    tuple[tree: string; lines: seq[int]; direct: seq[tuple[line, which: int]]] =
   ## A copy of the tree whose engine swaps the spaces at every issuer's call and adds a
-  ## direct `start` at a target position. `lines` are the swapped lines; with `erased`
-  ## the issuers take the swapped tags and the `start` erases its own.
+  ## direct `start`, in each of `posDirects`. `lines` are the swapped lines and `direct`
+  ## the added ones; with `erased` the issuers take the swapped tags and the one `start`
+  ## added passes a FileOff it already has.
   result.tree = copyTree(name)
+  if erased:
+    let issuers = result.tree / "src" / "windd" / posIssuers
+    var text = readFile(issuers)
+    for (old, tag) in posIssuerTags:
+      doAssert old in text, old
+      text = text.replace(old, tag)
+    writeFile(issuers, text)
   let path = result.tree / "src" / "windd" / posEngine
   var lines = readFile(path).splitLines
   var swaps = 0
@@ -1148,14 +1188,16 @@ proc posEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[i
         lines[at] = lines[at].replace(old, swapped)
         result.lines.add at + 1
         inc swaps
-    if erased:
-      for (old, tag) in posIssuerTags:
-        lines[at] = lines[at].replace(old, tag)
     if posDirectAfter in lines[at]:
       let indent = lines[at].len - lines[at].strip(trailing = false).len
-      lines.insert(repeat(' ', indent) & (if erased: posDirectErased else: posDirect), at + 1)
-      result.lines.add at + 2
-      inc at
+      if erased:
+        lines.insert(repeat(' ', indent) & posDirectControl, at + 1)
+        inc at
+      else:
+        for which, d in posDirects:
+          lines.insert(repeat(' ', indent) & d[0], at + 1)
+          result.direct.add (line: at + 2, which: which)
+          inc at
     inc at
   doAssert swaps == posEdits.len + 1, "the source's read is issued at two places, the others at one"
   writeFile(path, lines.join("\n"))
@@ -1689,6 +1731,18 @@ suite "the check policy holds on the real tree":
       for p in problems: echo p
       check problems.len == 0
 
+  test "no module reaches past FileOff's private field":
+    check fileOffEscapes("x.nim", "let o = cast[FileOff](n)").len == 1
+    check fileOffEscapes("x.nim", "import endpoint {.all.}").len == 1
+    check fileOffEscapes("x.nim", "let o = default(FileOff)").len == 1
+    check fileOffEscapes("x.nim", "# cast[FileOff] in a comment").len == 0
+    check fileOffEscapes("x.nim", "e.start(io, kind, fileStart, n, b)").len == 0
+    check fileOffEscapes(posEngine, "e.start(io, kind, fileStart, n, b)").len == 1
+    for path in walkFiles(repo / "src" / "windd" / "*.nim"):
+      let problems = fileOffEscapes(path.extractFilename, readFile(path))
+      for p in problems: echo p
+      check problems.len == 0
+
   test "no module turns a check off but a named hot kernel":
     for f in walkDirRec(repo / "src" / "windd"):
       if f.endsWith(".nim"):
@@ -2050,13 +2104,17 @@ suite "the rules hold on the real sources":
     for line in refused.lines:
       found.add Mutant(id: "posEngine" & $line, named: posText, expected: posText, followOn: "has no type",
                        first: line, last: line)
+    for (line, which) in refused.direct:
+      let d = posDirects[which]
+      found.add Mutant(id: "posDirect" & $line, named: d[1], expected: d[2], followOn: d[3],
+                       first: line, last: line)
     expected[jobs.len] = (posEngine, found)
-    jobs.add checkJob("a position of the wrong space at an issuer or `start` refused",
+    jobs.add checkJob("a position of the wrong space at an issuer, or a raw offset at `start`, refused",
                       refused.tree, posEngine, @[])
     let control = posEngineTree("posEngineErased", true)
     mustPass.incl jobs.len
-    jobs.add checkJob("the same engine swaps with the tags moved compile", control.tree,
-                      posEngine, @[])
+    jobs.add checkJob("the same swaps with the tags moved, and a `start` given a FileOff, compile",
+                      control.tree, posEngine, @[])
     let field = posPlanTree("posPlanSwapped", posFieldSwapped)
     expected[jobs.len] = (posPlan, @[Mutant(id: "posPlanField", named: posText, expected: posText,
                                             first: field.line, last: field.line)])

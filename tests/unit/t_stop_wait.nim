@@ -13,7 +13,7 @@
 import std/[atomics, os, unittest]
 import vendor/results
 import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32error, win32handle, win32io, wincodes]
-import ../support/[manualendpoint, teststop]
+import ../support/[manualendpoint, rawoff, teststop]
 
 const cancelled = errOperationAborted
 
@@ -287,7 +287,7 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
   test "the same through an endpoint's record, whose wake the OS refuses":
     let e = newManualEndpoint()
     let io = e.newIo().get
-    discard e.start(io, ioRead, 0, 512, nil)
+    discard e.start(io, ioRead, rawOff(0), 512, nil)
     io.setWake(Waitable(nil))
     var ts = newTestStop()
     var presser: Thread[ptr TestStop]

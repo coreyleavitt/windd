@@ -37,15 +37,15 @@ proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   Result[Io, WinddError].ok(Io(w))
 
 proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io; kind: IoKind;
-                   off: int64; len: int; buf: ptr UncheckedArray[byte]): Started =
+                   off: FileOff; len: int; buf: ptr UncheckedArray[byte]): Started =
   ## Re-arm the record (new offset, length, buffer and kind; the kernel's
   ## status words cleared; the event kept) and issue the transfer.
   let w = Win32Io(io)
   io.arm(kind, off, len, buf)
   w.ov.internal = 0
   w.ov.internalHigh = 0
-  w.ov.offset = uint32(off and 0xFFFFFFFF'i64)
-  w.ov.offsetHigh = uint32(off shr 32)
+  w.ov.offset = uint32(off.bytes and 0xFFFFFFFF'i64)
+  w.ov.offsetHigh = uint32(off.bytes shr 32)
   let done =
     if kind == ioRead: readFile(h, buf, DWORD(len), nil, addr w.ov)
     else: writeFile(h, buf, DWORD(len), nil, addr w.ov)
@@ -59,7 +59,7 @@ proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io; kind:
     io.settle(IoResult.ok(0))
   else:
     io.settle(IoResult.err(inContext(code, if kind == ioRead: opRead else: opWrite,
-                                     role, off, spelling)))
+                                     role, off.bytes, spelling)))
   stDone
 
 proc pollWin32Io*(io: Io): bool =
@@ -77,7 +77,7 @@ proc finishWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io): Res
     return io.settle(IoResult.ok(0))
   if code != Win32Code(0):
     return io.settle(IoResult.err(inContext(code, if io.kind == ioRead: opRead else: opWrite,
-                                            role, io.off, spelling)))
+                                            role, io.off.bytes, spelling)))
   io.settle(IoResult.ok(int(n)))
 
 proc cancelWin32Io*(h: WinFileHandle; io: Io) =
@@ -124,7 +124,7 @@ type
 method newIo*(e: OverlappedEndpoint): Result[Io, WinddError] =
   newWin32Io(e.role, e.spelling)
 
-method start*(e: OverlappedEndpoint; io: Io; kind: IoKind; off: int64; len: int;
+method start*(e: OverlappedEndpoint; io: Io; kind: IoKind; off: FileOff; len: int;
               buf: ptr UncheckedArray[byte]): Started =
   startWin32Io(borrow(e.fh), e.role, e.spelling, io, kind, off, len, buf)
 

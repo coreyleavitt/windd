@@ -8,7 +8,7 @@ import std/[os, options, unittest]
 import vendor/results
 import windd/[admit, alignedbuf, devquery, endpoint, probe, stop, wide, win32, win32device,
               win32file]
-import ../support/scratch
+import ../support/[rawoff, scratch]
 
 const
   fileSynchronousIoNonalert = 0x20'u32
@@ -28,7 +28,7 @@ proc openDst(path, spelling: string): Result[Win32File, WinddError] =
 proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
   ## One transfer through the Io interface: -1 on failure.
   let io = f.newIo().get
-  discard f.start(io, kind, off, int(f.geo.unit), buf.data)
+  discard f.start(io, kind, rawOff(off), int(f.geo.unit), buf.data)
   let r = f.finish(io)
   if r.isOk: r.get else: -1
 

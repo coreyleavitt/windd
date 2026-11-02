@@ -7,7 +7,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import vendor/results
-import errors, openinfo, probetypes, spelling
+import probetypes, refusal, spelling
 
 {.push raises: [], tags: [].}
 
@@ -37,11 +37,11 @@ func refusedBySpelling*(kind: SpecKind): bool =
 func deviceTargetRefusal*(spelling: string): Refusal =
   ## The refusal of a target a disk: or vol: spelling names, whatever a probe
   ## found: no probe result is needed or consulted.
-  Refusal(msg: deviceTarget(spelling))
+  textRefusal(deviceTarget(spelling))
 
 func streamsRefusal(spelling: string): Refusal =
-  Refusal(msg: "pipes and character devices are not supported " &
-               "(planned: RFC-0006, streams): " & spelling)
+  textRefusal("pipes and character devices are not supported " &
+              "(planned: RFC-0006, streams): " & spelling)
 
 func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal] =
   ## `spelling` is what the user typed; refusals name it. The spelling does not
@@ -49,8 +49,8 @@ func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusa
   case probed
   of okFile, okAbsent: ok(srFile)   # an absent source fails to open, exit 2
   of okStorageDevice: ok(srDevice)
-  of okNull: err(Refusal(msg: "nul is not a source: " & spelling))
-  of okDirectory: err(Refusal(msg: "source is a directory: " & spelling))
+  of okNull: err(textRefusal("nul is not a source: " & spelling))
+  of okDirectory: err(textRefusal("source is a directory: " & spelling))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))
 
 func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
@@ -62,6 +62,6 @@ func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
   of okFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
   of okAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
   of okNull: ok(DstRoute(kind: dsNull))
-  of okStorageDevice: err(Refusal(msg: deviceTarget(spelling)))
-  of okDirectory: err(Refusal(msg: "target is a directory: " & spelling))
+  of okStorageDevice: err(textRefusal(deviceTarget(spelling)))
+  of okDirectory: err(textRefusal("target is a directory: " & spelling))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))

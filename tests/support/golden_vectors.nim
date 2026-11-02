@@ -16,7 +16,7 @@
 import std/[options, os, osproc, strutils, times]
 import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands, setback,
-              outcome, plan, probe, probetypes, progress, spelling, stop, summary, wide, win32, win32error]
+              outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, wide, win32, win32error]
 import windd/cli {.all.}
 import windd/engine {.all.}
 import windd/nullendpoint
@@ -84,13 +84,13 @@ proc spellingVectors(): seq[Vector] =
                     ("invalid-path", repeat('x', 33000))]:
     let r = resolveOperand(s)
     doAssert r.isErr, name
-    result.add ("refusal-spelling-" & name, usageLine(r.error.msg))
+    result.add ("refusal-spelling-" & name, usageLine(render(r.error)))
 
 proc admitVectors(): seq[Vector] =
   template src(name, spelling: string; kind: ObjectKind) =
-    result.add ("refusal-admit-source-" & name, usageLine(admitSource(spelling, kind).error.msg))
+    result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(spelling, kind).error)))
   template dst(name, spelling: string; found: ObjectKind) =
-    result.add ("refusal-admit-target-" & name, usageLine(admitTarget(spelling, Probed(kind: found)).error.msg))
+    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(spelling, Probed(kind: found)).error)))
   src("null", "nul", okNull)
   src("directory", "C:\\data", okDirectory)
   src("pipe", "\\\\.\\pipe\\p", okPipe)
@@ -100,7 +100,7 @@ proc admitVectors(): seq[Vector] =
   dst("pipe", "\\\\.\\pipe\\p", okPipe)
   dst("char-device", "\\\\.\\COM1", okCharDevice)
   result.add ("refusal-admit-target-spelling",
-              usageLine(deviceTargetRefusal("disk:1").msg))
+              usageLine(render(deviceTargetRefusal("disk:1"))))
 
 proc fileId(n: uint8; source = idFileId): Identity =
   var f = FileIdentity(volume: 7, source: source)
@@ -117,7 +117,7 @@ proc planVectors(): seq[Vector] =
                created = false): Vector =
     let p = plan(r, src, dst)
     doAssert p.isErr, name
-    ("refusal-plan-" & name, usageLine(planRefusalText(p.error, "in.bin", "out.bin", created)))
+    ("refusal-plan-" & name, usageLine(render(p.error, "in.bin", "out.bin", created)))
   let base = PlanRequest(count: some(1024'i64))
   result.add refused("source-unverifiable", base, side(rSrc, identity = unverifiable()),
                      side(rDst, identity = fileId(2)))

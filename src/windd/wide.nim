@@ -4,7 +4,7 @@ include "warnings.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, spelling, win32
+import errors, refusal, spelling, win32
 
 {.push raises: [].}
 
@@ -105,7 +105,7 @@ proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
       let sep = if d.get.endsWith("\\") or d.get.endsWith("/"): "" else: "\\"
       full = Result[string, Win32Code].ok(d.get & sep & leaf)
   if full.isErr:
-    return err(Refusal(msg: spelling & ": not a valid path (error " & $full.error & ")"))
+    return err(textRefusal(spelling & ": not a valid path (error " & $full.error & ")"))
   ok(qualify(spec, full.get))
 
 proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =

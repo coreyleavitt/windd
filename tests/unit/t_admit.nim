@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, identity, probetypes, spelling]
+import windd/[admit, endpoint, identity, probetypes, refusal, spelling]
 
 const
   devTarget = "device targets are not supported (planned: RFC-0002, safe device writes): X"
@@ -13,23 +13,23 @@ proc admitted(k: ObjectKind): Result[DstRoute, Refusal] =
 
 proc srcRouteOf(k: ObjectKind): SrcRoute =
   let r = admitSource("X", k)
-  doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
+  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error) else: "")
   r.get
 
 proc dstRouteOf(k: ObjectKind): DstKind =
   let r = admitted(k)
-  doAssert r.isOk, "refused: " & (if r.isErr: r.error.msg else: "")
+  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error) else: "")
   r.get.kind
 
 proc srcRefusalOf(k: ObjectKind): string =
   let r = admitSource("X", k)
   doAssert r.isErr, "admitted as " & $r.get
-  r.error.msg
+  render(r.error)
 
 proc dstRefusalOf(k: ObjectKind): string =
   let r = admitted(k)
   doAssert r.isErr, "admitted as " & $r.get.kind
-  r.error.msg
+  render(r.error)
 
 suite "source admission":
   test "the probe decides a source's route":
@@ -64,11 +64,11 @@ suite "target admission":
     check not refusedBySpelling(esPath)
     # The refusal takes no probe result: it is the same whatever the probe of
     # the trace found, or whether it failed.
-    check deviceTargetRefusal("X").msg == devTarget
+    check render(deviceTargetRefusal("X")) == devTarget
 
   test "one decision: a probed device behind a path spelling gets the same text":
     check dstRefusalOf(okStorageDevice) == devTarget
 
   test "refusals name the spelling the caller gave":
     let r = admitTarget("C:\\some dir", Probed(kind: okDirectory))
-    check r.error.msg.endsWith(": C:\\some dir")
+    check render(r.error).endsWith(": C:\\some dir")

@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, engine, stop]
+import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, stop]
 import ../support/memendpoint
 
 proc pattern(n: int): seq[byte] =
@@ -250,7 +250,7 @@ suite "planner capability refusals (F7)":
     let p = plan(PlanRequest(count: some(4096'i64)), src.info, dst.info)
     check p.isErr
     check p.error.role == some(rSrc)
-    check p.error.msg.len > 0
+    check render(p.error).len > 0
 
   test "a target without cWrite is refused for the target":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)

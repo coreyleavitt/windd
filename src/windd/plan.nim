@@ -5,7 +5,7 @@ include "strict.inc"
 
 import std/options
 import vendor/results
-import openinfo
+import openinfo, refusal
 
 {.push raises: [], tags: [].}
 
@@ -155,9 +155,6 @@ proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
     let after = t.dstSkip + t.payload
     zeroMem(window.at(after + t.tailMerge), t.len - after - t.tailMerge)
 
-proc refuse(role: Role; msg: string): Refusal =
-  Refusal(msg: msg, role: some(role))
-
 func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ## The single decision point for every refusal (exit 1, nothing written):
   ## an identity that cannot be checked, a capability the copy needs, a
@@ -165,16 +162,14 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ## runs what this returns and checks none of it again.
   # An unverifiable same-file check must not silently pass.
   if src.identity.kind == idUnverifiable:
-    return err(refuse(rSrc, "the source's identity could not be established, " &
-                            "so the same-file check cannot run"))
+    return err(aboutSide(wIdentityUnverifiable, rSrc))
   if dst.identity.kind == idUnverifiable:
-    return err(refuse(rDst, "the target's identity could not be established, " &
-                            "so the same-file check cannot run"))
+    return err(aboutSide(wIdentityUnverifiable, rDst))
   # RFC "Endpoints": the source must read and the target must write.
   if cRead notin src.caps:
-    return err(refuse(rSrc, "the source does not support reading"))
+    return err(aboutSide(wCannotRead, rSrc))
   if cWrite notin dst.caps:
-    return err(refuse(rDst, "the target does not support writing"))
+    return err(aboutSide(wCannotWrite, rDst))
 
   let unit = max(src.geo.unit, dst.geo.unit)
   let requested = if r.transferSize == 0: defaultTransfer else: r.transferSize
@@ -185,7 +180,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
                else: src.geo.maxTransfer
   let cap = min(srcCap, dst.geo.maxTransfer)
   if cap < unit:
-    return err(Refusal(msg: "the endpoints' maximum transfer is too small for the sector size"))
+    return err(Refusal(why: Why(kind: wTransferTooSmall)))
   let transfer = min(roundUp(requested, unit), cap div unit * unit)
 
   # GNU: a count past the source's end copies what is there.
@@ -196,18 +191,15 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   elif r.count.isSome:
     len = r.count.get
   else:
-    return err(Refusal(msg: "the source has no length, so a count is required"))
+    return err(Refusal(why: Why(kind: wNoLength)))
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
   if sameIdentity(src.identity, dst.identity):
     if not r.notrunc:
-      return err(Refusal(msg: "source and target are the same file " &
-                              "(copying a file onto itself needs conv=notrunc)"))
+      return err(Refusal(why: Why(kind: wSameFile)))
     if r.dstOff > r.srcOff and r.dstOff < r.srcOff + len:
-      return err(Refusal(msg: "source and target are the same file and their ranges " &
-                              "overlap with the target ahead of the source: a forward " &
-                              "copy would overwrite bytes it has not read yet"))
+      return err(Refusal(why: Why(kind: wOverlap)))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: dst.geo.length.get(0), unit: unit, transfer: transfer,
@@ -220,8 +212,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   p.needsTargetRead = needs.targetRead
   p.needsStage = needs.stage
   if cRead notin dst.caps and p.needsTargetRead:
-    return err(refuse(rDst, "the target does not support reading, which keeping " &
-                            "its existing bytes needs"))
+    return err(aboutSide(wNoTargetRead, rDst))
   ok(p)
 
 func skipWarning*(skipOperand, srcSpelling: string; srcOff: int64;

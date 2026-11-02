@@ -363,7 +363,7 @@ body  = "The e2e test `every operand the help lists is accepted by the parser` (
 [[slice]]
 id    = "s17a"
 title = "refusal.nim: Why and Refusal with render in one leaf, plan's refusals first, with a transitional wText arm"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_plan_edges.nim"
 body  = "A declared mechanical sweep over plan's refusal sites. New leaf refusal.nim (in rules.list) holds `Why`, `Refusal` and `render`; `Refusal` moves out of errors.nim (errors.nim:25-31) and becomes `{why: Why, role: Option[Role]}`. `Why` carries plan's arms (the `refuse` helper at plan.nim:152-153 and its sites :161-166 unverifiable identity, :168-171 missing capability, :181-182 transfer cap too small, :193 no length, :199-205 same file and overlap, :217-219 notrunc without target reads) plus a transitional `wText(msg)` arm whose only producers are admit, spelling and s11a2's `sbRefused` texts until s17b deletes it. A variant only where a reason carries data; render is an exhaustive case; one golden-render test keeps the text byte-identical. Modules: refusal.nim, errors.nim, plan.nim, cli.nim (`planRefusalText`, cli.nim:36-43), tests/unit/t_plan_edges.nim, rules.list. Needs: s18c, s7, s11a2. Gate: tests/unit/t_plan_edges.nim."
 

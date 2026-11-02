@@ -3,11 +3,11 @@
 
 import std/[strutils, unittest]
 import vendor/results
-import windd/[errors, spelling, wide]
+import windd/[refusal, spelling, wide]
 
 proc path(s: string): string =
   let r = resolveOperand(s)
-  doAssert r.isOk, s & ": " & (if r.isErr: r.error.msg else: "")
+  doAssert r.isOk, s & ": " & (if r.isErr: render(r.error) else: "")
   r.get.path
 
 suite "resolve":
@@ -56,7 +56,7 @@ suite "resolve":
   test "a path GetFullPathNameW refuses is refused with its code":
     let r = resolveOperand(repeat('x', 33000))
     check r.isErr
-    check ": not a valid path (error " in r.error.msg
+    check ": not a valid path (error " in render(r.error)
 
   test "a malformed disk spelling is refused without a path call":
     check resolveOperand("disk:abc").isErr

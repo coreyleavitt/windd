@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, plan]
+import windd/[endpoint, plan, refusal]
 
 proc fid(lo: uint64; hi: uint64 = 0): array[16, uint8] =
   for i in 0 ..< 8:
@@ -59,7 +59,7 @@ proc side(identity: Identity; caps = {cRead, cWrite, cResize}): EndpointInfo =
 
 proc refusal(r: Result[CopyPlan, Refusal]): string =
   doAssert r.isErr, "planned"
-  r.error.msg
+  render(r.error)
 
 suite "the planner decides every identity refusal":
   let a = known(ident(idFileId, wideSerial, 42))

@@ -8,7 +8,7 @@ include "warnings.inc"
 import std/[monotimes, options, os]
 import elevation, errors, setback, wide
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
-       spelling, summary, tracewriter, version, win32device, win32file, win32inventory
+       refusal, spelling, summary, tracewriter, version, win32device, win32file, win32inventory
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -32,18 +32,6 @@ type Reported = distinct int
   ## mistaken for one that has.
 
 proc halt(code: int): Reported = Reported(code)
-
-proc emptyTargetNote(target: string): string =
-  "; the empty target " & target & " was created"
-
-proc planRefusalText*(rf: Refusal; src, dst: string; targetCreated: bool): string =
-  ## The planner's refusal, naming the operand it is about. The plan runs after
-  ## the open, so a target the open created is there, empty, and the message
-  ## says so (the file is reported, not deleted).
-  result = rf.msg
-  if rf.role.isSome:
-    result.add ": " & (if rf.role.get == rSrc: src else: dst)
-  if targetCreated: result.add emptyTargetNote(dst)
 
 proc reportTargetOpen(f: Setback; spelling: string): int =
   ## A failed target open. One that a stop aborted after the open had created
@@ -142,17 +130,17 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
     # always exit 1, never 4. The probe is only the trace's.
     if not stop.stopped:
       discard tracedProbe(tr, rDst, cancellable(stop, probe(ds.path, rDst, stop)))
-    return err(halt(usageFail(deviceTargetRefusal(a.dst).msg)))
+    return err(halt(usageFail(render(deviceTargetRefusal(a.dst)))))
 
   # Probe and admit each side, before anything is opened for I/O.
   let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop)))
   if sp.isErr: return err(halt(reportProbe(sp.error, ss)))
   let srcRoute = admitSource(a.src, sp.get.kind)
-  if srcRoute.isErr: return err(halt(usageFail(srcRoute.error.msg)))
+  if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error))))
   let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
   if dp.isErr: return err(halt(reportProbe(dp.error, ds)))
   let dstRoute = admitTarget(a.dst, dp.get)
-  if dstRoute.isErr: return err(halt(usageFail(dstRoute.error.msg)))
+  if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error))))
 
   # Open. The source line is traced as soon as the source is open, so a target
   # that fails to open keeps it.
@@ -178,9 +166,9 @@ proc runCopy(a: Operands; phase: var Phase): int =
 
   # Resolve spellings.
   let ss = resolveOperand(a.src)
-  if ss.isErr: return usageFail(ss.error.msg)
+  if ss.isErr: return usageFail(render(ss.error))
   let ds = resolveOperand(a.dst)
-  if ds.isErr: return usageFail(ds.error.msg)
+  if ds.isErr: return usageFail(render(ds.error))
   # The pre-copy phase is the one place a Ctrl+C aborts a blocked call, one
   # call at a time (see blockingStep). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
@@ -196,7 +184,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
   # same file and overlap.
   let p = plan(reqResult.get, src.info, dst.info)
   if p.isErr:
-    return usageFail(planRefusalText(p.error, a.src, a.dst, opened.get.created))
+    return usageFail(render(p.error, a.src, a.dst, opened.get.created))
   tr.traceXfer(p.get.transfer)
   let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
                        a.status == some(stNone))

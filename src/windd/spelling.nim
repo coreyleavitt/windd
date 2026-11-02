@@ -8,7 +8,7 @@ include "strict.inc"
 
 import std/strutils
 import vendor/results
-import errors
+import refusal
 
 {.push raises: [], tags: [].}
 
@@ -49,7 +49,7 @@ func isGuid(s: string): bool =
   true
 
 func refuse(msg: string): Result[EndpointSpec, Refusal] =
-  err(Refusal(msg: msg))
+  err(textRefusal(msg))
 
 func isDeviceEndpoint*(spec: OpenSpec): bool =
   ## Whether the spelling names a device rather than a file, decided from the

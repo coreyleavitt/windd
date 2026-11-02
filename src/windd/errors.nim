@@ -43,14 +43,6 @@ type
     hint*: string   # advice appended after the code; empty for most errors
 
 type
-  Refusal* = object
-    ## A pure layer's "no": the message is the whole explanation. `role` is
-    ## set when the refusal is about one side, so the caller can append the
-    ## spelling the user gave for it (the pure layers never see spellings).
-    msg*: string
-    role*: Option[Role]
-
-type
   ExitClass* = enum
     ## The RFC exit table as a type: every way the process ends is one of
     ## these, and `exitCode` is the only place a number appears.

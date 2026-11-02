@@ -4,7 +4,7 @@
 include "warnings.inc"
 
 import std/options
-import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, setback, stop, stopwait, wide, win32,
+import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, refusal, setback, stop, stopwait, wide, win32,
        win32error, win32handle, win32io, win32own
 
 {.push raises: [].}
@@ -122,7 +122,7 @@ type
     ## of unbuffered I/O from a failure the buffered reopen would meet again.
     case kind: OpenFailureKind
     of ofRefused:
-      text: string    ## the line `Setback.text` carries
+      refusal: Refusal    ## what `Setback.refusal` carries
     of ofFailed:
       err: WinddError
       phase: OpenPhase
@@ -140,15 +140,14 @@ proc fatal(e: WinddError): OpenFailure =
   ## Not a refusal of unbuffered I/O: phTransfer is never absorbed.
   atPhase(e, phTransfer)
 
-proc refused(spelling, why: string): OpenFailure =
+proc refused(why: Why): OpenFailure =
   ## windd refuses the target, for the reason given: nothing was written. Every
-  ## refusal is of a target, and the line is the one an open failure would print.
-  OpenFailure(kind: ofRefused,
-              text: $WinddError(op: opOpen, role: rDst, endpoint: spelling, cause: ownCause(why)))
+  ## refusal is of a target.
+  OpenFailure(kind: ofRefused, refusal: refusal(why))
 
 proc changed(spelling: string): OpenFailure =
   ## The target is not what the probe saw: a refusal, nothing was written.
-  OpenFailure(kind: ofRefused, text: "target changed while opening: " & spelling)
+  refused(Why(kind: wTargetChanged, spelling: spelling))
 
 proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
   ## A verdict, in the failure it reports.
@@ -158,11 +157,9 @@ proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
   of vDangling:
     # The leaf the probe saw absent is a link to nothing: not a race, and not
     # something to create through (that would create the link's target).
-    failed(refused(spelling, "the target is a symbolic link or junction whose target " &
-                             "does not exist; windd does not create a file through a link"))
+    failed(refused(Why(kind: wDanglingLink, spelling: spelling)))
   of vStreamOnLink:
-    failed(refused(spelling, "the target names a new stream of a symbolic link or " &
-                             "junction; windd does not create a stream on a link"))
+    failed(refused(Why(kind: wStreamOnLink, spelling: spelling)))
   of vReadOnly:
     failed(atPhase(WinddError(op: opOpen, role: role, endpoint: spelling,
                               cause: win32Cause(v.code, "the file is read-only")), phOpen))
@@ -408,8 +405,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   var again = plan
   if failure.phase == phProbe and role == rDst:
     if failure.opened.isNone:
-      return failed(refused(spelling, "the file's identity could not be read, so " &
-                                      "it cannot be checked on the buffered reopen"))
+      return failed(refused(Why(kind: wReopenUnpinned, spelling: spelling)))
     again = reopenPinned(plan, failure.opened.get)
   var remade = false
   result = openOnce(path, spelling, again, bfBuffered, reason(failure.err),
@@ -426,7 +422,7 @@ proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   if r.get.isOk: return ok(r.get.get)
   let failure = r.get.error
   case failure.kind
-  of ofRefused: err(Setback(created: made, kind: sbRefused, text: failure.text))
+  of ofRefused: err(Setback(created: made, kind: sbRefused, refusal: failure.refusal))
   of ofFailed: err(setbackOf(failure.err, stop, created = made))
 
 proc openSourceFile*(path, spelling: string; stop: StopSignal;
@@ -440,10 +436,10 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
   ## `pin` is what the probe saw (admission's route); it has no default, so a
   ## target is never opened as if nothing were known of it. A file the probe
   ## could not identify is refused here (sbRefused) unless conv=excl.
-  let plan = targetPlan(disposition, pin, writeThrough)
+  let plan = targetPlan(disposition, pin, spelling, writeThrough)
   if plan.isErr:
     # Refused before any handle exists.
-    return err(Setback(kind: sbRefused, text: refused(spelling, plan.error).text))
+    return err(Setback(kind: sbRefused, refusal: refusal(plan.error)))
   openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =

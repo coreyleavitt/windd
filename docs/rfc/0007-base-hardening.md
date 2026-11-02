@@ -370,7 +370,7 @@ body  = "A declared mechanical sweep over plan's refusal sites. New leaf refusal
 [[slice]]
 id    = "s17b"
 title = "Admit and spelling refusals converted to Why values; wText deleted"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_admit.nim"
 body  = "The refusals of admit.nim (`deviceTarget` :17-18, `deviceTargetRefusal` :30, `streamsRefusal` :32-34, the admit arms :42-44 and :54-56) and spelling.nim (:65, :71, :86-87, :90-91, :112) become Why values rendered through refusal.nim, the transitional `sbRefused` texts from s11a2 become the arms `wTargetChanged`, `wIdentityUnreadable`, `wDanglingLink` and `wStreamOnLink`, and `wText` is deleted. Every existing message asserted byte-identical through render. Red-when-removed row: a Why arm without a render arm is a compile error (the mutation appends an arm to a copy). Modules: admit.nim, setback.nim, spelling.nim, refusal.nim, win32file.nim, openplan.nim, tests/unit/t_admit.nim, tests/unit/t_spelling.nim, rules.list. Needs: s17a, s3b2. Gate: tests/unit/t_admit.nim."
 

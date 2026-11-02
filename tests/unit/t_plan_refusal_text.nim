@@ -77,6 +77,3 @@ suite "a plan refusal names the empty target it left":
   test "a target that was already there gets no note":
     check render(aboutSrc, "in.bin", "out.bin", false) ==
       "the source does not support reading: in.bin"
-
-  test "words already written render as they are":
-    check render(textRefusal("nul is not a source: X")) == "nul is not a source: X"

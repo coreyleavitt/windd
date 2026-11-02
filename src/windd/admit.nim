@@ -24,9 +24,6 @@ type
     of dsFile:
       pin*: TargetPin   ## what the probe saw, which the open is held to
 
-func deviceTarget(spelling: string): string =
-  "device targets are not supported (planned: RFC-0002, safe device writes): " & spelling
-
 func refusedBySpelling*(kind: SpecKind): bool =
   ## disk:N and vol:X are devices by their spelling, so as a target the
   ## spelling alone refuses them: the caller need not wait for a probe (it
@@ -37,11 +34,10 @@ func refusedBySpelling*(kind: SpecKind): bool =
 func deviceTargetRefusal*(spelling: string): Refusal =
   ## The refusal of a target a disk: or vol: spelling names, whatever a probe
   ## found: no probe result is needed or consulted.
-  textRefusal(deviceTarget(spelling))
+  refusal(Why(kind: wDeviceTarget, spelling: spelling))
 
 func streamsRefusal(spelling: string): Refusal =
-  textRefusal("pipes and character devices are not supported " &
-              "(planned: RFC-0006, streams): " & spelling)
+  refusal(Why(kind: wStreamEndpoint, spelling: spelling))
 
 func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal] =
   ## `spelling` is what the user typed; refusals name it. The spelling does not
@@ -49,8 +45,8 @@ func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusa
   case probed
   of okFile, okAbsent: ok(srFile)   # an absent source fails to open, exit 2
   of okStorageDevice: ok(srDevice)
-  of okNull: err(textRefusal("nul is not a source: " & spelling))
-  of okDirectory: err(textRefusal("source is a directory: " & spelling))
+  of okNull: err(refusal(Why(kind: wNulSource, spelling: spelling)))
+  of okDirectory: err(refusal(Why(kind: wSourceDirectory, spelling: spelling)))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))
 
 func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
@@ -62,6 +58,6 @@ func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
   of okFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
   of okAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
   of okNull: ok(DstRoute(kind: dsNull))
-  of okStorageDevice: err(textRefusal(deviceTarget(spelling)))
-  of okDirectory: err(textRefusal("target is a directory: " & spelling))
+  of okStorageDevice: err(deviceTargetRefusal(spelling))
+  of okDirectory: err(refusal(Why(kind: wTargetDirectory, spelling: spelling)))
   of okPipe, okCharDevice: err(streamsRefusal(spelling))

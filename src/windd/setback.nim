@@ -8,7 +8,7 @@
 include "warnings.inc"
 
 import vendor/results
-import errors, stop
+import errors, refusal, stop
 
 {.push raises: [].}
 
@@ -17,7 +17,7 @@ type
     sbStopped   ## the stop request ended it: an interrupt, not a failure
     sbFailed    ## it failed on its own: `err` says how
     sbRefused   ## windd will not open this target, and nothing was written:
-                ## `text` is the whole line, built where the spelling is known
+                ## `refusal` is the reason; the line is `render` of it
 
   Setback* = object
     created*: bool
@@ -28,7 +28,7 @@ type
     case kind*: SetbackKind
     of sbStopped: discard
     of sbFailed: err*: WinddError
-    of sbRefused: text*: string
+    of sbRefused: refusal*: Refusal
 
 proc classOf*(s: Setback): ExitClass =
   ## The class of a setback, a function of the value alone.
@@ -41,7 +41,7 @@ proc `$`*(s: Setback): string =
   case s.kind
   of sbStopped: interruptedWhileOpening
   of sbFailed: $s.err
-  of sbRefused: s.text
+  of sbRefused: render(s.refusal)
 
 proc setbackOf*(e: WinddError; stop: StopSignal; created = false): Setback =
   ## A failed call, at an adapter's exit. A failure of an open-class call that

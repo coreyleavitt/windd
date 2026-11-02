@@ -81,7 +81,8 @@ suite "an absent target is created, never adopted (F54)":
     doAssert c == 0, "mklink failed (privilege?): " & o
     let r = openPinned(path, realHooks())
     check r.isRefusedLink
-    check "symbolic link or junction whose target does not exist" in $r.error
+    check $r.error == "opening target " & path & ": the target is a symbolic link or " &
+      "junction whose target does not exist; windd does not create a file through a link"
     check not fileExists(victim)
 
   test "absent at the probe, a fresh target: created empty":
@@ -146,6 +147,8 @@ suite "a probed file is opened as it is, never recreated (F54)":
     check r.error.kind == sbRefused     # nothing changed: the file's identity cannot be read
     check classOf(r.error) == ecUsage
     check not r.error.created
+    check $r.error == "opening target " & path & ": the probe could not read the file's " &
+      "identity, so it cannot be checked to be the file the probe saw"
     check "identity" in $r.error
     check "target changed" notin $r.error
     check path in $r.error                    # the endpoint spelling is carried
@@ -316,8 +319,8 @@ suite "the buffered reopen of a file whose identity was never read (F105)":
     check r.isErr
     check r.error.kind == sbRefused
     check classOf(r.error) == ecUsage
-    check "identity could not be read" in $r.error
-    check "target changed" notin $r.error
+    check $r.error == "opening target " & path & ": the file's identity could not be read, " &
+      "so it cannot be checked on the buffered reopen"
     check path in $r.error
     check r.error.created
     check fileExists(path) and getFileSize(path) == 0
@@ -634,7 +637,8 @@ suite "a new stream asks about its file before anything else (F87, F96)":
     let r = openPinned(link & ":s", hooks)
     check r.isErr
     check r.error.kind == sbRefused
-    check "new stream of a symbolic link" in $r.error
+    check $r.error == "opening target " & link & ":s: the target names a new stream of a " &
+      "symbolic link or junction; windd does not create a stream on a link"
     check refusals == 0
     check not fileExists(victim & ":s")
 

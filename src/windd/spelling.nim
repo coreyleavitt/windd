@@ -48,8 +48,8 @@ func isGuid(s: string): bool =
     elif s[i] notin HexDigits: return false
   true
 
-func refuse(msg: string): Result[EndpointSpec, Refusal] =
-  err(textRefusal(msg))
+func refuse(why: Why): Result[EndpointSpec, Refusal] =
+  err(refusal(why))
 
 func isDeviceEndpoint*(spec: OpenSpec): bool =
   ## Whether the spelling names a device rather than a file, decided from the
@@ -85,13 +85,13 @@ func splitLeaf*(spelling: string): tuple[dir, leaf: string] =
 
 func classify*(spelling: string): Result[EndpointSpec, Refusal] =
   if spelling == "-":
-    return refuse("'-' (standard streams) is not supported yet (planned: RFC-0006, streams)")
+    return refuse(Why(kind: wStdStreams))
   let lower = spelling.toLowerAscii
 
   if lower.startsWith("disk:"):
     let n = spelling[5 .. ^1]
     if n.len == 0 or n.len > 4 or not n.allCharsInSet(Digits):
-      return refuse("bad disk number in '" & spelling & "' (expected disk:N, e.g. disk:0)")
+      return refuse(Why(kind: wBadDisk, spelling: spelling))
     # disk:007 is disk 7: the device name carries no leading zeros. At most
     # four digits, so the number is in range. Folded by hand: parseInt raises.
     var num = 0
@@ -107,12 +107,10 @@ func classify*(spelling: string): Result[EndpointSpec, Refusal] =
     if isGuid(v):
       return ok(EndpointSpec(spelling: spelling, kind: esVolume,
                              vol: VolumeRef(form: vfGuid, guid: v)))
-    return refuse("bad volume in '" & spelling &
-                  "' (expected vol:X, vol:X: or vol:{GUID})")
+    return refuse(Why(kind: wBadVolume, spelling: spelling))
 
   if spelling.len == 2 and spelling[0] in Letters and spelling[1] == ':':
-    return refuse("'" & spelling & "' is a drive-relative path on Windows, not the volume; " &
-                  "use vol:" & spelling[0].toUpperAscii & " for the volume")
+    return refuse(Why(kind: wDriveRelative, spelling: spelling))
 
   # Everything else is a path for the probe, resolved by the caller.
   ok(EndpointSpec(spelling: spelling, kind: esPath))

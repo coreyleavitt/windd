@@ -10,10 +10,10 @@ tags | plan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 func | plan.nim | - | func:roundUp,floorTo,ceilTo,finalEof,windowBytes,windowAt,staged,scheduleNeeds,plan,skipWarning | effect | can have side effects
 raises | admit.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | admit.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | admit.nim | - | func:deviceTarget,refusedBySpelling,deviceTargetRefusal,streamsRefusal,admitSource,admitTarget | effect | can have side effects
+func | admit.nim | - | func:refusedBySpelling,deviceTargetRefusal,streamsRefusal,admitSource,admitTarget | effect | can have side effects
 raises | refusal.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | refusal.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | refusal.nim | - | func:textRefusal,aboutSide,emptyTargetNote,render | effect | can have side effects
+func | refusal.nim | - | func:refusal,aboutSide,emptyTargetNote,openingTarget,render | effect | can have side effects
 raises | probetypes.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | probetypes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | openinfo.nim | - | push | raise | can raise an unlisted exception: ref IOError

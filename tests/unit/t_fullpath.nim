@@ -56,7 +56,7 @@ suite "resolve":
   test "a path GetFullPathNameW refuses is refused with its code":
     let r = resolveOperand(repeat('x', 33000))
     check r.isErr
-    check ": not a valid path (error " in render(r.error)
+    check render(r.error) == repeat('x', 33000) & ": not a valid path (error 206)"
 
   test "a malformed disk spelling is refused without a path call":
     check resolveOperand("disk:abc").isErr

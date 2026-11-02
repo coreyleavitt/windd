@@ -105,7 +105,7 @@ proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
       let sep = if d.get.endsWith("\\") or d.get.endsWith("/"): "" else: "\\"
       full = Result[string, Win32Code].ok(d.get & sep & leaf)
   if full.isErr:
-    return err(textRefusal(spelling & ": not a valid path (error " & $full.error & ")"))
+    return err(refusal(Why(kind: wInvalidPath, badPath: spelling, code: full.error)))
   ok(qualify(spec, full.get))
 
 proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =

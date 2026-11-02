@@ -99,7 +99,7 @@ const
   pureTests = ["t_compose.nim", "t_devdesc.nim", "t_elevation_hint.nim",
                "t_errors_render.nim", "t_identity.nim", "t_inventory_render.nim",
                "t_layout.nim", "t_open_plan.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_plan_refusal_text.nim",
-               "t_progress.nim",
+               "t_progress.nim", "t_refusal_text.nim",
                "t_spelling.nim", "t_summary_render.nim", "t_volume_map.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
@@ -270,6 +270,18 @@ const
   exitClassRowNamed = "array[0..5, string]"
   # The array one short of the class: six values where the enum has seven.
   exitClassRowText = "type mismatch"
+
+  # RFC-0007 s17b: a WhyKind member needs a `render` arm. A member appended last to a copy
+  # of refusal.nim (in the enum, and in the payload-less branch of Why and of `spellingOf`,
+  # so only `render` is short) leaves the `case` over the kind not exhaustive, and the
+  # compiler says so on the line that opens it, and refuses the value of every arm of a
+  # `case` that cannot cover its type. With the arm the copy compiles.
+  whyMember = "wCfProbe"
+  whyModule = "refusal.nim"
+  whyEnumLast = "    wStreamOnLink         ## "
+  whyBranchEnds = ["       wStdStreams:", "     wStdStreams:"]
+  whyCase = "  result = case rf.why.kind"
+  whyArmBefore = "  if rf.role.isSome:"
 
   # RFC-0007 s18a: a member of Conv, IFlag, OFlag, Status, Operand or Switch needs a row
   # in its table, and an Operand or Switch also an arm in the parse loop's `case`. A member appended to a
@@ -1073,6 +1085,26 @@ proc exitClassTree(name: string; arm, row: bool): tuple[tree: string; caseLine, 
   result.caseLine = exitCodeAt + 1 + lines[exitCodeAt + 1 .. ^1].find(exitClassCase) + 1
   result.docLine = lines.find(exitClassDoc) + 1
   doAssert result.docLine > 0
+  writeFile(path, lines.join("\n"))
+
+proc whyTree(name: string; arm: bool): tuple[tree: string; caseLine: int] =
+  ## A copy of the tree whose WhyKind has one more member, with a `render` arm for it
+  ## when `arm`. `caseLine` is where the compiler reports a `render` that does not cover.
+  result.tree = copyTree(name)
+  let path = result.tree / "src" / "windd" / whyModule
+  var lines = readFile(path).splitLines
+  var at = 0
+  while at < lines.len:
+    let line = lines[at]
+    if line.startsWith(whyEnumLast): lines.insert("    " & whyMember, at + 1)
+    elif line in whyBranchEnds:
+      lines[at] = line[0 ..< line.high] & ", " & whyMember & ":"
+    elif line == whyArmBefore and arm:
+      lines.insert("    of " & whyMember & ": \"probe\"", at)
+      inc at
+    inc at
+  result.caseLine = lines.find(whyCase) + 1
+  doAssert result.caseLine > 0
   writeFile(path, lines.join("\n"))
 
 proc tableTree(name: string; t: typeof(tableEnums[0]);
@@ -1933,6 +1965,20 @@ suite "the rules hold on the real sources":
     let control = exitClassTree("exitClassBoth", true, true)
     mustPass.incl jobs.len
     jobs.add checkJob("a class with an arm and a row compiles", control.tree, "errors.nim", @[])
+  # A WhyKind member needs a render arm (RFC-0007 s17b).
+  block whyArms:
+    let refused = whyTree("whyNoArm", false)
+    var found = @[Mutant(id: "whyNoArm", named: whyMember, expected: "not all cases are covered",
+                         first: refused.caseLine, last: refused.caseLine)]
+    # Each arm's value is then "has to be used": the compiler names the arm's expression,
+    # and on a long one the phrase is on a later line than the message the check reads.
+    found.add Mutant(id: "whyNoArmValues", named: "expression '", expected: "expression '",
+                     first: refused.caseLine, last: refused.caseLine + 60)
+    expected[jobs.len] = (whyModule, found)
+    jobs.add checkJob("a reason without a render arm refused", refused.tree, whyModule, @[])
+    let control = whyTree("whyArm", true)
+    mustPass.incl jobs.len
+    jobs.add checkJob("a reason with a render arm compiles", control.tree, whyModule, @[])
   # A member of each operand enum needs a row in its table (RFC-0007 s18a).
   block tables:
     for t in tableEnums:

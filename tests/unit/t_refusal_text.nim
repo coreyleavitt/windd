@@ -1,0 +1,54 @@
+## The words of every admit and spelling refusal, pinned as literals: what the
+## user reads is the contract, and the reasons behind them are data that
+## `render` turns into these words. Plan refusals are t_plan_refusal_text's.
+
+import std/unittest
+import vendor/results
+import windd/[admit, probetypes, refusal, spelling]
+
+const
+  streams = "pipes and character devices are not supported (planned: RFC-0006, streams): X"
+
+proc sourceRefusal(k: ObjectKind): string =
+  let r = admitSource("X", k)
+  doAssert r.isErr
+  render(r.error)
+
+proc targetRefusal(k: ObjectKind): string =
+  let r = admitTarget("X", Probed(kind: k))
+  doAssert r.isErr
+  render(r.error)
+
+proc spellingRefusal(s: string): string =
+  let r = classify(s)
+  doAssert r.isErr
+  render(r.error)
+
+suite "admission refusals read as they always have":
+  test "a source":
+    check sourceRefusal(okNull) == "nul is not a source: X"
+    check sourceRefusal(okDirectory) == "source is a directory: X"
+    check sourceRefusal(okPipe) == streams
+    check sourceRefusal(okCharDevice) == streams
+
+  test "a target":
+    check targetRefusal(okStorageDevice) ==
+      "device targets are not supported (planned: RFC-0002, safe device writes): X"
+    check render(deviceTargetRefusal("disk:1")) ==
+      "device targets are not supported (planned: RFC-0002, safe device writes): disk:1"
+    check targetRefusal(okDirectory) == "target is a directory: X"
+    check targetRefusal(okPipe) == streams
+    check targetRefusal(okCharDevice) == streams
+
+suite "spelling refusals read as they always have":
+  test "each malformed spelling":
+    check spellingRefusal("-") ==
+      "'-' (standard streams) is not supported yet (planned: RFC-0006, streams)"
+    check spellingRefusal("disk:x") ==
+      "bad disk number in 'disk:x' (expected disk:N, e.g. disk:0)"
+    check spellingRefusal("DISK:12345") ==
+      "bad disk number in 'DISK:12345' (expected disk:N, e.g. disk:0)"
+    check spellingRefusal("vol:CD") ==
+      "bad volume in 'vol:CD' (expected vol:X, vol:X: or vol:{GUID})"
+    check spellingRefusal("c:") ==
+      "'c:' is a drive-relative path on Windows, not the volume; use vol:C for the volume"

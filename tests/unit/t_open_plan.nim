@@ -2,9 +2,11 @@
 ## matrix (role x conv= disposition x what the probe saw) is a table, and so is
 ## the open itself: what it asks, in what order, and what the answers mean. Pure.
 
-import std/[options, strutils, unittest]
+import std/[options, unittest]
 import vendor/results
-import windd/[endpoint, errors, identity, openplan, probetypes, win32types]
+import windd/[endpoint, errors, identity, openplan, probetypes, refusal, win32types]
+
+const target = "out.bin"   # the spelling a refusal names
 
 proc someId(stream = ""): FileIdentity =
   FileIdentity(volume: 1, source: idFileId, stream: stream)
@@ -56,10 +58,11 @@ suite "the target open plan":
     check cells == matrix.len
     for row in matrix:
       let cell = $row.disposition & " seen=" & $row.seen
-      let r = targetPlan(row.disposition, pinOf(row.seen), writeThrough = false)
+      let r = targetPlan(row.disposition, pinOf(row.seen), target, writeThrough = false)
       check (cell, r.isErr) == (cell, row.refused)
       if row.refused:
-        check "identity" in r.error
+        check render(refusal(r.error)) == "opening target out.bin: the probe could not read " &
+          "the file's identity, so it cannot be checked to be the file the probe saw"
         continue
       let p = r.get
       check p.role == rDst
@@ -73,7 +76,7 @@ suite "the target open plan":
       check (cell, p.expect.kind) == (cell, row.expect)
 
   test "the identity to verify is the pinned one":
-    let p = targetPlan(tdAlways, pinOf(pkIdentified), writeThrough = false).get
+    let p = targetPlan(tdAlways, pinOf(pkIdentified), target, writeThrough = false).get
     check p.expect.id.volume == 1
 
   test "a source is read-only, shares everything, follows links, and decides nothing":
@@ -88,7 +91,7 @@ suite "the target open plan":
 
   test "the open's flags add buffering and write-through to the plan's":
     for wt in [false, true]:
-      let p = targetPlan(tdAlways, pinOf(pkAbsent), writeThrough = wt).get
+      let p = targetPlan(tdAlways, pinOf(pkAbsent), target, writeThrough = wt).get
       let w = if wt: FILE_FLAG_WRITE_THROUGH else: NO_FLAGS
       check raw(openFlags(p, buffered = false)) == raw(p.flags or FILE_FLAG_NO_BUFFERING or w)
       check raw(openFlags(p, buffered = true)) == raw(p.flags or w)
@@ -96,10 +99,10 @@ suite "the target open plan":
   test "the reopen after a refused probe opens what this run opened, write-through kept":
     for wt in [false, true]:
       for seen in [pkAbsent, pkIdentified]:
-        let first = targetPlan(tdAlways, pinOf(seen), writeThrough = wt).get
+        let first = targetPlan(tdAlways, pinOf(seen), target, writeThrough = wt).get
         let again = reopenPinned(first, someId("s"))
         let same = targetPlan(tdExisting, TargetPin(seen: pkIdentified, id: someId("s")),
-                              writeThrough = wt).get
+                              target, writeThrough = wt).get
         check again.createDisposition == OPEN_EXISTING
         check again.expect.kind == exPinned
         check again.expect.id.stream == "s"
@@ -117,10 +120,10 @@ suite "the pin of a probed target":
     check targetPin(none(FileIdentity)).seen == pkUnidentified
 
   test "the refusal of an unidentified file names the reason, and is not a changed target (F94)":
-    let r = targetPlan(tdAlways, pinOf(pkUnidentified), writeThrough = false)
+    let r = targetPlan(tdAlways, pinOf(pkUnidentified), target, writeThrough = false)
     check r.isErr
-    check "identity" in r.error
-    check "target changed" notin r.error
+    check render(refusal(r.error)) == "opening target out.bin: the probe could not read " &
+      "the file's identity, so it cannot be checked to be the file the probe saw"
 
 # ---- the open's steps ------------------------------------------------------
 
@@ -186,7 +189,7 @@ proc planOf(k: ExpectKind): OpenPlan =
     of exPinned: (tdAlways, pinOf(pkIdentified))
     of exNoLeaf: (tdAlways, pinOf(pkAbsent))
     of exLeafAppeared: (tdExisting, pinOf(pkAbsent))
-  result = targetPlan(d, pin, writeThrough = false).get
+  result = targetPlan(d, pin, target, writeThrough = false).get
   doAssert result.expect.kind == k
 
 proc formerBranches(plan: OpenPlan; s: Script): Trace =

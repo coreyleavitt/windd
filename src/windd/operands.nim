@@ -45,8 +45,12 @@ type
     ## `case` over it and `operandRows` is indexed by it, so a new operand needs both.
     opIf = "if", opOf = "of", opBs = "bs", opIbs = "ibs", opObs = "obs",
     opCount = "count", opSkip = "skip", opSeek = "seek", opIflag = "iflag",
-    opOflag = "oflag", opConv = "conv", opStatus = "status",
-    opTransferSize = "--transfer-size", opHelp = "--help", opVersion = "--version"
+    opOflag = "oflag", opConv = "conv", opStatus = "status"
+
+  Switch* = enum
+    ## Every option spelled with `--`. The parse takes a `case` over it and
+    ## `switchRows` is indexed by it, so a new switch needs both.
+    swTransferSize = "--transfer-size", swHelp = "--help", swVersion = "--version"
 
   SupportKind* = enum supported, planned, outOfScope
   Support* = object
@@ -287,12 +291,20 @@ const operandRows*: array[Operand, OperandRow] = [
   opIflag: OperandRow(usage: "[iflag=FLAGS]"),
   opOflag: OperandRow(usage: "[oflag=FLAGS]"),
   opConv: OperandRow(usage: "[conv=CONVS]"),
-  opStatus: OperandRow(usage: "[status=LEVEL]"),
-  opTransferSize: OperandRow(usage: "[--transfer-size=N]", name: "--transfer-size=N",
-                             example: "--transfer-size=65536",
-                             text: "I/O transfer size in bytes (a multiple of the sector size)"),
-  opHelp: OperandRow(name: "--help", example: "--help", text: "show this text"),
-  opVersion: OperandRow(name: "--version", example: "--version", text: "show the version")]
+  opStatus: OperandRow(usage: "[status=LEVEL]")]
+
+type SwitchRow* = object
+  ## A switch's place in the synopsis and in help, as an operand's is. `valued` is
+  ## whether it carries `=value` (`--transfer-size=N`) or stands alone (`--help`).
+  usage*, name*, example*, text*: string
+  valued*: bool
+
+const switchRows*: array[Switch, SwitchRow] = [
+  swTransferSize: SwitchRow(usage: "[--transfer-size=N]", name: "--transfer-size=N",
+                            example: "--transfer-size=65536", valued: true,
+                            text: "I/O transfer size in bytes (a multiple of the sector size)"),
+  swHelp: SwitchRow(name: "--help", example: "--help", text: "show this text"),
+  swVersion: SwitchRow(name: "--version", example: "--version", text: "show the version")]
 
 const synopsisWidth = 80
 
@@ -301,8 +313,10 @@ func buildSynopsis(): string =
   ## `synopsisWidth`, then the two commands.
   result = "usage: windd"
   var width = result.len
-  for op in Operand:
-    let token = operandRows[op].usage
+  var tokens = newSeq[string]()
+  for op in Operand: tokens.add operandRows[op].usage
+  for sw in Switch: tokens.add switchRows[sw].usage
+  for token in tokens:
     if token.len == 0: continue
     if width + 1 + token.len > synopsisWidth:
       result.add "\n             " & token
@@ -322,6 +336,17 @@ func flagDocs[T: enum](op: Operand; spec: FlagSpec[T]): seq[FlagDoc] =
     if spec.rows[m].support.kind == supported:
       let spelled = $op & "=" & $m
       result.add (spelled, spelled, spec.rows[m].doc)
+
+func refused[T: enum](op: Operand; spec: FlagSpec[T]): seq[string] =
+  result = @[]
+  for m in T:
+    if spec.rows[m].support.kind != supported: result.add $op & "=" & $m
+
+func refusedSpellings*(): seq[string] =
+  ## Every flag spelling a table refuses, as typed (`conv=sync`): the ones help
+  ## names in its Not-supported paragraph.
+  refused(opIflag, iflagSpec) & refused(opOflag, oflagSpec) &
+    refused(opConv, convSpec) & refused(opStatus, statusSpec)
 
 func flagLines*(op: Operand): seq[FlagDoc] =
   ## The help lines of a flag operand: one per spelling it accepts, in the order
@@ -365,6 +390,11 @@ func operandNamed(name: string): Option[Operand] =
   for op in Operand:
     if $op == name: return some(op)
 
+func switchNamed(name: string): Option[Switch] =
+  result = none(Switch)
+  for sw in Switch:
+    if $sw == name: return some(sw)
+
 # ---- parse ----------------------------------------------------------------
 
 proc parseNumber(operand, value: string; minimum: int64): Result[int64, UsageError] =
@@ -398,23 +428,30 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     let name = if eq < 0: arg else: arg[0 ..< eq]
     let val = if eq < 0: "" else: arg[eq + 1 .. ^1]
     let known = operandNamed(name)
-    # --help and --version stand alone; every other operand carries `=value`. Any
-    # other shape is no operand, and one that opens with `--` is called an option.
-    if known.isNone or (known.get in {opHelp, opVersion}) != (eq < 0):
+    let sw = switchNamed(name)
+    # A switch stands alone or carries `=value` as its row says; every operand
+    # carries `=value`. Any other shape is no operand, and one that opens with
+    # `--` is called an option.
+    let shaped = if sw.isSome: switchRows[sw.get].valued == (eq >= 0)
+                 else: known.isSome and eq >= 0
+    if not shaped:
       return err(usageErr(
         if arg.startsWith("--"): "unrecognized option '" & arg & "'"
         else: "unrecognized operand '" & arg & "'"))
+    if sw.isSome:
+      case sw.get
+      of swHelp: return ok(Operands(action: aHelp))
+      of swVersion: return ok(Operands(action: aVersion))
+      of swTransferSize:
+        let n = parseNumber(name, val, 1)
+        if n.isErr: return err(n.error)
+        if n.get > maxTransferSize:
+          return err(usageErr("number too large: " & name & "=" & val))
+        o.transferSize = some(n.get)
+      continue
     let op = known.get
 
     case op
-    of opHelp: return ok(Operands(action: aHelp))
-    of opVersion: return ok(Operands(action: aVersion))
-    of opTransferSize:
-      let n = parseNumber(name, val, 1)
-      if n.isErr: return err(n.error)
-      if n.get > maxTransferSize:
-        return err(usageErr("number too large: --transfer-size=" & val))
-      o.transferSize = some(n.get)
     of opIf:
       if val.len == 0: return err(usageErr("if= needs a value"))
       o.src = val

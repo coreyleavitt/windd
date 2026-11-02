@@ -1,7 +1,7 @@
 ## s10 gate: the pure operand grammar. Size suffixes follow GNU coreutils
 ## dd.c parse_integer over xstrtoumax; refusals are exact strings.
 
-import std/[options, unittest]
+import std/[options, sets, strutils, unittest]
 import vendor/results
 import windd/[help, operands, plan, probetypes]
 
@@ -497,10 +497,80 @@ suite "operand tables (RFC-0007 s18a)":
       "       windd list\n" &
       "       windd --help | --version"
 
-  test "every operand has a row, and the help lines are the 29 the help has always listed":
-    check ord(high(Operand)) + 1 == 15
+  test "every operand and switch has a row, and the help lines are the 29 the help has always listed":
+    check ord(high(Operand)) + 1 == 12
+    check ord(high(Switch)) + 1 == 3
     check acceptedOperands.len == 29
     check acceptedOperands[0].name == "if=SOURCE"
     check acceptedOperands[8].name == "iflag=skip_bytes"
     check acceptedOperands[26].name == "--transfer-size=N"
     check acceptedOperands[28].name == "--version"
+
+# The Not-supported paragraph of help is hand-written (grouped, hand-wrapped), so
+# nothing renders it from the flag tables. `entries` reads what it names: the
+# paragraph's first sentence, whitespace folded, minus its parentheses, is
+# `NAME=value` items where a bare word continues the NAME before it
+# (`conv=ascii, ebcdic`) and `and` joins the last. An entry is a whole
+# `NAME=value`, never a substring of one: `fsync` does not stand for `sync`.
+func entries(paragraph: string): HashSet[string] =
+  result = initHashSet[string]()
+  var folded = paragraph.splitWhitespace.join(" ")
+  let stop = folded.find(". ")
+  if stop >= 0: folded = folded[0 ..< stop]
+  let colon = folded.find("): ")
+  if colon >= 0: folded = folded[colon + 3 .. ^1]
+  var plain = ""
+  var depth = 0
+  for c in folded:
+    if c == '(': inc depth
+    elif c == ')': dec depth
+    elif depth == 0: plain.add c
+  var name = ""
+  for word in plain.replace(",", " ").replace(";", " ").splitWhitespace:
+    if word == "and": continue
+    let eq = word.find('=')
+    if eq >= 0:
+      name = word[0 ..< eq]
+      result.incl word
+    elif name.len > 0:
+      result.incl name & "=" & word
+
+func drift(refused: seq[string]; paragraph: string): seq[string] =
+  ## Disagreements, either way: a refused row the paragraph does not name, and an
+  ## entry the paragraph names that no refused row backs.
+  result = @[]
+  let named = entries(paragraph)
+  let rows = refused.toHashSet
+  for r in refused:
+    if r notin named: result.add "unnamed: " & r
+  for e in named:
+    if e notin rows: result.add "unbacked: " & e
+
+suite "help's Not-supported paragraph":
+  test "names exactly the refused flag rows":
+    check drift(refusedSpellings(), notSupportedText).len == 0
+    check entries(notSupportedText).len == 12
+
+  test "a refused row missing from the text is seen":
+    # `conv=fsync` is supported and `conv=sync` is refused: a substring match
+    # would pass this text, a whole-entry match does not.
+    let cut = notSupportedText.replace("conv=sync (planned:", "conv=fsync (planned:")
+    check "unnamed: conv=sync" in drift(refusedSpellings(), cut)
+    let grouped = notSupportedText.replace(" swab and", " and")
+    check "unnamed: conv=swab" in drift(refusedSpellings(), grouped)
+
+  test "an entry no refused row backs is seen":
+    check "unbacked: conv=fake" in
+      drift(refusedSpellings(), notSupportedText.replace("conv=sparse", "conv=fake"))
+    check "unbacked: conv=notrunc" in
+      drift(refusedSpellings(), notSupportedText.replace("swab and", "swab, notrunc and"))
+
+  test "a refused row the tables gain is seen":
+    check "unnamed: oflag=fake" in drift(refusedSpellings() & "oflag=fake", notSupportedText)
+
+  test "entries across a line break, a group and a parenthesis are read":
+    let got = entries(notSupportedText)
+    check "conv=lcase" in got       # after the break that ends a line of the group
+    check "conv=sync" in got        # before a parenthesis that breaks mid-note
+    check "oflag=append" in got     # after `and`
+    check "conv=RFC-0005" notin got

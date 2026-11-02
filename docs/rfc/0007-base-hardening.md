@@ -349,7 +349,7 @@ body  = "Each enum-valued operand (Conv, IFlag, OFlag, Status; operands.nim:20-2
 [[slice]]
 id    = "s18b"
 title = "A Switch enum and generated help for the one-line rows; the Not-supported paragraph stays hand-written behind a drift test"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "A `Switch` enum plus doc table covers --help, --version and --transfer-size (0002 adds --yes and --allow-fixed as rows). Help generation consumes the Operand and Switch rows for the one-line rows; help is hand-wrapped, so byte-identity is achieved by doc strings that carry their line breaks (relocated, not reflowed). The 'Not supported' paragraph (help.nim:74-77) stays hand-written; a drift test asserts every non-supported row appears in it and every entry in it has a non-supported row. Modules: operands.nim, help.nim, tests/unit/t_golden.nim. Help byte-identical against s0a. Needs: s18a. Gate: tests/unit/t_golden.nim."
 

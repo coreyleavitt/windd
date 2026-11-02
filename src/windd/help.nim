@@ -15,13 +15,17 @@ type Doc* = tuple[name, example, text: string]
   ## `if=` and `of=`, which every copy carries); `text` is the explanation.
 
 func operandDocs(): seq[Doc] =
-  ## One line per accepted spelling, in operand order: an operand with its own
-  ## line gives it, a flag operand gives a line for each spelling it accepts.
+  ## One line per accepted spelling, in operand order and then the switches': an
+  ## operand with its own line gives it, a flag operand gives a line for each
+  ## spelling it accepts.
   result = @[]
   for op in Operand:
     let row = operandRows[op]
     if row.name.len > 0: result.add (row.name, row.example, row.text)
     else: result.add flagLines(op)
+  for sw in Switch:
+    let row = switchRows[sw]
+    result.add (row.name, row.example, row.text)
 
 let acceptedOperands* = operandDocs()
 
@@ -51,6 +55,14 @@ func exitTable*(classes: openArray[ExitClass]): string =
   for c in order:
     result.add "  " & $exitCode(c) & "  " & exitDoc[c] & "\n"
 
+const notSupportedText* = """Not supported (refused with exit 1): conv=noerror, conv=sync (planned:
+  RFC-0005); conv=sparse (RFC-0006); conv=ascii, ebcdic, ibm, block, unblock,
+  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or
+  volume is planned for RFC-0002.
+"""
+  ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
+  ## t_golden holds it to the refused rows of the flag tables, in both directions.
+
 proc buildHelp(): string =
   var every = newSeq[ExitClass]()
   for c in ExitClass: every.add c
@@ -72,11 +84,9 @@ Endpoints:
   \\.\PhysicalDriveN, \\.\X:, \\?\Volume{GUID}   also accepted as sources
   A bare `X:` is refused (a drive-relative path); use vol:X.
   `-` (standard streams) is not supported yet (planned: RFC-0006).
-
-Not supported (refused with exit 1): conv=noerror, conv=sync (planned:
-  RFC-0005); conv=sparse (RFC-0006); conv=ascii, ebcdic, ibm, block, unblock,
-  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or
-  volume is planned for RFC-0002.
+"""
+  result.add "\n" & notSupportedText
+  result.add """
 
 The target is truncated to seek*obs unless conv=notrunc. A source and target
 that are the same file are refused unless conv=notrunc, and then only when

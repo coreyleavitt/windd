@@ -270,8 +270,8 @@ const
   # The array one short of the class: six values where the enum has seven.
   exitClassRowText = "type mismatch"
 
-  # RFC-0007 s18a: a member of Conv, IFlag, OFlag, Status or Operand needs a row in its
-  # table, and an Operand also an arm in the parse loop's `case`. A member appended to a
+  # RFC-0007 s18a: a member of Conv, IFlag, OFlag, Status, Operand or Switch needs a row
+  # in its table, and an Operand or Switch also an arm in the parse loop's `case`. A member appended to a
   # copy of operands.nim (last, because one inserted elsewhere gives "invalid order in
   # array constructor") with no row leaves the array one short of the enum, and the
   # compiler says so on the line that opens the table; with no arm the `case` is not
@@ -279,31 +279,36 @@ const
   # array as it was sized, or the appended member.
   tableModule = "operands.nim"
   tableRowText = "type mismatch"
-  tableArmAfter = "    of opVersion: return ok(Operands(action: aVersion))"
   tableParse = "func parse*("
-  tableCase = "    case op"
   tableArmText = "not all cases are covered"
   # enum, the line its last member is on, the member to append, the line of the last row,
   # what closes that row's array and what replaces the closer, the line that opens the
-  # table, and the array type the compiler names once it is one row short.
-  tableEnums: array[5, tuple[enumName, enumLast, member, rowLast, closer, rowValue, specDecl,
-                             named: string]] = [
+  # table, the array type the compiler names once it is one row short, and for an enum
+  # the parse takes a `case` over: the last line of that case, and the line that opens it.
+  # RFC-0007 s18b added Switch (--help, --version, --transfer-size) to the set.
+  tableEnums: array[6, tuple[enumName, enumLast, member, rowLast, closer, rowValue, specDecl,
+                             named, armAfter, caseHead: string]] = [
     ("IFlag", "    ifFullblock = \"fullblock\", ifNocache = \"nocache\"", "ifCfProbe",
      "    ifNocache: Row(", "])", ", ifCfProbe: Row(support: never)])",
-     "  iflagSpec = FlagSpec[IFlag](", "array[0..4, Row]"),
+     "  iflagSpec = FlagSpec[IFlag](", "array[0..4, Row]", "", ""),
     ("OFlag", "    ofNocache = \"nocache\", ofAppend = \"append\"", "ofCfProbe",
      "    ofAppend: Row(", "])", ", ofCfProbe: Row(support: never)])",
-     "  oflagSpec = FlagSpec[OFlag](", "array[0..5, Row]"),
+     "  oflagSpec = FlagSpec[OFlag](", "array[0..5, Row]", "", ""),
     ("Conv", "    cvUnblock = \"unblock\", cvLcase = \"lcase\", cvUcase = \"ucase\", cvSwab = \"swab\"",
      "cvCfProbe", "    cvSwab: Row(", "])", ", cvCfProbe: Row(support: never)])",
-     "  convSpec = FlagSpec[Conv](", "array[0..15, Row]"),
+     "  convSpec = FlagSpec[Conv](", "array[0..15, Row]", "", ""),
     ("Status", "    stProgress = \"progress\", stNoxfer = \"noxfer\", stNone = \"none\"", "stCfProbe",
      "    stNone: Row(", "])", ", stCfProbe: Row(support: never)])",
-     "  statusSpec = FlagSpec[Status](", "array[0..2, Row]"),
-    ("Operand",
-     "    opTransferSize = \"--transfer-size\", opHelp = \"--help\", opVersion = \"--version\"",
-     "opCfProbe", "  opVersion: OperandRow(", "]", ", opCfProbe: OperandRow()]",
-     "const operandRows*: array[Operand, OperandRow] = [", "array[0..14, OperandRow]")]
+     "  statusSpec = FlagSpec[Status](", "array[0..2, Row]", "", ""),
+    ("Operand", "    opOflag = \"oflag\", opConv = \"conv\", opStatus = \"status\"",
+     "opCfProbe", "  opStatus: OperandRow(", "]", ", opCfProbe: OperandRow()]",
+     "const operandRows*: array[Operand, OperandRow] = [", "array[0..11, OperandRow]",
+     "      for s in r.get: o.status = some(s)", "    case op"),
+    ("Switch",
+     "    swTransferSize = \"--transfer-size\", swHelp = \"--help\", swVersion = \"--version\"",
+     "swCfProbe", "  swVersion: SwitchRow(", "]", ", swCfProbe: SwitchRow()]",
+     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..2, SwitchRow]",
+     "        o.transferSize = some(n.get)", "      case sw.get")]
 
 type
   Row = object
@@ -1072,7 +1077,7 @@ proc exitClassTree(name: string; arm, row: bool): tuple[tree: string; caseLine, 
 proc tableTree(name: string; t: typeof(tableEnums[0]);
                arm, row: bool): tuple[tree: string; specLine, caseLine: int] =
   ## A copy of the tree whose enum `t` has one more member, with a row for it when
-  ## `row`, and (for Operand) an arm in the parse loop's `case` when `arm`. The lines
+  ## `row`, and (for Operand and Switch) an arm in the parse loop's `case` when `arm`. The lines
   ## are where the compiler reports a short table and a case that does not cover.
   result.tree = copyTree(name)
   let path = result.tree / "src" / "windd" / tableModule
@@ -1084,15 +1089,17 @@ proc tableTree(name: string; t: typeof(tableEnums[0]);
     elif line.startsWith(t.rowLast) and row:
       doAssert line.endsWith(t.closer)
       lines[at] = line[0 ..< line.len - t.closer.len] & t.rowValue
-    elif line == tableArmAfter and arm and t.enumName == "Operand":
-      lines.insert("    of " & t.member & ": discard", at + 1)
+    elif t.armAfter.len > 0 and line == t.armAfter and arm:
+      let indent = repeat(' ', t.caseHead.len - t.caseHead.strip(trailing = false).len)
+      lines.insert(indent & "of " & t.member & ": discard", at + 1)
     inc at
   for i, line in lines:
     if line.startsWith(t.specDecl): result.specLine = i + 1
   doAssert result.specLine > 0
   let parseAt = lines.find(tableParse & "args: openArray[string]): Result[Operands, UsageError] =")
   doAssert parseAt >= 0
-  result.caseLine = parseAt + 1 + lines[parseAt + 1 .. ^1].find(tableCase) + 1
+  if t.caseHead.len > 0:
+    result.caseLine = parseAt + 1 + lines[parseAt + 1 .. ^1].find(t.caseHead) + 1
   writeFile(path, lines.join("\n"))
 
 proc addBridge(tree: string) =
@@ -1928,7 +1935,7 @@ suite "the rules hold on the real sources":
   # A member of each operand enum needs a row in its table (RFC-0007 s18a).
   block tables:
     for t in tableEnums:
-      let isOperand = t.enumName == "Operand"
+      let isOperand = t.caseHead.len > 0   # Operand and Switch: the parse takes a `case`
       for (tag, arm, row) in (if isOperand: @[("NoArm", false, true), ("NoRow", true, false),
                                               ("Neither", false, false)]
                               else: @[("NoRow", true, false)]):

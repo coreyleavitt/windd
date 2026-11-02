@@ -34,10 +34,10 @@ func refusedBySpelling*(kind: SpecKind): bool =
 func deviceTargetRefusal*(spelling: string): Refusal =
   ## The refusal of a target a disk: or vol: spelling names, whatever a probe
   ## found: no probe result is needed or consulted.
-  refusal(Why(kind: wDeviceTarget, spelling: spelling))
+  refusal(Why(kind: wFeature, feature: fDeviceTarget, operand: spelling))
 
 func streamsRefusal(spelling: string): Refusal =
-  refusal(Why(kind: wStreamEndpoint, spelling: spelling))
+  refusal(Why(kind: wFeature, feature: fPipe, operand: spelling))
 
 func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal] =
   ## `spelling` is what the user typed; refusals name it. The spelling does not

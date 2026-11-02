@@ -1,9 +1,9 @@
 ## s10 gate: the pure operand grammar. Size suffixes follow GNU coreutils
 ## dd.c parse_integer over xstrtoumax; refusals are exact strings.
 
-import std/[options, sets, strutils, unittest]
+import std/[options, os, sets, strutils, unittest]
 import vendor/results
-import windd/[help, operands, plan, probetypes]
+import windd/[help, operands, plan, probetypes, refusal]
 
 const
   KiB = 1024'i64
@@ -598,3 +598,38 @@ suite "help's Not-supported paragraph":
     check "conv=sync" in got        # before a parenthesis that breaks mid-note
     check "oflag=append" in got     # after `and`
     check "conv=RFC-0005" notin got
+
+func featureDrift(rfcs: seq[string]; text: string): seq[string] =
+  ## The owner of a not-yet-supported feature that help's prose never names.
+  result = @[]
+  for r in rfcs:
+    if r notin text: result.add "unnamed: " & r
+
+proc repoRfc(id: string): string =
+  ## The RFC file of an id like "RFC-0006", or "" when docs/rfc has none.
+  let dir = currentSourcePath().parentDir.parentDir.parentDir / "docs" / "rfc"
+  for f in walkFiles(dir / (id[4 .. ^1] & "-*.md")): return f
+
+suite "not-yet-supported features":
+  test "each has an owner RFC that exists, a topic, and a help line":
+    for f in Feature:
+      let info = featureInfo[f]
+      check info.rfc.startsWith("RFC-")
+      check repoRfc(info.rfc).len > 0
+      check info.topic.len > 0
+      check info.what.len > 0
+      check info.help.len > 0
+
+  test "help's prose names the owner of every feature":
+    var rfcs = newSeq[string]()
+    for f in Feature: rfcs.add featureInfo[f].rfc
+    check featureDrift(rfcs, helpText).len == 0
+
+  test "an owner help never names is seen":
+    check "unnamed: RFC-0099" in featureDrift(@["RFC-0099"], helpText)
+
+  test "a missing if= or of= reads the table":
+    check missingOperand(fStdin, "if") ==
+      "missing if= (reading standard input is planned: RFC-0006, streams and images)"
+    check missingOperand(fStdout, "of") ==
+      "missing of= (writing standard output is planned: RFC-0006, streams and images)"

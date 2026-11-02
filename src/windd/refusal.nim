@@ -12,6 +12,14 @@ import errors, wincodes
 {.push raises: [], tags: [].}
 
 type
+  Feature* = enum
+    ## What windd does not (yet) do, named once. Each has a row in `featureInfo`, and
+    ## the words that name it come from there wherever it is refused.
+    fStdin          ## reading standard input
+    fStdout         ## writing standard output
+    fDeviceTarget   ## a disk or volume as the target
+    fPipe           ## a pipe or character device as an endpoint
+
   WhyKind* = enum
     wSourceIdentityUnverifiable ## the source's identity cannot be read, so the same-file check cannot run
     wTargetIdentityUnverifiable ## the target's identity cannot be read, so the same-file check cannot run
@@ -25,9 +33,7 @@ type
     wNulSource            ## nul is not something to read
     wSourceDirectory      ## the source is a directory
     wTargetDirectory      ## the target is a directory
-    wDeviceTarget         ## a device is not (yet) a target
-    wStreamEndpoint       ## a pipe or character device is not (yet) an endpoint
-    wStdStreams           ## `-` names the standard streams, which are not (yet) supported
+    wFeature              ## a capability windd does not (yet) have, named by Feature
     wBadDisk              ## a disk: spelling with no valid number
     wBadVolume            ## a vol: spelling that names no volume
     wDriveRelative        ## `X:` alone is a drive-relative path, not the volume
@@ -42,16 +48,19 @@ type
     ## A variant where a reason carries data: the spelling the user gave, or
     ## the spelling and the code GetFullPathNameW answered.
     case kind*: WhyKind
-    of wNulSource, wSourceDirectory, wTargetDirectory, wDeviceTarget, wStreamEndpoint,
+    of wNulSource, wSourceDirectory, wTargetDirectory,
        wBadDisk, wBadVolume, wDriveRelative, wTargetChanged, wIdentityUnreadable,
        wReopenUnpinned, wDanglingLink, wStreamOnLink:
       spelling*: string
     of wInvalidPath:
       badPath*: string
       code*: Win32Code
+    of wFeature:
+      feature*: Feature
+      operand*: string    ## the spelling the user gave, empty for `-`
     of wSourceIdentityUnverifiable, wTargetIdentityUnverifiable, wCannotRead,
-       wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile, wOverlap,
-       wStdStreams:
+       wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile,
+       wOverlap:
       discard
 
   Refusal* = object
@@ -60,6 +69,26 @@ type
     ## spellings).
     why*: Why
     role*: Option[Role]
+
+const featureInfo*: array[Feature, tuple[rfc, topic, what, help: string]] = [
+  fStdin: (rfc: "RFC-0006", topic: "streams and images", what: "reading standard input",
+           help: "standard input as the source"),
+  fStdout: (rfc: "RFC-0006", topic: "streams and images", what: "writing standard output",
+            help: "standard output as the target"),
+  fDeviceTarget: (rfc: "RFC-0002", topic: "safe device writes",
+                  what: "device targets are not supported",
+                  help: "a disk or volume as the target"),
+  fPipe: (rfc: "RFC-0006", topic: "streams",
+          what: "pipes and character devices are not supported",
+          help: "a pipe or character device as an endpoint")]
+  ## The one table of what is not supported yet: the RFC that owns it, the topic that
+  ## RFC names, the words that open its refusal, and a line for help. The usage errors
+  ## for a missing if= or of= read it too (`missingOperand`); they are not Whys.
+
+func missingOperand*(f: Feature; operand: string): string =
+  ## The usage text for an if= or of= left out, which would have meant `f`.
+  "missing " & operand & "= (" & featureInfo[f].what & " is planned: " &
+    featureInfo[f].rfc & ", " & featureInfo[f].topic & ")"
 
 func refusal*(why: Why): Refusal =
   ## A refusal whose reason names its own spelling, so it names no side.
@@ -81,14 +110,27 @@ func spellingOf(why: Why): string =
   ## the first arm of a `case` only, so each payload is read once, here, in the first
   ## arm of its own `case`, and `render` takes it as a value.
   case why.kind
-  of wNulSource, wSourceDirectory, wTargetDirectory, wDeviceTarget, wStreamEndpoint,
+  of wNulSource, wSourceDirectory, wTargetDirectory,
      wBadDisk, wBadVolume, wDriveRelative, wTargetChanged, wIdentityUnreadable,
      wReopenUnpinned, wDanglingLink, wStreamOnLink:
     why.spelling
-  of wInvalidPath, wSourceIdentityUnverifiable, wTargetIdentityUnverifiable, wCannotRead,
-     wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile, wOverlap,
-     wStdStreams:
+  of wInvalidPath, wFeature, wSourceIdentityUnverifiable, wTargetIdentityUnverifiable,
+     wCannotRead, wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile,
+     wOverlap:
     ""
+
+func featureWords(why: Why): string =
+  ## A feature's refusal. `-` names both standard streams, so the stream features
+  ## share one and the refusal cannot say which side it was typed for.
+  case why.kind
+  of wFeature:
+    let info = featureInfo[why.feature]
+    case why.feature
+    of fStdin, fStdout:
+      "'-' (standard streams) is not supported yet (planned: " & info.rfc & ", streams)"
+    of fDeviceTarget, fPipe:
+      info.what & " (planned: " & info.rfc & ", " & info.topic & "): " & why.operand
+  else: ""
 
 func invalidPathWords(why: Why): string =
   case why.kind
@@ -121,12 +163,7 @@ func render*(rf: Refusal; src = ""; dst = ""; targetCreated = false): string =
     of wNulSource: "nul is not a source: " & name
     of wSourceDirectory: "source is a directory: " & name
     of wTargetDirectory: "target is a directory: " & name
-    of wDeviceTarget:
-      "device targets are not supported (planned: RFC-0002, safe device writes): " & name
-    of wStreamEndpoint:
-      "pipes and character devices are not supported (planned: RFC-0006, streams): " & name
-    of wStdStreams:
-      "'-' (standard streams) is not supported yet (planned: RFC-0006, streams)"
+    of wFeature: featureWords(rf.why)
     of wBadDisk: "bad disk number in '" & name & "' (expected disk:N, e.g. disk:0)"
     of wBadVolume: "bad volume in '" & name & "' (expected vol:X, vol:X: or vol:{GUID})"
     of wDriveRelative:

@@ -15,7 +15,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import plan, probetypes
+import plan, probetypes, refusal
 
 {.push raises: [], tags: [].}
 
@@ -494,11 +494,9 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       for s in r.get: o.status = some(s)
 
   if not haveSrc:
-    return err(usageErr("missing if= (reading standard input is planned: " &
-                        "RFC-0006, streams and images)"))
+    return err(usageErr(missingOperand(fStdin, "if")))
   if not haveDst:
-    return err(usageErr("missing of= (writing standard output is planned: " &
-                        "RFC-0006, streams and images)"))
+    return err(usageErr(missingOperand(fStdout, "of")))
   if cvExcl in o.conv and cvNocreat in o.conv:
     return err(usageErr("conv=excl and conv=nocreat cannot be combined"))
   if ifDirect in o.iflag and ifNocache in o.iflag or

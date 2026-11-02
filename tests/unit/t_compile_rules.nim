@@ -279,7 +279,7 @@ const
   whyMember = "wCfProbe"
   whyModule = "refusal.nim"
   whyEnumLast = "    wStreamOnLink         ## "
-  whyBranchEnds = ["       wStdStreams:", "     wStdStreams:"]
+  whyBranchEnds = ["       wOverlap:", "     wOverlap:"]
   whyCase = "  result = case rf.why.kind"
   whyArmBefore = "  if rf.role.isSome:"
 

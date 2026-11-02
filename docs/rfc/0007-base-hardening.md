@@ -377,7 +377,7 @@ body  = "The refusals of admit.nim (`deviceTarget` :17-18, `deviceTargetRefusal`
 [[slice]]
 id    = "s16"
 title = "Feature lands once as a Why arm: stdin, stdout, device target, pipe"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "`Feature = fStdin | fStdout | fDeviceTarget | fPipe` with a table `featureInfo: array[Feature, tuple[rfc: string, what: string]]` lives in refusal.nim and is ONE `wFeature(f: Feature)` arm of Why (not a separate type with its own render). Producers: spelling.nim:64-65 (stdin/stdout `-`), admit.nim:17-18 and :32-34 (device target; pipes and character devices; the admitTarget reader at :54). The two usage-text sites for a missing if= or of= (operands.nim:316-321) render the same table text but stay UsageError (operand-parse errors are not Why). The 'Not supported' prose in help.nim (:72-77) stays hand-written and s18b's drift test is extended to the Feature rows. Modules: refusal.nim, operands.nim, admit.nim, spelling.nim, help.nim, tests/unit/t_operands.nim. Refusal text byte-identical (golden); a unit test asserts every Feature has an owner RFC id and a help line. Needs: s17b, s18b. Gate: tests/unit/t_operands.nim."
 

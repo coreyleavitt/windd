@@ -85,7 +85,7 @@ func splitLeaf*(spelling: string): tuple[dir, leaf: string] =
 
 func classify*(spelling: string): Result[EndpointSpec, Refusal] =
   if spelling == "-":
-    return refuse(Why(kind: wStdStreams))
+    return refuse(Why(kind: wFeature, feature: fStdin))
   let lower = spelling.toLowerAscii
 
   if lower.startsWith("disk:"):

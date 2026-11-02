@@ -208,31 +208,31 @@ suite "repetition":
 suite "units":
   test "skip and count are ibs units, seek is obs units":
     let r = req("ibs=1K", "obs=4K", "skip=2", "seek=3", "count=5")
-    check r.srcOff == 2048
-    check r.dstOff == 3 * 4096
+    check r.srcOff == Pos[spSrc](2048)
+    check r.dstOff == Pos[spDst](3 * 4096)
     check r.count == some(5 * 1024'i64)
 
   test "bs sets all three units":
     let r = req("bs=4K", "skip=1", "seek=1", "count=1")
-    check r.srcOff == 4096
-    check r.dstOff == 4096
+    check r.srcOff == Pos[spSrc](4096)
+    check r.dstOff == Pos[spDst](4096)
     check r.count == some(4096'i64)
 
   test "the _bytes flags make the value bytes":
     let r = req("ibs=1K", "obs=4K", "skip=17", "seek=33", "count=100",
                  "iflag=skip_bytes,count_bytes", "oflag=seek_bytes")
-    check r.srcOff == 17
-    check r.dstOff == 33
+    check r.srcOff == Pos[spSrc](17)
+    check r.dstOff == Pos[spDst](33)
     check r.count == some(100'i64)
 
   test "each _bytes flag affects only its own operand":
     let r = req("ibs=1K", "obs=4K", "skip=2", "seek=3", "count=5", "iflag=skip_bytes")
-    check r.srcOff == 2
-    check r.dstOff == 3 * 4096
+    check r.srcOff == Pos[spSrc](2)
+    check r.dstOff == Pos[spDst](3 * 4096)
     check r.count == some(5 * 1024'i64)
     let c = req("ibs=1K", "obs=4K", "skip=2", "seek=3", "count=5", "oflag=seek_bytes")
-    check c.srcOff == 2048
-    check c.dstOff == 3
+    check c.srcOff == Pos[spSrc](2048)
+    check c.dstOff == Pos[spDst](3)
     check c.count == some(5 * 1024'i64)
 
   test "no count stays unbounded; notrunc comes from conv":

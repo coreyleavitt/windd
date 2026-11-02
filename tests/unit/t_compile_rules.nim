@@ -283,6 +283,32 @@ const
   whyCase = "  result = case rf.why.kind"
   whyArmBefore = "  if rf.role.isSome:"
 
+  # RFC-0007 s22c: a position of one space where the other is wanted. Copies of engine.nim
+  # pass a target position to the source's issuer and to a direct `start`, and a source
+  # position to the target's issuers, and a copy of plan.nim sets a target field from a
+  # source position; each is refused on its own line. The controls keep the same swaps
+  # and change only the types (the issuers' tags, the conversion that erases one), and
+  # compile: the tag alone is what refuses them.
+  posEngine = "engine.nim"
+  posPlan = "plan.nim"
+  posEdits = [("discard src.issueRead(srcIo, t.srcOff,", "discard src.issueRead(srcIo, t.dstOff,"),
+              ("discard dst.issueMergeRead(dstIo, t.dstOff + r.at,",
+               "discard dst.issueMergeRead(dstIo, t.srcOff + r.at,"),
+              ("discard dst.issueWrite(dstIo, t.dstOff,", "discard dst.issueWrite(dstIo, t.srcOff,")]
+  posIssuerTags = [("proc issueRead(src: Endpoint; io: Io; off: Pos[spSrc];",
+                    "proc issueRead(src: Endpoint; io: Io; off: Pos[spDst];"),
+                   ("proc issueMergeRead(dst: Endpoint; io: Io; off: Pos[spDst];",
+                    "proc issueMergeRead(dst: Endpoint; io: Io; off: Pos[spSrc];"),
+                   ("proc issueWrite(dst: Endpoint; io: Io; off: Pos[spDst];",
+                    "proc issueWrite(dst: Endpoint; io: Io; off: Pos[spSrc];")]
+  posDirectAfter = "discard src.issueRead(srcIo, t.dstOff,"
+  posDirect = "discard src.start(srcIo, ioRead, t.dstOff, t.srcLen, into)"
+  posDirectErased = "discard src.start(srcIo, ioRead, int64(t.dstOff), t.srcLen, into)"
+  posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
+  posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
+  posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[spDst](int64(r.srcOff)), len: len,"
+  posText = "type mismatch"
+
   # RFC-0007 s18a: a member of Conv, IFlag, OFlag, Status, Operand or Switch needs a row
   # in its table, and an Operand or Switch also an arm in the parse loop's `case`. A member appended to a
   # copy of operands.nim (last, because one inserted elsewhere gives "invalid order in
@@ -1105,6 +1131,44 @@ proc whyTree(name: string; arm: bool): tuple[tree: string; caseLine: int] =
     inc at
   result.caseLine = lines.find(whyCase) + 1
   doAssert result.caseLine > 0
+  writeFile(path, lines.join("\n"))
+
+proc posEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[int]] =
+  ## A copy of the tree whose engine swaps the spaces at every issuer's call and adds a
+  ## direct `start` at a target position. `lines` are the swapped lines; with `erased`
+  ## the issuers take the swapped tags and the `start` erases its own.
+  result.tree = copyTree(name)
+  let path = result.tree / "src" / "windd" / posEngine
+  var lines = readFile(path).splitLines
+  var swaps = 0
+  var at = 0
+  while at < lines.len:
+    for (old, swapped) in posEdits:
+      if old in lines[at]:
+        lines[at] = lines[at].replace(old, swapped)
+        result.lines.add at + 1
+        inc swaps
+    if erased:
+      for (old, tag) in posIssuerTags:
+        lines[at] = lines[at].replace(old, tag)
+    if posDirectAfter in lines[at]:
+      let indent = lines[at].len - lines[at].strip(trailing = false).len
+      lines.insert(repeat(' ', indent) & (if erased: posDirectErased else: posDirect), at + 1)
+      result.lines.add at + 2
+      inc at
+    inc at
+  doAssert swaps == posEdits.len + 1, "the source's read is issued at two places, the others at one"
+  writeFile(path, lines.join("\n"))
+
+proc posPlanTree(name, field: string): tuple[tree: string; line: int] =
+  ## A copy of the tree whose plan builds its CopyPlan with `field`.
+  result.tree = copyTree(name)
+  let path = result.tree / "src" / "windd" / posPlan
+  var lines = readFile(path).splitLines
+  let at = lines.find(posField)
+  doAssert at >= 0
+  lines[at] = field
+  result.line = at + 1
   writeFile(path, lines.join("\n"))
 
 proc tableTree(name: string; t: typeof(tableEnums[0]);
@@ -1979,6 +2043,27 @@ suite "the rules hold on the real sources":
     let control = whyTree("whyArm", true)
     mustPass.incl jobs.len
     jobs.add checkJob("a reason with a render arm compiles", control.tree, whyModule, @[])
+  # A position of one space is refused where the other is wanted (RFC-0007 s22c).
+  block posSpaces:
+    let refused = posEngineTree("posEngineSwapped", false)
+    var found: seq[Mutant]
+    for line in refused.lines:
+      found.add Mutant(id: "posEngine" & $line, named: posText, expected: posText, followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (posEngine, found)
+    jobs.add checkJob("a position of the wrong space at an issuer or `start` refused",
+                      refused.tree, posEngine, @[])
+    let control = posEngineTree("posEngineErased", true)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same engine swaps with the tags moved compile", control.tree,
+                      posEngine, @[])
+    let field = posPlanTree("posPlanSwapped", posFieldSwapped)
+    expected[jobs.len] = (posPlan, @[Mutant(id: "posPlanField", named: posText, expected: posText,
+                                            first: field.line, last: field.line)])
+    jobs.add checkJob("a source position in a target field refused", field.tree, posPlan, @[])
+    let erased = posPlanTree("posPlanErased", posFieldErased)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same field with the tag erased compiles", erased.tree, posPlan, @[])
   # A member of each operand enum needs a row in its table (RFC-0007 s18a).
   block tables:
     for t in tableEnums:

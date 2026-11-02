@@ -22,8 +22,8 @@ suite "scheduleNeeds agrees with the walk":
             for len in [0'i64, 1, 100, 512, 513, 4096, 10000, 20000, 33333]:
               for oldLen in [0'i64, 300, 4096, 9000, 40000]:
                 for notrunc in [false, true]:
-                  let p = CopyPlan(srcOff: srcOff, dstOff: dstOff, len: len,
-                                   oldLen: oldLen, unit: unit,
+                  let p = CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len,
+                                   oldLen: Pos[spDst](oldLen), unit: unit,
                                    transfer: unit * mult, notrunc: notrunc,
                                    srcEnd: unboundedExtent)
                   let w = walked(p)
@@ -40,7 +40,7 @@ suite "scheduleNeeds agrees with the walk":
     check withReads > 0 and withoutReads > 0
 
   test "an aligned plan that keeps nothing needs neither":
-    let p = CopyPlan(srcOff: 0, dstOff: 0, len: 1 shl 20, oldLen: 1 shl 20,
+    let p = CopyPlan(srcOff: Pos[spSrc](0), dstOff: Pos[spDst](0), len: 1 shl 20, oldLen: Pos[spDst](1 shl 20),
                      unit: 4096, transfer: 65536, notrunc: false,
                      srcEnd: unboundedExtent)
     check scheduleNeeds(p) == (targetRead: false, stage: false)

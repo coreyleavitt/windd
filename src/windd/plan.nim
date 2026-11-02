@@ -5,7 +5,8 @@ include "strict.inc"
 
 import std/options
 import vendor/results
-import openinfo, refusal
+import openinfo, refusal, units
+export units
 
 {.push raises: [], tags: [].}
 
@@ -13,7 +14,8 @@ const defaultTransfer = 1024 * 1024
 
 type
   PlanRequest* = object
-    srcOff*, dstOff*: int64
+    srcOff*: Pos[spSrc]
+    dstOff*: Pos[spDst]
     count*: Option[int64]     # bytes; none = to the source's end
     transferSize*: int        # requested; 0 means the default (1 MiB)
     notrunc*: bool            # conv=notrunc: never shorten the target
@@ -27,9 +29,9 @@ type
 
   Transfer* = object
     ## One target-aligned window and everything needed to execute it.
-    dstOff*: int64            # window start in the target, a multiple of unit
+    dstOff*: Pos[spDst]       # window start in the target, a multiple of unit
     len*: int                 # window length, a multiple of unit
-    srcOff*: int64            # aligned source window start
+    srcOff*: Pos[spSrc]       # aligned source window start
     srcLen*: int              # source read length: covers srcSkip + payload, a
                               # multiple of the source unit, never past the
                               # source's own unit-rounded end
@@ -41,24 +43,41 @@ type
                                    # share a unit), issued before compose
 
   CopyPlan* = object
-    srcOff*, dstOff*, len*: int64
-    oldLen*: int64            # the target's length at plan time
+    srcOff*: Pos[spSrc]
+    dstOff*: Pos[spDst]
+    len*: int64
+    oldLen*: Pos[spDst]       # the target's end at plan time
     unit*: int                # max(src.unit, dst.unit)
     srcEnd*: Extent           # the source's length rounded up to its own unit
     needsTargetRead*: bool    # some transfer keeps existing target bytes
     needsStage*: bool         # some source read goes through the stage buffer
     transfer*: int            # multiple of unit, <= both maxTransfers
     notrunc*: bool
-    truncateTo*: Option[int64]  # applied before the first write
+    truncateTo*: Option[Pos[spDst]]  # applied before the first write
 
 func roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
-func floorTo(n: int64; unit: int): int64 = n - n mod unit
-func ceilTo(n: int64; unit: int): int64 = floorTo(n + unit - 1, unit)
+func floorTo[S: static Space](p: Pos[S]; unit: int): Pos[S] = p + -(p mod unit)
+func ceilTo[S: static Space](p: Pos[S]; unit: int): Pos[S] = floorTo(p + unit + -1, unit)
+
+# The only places in the plan where the two sides meet.
+
+func skew*(a: Pos[spSrc]; b: Pos[spDst]): int64 =
+  ## How far the source position is ahead of the target position.
+  int64(a) - int64(b)
+
+func rebase*(srcStart: Pos[spSrc]; dstStart, at: Pos[spDst]): Pos[spSrc] =
+  ## The source position that lands on target position `at`.
+  srcStart + (at - dstStart)
+
+func overlapsAhead*(src: Pos[spSrc]; dst: Pos[spDst]; len: int64): bool =
+  ## Same-file overlap: the target starts inside the `len` source bytes still to
+  ## be read, so the copy would overwrite its own input.
+  int64(dst) > int64(src) and int64(dst) < int64(src) + len
 
 proc at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
-func finalEof*(p: CopyPlan; confirmed: int64): int64 =
+func finalEof*(p: CopyPlan; confirmed: int64): Pos[spDst] =
   ## The target's length once `confirmed` payload bytes are on disk.
   ## Under notrunc, nothing written means nothing touched.
   if not p.notrunc: p.dstOff + confirmed
@@ -71,7 +90,7 @@ func windowBytes*(p: CopyPlan): int =
   let span = ceilTo(p.dstOff + p.len, p.unit) - floorTo(p.dstOff, p.unit)
   int(min(int64(p.transfer), span))
 
-func windowAt(p: CopyPlan; wd: int64): Transfer =
+func windowAt(p: CopyPlan; wd: Pos[spDst]): Transfer =
   ## The transfer whose target window starts at `wd`: `floorTo(dstOff, unit)`
   ## plus a multiple of `transfer`, below the plan's end.
   let endAt = p.dstOff + p.len
@@ -81,7 +100,7 @@ func windowAt(p: CopyPlan; wd: int64): Transfer =
   let pe = min(wd + wl, endAt)
   let payload = int(pe - pd)
   let dstSkip = int(pd - wd)
-  let s = p.srcOff + (pd - p.dstOff)
+  let s = rebase(p.srcOff, p.dstOff, pd)
   let so = floorTo(s, p.unit)
   let srcSkip = int(s - so)
   let head = int(clamp(min(p.oldLen, p.dstOff) - wd, 0'i64, int64(dstSkip)))
@@ -101,7 +120,7 @@ func windowAt(p: CopyPlan; wd: int64): Transfer =
       let at = wl - p.unit
       reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
   # Rounded to the larger unit, but never past the source's own end.
-  let srcLen = int(p.srcEnd.clampedTo(int64(roundUp(srcSkip + payload, p.unit)) + so) - so)
+  let srcLen = int(p.srcEnd.clampedTo(so + roundUp(srcSkip + payload, p.unit)) - so)
   Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
            srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
            tailMerge: tail, payload: payload, targetReads: reads)
@@ -113,7 +132,7 @@ iterator transfers*(p: CopyPlan): Transfer {.noSideEffect.} =
     while wd < b:
       let t = windowAt(p, wd)
       yield t
-      wd += t.len
+      wd = wd + t.len
 
 func staged*(t: Transfer): bool =
   ## Whether the source read goes through the stage buffer. Otherwise it
@@ -174,7 +193,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   let requested = if r.transferSize == 0: defaultTransfer else: r.transferSize
   # A source window is one read: with differing shifts it is up to one unit
   # longer than the target window, so the window shrinks to leave that room.
-  let shifted = (r.srcOff - r.dstOff) mod unit != 0
+  let shifted = skew(r.srcOff, r.dstOff) mod unit != 0
   let srcCap = if shifted: src.geo.maxTransfer.lessUnit(unit)
                else: src.geo.maxTransfer
   let cap = smaller(srcCap, dst.geo.maxTransfer)
@@ -186,7 +205,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   var len: int64
   case src.geo.length.kind
   of exKnown:
-    len = max(0'i64, src.geo.length.bytes - r.srcOff)
+    len = max(0'i64, Pos[spSrc](src.geo.length.bytes) - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
   of exUnbounded:
     if r.count.isNone: return err(Refusal(why: Why(kind: wNoLength)))
@@ -197,14 +216,14 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   if sameIdentity(src.identity, dst.identity):
     if not r.notrunc:
       return err(Refusal(why: Why(kind: wSameFile)))
-    if r.dstOff > r.srcOff and r.dstOff < r.srcOff + len:
+    if overlapsAhead(r.srcOff, r.dstOff, len):
       return err(Refusal(why: Why(kind: wOverlap)))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
-                   oldLen: dst.geo.length.heldBytes, unit: int(unit), transfer: transfer,
+                   oldLen: Pos[spDst](dst.geo.length.heldBytes), unit: int(unit), transfer: transfer,
                    notrunc: r.notrunc,
                    srcEnd: src.geo.length.roundedUp(src.geo.unit),
-                   truncateTo: if r.notrunc: none(int64) else: some(r.dstOff))
+                   truncateTo: if r.notrunc: none(Pos[spDst]) else: some(r.dstOff))
   let needs = scheduleNeeds(p)
   p.needsTargetRead = needs.targetRead
   p.needsStage = needs.stage
@@ -212,7 +231,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     return err(aboutSide(wNoTargetRead, rDst))
   ok(p)
 
-func skipWarning*(skipOperand, srcSpelling: string; srcOff: int64;
+func skipWarning*(skipOperand, srcSpelling: string; srcOff: Pos[spSrc];
                   srcLen: Extent; quiet: bool): Option[string] =
   ## The warning for a skip that lands past the end of a source of known
   ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip

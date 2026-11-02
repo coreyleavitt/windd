@@ -37,7 +37,7 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   let dst = newMemEndpoint(old, du, cap, rDst)
   src.failAt = srcFail
   dst.failAt = dstFail
-  let req = PlanRequest(srcOff: int64(s), dstOff: int64(d), count: some(int64(l)),
+  let req = PlanRequest(srcOff: Pos[spSrc](int64(s)), dstOff: Pos[spDst](int64(d)), count: some(int64(l)),
                         transferSize: t, notrunc: notrunc)
   let p = plan(req, src.info, dst.info).get
   if stopAfter > 0:
@@ -128,11 +128,11 @@ suite "count beyond the source":
   test "a count past the source's end is clamped to what is there":
     let src = newMemEndpoint(pattern(3000), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    check plan(PlanRequest(srcOff: 1024, count: some(100000'i64)), src.info, dst.info).get.len ==
+    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100000'i64)), src.info, dst.info).get.len ==
           1976
-    check plan(PlanRequest(srcOff: 1024, count: some(100'i64)), src.info, dst.info).get.len ==
+    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100'i64)), src.info, dst.info).get.len ==
           100
-    check plan(PlanRequest(srcOff: 5000, count: some(100'i64)), src.info, dst.info).get.len == 0
+    check plan(PlanRequest(srcOff: Pos[spSrc](5000), count: some(100'i64)), src.info, dst.info).get.len == 0
     var lengthless = newNullEndpoint().info   # no length; readable here, as a stream would be
     lengthless.caps = {cRead}
     check plan(PlanRequest(count: some(100'i64)), lengthless, dst.info).get.len == 100
@@ -239,14 +239,14 @@ suite "failure and stop":
         check ts.len >= 4
         let bad = ts[2]
         let r = runCase(su, du, src, old, s, d, l, 2 * u, nt,
-                        srcFail = some(bad.srcOff + bad.srcLen - 1))
+                        srcFail = some(int64(bad.srcOff) + bad.srcLen - 1))
         let done = prefix(ts, 2)
         check r.outcome.error.isSome
         let e = r.outcome.error.get
-        check (e.op, e.role, e.at, e.cause.code) == (opRead, rSrc, bad.srcOff, Win32Code(33))
+        check (e.op, e.role, e.at, e.cause.code) == (opRead, rSrc, int64(bad.srcOff), Win32Code(33))
         check r.outcome.bytesOut == done
         check r.outcome.bytesIn == done
-        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
         check r.dst.contents == oracle(old, src, s, d, done, nt)
 
   test "a target failure after k transfers is not confirmed":
@@ -260,13 +260,13 @@ suite "failure and stop":
         let ts = all(probe.p)
         let bad = ts[2]
         let r = runCase(su, du, src, old, s, d, l, 2 * u, nt,
-                        dstFail = some(bad.dstOff + 5))
+                        dstFail = some(int64(bad.dstOff) + 5))
         let done = prefix(ts, 2)
         check r.outcome.error.isSome
         let e = r.outcome.error.get
-        check (e.op, e.role, e.at, e.cause.code) == (opWrite, rDst, bad.dstOff, Win32Code(33))
+        check (e.op, e.role, e.at, e.cause.code) == (opWrite, rDst, int64(bad.dstOff), Win32Code(33))
         check r.outcome.bytesOut == done
-        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
         check r.dst.contents == oracle(old, src, s, d, done, nt)
 
   test "stop after k transfers: stopped, exactly the confirmed prefix, nothing later starts":
@@ -286,7 +286,7 @@ suite "failure and stop":
         check r.outcome.error.isNone
         check r.dst.writeLog.len == 2
         check r.outcome.bytesOut == done
-        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
         check r.dst.contents == oracle(old, src, s, d, done, nt)
 
   test "a stop flag already set starts nothing and leaves the target as it was (F75)":
@@ -314,7 +314,7 @@ suite "interrupt at an unaligned edge (F26)":
     flag.store(false)
     let srcEp = newMemEndpoint(result.src, su, role = rSrc)
     let dstEp = newMemEndpoint(result.old, du, role = rDst)
-    let p = plan(PlanRequest(srcOff: int64(s), dstOff: int64(d), count: some(int64(l)),
+    let p = plan(PlanRequest(srcOff: Pos[spSrc](int64(s)), dstOff: Pos[spDst](int64(d)), count: some(int64(l)),
                              transferSize: 2 * u, notrunc: nt), srcEp.info, dstEp.info).get
     let trip = proc (e: MemEndpoint; reads: int) =
       if reads == readNo: flag.store(true)
@@ -334,7 +334,7 @@ suite "interrupt at an unaligned edge (F26)":
         check r.outcome.error.isNone
         check r.dst.writeLog.len == 1
         check r.outcome.bytesOut == done
-        check int64(r.dst.contents.len) == finalEof(r.p, done)
+        check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
         check r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
 
   test "a stop during a middle transfer's source read: that transfer completes, none later starts":
@@ -379,7 +379,7 @@ suite "short reads at the edges":
       check o.error.isSome
       let e = o.error.get
       check (e.op, e.role, e.cause.origin, e.cause.text) == (opRead, rSrc, oOwn, sourceShorterMsg)
-      check e.at == ts[k].srcOff
+      check e.at == int64(ts[k].srcOff)
       check o.bytesOut == prefix(ts, k)
 
   test "a target that shrank under a head merge is an error naming the target":
@@ -387,7 +387,7 @@ suite "short reads at the edges":
       let u = max(su, du)
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
-      let p = plan(PlanRequest(dstOff: int64(2 * u + 5), count: some(100'i64),
+      let p = plan(PlanRequest(dstOff: Pos[spDst](int64(2 * u + 5)), count: some(100'i64),
                                notrunc: true), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
       let o = copy(p, src, dst, nil, noStop())
@@ -402,7 +402,7 @@ suite "short reads at the edges":
       let u = max(su, du)
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
-      let p = plan(PlanRequest(dstOff: 5, count: some(100'i64), notrunc: true),
+      let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(100'i64), notrunc: true),
                    src.info, dst.info).get
       check dst.setEof(50).isOk
       let o = copy(p, src, dst, nil, noStop())
@@ -441,7 +441,7 @@ suite "the source read stays inside the source":
     let ts = all(p)
     check ts.len >= 1
     for t in ts:
-      check t.srcOff + t.srcLen <= int64(n)           # n is already a multiple of 512
+      check int64(t.srcOff) + t.srcLen <= int64(n)           # n is already a multiple of 512
       check t.srcLen mod 512 == 0
       check t.srcLen >= t.srcSkip + t.payload
 

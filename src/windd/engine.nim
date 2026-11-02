@@ -67,6 +67,25 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
 
+# The one place a position meets the method calls, which take a bare offset: the
+# source is read at a source position, the target at a target position, and no
+# transfer leaves the engine another way.
+
+proc issueRead(src: Endpoint; io: Io; off: Pos[spSrc]; len: int;
+               buf: ptr UncheckedArray[byte]): Started {.inline.} =
+  src.start(io, ioRead, int64(off), len, buf)
+
+proc issueMergeRead(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
+                    buf: ptr UncheckedArray[byte]): Started {.inline.} =
+  dst.start(io, ioRead, int64(off), len, buf)
+
+proc issueWrite(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
+                buf: ptr UncheckedArray[byte]): Started {.inline.} =
+  dst.start(io, ioWrite, int64(off), len, buf)
+
+proc issueEof(dst: Endpoint; at: Pos[spDst]): VoidResult {.inline.} =
+  dst.setEof(int64(at))
+
 proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
   ## `alloc` makes the window and the stage buffer; a test passes one that
@@ -114,7 +133,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
     return
 
   if resizable and p.truncateTo.isSome:
-    let r = dst.setEof(p.truncateTo.get)
+    let r = dst.issueEof(p.truncateTo.get)
     if r.isErr:
       result.error = some(r.error)
       return
@@ -133,12 +152,12 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       # 1. A staged source read goes out first: it lands in the stage, which
       # the target reads below never touch, so the two overlap.
       if staged:
-        discard src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
+        discard src.issueRead(srcIo, t.srcOff, t.srcLen, into)
 
       # 2. The target sectors that keep existing bytes.
       var leave = false
       for r in t.targetReads:
-        discard dst.start(dstIo, ioRead, t.dstOff + r.at, r.len, w.at(r.at))
+        discard dst.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
         if awaitOrStop((dst, dstIo), stop).isErr:
           result.stopped = true      # the stop won the wait and the engine cancelled the read
           leave = true
@@ -148,7 +167,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
             result.error = some(got.error)
             leave = true
           elif got.get < r.need:
-            result.error = some(WinddError(op: opRead, role: rDst, at: t.dstOff + r.at,
+            result.error = some(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
                                            cause: ownCause(targetShorterMsg)))
             leave = true
         if leave: break
@@ -156,7 +175,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
 
       # 3. The source window.
       if not staged:
-        discard src.start(srcIo, ioRead, t.srcOff, t.srcLen, into)
+        discard src.issueRead(srcIo, t.srcOff, t.srcLen, into)
       if awaitOrStop((src, srcIo), stop).isErr:
         result.stopped = true        # the engine cancelled this read: whatever it settled as
         break
@@ -165,7 +184,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
         result.error = some(read.error)
         break
       if read.get < t.srcSkip + t.payload:
-        result.error = some(WinddError(op: opRead, role: rSrc, at: t.srcOff,
+        result.error = some(WinddError(op: opRead, role: rSrc, at: int64(t.srcOff),
                                        cause: ownCause(sourceShorterMsg)))
         break
       result.bytesIn += t.payload
@@ -174,18 +193,18 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       compose(t, w, stageData)
 
       # 5. Write it whole. A write is never cancelled: finish waits for it.
-      discard dst.start(dstIo, ioWrite, t.dstOff, t.len, w)
+      discard dst.issueWrite(dstIo, t.dstOff, t.len, w)
       let put = dst.finish(dstIo)
       if put.isErr:
         result.error = some(put.error)
         break
       if put.get != t.len:
-        result.error = some(WinddError(op: opWrite, role: rDst, at: t.dstOff,
+        result.error = some(WinddError(op: opWrite, role: rDst, at: int64(t.dstOff),
                                        cause: ownCause("short write")))
         break
       result.bytesOut += t.payload
       if obs != nil:
-        obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
+        obs(int64(t.dstOff), toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
   finally:
     # Each slot is drained on its own: drain is total, and the loop has no
     # exit but its end, so one slot can never skip the other.
@@ -193,6 +212,6 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       drain(e, io)
 
   if resizable:
-    let r = dst.setEof(finalEof(p, result.bytesOut))
+    let r = dst.issueEof(finalEof(p, result.bytesOut))
     if r.isErr and result.error.isNone:
       result.error = some(r.error)

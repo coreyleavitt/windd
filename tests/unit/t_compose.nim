@@ -95,7 +95,7 @@ suite "target reads":
     for t in transfers(p): result.add t
 
   proc cp(srcOff, dstOff, len, oldLen: int64; transfer: int; notrunc: bool): CopyPlan =
-    CopyPlan(srcOff: srcOff, dstOff: dstOff, len: len, oldLen: oldLen, unit: u,
+    CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len, oldLen: Pos[spDst](oldLen), unit: u,
              transfer: transfer, notrunc: notrunc, srcEnd: unboundedExtent)
 
   test "head only: one read of the first unit needing headMerge bytes":

@@ -129,15 +129,15 @@ proc planVectors(): seq[Vector] =
   result.add refused("no-length", PlanRequest(), side(rSrc, length = unboundedExtent),
                      side(rDst, identity = fileId(2)))
   result.add refused("same-file", base, side(rSrc), side(rDst))
-  result.add refused("overlap", PlanRequest(notrunc: true, dstOff: 512, count: some(2048'i64)),
+  result.add refused("overlap", PlanRequest(notrunc: true, dstOff: Pos[spDst](512), count: some(2048'i64)),
                      side(rSrc), side(rDst))
-  result.add refused("target-cannot-read", PlanRequest(dstOff: 100, notrunc: true,
+  result.add refused("target-cannot-read", PlanRequest(dstOff: Pos[spDst](100), notrunc: true,
                      count: some(1024'i64)), side(rSrc), side(rDst, caps = {cWrite},
                      identity = fileId(2)))
   # A refusal after the open created the target says so (F109).
   result.add refused("same-file-created", base, side(rSrc), side(rDst), created = true)
   result.add ("warning-skip-past-end",
-              skipWarning("skip=10", "in.bin", 5120, knownExtent(4096), false).get & "\n")
+              skipWarning("skip=10", "in.bin", Pos[spSrc](5120), knownExtent(4096), false).get & "\n")
 
 proc operandsVectors(): seq[Vector] =
   proc text(args: openArray[string]): string =

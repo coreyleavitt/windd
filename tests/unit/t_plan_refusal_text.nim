@@ -39,7 +39,7 @@ suite "every plan refusal reads as it always has":
       "the source does not support reading: in.bin"
     check refusedText(base, side(), side(caps = {cRead})) ==
       "the target does not support writing: out.bin"
-    check refusedText(PlanRequest(dstOff: 100, notrunc: true, count: some(1024'i64)),
+    check refusedText(PlanRequest(dstOff: Pos[spDst](100), notrunc: true, count: some(1024'i64)),
                       side(), side(fileId(2), caps = {cWrite})) ==
       "the target does not support reading, which keeping its existing bytes needs: out.bin"
 
@@ -52,7 +52,7 @@ suite "every plan refusal reads as it always has":
   test "the same file, and the overlap":
     check refusedText(base, side(), side()) ==
       "source and target are the same file (copying a file onto itself needs conv=notrunc)"
-    check refusedText(PlanRequest(notrunc: true, dstOff: 512, count: some(2048'i64)),
+    check refusedText(PlanRequest(notrunc: true, dstOff: Pos[spDst](512), count: some(2048'i64)),
                       side(), side()) ==
       "source and target are the same file and their ranges overlap with the target " &
       "ahead of the source: a forward copy would overwrite bytes it has not read yet"

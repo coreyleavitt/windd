@@ -86,10 +86,10 @@ func heldBytes*(e: Extent): int64 =
   of exKnown: e.bytes
   of exUnbounded: 0
 
-func pastEnd*(e: Extent; off: int64): bool =
+func pastEnd*[S: static Space](e: Extent; off: Pos[S]): bool =
   ## `off` lies beyond a known end. An unbounded endpoint has none to pass.
   case e.kind
-  of exKnown: off > e.bytes
+  of exKnown: off > Pos[S](e.bytes)
   of exUnbounded: false
 
 func roundedUp*(e: Extent; u: Unit): Extent =
@@ -98,11 +98,11 @@ func roundedUp*(e: Extent; u: Unit): Extent =
   of exKnown: knownExtent((e.bytes + int64(u) - 1) div u * int64(u))
   of exUnbounded: e
 
-func clampedTo*(e: Extent; n: int64): int64 =
-  ## `n`, or the extent's end when that is nearer.
+func clampedTo*[S: static Space](e: Extent; p: Pos[S]): Pos[S] =
+  ## `p`, or the extent's end when that is nearer.
   case e.kind
-  of exKnown: min(n, e.bytes)
-  of exUnbounded: n
+  of exKnown: min(p, Pos[S](e.bytes))
+  of exUnbounded: p
 
 func boundedBytes*(n: int): TransferLimit = TransferLimit(kind: tlBytes, bytes: n)
 const unlimited* = TransferLimit(kind: tlUnlimited)

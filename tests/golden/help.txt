@@ -54,7 +54,8 @@ Endpoints:
 Not supported (refused with exit 1): conv=noerror, conv=sync (planned:
   RFC-0005); conv=sparse (RFC-0006); conv=ascii, ebcdic, ibm, block, unblock,
   lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or
-  volume is planned for RFC-0002.
+  volume is planned for RFC-0002. Pipes and character devices are planned for
+  RFC-0006.
 
 The target is truncated to seek*obs unless conv=notrunc. A source and target
 that are the same file are refused unless conv=notrunc, and then only when

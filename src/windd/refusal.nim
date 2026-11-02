@@ -70,20 +70,17 @@ type
     why*: Why
     role*: Option[Role]
 
-const featureInfo*: array[Feature, tuple[rfc, topic, what, help: string]] = [
-  fStdin: (rfc: "RFC-0006", topic: "streams and images", what: "reading standard input",
-           help: "standard input as the source"),
-  fStdout: (rfc: "RFC-0006", topic: "streams and images", what: "writing standard output",
-            help: "standard output as the target"),
+const featureInfo*: array[Feature, tuple[rfc, topic, what: string]] = [
+  fStdin: (rfc: "RFC-0006", topic: "streams and images", what: "reading standard input"),
+  fStdout: (rfc: "RFC-0006", topic: "streams and images", what: "writing standard output"),
   fDeviceTarget: (rfc: "RFC-0002", topic: "safe device writes",
-                  what: "device targets are not supported",
-                  help: "a disk or volume as the target"),
+                  what: "device targets are not supported"),
   fPipe: (rfc: "RFC-0006", topic: "streams",
-          what: "pipes and character devices are not supported",
-          help: "a pipe or character device as an endpoint")]
+          what: "pipes and character devices are not supported")]
   ## The one table of what is not supported yet: the RFC that owns it, the topic that
-  ## RFC names, the words that open its refusal, and a line for help. The usage errors
-  ## for a missing if= or of= read it too (`missingOperand`); they are not Whys.
+  ## RFC names, and the words that open its refusal. The usage errors for a missing
+  ## if= or of= read it too (`missingOperand`); they are not Whys. Help's prose is
+  ## hand-written; t_operands holds it to these rows.
 
 func missingOperand*(f: Feature; operand: string): string =
   ## The usage text for an if= or of= left out, which would have meant `f`.

@@ -599,11 +599,19 @@ suite "help's Not-supported paragraph":
     check "oflag=append" in got     # after `and`
     check "conv=RFC-0005" notin got
 
-func featureDrift(rfcs: seq[string]; text: string): seq[string] =
-  ## The owner of a not-yet-supported feature that help's prose never names.
+const helpLine: array[Feature, string] = [
+  # Each feature's words in help's hand-written prose, keyed so a new member needs one.
+  fStdin: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
+  fStdout: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
+  fDeviceTarget: "Writing to a disk or volume is planned for RFC-0002",
+  fPipe: "Pipes and character devices are planned for RFC-0006"]
+
+func unnamedFeatures(text: string): seq[Feature] =
+  ## The features whose line a help text does not carry, read across its wrapping.
+  let flat = text.splitWhitespace.join(" ")
   result = @[]
-  for r in rfcs:
-    if r notin text: result.add "unnamed: " & r
+  for f in Feature:
+    if helpLine[f] notin flat: result.add f
 
 proc repoRfc(id: string): string =
   ## The RFC file of an id like "RFC-0006", or "" when docs/rfc has none.
@@ -611,22 +619,20 @@ proc repoRfc(id: string): string =
   for f in walkFiles(dir / (id[4 .. ^1] & "-*.md")): return f
 
 suite "not-yet-supported features":
-  test "each has an owner RFC that exists, a topic, and a help line":
+  test "each has an owner RFC that exists, a topic, and a help line naming its owner":
     for f in Feature:
       let info = featureInfo[f]
       check info.rfc.startsWith("RFC-")
       check repoRfc(info.rfc).len > 0
       check info.topic.len > 0
       check info.what.len > 0
-      check info.help.len > 0
+      check info.rfc in helpLine[f]
+    check unnamedFeatures(helpText).len == 0
 
-  test "help's prose names the owner of every feature":
-    var rfcs = newSeq[string]()
-    for f in Feature: rfcs.add featureInfo[f].rfc
-    check featureDrift(rfcs, helpText).len == 0
-
-  test "an owner help never names is seen":
-    check "unnamed: RFC-0099" in featureDrift(@["RFC-0099"], helpText)
+  test "a feature whose line help lost is seen":
+    check unnamedFeatures(helpText.replace("Pipes and character", "Character")) == @[fPipe]
+    check unnamedFeatures(helpText.replace("Writing to a disk", "Writing to a volume")) ==
+      @[fDeviceTarget]
 
   test "a missing if= or of= reads the table":
     check missingOperand(fStdin, "if") ==

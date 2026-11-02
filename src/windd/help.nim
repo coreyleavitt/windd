@@ -58,7 +58,8 @@ func exitTable*(classes: openArray[ExitClass]): string =
 const notSupportedText* = """Not supported (refused with exit 1): conv=noerror, conv=sync (planned:
   RFC-0005); conv=sparse (RFC-0006); conv=ascii, ebcdic, ibm, block, unblock,
   lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or
-  volume is planned for RFC-0002.
+  volume is planned for RFC-0002. Pipes and character devices are planned for
+  RFC-0006.
 """
   ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
   ## t_golden holds it to the refused rows of the flag tables, in both directions.

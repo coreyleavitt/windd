@@ -48,7 +48,7 @@ proc render*(ev: TraceEvent): string =
     # `evidence` (device endpoints only) names the signal that decided the
     # device kind; it is the last key, absent on file and nul lines.
     "open role=" & $ev.info.role & " endpoint=" & ev.info.spelling &
-      " kind=" & $ev.info.kind & " unit=" & $ev.info.geo.unit &
+      " kind=" & $ev.info.kind & " unit=" & $int(ev.info.geo.unit) &
       " maxxfer=" & $ev.info.geo.maxTransfer &
       " mode=" & hex8(ev.info.mode) & " attrs=" & hex8(ev.info.attrs) &
       " buffered=" & (if ev.info.buffered: "1" else: "0") &

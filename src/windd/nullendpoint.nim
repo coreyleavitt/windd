@@ -5,7 +5,6 @@
 
 include "warnings.inc"
 
-import std/options
 import endpoint
 
 {.push raises: [].}
@@ -13,11 +12,11 @@ import endpoint
 type
   NullEndpoint* = ref object of Endpoint
 
-proc newNullEndpoint*(unit = 512; spelling = "nul"): NullEndpoint =
+proc newNullEndpoint*(unit = Unit(512); spelling = "nul"): NullEndpoint =
   result = NullEndpoint()
   result.init(OpenInfo(
     role: rDst, spelling: spelling, kind: ekNull,
-    geo: Geometry(length: none(int64), unit: unit, maxTransfer: int.high),
+    geo: Geometry(length: unboundedExtent, unit: unit, maxTransfer: unlimited),
     caps: {cWrite}))
 
 proc badParam(e: Endpoint; io: Io; what: string): Result[int, WinddError] =

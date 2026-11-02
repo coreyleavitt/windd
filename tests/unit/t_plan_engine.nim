@@ -31,7 +31,7 @@ type Run = object
 
 proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
              notrunc = false; stop: ptr Atomic[bool] = nil;
-             srcFail = none(int64); dstFail = none(int64); cap = int.high;
+             srcFail = none(int64); dstFail = none(int64); cap = unlimited;
              stopAfter = 0): Run =
   let src = newMemEndpoint(srcData, su, cap, rSrc)
   let dst = newMemEndpoint(old, du, cap, rDst)
@@ -416,7 +416,7 @@ suite "maxTransfer with a shifted source":
     let src = pattern(400 * 1024)
     for (su, du) in combos:
       for (s, d) in [(17, 33), (0, 17), (17, 0), (100, 100), (3, 5000)]:
-        let r = runCase(su, du, src, @[], s, d, 300 * 1024 + 7, 1 shl 20, cap = cap)
+        let r = runCase(su, du, src, @[], s, d, 300 * 1024 + 7, 1 shl 20, cap = boundedBytes(cap))
         for t in transfers(r.p):
           check t.srcLen <= cap
           check t.len <= cap
@@ -427,7 +427,7 @@ suite "maxTransfer with a shifted source":
     let old = pattern(100 * 1024, 5)
     for (su, du) in combos:
       for (s, d) in [(17, 33), (0, 17), (17, 0), (100, 100), (3, 5000)]:
-        let r = runCase(su, du, src, old, s, d, 300 * 1024 + 7, 1 shl 20, cap = cap)
+        let r = runCase(su, du, src, old, s, d, 300 * 1024 + 7, 1 shl 20, cap = boundedBytes(cap))
         check r.outcome.error.isNone      # a read over the cap would be error 87
         check r.dst.contents == oracle(old, src, s, d, 300 * 1024 + 7, false)
 

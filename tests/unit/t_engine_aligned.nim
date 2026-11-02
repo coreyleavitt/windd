@@ -37,7 +37,7 @@ suite "MemEndpoint enforces unbuffered rules":
     check e.finish(io).error.cause.code == errInvalidParameter
 
   test "a transfer longer than maxTransfer is error 87":
-    let e = newMemEndpoint(pattern(8192), 512, maxTransfer = 4096, role = rSrc)
+    let e = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(4096), role = rSrc)
     let b = newAlignedBuf(8192).get
     check readAt(e, b, 0, 8192).error.cause.code == errInvalidParameter
     check readAt(e, b, 0, 4096).isOk
@@ -63,30 +63,30 @@ suite "MemEndpoint enforces unbuffered rules":
     check @(toOpenArray(b1.data, 0, 4095)) == src[4096 ..< 8192]
     check @(toOpenArray(b2.data, 0, 8191)) == src[8192 ..< 16384]
 
-proc geo(unit: int; length = none(int64); maxTransfer = int.high): EndpointInfo =
-  EndpointInfo(geo: Geometry(length: length, unit: unit, maxTransfer: maxTransfer),
+proc geo(unit: int; length = unboundedExtent; maxTransfer = unlimited): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: length, unit: Unit(unit), maxTransfer: maxTransfer),
                caps: {cRead, cWrite, cResize})
 
 suite "plan":
   test "transfer is the requested size rounded up to the unit":
-    let r = plan(PlanRequest(transferSize: 5000), geo(4096, some(1'i64 shl 20)),
+    let r = plan(PlanRequest(transferSize: 5000), geo(4096, knownExtent(1'i64 shl 20)),
                  geo(4096))
     check r.isOk
     check r.get.transfer == 8192
     check r.get.len == 1 shl 20
 
   test "the default transfer size is 1 MiB":
-    let r = plan(PlanRequest(), geo(512, some(1'i64 shl 30)), geo(512))
+    let r = plan(PlanRequest(), geo(512, knownExtent(1'i64 shl 30)), geo(512))
     check r.get.transfer == 1 shl 20
 
   test "mixed units plan at the larger unit":
-    let r = plan(PlanRequest(), geo(512, some(8192'i64)), geo(4096))
+    let r = plan(PlanRequest(), geo(512, knownExtent(8192'i64)), geo(4096))
     check r.get.unit == 4096
 
   test "maxTransfer caps the transfer, rounded down to the unit":
     let cap = 64 * 1024 + 100
-    let r = plan(PlanRequest(transferSize: 1 shl 20), geo(512, some(1'i64 shl 22)),
-                 geo(512, maxTransfer = cap))
+    let r = plan(PlanRequest(transferSize: 1 shl 20), geo(512, knownExtent(1'i64 shl 22)),
+                 geo(512, maxTransfer = boundedBytes(cap)))
     check r.get.transfer == 64 * 1024
     var n = 0
     var total = 0'i64
@@ -98,7 +98,7 @@ suite "plan":
     check n == 64
 
   test "a cap below the unit is refused":
-    let r = plan(PlanRequest(), geo(4096, some(8192'i64)), geo(4096, maxTransfer = 2048))
+    let r = plan(PlanRequest(), geo(4096, knownExtent(8192'i64)), geo(4096, maxTransfer = boundedBytes(2048)))
     check r.isErr
 
   test "no count on a lengthless source is refused":
@@ -106,7 +106,7 @@ suite "plan":
     check plan(PlanRequest(count: some(4096'i64)), geo(512), geo(512)).isOk
 
   test "srcOff past the end plans zero bytes":
-    let r = plan(PlanRequest(srcOff: 16384), geo(4096, some(8192'i64)), geo(4096))
+    let r = plan(PlanRequest(srcOff: 16384), geo(4096, knownExtent(8192'i64)), geo(4096))
     check r.get.len == 0
     var n = 0
     for t in transfers(r.get): inc n
@@ -114,7 +114,7 @@ suite "plan":
 
   test "transfers ascend by whole units; the last may be shorter":
     let r = plan(PlanRequest(srcOff: 4096, dstOff: 8192, transferSize: 8192),
-                 geo(4096, some(24576'i64)), geo(4096))
+                 geo(4096, knownExtent(24576'i64)), geo(4096))
     var got: seq[Transfer]
     for t in transfers(r.get): got.add t
     check got.len == 3
@@ -123,7 +123,7 @@ suite "plan":
     check (got[2].srcOff, got[2].dstOff, got[2].len) == (20480'i64, 24576'i64, 4096)
 
 proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
-             req: PlanRequest; srcMax = int.high; dstMax = int.high):
+             req: PlanRequest; srcMax = unlimited; dstMax = unlimited):
     tuple[outcome: Outcome, src, dst: MemEndpoint] =
   let src = newMemEndpoint(srcData, srcUnit, srcMax, rSrc)
   let dst = newMemEndpoint(dstData, dstUnit, dstMax, rDst)
@@ -178,7 +178,7 @@ suite "engine":
     let data = pattern(1 shl 20)
     let cap = 64 * 1024 + 100
     let r = runCopy(data, 512, @[], 512, PlanRequest(transferSize: 1 shl 20),
-                    srcMax = cap, dstMax = cap)
+                    srcMax = boundedBytes(cap), dstMax = boundedBytes(cap))
     check r.outcome.error.isNone
     check r.dst.contents == data
 
@@ -219,7 +219,7 @@ method finish(e: ShortWriter; io: Io): Result[int, WinddError] =
   if io.kind == ioWrite:
     inc e.writes
     if e.writes == 2:
-      return IoResult.ok(io.len - e.geo.unit)
+      return IoResult.ok(io.len - int(e.geo.unit))
   r
 
 suite "engine write count":
@@ -245,7 +245,7 @@ suite "planner capability refusals (F7)":
   ## capability the copy needs, as a Refusal (exit 1), before any endpoint is
   ## touched; the engine trusts the plan.
   test "a source without cRead is refused for the source":
-    let src = newNullEndpoint(512)          # {cWrite}: cannot be read
+    let src = newNullEndpoint(Unit(512))          # {cWrite}: cannot be read
     let dst = newMemEndpoint(@[], 512, role = rDst)
     let p = plan(PlanRequest(count: some(4096'i64)), src.info, dst.info)
     check p.isErr
@@ -274,7 +274,7 @@ suite "planner capability refusals (F7)":
 
   test "a write-only target needs no cRead when nothing merges":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
-    let dst = newNullEndpoint(512)
+    let dst = newNullEndpoint(Unit(512))
     let p = plan(PlanRequest(), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.error.isNone
@@ -361,7 +361,7 @@ suite "endpoint interface is total (F14)":
 
   test "a copy onto an endpoint with no overrides reports the failure":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
-    let geo = Geometry(length: some(0'i64), unit: 512, maxTransfer: int.high)
+    let geo = Geometry(length: knownExtent(0), unit: Unit(512), maxTransfer: unlimited)
     # Resizable: the engine's first call, setEof, reports it.
     let resizable = newBareDst(OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
     let p = plan(PlanRequest(), src.info, resizable.info).get

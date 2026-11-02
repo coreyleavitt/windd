@@ -2,7 +2,7 @@
 ## endpoints, no engine. 512-byte units keep the vectors small.
 
 import std/unittest
-import windd/plan
+import windd/[plan, openinfo]
 
 const u = 512
 
@@ -96,7 +96,7 @@ suite "target reads":
 
   proc cp(srcOff, dstOff, len, oldLen: int64; transfer: int; notrunc: bool): CopyPlan =
     CopyPlan(srcOff: srcOff, dstOff: dstOff, len: len, oldLen: oldLen, unit: u,
-             transfer: transfer, notrunc: notrunc, srcEnd: int64.high)
+             transfer: transfer, notrunc: notrunc, srcEnd: unboundedExtent)
 
   test "head only: one read of the first unit needing headMerge bytes":
     let ts = all(cp(0, 700, 2000, 4096, 1024, false))

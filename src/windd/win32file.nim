@@ -83,7 +83,7 @@ type
     bfUnbuffered    ## FILE_FLAG_NO_BUFFERING: the first open
     bfBuffered      ## the reopen after a filesystem refused the unbuffered one
 
-const bufferedUnit = 512
+const bufferedUnit = Unit(512)
   ## The unit of a buffered handle whose filesystem gave no usable one. A
   ## buffered handle has no alignment requirement (RFC-0001 Endpoints, "Files":
   ## the unit is the handle's logical sector size, which only unbuffered I/O
@@ -93,7 +93,7 @@ const bufferedUnit = 512
   ## logical sector any device reports, and a power of two.
 
 proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
-              hooks: OpenHooks): Result[int, WinddError] =
+              hooks: OpenHooks): Result[Unit, WinddError] =
   ## FileStorageInfo.LogicalBytesPerSector, validated like a device's unit
   ## (`toUnit`: a power of two from 512 to 64 KiB). A filesystem that rejects
   ## the query class, or reports a size no I/O could be aligned to, has given
@@ -110,7 +110,7 @@ proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
                           cause: win32Cause(errInvalidParameter,
                                             "the file system reported an unusable sector size (" &
                                             $storage.logicalBytesPerSector & ")")))
-  ok(int(unit.get))
+  ok(unit.get)
 
 type
   OpenFailureKind = enum
@@ -232,7 +232,7 @@ proc readInfo(h: WinFileHandle; role: Role; spelling: string;
   answered(info.get)
 
 proc chooseUnit(h: WinFileHandle; role: Role; spelling: string;
-                buffered: bool; hooks: OpenHooks): Result[int, OpenFailure] =
+                buffered: bool; hooks: OpenHooks): Result[Unit, OpenFailure] =
   ## Step 5: the handle's unit. No usable one means the unbuffered path cannot
   ## be established on this filesystem: the same class of refusal as a failed
   ## open or probe, so the buffered reopen may absorb it (the file exists now;
@@ -346,15 +346,15 @@ proc established(owner: sink Owned[WinFileHandle]; spelling: string; plan: OpenP
   if uq.isErr: return failed(uq.error.carrying(opened))
   let unit = uq.get
   if not buffered and (size > 0 or role == rDst):
-    let pr = ?probeUnbuffered(h, role, spelling, size, unit, hooks, stop)
+    let pr = ?probeUnbuffered(h, role, spelling, size, int(unit), hooks, stop)
     if pr.isErr: return failed(pr.error.carrying(opened))
   # ReadFile and WriteFile take the length as a DWORD, so one call can move
   # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   let f = Win32File(fh: move owner)
   f.init(OpenInfo(
     role: role, spelling: spelling, kind: ekFile,
-    geo: Geometry(length: some(size), unit: unit,
-                  maxTransfer: int(0xFFFFFFFF'u32 div uint32(unit)) * unit),
+    geo: Geometry(length: knownExtent(size), unit: unit,
+                  maxTransfer: boundedBytes(int(0xFFFFFFFF'u32 div uint32(int(unit))) * int(unit))),
     caps: if role == rSrc: {cRead} else: {cRead, cWrite, cResize},
     identity: hi.identity, mode: hi.mode, attrs: hi.attrs,
     buffered: buffered, bufferedWhy: bufferedWhy,

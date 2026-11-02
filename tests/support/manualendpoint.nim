@@ -31,7 +31,8 @@ proc newManualEndpoint*(unit = 512; role = rSrc;
                         length = none(int64);
                         caps = {cRead, cWrite}): ManualEndpoint =
   result = ManualEndpoint()
-  result.init(OpenInfo(geo: Geometry(length: length, unit: unit, maxTransfer: int.high),
+  result.init(OpenInfo(geo: Geometry(length: (if length.isSome: knownExtent(length.get) else: unboundedExtent),
+                                      unit: Unit(unit), maxTransfer: unlimited),
                        caps: caps, role: role))
 
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)

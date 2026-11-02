@@ -117,7 +117,7 @@ proc queryProperty*(h: WinFileHandle; propertyId: uint32; buf: var openArray[byt
             StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery),
             buf, stop)
 
-proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
+proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[Unit]] =
   ## StorageAccessAlignmentProperty's BytesPerLogicalSector; where the device
   ## (a USB bridge, or possibly a volume handle) does not answer, the drive
   ## geometry's BytesPerSector; last, the file system's logical sector size.
@@ -127,21 +127,21 @@ proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
     let n = parseAccessAlignment(buf, q.get).logicalSector
     if n.isSome:
       let u = toUnit(n.get)
-      if u.isSome: return ok(some(int(u.get)))
+      if u.isSome: return ok(u)
   var geo: array[256, byte]
   let g = ?callBytes(h, ioctlDriveGeometryEx, geo, stop)
   if g.isOk:
     let n = parseGeometryEx(geo, g.get).bytesPerSector
     if n.isSome:
       let u = toUnit(n.get)
-      if u.isSome: return ok(some(int(u.get)))
+      if u.isSome: return ok(u)
   let storage = getInfoEx[FileStorageInfo](h)
   if storage.isErr and stop.aborted(storage.error):
     return err(Stopped())
   if storage.isOk:
     let u = toUnit(storage.get.logicalBytesPerSector)
-    if u.isSome: return ok(some(int(u.get)))
-  ok(none(int))
+    if u.isSome: return ok(u)
+  ok(none(Unit))
 
 proc pageSize(): int =
   var info: array[64, byte]
@@ -176,7 +176,7 @@ proc queryProperty*(h: WinFileHandle; propertyId: uint32;
 proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Cause] =
   unstoppable(call(h, c, noStop()))
 
-proc sectorSize*(h: WinFileHandle): Option[int] =
+proc sectorSize*(h: WinFileHandle): Option[Unit] =
   unstoppable(sectorSize(h, noStop()))
 
 proc adapterMaxTransfer*(h: WinFileHandle; unit: int): int =

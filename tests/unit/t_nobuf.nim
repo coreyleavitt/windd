@@ -69,7 +69,7 @@ suite "an injected transfer error settles the record (F61)":
     let f = openSourceFile(path, path, stop = noStop()).get
     let d = withFaults(f)
     check d != Endpoint(f)
-    let unit = f.geo.unit
+    let unit = int(f.geo.unit)
     let io = d.newIo().get
     let buf = newAlignedBuf(unit).get
     check d.start(io, ioRead, int64(unit), unit, buf.data) in {stDone, stPending}

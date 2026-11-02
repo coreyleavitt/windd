@@ -107,9 +107,9 @@ proc fileId(n: uint8; source = idFileId): Identity =
   f.fileId[0] = n
   known(f)
 
-proc side(role: Role; length = some(4096'i64); caps = {cRead, cWrite};
-          identity = fileId(1); maxTransfer = int.high): EndpointInfo =
-  EndpointInfo(geo: Geometry(length: length, unit: 512, maxTransfer: maxTransfer),
+proc side(role: Role; length = knownExtent(4096); caps = {cRead, cWrite};
+          identity = fileId(1); maxTransfer = unlimited): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: length, unit: Unit(512), maxTransfer: maxTransfer),
                caps: caps, identity: identity)
 
 proc planVectors(): seq[Vector] =
@@ -125,8 +125,8 @@ proc planVectors(): seq[Vector] =
                      side(rDst, identity = unverifiable()))
   result.add refused("source-cannot-read", base, side(rSrc, caps = {}), side(rDst))
   result.add refused("target-cannot-write", base, side(rSrc), side(rDst, caps = {cRead}))
-  result.add refused("transfer-too-small", base, side(rSrc, maxTransfer = 256), side(rDst))
-  result.add refused("no-length", PlanRequest(), side(rSrc, length = none(int64)),
+  result.add refused("transfer-too-small", base, side(rSrc, maxTransfer = boundedBytes(256)), side(rDst))
+  result.add refused("no-length", PlanRequest(), side(rSrc, length = unboundedExtent),
                      side(rDst, identity = fileId(2)))
   result.add refused("same-file", base, side(rSrc), side(rDst))
   result.add refused("overlap", PlanRequest(notrunc: true, dstOff: 512, count: some(2048'i64)),
@@ -137,7 +137,7 @@ proc planVectors(): seq[Vector] =
   # A refusal after the open created the target says so (F109).
   result.add refused("same-file-created", base, side(rSrc), side(rDst), created = true)
   result.add ("warning-skip-past-end",
-              skipWarning("skip=10", "in.bin", 5120, some(4096'i64), false).get & "\n")
+              skipWarning("skip=10", "in.bin", 5120, knownExtent(4096), false).get & "\n")
 
 proc operandsVectors(): seq[Vector] =
   proc text(args: openArray[string]): string =

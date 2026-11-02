@@ -28,7 +28,7 @@ proc openDst(path, spelling: string): Result[Win32File, WinddError] =
 proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
   ## One transfer through the Io interface: -1 on failure.
   let io = f.newIo().get
-  discard f.start(io, kind, off, f.geo.unit, buf.data)
+  discard f.start(io, kind, off, int(f.geo.unit), buf.data)
   let r = f.finish(io)
   if r.isOk: r.get else: -1
 
@@ -55,7 +55,7 @@ suite "file handles are overlapped":
 
   test "transfer, setEof and flush work on an overlapped target":
     let dst = openDst(scratchFile("d.bin"), "d.bin").get
-    let unit = dst.geo.unit
+    let unit = int(dst.geo.unit)
     let buf = newAlignedBuf(unit).get
     for i in 0 ..< unit: buf.data[i] = byte(i and 0xFF)
     check roundTrip(dst, buf, ioWrite, 0) == unit
@@ -69,7 +69,7 @@ suite "file handles are overlapped":
     let path = scratchFile("e.bin")
     writeFile(path, newString(4096))
     let src = openSourceFile(path, path, stop = noStop()).get
-    let buf = newAlignedBuf(src.geo.unit).get
+    let buf = newAlignedBuf(int(src.geo.unit)).get
     check roundTrip(src, buf, ioRead, 4096) == 0
 
 suite "queries on an overlapped handle":
@@ -99,9 +99,9 @@ suite "queries on an overlapped handle":
       let e = d.get
       check (e.facts.mode and fileSynchronousIoNonalert) == 0
       check (e.facts.mode and fileNoIntermediateBuffering) != 0
-      check e.geo.length.isSome and e.geo.length.get > 0
-      check e.geo.unit >= 512
-      check e.geo.maxTransfer > 0
+      check e.geo.length.kind == exKnown and e.geo.length.heldBytes > 0
+      check not (e.geo.unit < 512)
+      check e.geo.maxTransfer.admits(Unit(1))
 
 # The scratch directory does not outlive the run.
 removeTree(getTempDir() / "windd-r1h1")

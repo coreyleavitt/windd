@@ -54,7 +54,7 @@ suite "sameFile":
     check not sameFile(ident(idIndex, narrowSerial, 42), wide)
 
 proc side(identity: Identity; caps = {cRead, cWrite, cResize}): EndpointInfo =
-  EndpointInfo(geo: Geometry(length: some(4096'i64), unit: 512, maxTransfer: int.high),
+  EndpointInfo(geo: Geometry(length: knownExtent(4096), unit: Unit(512), maxTransfer: unlimited),
                caps: caps, identity: identity)
 
 proc refusal(r: Result[CopyPlan, Refusal]): string =

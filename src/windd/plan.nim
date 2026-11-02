@@ -44,8 +44,7 @@ type
     srcOff*, dstOff*, len*: int64
     oldLen*: int64            # the target's length at plan time
     unit*: int                # max(src.unit, dst.unit)
-    srcEnd*: int64            # the source's length rounded up to its own unit;
-                              # int64.high when it has no length
+    srcEnd*: Extent           # the source's length rounded up to its own unit
     needsTargetRead*: bool    # some transfer keeps existing target bytes
     needsStage*: bool         # some source read goes through the stage buffer
     transfer*: int            # multiple of unit, <= both maxTransfers
@@ -102,7 +101,7 @@ func windowAt(p: CopyPlan; wd: int64): Transfer =
       let at = wl - p.unit
       reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
   # Rounded to the larger unit, but never past the source's own end.
-  let srcLen = int(min(int64(roundUp(srcSkip + payload, p.unit)), p.srcEnd - so))
+  let srcLen = int(p.srcEnd.clampedTo(int64(roundUp(srcSkip + payload, p.unit)) + so) - so)
   Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
            srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
            tailMerge: tail, payload: payload, targetReads: reads)
@@ -176,22 +175,22 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   # A source window is one read: with differing shifts it is up to one unit
   # longer than the target window, so the window shrinks to leave that room.
   let shifted = (r.srcOff - r.dstOff) mod unit != 0
-  let srcCap = if shifted and src.geo.maxTransfer < int.high: src.geo.maxTransfer - unit
+  let srcCap = if shifted: src.geo.maxTransfer.lessUnit(unit)
                else: src.geo.maxTransfer
-  let cap = min(srcCap, dst.geo.maxTransfer)
-  if cap < unit:
+  let cap = smaller(srcCap, dst.geo.maxTransfer)
+  if not cap.admits(unit):
     return err(Refusal(why: Why(kind: wTransferTooSmall)))
-  let transfer = min(roundUp(requested, unit), cap div unit * unit)
+  let transfer = cap.clampedTo(roundUp(requested, int(unit)), unit)
 
   # GNU: a count past the source's end copies what is there.
   var len: int64
-  if src.geo.length.isSome:
-    len = max(0'i64, src.geo.length.get - r.srcOff)
+  case src.geo.length.kind
+  of exKnown:
+    len = max(0'i64, src.geo.length.bytes - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
-  elif r.count.isSome:
+  of exUnbounded:
+    if r.count.isNone: return err(Refusal(why: Why(kind: wNoLength)))
     len = r.count.get
-  else:
-    return err(Refusal(why: Why(kind: wNoLength)))
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
@@ -202,11 +201,9 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
       return err(Refusal(why: Why(kind: wOverlap)))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
-                   oldLen: dst.geo.length.get(0), unit: unit, transfer: transfer,
+                   oldLen: dst.geo.length.heldBytes, unit: int(unit), transfer: transfer,
                    notrunc: r.notrunc,
-                   srcEnd: if src.geo.length.isSome:
-                             ceilTo(src.geo.length.get, src.geo.unit)
-                           else: int64.high,
+                   srcEnd: src.geo.length.roundedUp(src.geo.unit),
                    truncateTo: if r.notrunc: none(int64) else: some(r.dstOff))
   let needs = scheduleNeeds(p)
   p.needsTargetRead = needs.targetRead
@@ -216,11 +213,11 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ok(p)
 
 func skipWarning*(skipOperand, srcSpelling: string; srcOff: int64;
-                  srcLen: Option[int64]; quiet: bool): Option[string] =
+                  srcLen: Extent; quiet: bool): Option[string] =
   ## The warning for a skip that lands past the end of a source of known
   ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip
   ## lands past the end of a seekable input, not when it lands exactly at the
   ## end, and not under status=none (`quiet`). The wording is windd's own.
-  if quiet or srcLen.isNone or srcOff <= srcLen.get: return none(string)
+  if quiet or not srcLen.pastEnd(srcOff): return none(string)
   some("windd: " & skipOperand & " (" & $srcOff & " bytes) is past the end of the source " &
-       srcSpelling & " (" & $srcLen.get & " bytes); nothing was copied")
+       srcSpelling & " (" & $srcLen.heldBytes & " bytes); nothing was copied")

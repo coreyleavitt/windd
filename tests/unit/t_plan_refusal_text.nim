@@ -13,9 +13,9 @@ proc fileId(n: uint8): Identity =
   f.fileId[0] = n
   known(f)
 
-proc side(identity = fileId(1); length = some(4096'i64); caps = {cRead, cWrite};
-          maxTransfer = int.high): EndpointInfo =
-  EndpointInfo(geo: Geometry(length: length, unit: 512, maxTransfer: maxTransfer),
+proc side(identity = fileId(1); length = knownExtent(4096); caps = {cRead, cWrite};
+          maxTransfer = unlimited): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: length, unit: Unit(512), maxTransfer: maxTransfer),
                caps: caps, identity: identity)
 
 proc refusedText(r: PlanRequest; src, dst: EndpointInfo; created = false): string =
@@ -44,9 +44,9 @@ suite "every plan refusal reads as it always has":
       "the target does not support reading, which keeping its existing bytes needs: out.bin"
 
   test "a geometry that cannot carry the copy":
-    check refusedText(base, side(maxTransfer = 256), side()) ==
+    check refusedText(base, side(maxTransfer = boundedBytes(256)), side()) ==
       "the endpoints' maximum transfer is too small for the sector size"
-    check refusedText(PlanRequest(), side(length = none(int64)), side(fileId(2))) ==
+    check refusedText(PlanRequest(), side(length = unboundedExtent), side(fileId(2))) ==
       "the source has no length, so a count is required"
 
   test "the same file, and the overlap":

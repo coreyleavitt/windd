@@ -18,14 +18,14 @@ type
     onRead*: proc (e: MemEndpoint; reads: int) {.closure, raises: [], gcsafe.}    # as each read is issued, before it returns data
     reads: int
 
-proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = int.high;
+proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = unlimited;
                      role: Role; length = none(int64);
                      caps = {cRead, cWrite, cResize}): MemEndpoint =
   ## `length` is what the endpoint reports where that differs from `data`.
   result = MemEndpoint(data: data)
   result.init(OpenInfo(
-    geo: Geometry(length: if length.isSome: length else: some(int64(data.len)),
-                  unit: unit, maxTransfer: maxTransfer),
+    geo: Geometry(length: knownExtent(length.get(int64(data.len))),
+                  unit: Unit(unit), maxTransfer: maxTransfer),
     caps: caps, role: role))
 
 proc contents*(e: MemEndpoint): seq[byte] = e.data
@@ -44,8 +44,11 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
     return badParam(e, io, "length not a multiple of the sector size")
   if cast[int](io.buf) mod unit != 0:
     return badParam(e, io, "buffer address not a multiple of the sector size")
-  if io.len > e.geo.maxTransfer:
-    return badParam(e, io, "length exceeds the maximum transfer")
+  case e.geo.maxTransfer.kind
+  of tlBytes:
+    if io.len > e.geo.maxTransfer.bytes:
+      return badParam(e, io, "length exceeds the maximum transfer")
+  of tlUnlimited: discard
   ok(io.len)
 
 proc transfer(e: MemEndpoint; io: Io): IoResult =
@@ -58,7 +61,7 @@ proc transfer(e: MemEndpoint; io: Io): IoResult =
                                    cause: win32Cause(errLockViolation, "lock violation")))
   let size = int64(e.data.len)
   if e.strictReads and io.kind == ioRead and
-     io.off + io.len > (size + e.geo.unit - 1) div e.geo.unit * e.geo.unit:
+     io.off + io.len > (size + int64(e.geo.unit) - 1) div e.geo.unit * int64(e.geo.unit):
     return badParam(e, io, "read past the end of the device")
   case io.kind
   of ioRead:

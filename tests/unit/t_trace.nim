@@ -43,28 +43,28 @@ proc fileId(source: IdSource): Identity =
 suite "open line from OpenInfo":
   test "a file line carries id, buffered and no evidence":
     let i = OpenInfo(role: rSrc, spelling: "a.bin", kind: ekFile,
-                     geo: Geometry(unit: 512, maxTransfer: 4294966784'i64.int),
+                     geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(4294966784'i64.int)),
                      mode: 0x08, attrs: 0x20, identity: fileId(idFileId))
     check render(openEv(i)) == "open role=src endpoint=a.bin kind=file unit=512 " &
       "maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid"
   test "a buffered index-sourced target":
     let i = OpenInfo(role: rDst, spelling: "b", kind: ekFile,
-                     geo: Geometry(unit: 512, maxTransfer: 512),
+                     geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(512)),
                      buffered: true, identity: fileId(idIndex))
     check "role=dst" in render(openEv(i))
     check "buffered=1 id=index" in render(openEv(i))
   test "a device line ends with evidence":
     let i = OpenInfo(role: rSrc, spelling: "vol:C", kind: ekVolume,
-                     geo: Geometry(unit: 4096, maxTransfer: 65536),
+                     geo: Geometry(unit: Unit(4096), maxTransfer: boundedBytes(65536)),
                      evidence: some(evExtents))
     check render(openEv(i)).endsWith(" buffered=0 id=none evidence=extents")
     check " kind=volume " in render(openEv(i))
 
 suite "endpoints describe themselves":
   test "nul reports kind=null, its spelling and no identity":
-    let n = newNullEndpoint(4096, "nul")
+    let n = newNullEndpoint(Unit(4096), "nul")
     check render(openEv(n.facts)) == "open role=dst endpoint=nul kind=null unit=4096 " &
-      "maxxfer=" & $int.high & " mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
+      "maxxfer=9223372036854775807 mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
 
 suite "the other events":
   test "xfer, flush and fault lines":
@@ -99,7 +99,7 @@ suite "the trace parser":
     check r.get("kind") == "file"
   test "a rendered line reads back to the fields it was built from":
     let line = render(TraceEvent(kind: teOpen, info: OpenInfo(
-      role: rDst, spelling: "x=y", kind: ekFile, geo: Geometry(unit: 512, maxTransfer: 512),
+      role: rDst, spelling: "x=y", kind: ekFile, geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(512)),
       evidence: some(evHint))))
     let r = parseTraceLine(line)
     check r.get("endpoint") == "x=y"

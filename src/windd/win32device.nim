@@ -114,7 +114,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
-  let maxXfer = ?adapterMaxTransfer(h, unit, stop)
+  let maxXfer = ?adapterMaxTransfer(h, int(unit), stop)
 
   let infoQuery = ?queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   if infoQuery.isErr: return failed(hintedOnDevice(infoQuery.error))
@@ -127,7 +127,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
           of dkDisk: ekDisk
           of dkVolume: ekVolume
           of dkCdrom: ekCdrom,
-    geo: Geometry(length: some(length), unit: unit, maxTransfer: maxXfer),
+    geo: Geometry(length: knownExtent(length), unit: unit, maxTransfer: boundedBytes(maxXfer)),
     caps: {cRead}, mode: info.mode, attrs: info.attrs,
     evidence: some(cls.evidence)))
   answered(dev)

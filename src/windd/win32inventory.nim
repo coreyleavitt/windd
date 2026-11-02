@@ -116,7 +116,7 @@ proc describeDisk(n: int): DiskInfo =
     d.problem = problemText("reading device properties", descQuery.error.cause)
 
   let logical = sectorSize(h)
-  d.logicalSector = logical.get(0)
+  d.logicalSector = if logical.isSome: int(logical.get) else: 0
   d.physicalSector = d.logicalSector
   var al: array[64, byte]
   let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al)

@@ -7,18 +7,35 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/options
-import errors, identity
-export errors, identity
+import errors, identity, units
+export errors, identity, units
 
 {.push raises: [], tags: [].}
 
 type
   Cap* = enum cRead, cWrite, cResize
 
+  ExtentKind* = enum exKnown, exUnbounded
+
+  Extent* = object
+    ## How much an endpoint holds: a file or device has a length; nul, which
+    ## keeps nothing, has none to give.
+    case kind*: ExtentKind
+    of exKnown: bytes*: int64
+    of exUnbounded: discard
+
+  LimitKind* = enum tlBytes, tlUnlimited
+
+  TransferLimit* = object
+    ## The most one transfer may move: a byte count, or no limit at all (nul).
+    case kind*: LimitKind
+    of tlBytes: bytes*: int
+    of tlUnlimited: discard
+
   Geometry* = object
-    length*: Option[int64]   # none for nul
-    unit*: int               # power of two
-    maxTransfer*: int        # int.high when unbounded
+    length*: Extent
+    unit*: Unit
+    maxTransfer*: TransferLimit
 
   EndpointInfo* = object
     ## Everything the planner may know of one side: what it can do, how it is
@@ -59,3 +76,66 @@ type
     bufferedWhy*: string     # the refusal that caused it; empty unless buffered
     evidence*: Option[Evidence]   # devices only
     created*: bool           # a file target this open made (CREATE_NEW succeeded, in either of its two opens)
+
+func knownExtent*(n: int64): Extent = Extent(kind: exKnown, bytes: n)
+const unboundedExtent* = Extent(kind: exUnbounded)
+
+func heldBytes*(e: Extent): int64 =
+  ## What the endpoint holds now; a sink holds nothing.
+  case e.kind
+  of exKnown: e.bytes
+  of exUnbounded: 0
+
+func pastEnd*(e: Extent; off: int64): bool =
+  ## `off` lies beyond a known end. An unbounded endpoint has none to pass.
+  case e.kind
+  of exKnown: off > e.bytes
+  of exUnbounded: false
+
+func roundedUp*(e: Extent; u: Unit): Extent =
+  ## The extent rounded up to a whole number of units.
+  case e.kind
+  of exKnown: knownExtent((e.bytes + int64(u) - 1) div u * int64(u))
+  of exUnbounded: e
+
+func clampedTo*(e: Extent; n: int64): int64 =
+  ## `n`, or the extent's end when that is nearer.
+  case e.kind
+  of exKnown: min(n, e.bytes)
+  of exUnbounded: n
+
+func boundedBytes*(n: int): TransferLimit = TransferLimit(kind: tlBytes, bytes: n)
+const unlimited* = TransferLimit(kind: tlUnlimited)
+
+func `$`*(t: TransferLimit): string =
+  ## The open trace line's `maxxfer`. An unlimited limit has always printed as
+  ## the largest int, and the trace is held byte-identical.
+  case t.kind
+  of tlBytes: $t.bytes
+  of tlUnlimited: $high(int)
+
+func smaller*(a, b: TransferLimit): TransferLimit =
+  case a.kind
+  of tlUnlimited: b
+  of tlBytes:
+    case b.kind
+    of tlUnlimited: a
+    of tlBytes: boundedBytes(min(a.bytes, b.bytes))
+
+func admits*(t: TransferLimit; u: Unit): bool =
+  ## The limit leaves room for at least one unit.
+  case t.kind
+  of tlBytes: not (t.bytes < u)
+  of tlUnlimited: true
+
+func clampedTo*(t: TransferLimit; n: int; u: Unit): int =
+  ## `n` bytes, held to the limit's largest whole number of units.
+  case t.kind
+  of tlBytes: min(n, t.bytes div u * int(u))
+  of tlUnlimited: n
+
+func lessUnit*(t: TransferLimit; u: Unit): TransferLimit =
+  ## Room left for one unit of source misalignment.
+  case t.kind
+  of tlBytes: boundedBytes(t.bytes - int(u))
+  of tlUnlimited: t

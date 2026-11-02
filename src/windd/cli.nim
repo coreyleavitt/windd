@@ -97,7 +97,7 @@ proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
   case route.kind
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
-    ok(Endpoint(newNullEndpoint(max(src.geo.unit, 512), spec.spelling)))
+    ok(Endpoint(newNullEndpoint(max(src.geo.unit, Unit(512)), spec.spelling)))
   of dsFile:
     # A probed file with no identity is refused by the open, before any handle,
     # unless conv=excl (which never adopts it).

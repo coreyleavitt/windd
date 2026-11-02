@@ -19,7 +19,7 @@ type
 proc newRecorder(spelling: string): Recorder =
   result = Recorder()
   result.init(OpenInfo(role: rSrc, spelling: spelling,
-                       geo: Geometry(unit: 512, maxTransfer: int.high),
+                       geo: Geometry(unit: Unit(512), maxTransfer: unlimited),
                        caps: {cRead, cWrite, cResize}))
 
 method newIo(e: Recorder): Result[Io, WinddError] =

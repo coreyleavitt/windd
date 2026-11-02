@@ -4,7 +4,7 @@
 ## argument in `scheduleNeeds` cannot drift from `transfers`.
 
 import std/unittest
-import windd/plan
+import windd/[plan, openinfo]
 
 proc walked(p: CopyPlan): tuple[targetRead, stage: bool] =
   for t in transfers(p):
@@ -25,7 +25,7 @@ suite "scheduleNeeds agrees with the walk":
                   let p = CopyPlan(srcOff: srcOff, dstOff: dstOff, len: len,
                                    oldLen: oldLen, unit: unit,
                                    transfer: unit * mult, notrunc: notrunc,
-                                   srcEnd: int64.high)
+                                   srcEnd: unboundedExtent)
                   let w = walked(p)
                   let n = scheduleNeeds(p)
                   if n != w:
@@ -42,5 +42,5 @@ suite "scheduleNeeds agrees with the walk":
   test "an aligned plan that keeps nothing needs neither":
     let p = CopyPlan(srcOff: 0, dstOff: 0, len: 1 shl 20, oldLen: 1 shl 20,
                      unit: 4096, transfer: 65536, notrunc: false,
-                     srcEnd: int64.high)
+                     srcEnd: unboundedExtent)
     check scheduleNeeds(p) == (targetRead: false, stage: false)

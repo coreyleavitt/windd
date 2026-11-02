@@ -74,17 +74,17 @@ suite "plan fields":
 suite "maxTransfer with a shifted source":
   test "a source cap that leaves no room for a shifted window is refused":
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    let src = newMemEndpoint(pattern(8192), 512, maxTransfer = 512, role = rSrc)
+    let src = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(512), role = rSrc)
     check plan(PlanRequest(srcOff: 17), src.info, dst.info).isErr
     check plan(PlanRequest(srcOff: 17, dstOff: 17), src.info, dst.info).isOk
     check plan(PlanRequest(srcOff: 512), src.info, dst.info).isOk
-    let wide = newMemEndpoint(pattern(8192), 512, maxTransfer = 1024, role = rSrc)
+    let wide = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(1024), role = rSrc)
     let p = plan(PlanRequest(srcOff: 17, transferSize: 1 shl 20), wide.info, dst.info).get
     check p.transfer == 512
 
 suite "skip past the end warning (s25)":
   test "warns only when the skip lands past the end, and not under status=none":
-    let len = some(40960'i64)
+    let len = knownExtent(40960)
     let w = skipWarning("skip=1000", "in.bin", 1024000, len, false)
     check w.isSome
     check w.get == "windd: skip=1000 (1024000 bytes) is past the end of the source " &
@@ -92,4 +92,4 @@ suite "skip past the end warning (s25)":
     check skipWarning("skip=40", "in.bin", 40960, len, false).isNone      # exactly at the end
     check skipWarning("skip=5", "in.bin", 5120, len, false).isNone
     check skipWarning("skip=1000", "in.bin", 1024000, len, true).isNone   # status=none
-    check skipWarning("skip=1000", "in.bin", 1024000, none(int64), false).isNone
+    check skipWarning("skip=1000", "in.bin", 1024000, unboundedExtent, false).isNone

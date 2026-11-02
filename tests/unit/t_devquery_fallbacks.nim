@@ -36,7 +36,7 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     let s = sectorSize(h, noStop())
     check s.isOk
     check s.get.isSome
-    check s.get.get in fileUnitsAccepted
+    check int(s.get.get) in fileUnitsAccepted
     check sectorSize(h) == s.get           # windd list's form: no stop to see
 
   test "a refused adapter query is an unknown limit: the DWORD bound":

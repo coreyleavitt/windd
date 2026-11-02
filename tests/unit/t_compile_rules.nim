@@ -516,6 +516,21 @@ proc claudeMdProblems(text: string): seq[string] =
   if not text.splitLines.anyIt(rulesFile in it):
     result.add "CLAUDE.md does not name " & rulesFile
 
+proc runsRulesSweep(text: string): bool =
+  ## True when a line that is not a comment runs `dev.ps1 ... rules`: the full sweep
+  ## has a runner only while a script or workflow in the repository invokes it.
+  for line in text.splitLines:
+    let l = line.strip
+    if l.len > 0 and not l.startsWith("#") and "dev.ps1" in l and
+        l.split({' ', '\'', '"', ')', '('}).anyIt(it == "rules"):
+      return true
+
+proc sweepRunnerProblems(hostYml, certify: string): seq[string] =
+  ## RFC-0007 w1: WINDD_RULES_FULL=1 is set only by `dev.ps1 rules`, so the CI
+  ## workflow and the certifying script must both run it.
+  if not runsRulesSweep(hostYml): result.add ".github/workflows/host.yml has no `dev.ps1 rules` step"
+  if not runsRulesSweep(certify): result.add "tools/certify.ps1 does not run `dev.ps1 rules`"
+
 proc poisonProblems(rows: seq[Row]): seq[string] =
   ## The poison rows are the pure modules: every module with a tags or func row has
   ## a poison row, and every poison row names a module with a tags row. One list,
@@ -1399,6 +1414,22 @@ suite "the CLAUDE.md lint":
   test "a CLAUDE.md that does not name it fails":
     check claudeMdProblems("- see rules.list\n").len == 1
 
+suite "the sweep-runner lint":
+  const yml = "      - name: Full rules sweep\n        run: pwsh dev.ps1 rules\n"
+  const ps1 = "& pwsh -NoProfile -File (Join-Path $wt 'dev.ps1') rules *>&1\n"
+
+  test "a workflow step and a script line that run the sweep hold":
+    check sweepRunnerProblems(yml, ps1).len == 0
+
+  test "a host.yml without the step fails":
+    check sweepRunnerProblems("        run: pwsh dev.ps1 test tests\n", ps1).len == 1
+
+  test "a commented-out step does not count":
+    check sweepRunnerProblems("        # run: pwsh dev.ps1 rules\n", ps1).len == 1
+
+  test "a certify.ps1 without the sweep fails":
+    check sweepRunnerProblems(yml, "& pwsh -NoProfile -File (Join-Path $wt 'dev.ps1') test tests\n").len == 1
+
 suite "the push lint":
   const good = "## doc\nimport std/os\nimport a,\n  b\n{.push raises: [], tags: [].}\nproc f() = discard\n"
 
@@ -1843,6 +1874,12 @@ suite "the rules hold on the real sources":
 
   test "CLAUDE.md names the rules file":
     let problems = claudeMdProblems(readFile(repo / "CLAUDE.md"))
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "host.yml and tools/certify.ps1 run the full rules sweep":
+    let problems = sweepRunnerProblems(readFile(repo / ".github" / "workflows" / "host.yml"),
+                                       readFile(repo / "tools" / "certify.ps1"))
     for p in problems: echo p
     check problems.len == 0
 

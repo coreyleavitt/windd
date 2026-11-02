@@ -17,9 +17,9 @@ jobs:
     runs-on: windows-2025
     # Budget: container gates ~11 min (run 40478175416), host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (20 + 55 min) plus checkout and upload, so every step
-    # timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 85
+    # step limits below (20 + 25 + 55 min) plus checkout and upload, so every
+    # step timeout can fire before the job's does and the upload still runs.
+    timeout-minutes: 110
     defaults:
       run:
         shell: pwsh
@@ -33,6 +33,14 @@ jobs:
       - name: Container gates
         timeout-minutes: 20
         run: pwsh dev.ps1 test tests
+
+      # The full mutation sweep (WINDD_RULES_FULL=1 is set only by this
+      # target); gate mode above runs a canary subset. tools/certify.ps1 runs
+      # the same pair at one sha. Inside the step limit the target has its own
+      # bound (dev.ps1).
+      - name: Full rules sweep
+        timeout-minutes: 25
+        run: pwsh dev.ps1 rules
 
       # The runner is an administrator, so the host scripts run elevated.
       #

@@ -36,8 +36,11 @@ if ($Command -eq 'rules') {
   $Command = 'test'
   $Paths = @(Join-Path $repo 'tests\unit\t_compile_rules.nim')
   $env:WINDD_RULES_FULL = '1'
-  # Twice the measured full sweep (RFC-0007 s1 records the measurement).
-  $env:WINDD_TEST_TIMEOUT_SEC = '345'
+  # A hang is caught by the per-check deadline in t_compile_rules (runAll,
+  # checkTimeoutMs); this outer bound only guards a sweep that has grown out of
+  # hand. About three times the worst reading on a loaded machine (the same tree
+  # read 300.7 s and 335.8 s; a bound near the quiet time timed out under load).
+  $env:WINDD_TEST_TIMEOUT_SEC = '1000'
 }
 
 if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {

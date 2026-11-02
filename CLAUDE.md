@@ -14,6 +14,7 @@ endpoints, safe device writes (lock/dismount/guards), dd-compatible operands.
   host, elevated, against the container-built `windd.exe`: containers cannot
   see host physical disks.
 - Never run two container builds concurrently.
+- `tools/certify.ps1 <sha>` is the certifying gate: a detached worktree at the sha, `dev.ps1 test tests` then `dev.ps1 rules`, a verdict naming the sha.
 
 ## Conventions
 - Nim, `--mm:orc`. Direct `importc`, no winim. The `importc` declarations

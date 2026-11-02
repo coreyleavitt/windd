@@ -113,7 +113,7 @@ type Opened = object
   src, dst: Endpoint
   created: bool    ## the open created the target (the endpoint's own fact, not the probe's guess)
 
-proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
+proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
                   tr: Tracer; stop: StopSignal): Result[Opened, Reported] =
   ## The pre-copy phase: probe, admit and open both operands. Each blocking
   ## call is its own cancellable region (`blockingStep`: a stop aborts it, and
@@ -157,12 +157,11 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
   tr.emit TraceEvent(kind: teOpen, info: dst.facts)
   ok(Opened(src: src, dst: dst, created: dst.facts.created))
 
-proc runCopy(a: Operands; phase: var Phase): int =
+proc runCopy(a: CopyOperands; phase: var Phase): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
   defer: tr.close()
-  let pol = policy(a)
-  let reqResult = toPlanRequest(a)
-  if reqResult.isErr: return usageFail(reqResult.error.msg)
+  let pol = a.policy
+  let req = toPlanRequest(a)
 
   # Resolve spellings.
   let ss = resolveOperand(a.src)
@@ -182,11 +181,11 @@ proc runCopy(a: Operands; phase: var Phase): int =
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
   # same file and overlap.
-  let p = plan(reqResult.get, src.info, dst.info)
+  let p = plan(req, src.info, dst.info)
   if p.isErr:
     return usageFail(render(p.error, a.src, a.dst, opened.get.created))
   tr.emit TraceEvent(kind: teXfer, size: p.get.transfer)
-  let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
+  let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
 
@@ -269,4 +268,4 @@ proc runCli*(args: seq[string]; phase: var Phase;
       # A run that cannot be stopped does not start: nothing has been touched.
       say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", installed.error))
       return exitCode(ecOpen)
-    runCopy(a, phase)
+    runCopy(a.copy, phase)

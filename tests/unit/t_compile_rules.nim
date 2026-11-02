@@ -358,12 +358,12 @@ const
     ("Operand", "    opOflag = \"oflag\", opConv = \"conv\", opStatus = \"status\"",
      "opCfProbe", "  opStatus: OperandRow(", "]", ", opCfProbe: OperandRow()]",
      "const operandRows*: array[Operand, OperandRow] = [", "array[0..11, OperandRow]",
-     "      for s in r.get: o.status = some(s)", "    case op"),
+     "      for s in r.get: status = some(s)", "    case op"),
     ("Switch",
      "    swTransferSize = \"--transfer-size\", swHelp = \"--help\", swVersion = \"--version\"",
      "swCfProbe", "  swVersion: SwitchRow(", "]", ", swCfProbe: SwitchRow()]",
      "const switchRows*: array[Switch, SwitchRow] = [", "array[0..2, SwitchRow]",
-     "        o.transferSize = some(n.get)", "      case sw.get")]
+     "        transferSize = some(n.get)", "      case sw.get")]
 
 type
   Row = object

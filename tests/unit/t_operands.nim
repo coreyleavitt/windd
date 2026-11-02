@@ -14,10 +14,26 @@ proc copyArgs(extra: varargs[string]): seq[string] =
   result = @["if=a", "of=b"]
   for e in extra: result.add e
 
-proc okOf(extra: varargs[string]): Operands =
+proc copyOf(o: Operands): CopyOperands =
+  ## The copy payload of a parse that is one.
+  case o.action
+  of aCopy: o.copy
+  of aHelp, aVersion, aList: raiseAssert "not a copy: " & $o.action
+
+proc `==`(a, b: CopyPolicy): bool =
+  (a.disposition, a.writeThrough, a.flush, a.srcDirect, a.dstDirect) ==
+    (b.disposition, b.writeThrough, b.flush, b.srcDirect, b.dstDirect)
+
+proc `==`(a, b: CopyOperands): bool =
+  (a.src, a.dst, a.ibs, a.obs, a.skipGiven, a.srcOff, a.dstOff, a.count, a.eof,
+   a.transferSize, a.status) ==
+    (b.src, b.dst, b.ibs, b.obs, b.skipGiven, b.srcOff, b.dstOff, b.count, b.eof,
+     b.transferSize, b.status) and a.policy == b.policy
+
+proc okOf(extra: varargs[string]): CopyOperands =
   let r = parse(copyArgs(extra))
   doAssert r.isOk, "rejected: " & (if r.isErr: r.error.msg else: "")
-  r.get
+  copyOf(r.get)
 
 proc errOf(args: openArray[string]): UsageError =
   let r = parse(args)
@@ -25,6 +41,12 @@ proc errOf(args: openArray[string]): UsageError =
   r.error
 
 proc msgOf(extra: varargs[string]): string = errOf(copyArgs(extra)).msg
+
+proc refusalOf(args: openArray[string]): Option[UsageError] =
+  ## The one error a command line gets, wherever it is made.
+  let r = parse(args)
+  if r.isErr: return some(r.error)
+  none(UsageError)
 
 proc size(s: string): int64 =
   let r = parseGnuSize(s)
@@ -42,10 +64,7 @@ proc sizeFails(s: string; why: SizeError): bool =
   result = r.isErr and r.error == why
   if not result: echo "    size ", s, " should fail with ", why
 
-proc req(extra: varargs[string]): PlanRequest =
-  let r = toPlanRequest(okOf(extra))
-  doAssert r.isOk, "toPlanRequest failed: " & (if r.isErr: r.error.msg else: "")
-  r.get
+proc req(extra: varargs[string]): PlanRequest = toPlanRequest(okOf(extra))
 
 suite "size suffixes (GNU)":
   test "plain numbers and the byte suffixes":
@@ -117,27 +136,27 @@ suite "size suffixes (GNU)":
 suite "accepted operands":
   test "each plain operand lands in its field":
     let o = okOf("bs=4K", "skip=3", "seek=4", "count=5")
-    check o.action == aCopy
     check o.src == "a"
     check o.dst == "b"
     check o.ibs == 4096
     check o.obs == 4096
-    check o.skip == 3
-    check o.seek == 4
-    check o.count == some(5'i64)
+    check o.skipGiven == 3
+    check o.srcOff == Pos[spSrc](3 * 4096)
+    check o.dstOff == Pos[spDst](4 * 4096)
+    check o.count == some(5 * 4096'i64)
     check o.status.isNone
-    check o.transferSize.isNone
+    check o.transferSize == int(MiB)
 
   test "defaults: ibs and obs are 512, count is unbounded":
     let o = okOf()
     check o.ibs == 512
     check o.obs == 512
-    check o.skip == 0
-    check o.seek == 0
+    check o.skipGiven == 0
+    check o.srcOff == Pos[spSrc](0)
+    check o.dstOff == Pos[spDst](0)
     check o.count.isNone
-    check o.iflag == {}
-    check o.oflag == {}
-    check o.conv == {}
+    check o.eof == eofTruncate
+    check o.policy == CopyPolicy(disposition: tdAlways)
 
   test "ibs and obs differ":
     let o = okOf("ibs=1K", "obs=4K")
@@ -153,27 +172,26 @@ suite "accepted operands":
   test "numbers take GNU suffixes":
     check okOf("bs=2x512").ibs == 1024
     check okOf("bs=1Mx2").obs == 2 * MiB
-    check okOf("skip=1K").skip == 1024
-    check okOf("count=2b").count == some(1024'i64)
+    check okOf("skip=1K", "bs=1").srcOff == Pos[spSrc](1024)
+    check okOf("count=2b", "bs=1").count == some(1024'i64)
 
   test "iflag, oflag, conv and status values":
-    let o = okOf("iflag=skip_bytes,count_bytes,fullblock,nocache",
-                 "oflag=seek_bytes,sync,dsync,direct",
+    let o = okOf("iflag=fullblock,nocache", "oflag=sync,dsync,direct",
                  "conv=notrunc,fsync,fdatasync", "status=progress")
-    check o.iflag == {ifSkipBytes, ifCountBytes, ifFullblock, ifNocache}
-    check o.oflag == {ofSeekBytes, ofSync, ofDsync, ofDirect}
-    check o.conv == {cvNotrunc, cvFsync, cvFdatasync}
+    check o.policy == CopyPolicy(disposition: tdAlways, writeThrough: true, flush: true,
+                                 dstDirect: true)
+    check o.eof == eofKeep
     check o.status == some(stProgress)
-    check okOf("iflag=direct").iflag == {ifDirect}
-    check okOf("oflag=nocache").oflag == {ofNocache}
-    check okOf("conv=excl").conv == {cvExcl}
-    check okOf("conv=nocreat").conv == {cvNocreat}
+    check okOf("iflag=direct").policy.srcDirect
+    check okOf("oflag=nocache").policy == CopyPolicy(disposition: tdAlways)
+    check okOf("conv=excl").policy.disposition == tdCreateNew
+    check okOf("conv=nocreat").policy.disposition == tdExisting
     check okOf("status=noxfer").status == some(stNoxfer)
     check okOf("status=none").status == some(stNone)
 
   test "--transfer-size":
-    check okOf("--transfer-size=64K").transferSize == some(64 * KiB)
-    check okOf("--transfer-size=2M").transferSize == some(2 * MiB)
+    check okOf("--transfer-size=64K").transferSize == int(64 * KiB)
+    check okOf("--transfer-size=2M").transferSize == int(2 * MiB)
 
   test "--help and --version are actions":
     check parse(["--help"]).get.action == aHelp
@@ -181,29 +199,33 @@ suite "accepted operands":
 
   test "a B in skip, seek or count counts bytes (GNU)":
     let o = okOf("skip=1kB", "seek=3B", "count=2MiB")
-    check o.skip == 1000
-    check o.seek == 3
+    check o.srcOff == Pos[spSrc](1000)
+    check o.dstOff == Pos[spDst](3)
     check o.count == some(2 * MiB)
-    check ifSkipBytes in o.iflag
-    check ofSeekBytes in o.oflag
-    check ifCountBytes in o.iflag
 
 suite "repetition":
   test "the last operand wins":
     check okOf("bs=1K", "bs=2K").ibs == 2048
-    check okOf("skip=1", "skip=9").skip == 9
-    check okOf("seek=1", "seek=9").seek == 9
-    check okOf("count=1", "count=9").count == some(9'i64)
+    check okOf("skip=1", "skip=9").skipGiven == 9
+    check okOf("skip=1", "skip=9", "bs=1").srcOff == Pos[spSrc](9)
+    check okOf("seek=1", "seek=9", "bs=1").dstOff == Pos[spDst](9)
+    check okOf("count=1", "count=9", "bs=1").count == some(9'i64)
     check okOf("status=none", "status=progress").status == some(stProgress)
-    let r = parse(@["if=a", "if=c", "of=b", "of=d"])
-    check r.get.src == "c"
-    check r.get.dst == "d"
-    check okOf("--transfer-size=1M", "--transfer-size=2M").transferSize == some(2 * MiB)
+    let r = copyOf(parse(@["if=a", "if=c", "of=b", "of=d"]).get)
+    check r.src == "c"
+    check r.dst == "d"
+    check okOf("--transfer-size=1M", "--transfer-size=2M").transferSize == int(2 * MiB)
 
   test "flags from repeated iflag, oflag and conv accumulate":
-    check okOf("iflag=skip_bytes", "iflag=count_bytes").iflag == {ifSkipBytes, ifCountBytes}
-    check okOf("oflag=sync", "oflag=seek_bytes").oflag == {ofSync, ofSeekBytes}
-    check okOf("conv=notrunc", "conv=fsync", "conv=notrunc").conv == {cvNotrunc, cvFsync}
+    let i = okOf("iflag=skip_bytes", "iflag=count_bytes", "skip=2", "count=3", "bs=1K")
+    check i.srcOff == Pos[spSrc](2)
+    check i.count == some(3'i64)
+    let o = okOf("oflag=sync", "oflag=seek_bytes", "seek=4", "bs=1K")
+    check o.policy.writeThrough
+    check o.dstOff == Pos[spDst](4)
+    let c = okOf("conv=notrunc", "conv=fsync", "conv=notrunc")
+    check c.eof == eofKeep
+    check c.policy.flush
 
 suite "units":
   test "skip and count are ibs units, seek is obs units":
@@ -243,11 +265,10 @@ suite "units":
 
   test "byte offsets that overflow are usage errors":
     for bad in ["skip=1E", "seek=4E", "skip=4000000000G", "seek=2P"]:
-      let r = toPlanRequest(okOf(bad, "bs=4K"))
-      check r.isErr
-    check toPlanRequest(okOf("skip=9223372036854775807")).isErr
+      check refusalOf(copyArgs(bad, "bs=4K")).isSome
+    check refusalOf(copyArgs("skip=9223372036854775807")).isSome
     # a count beyond any source means everything, not an error
-    check toPlanRequest(okOf("count=9223372036854775807")).isOk
+    check refusalOf(copyArgs("count=9223372036854775807")).isNone
 
   test "the transfer size is --transfer-size, else max(ibs, obs, 1 MiB)":
     check req().transferSize == int(MiB)
@@ -257,25 +278,100 @@ suite "units":
     check req("ibs=512", "obs=8M").transferSize == int(8 * MiB)
     check req("bs=4M", "--transfer-size=64K").transferSize == int(64 * KiB)
 
+suite "units by flag and by bs":
+  # ibs=1K obs=4K: skip and count read the input unit, seek the output unit.
+  const units = ["ibs=1K", "obs=4K"]
+  proc rq(extra: varargs[string]): PlanRequest = req(@units & @extra)
+
+  test "each operand with and without its own flag":
+    check rq("skip=3").srcOff == Pos[spSrc](3072)
+    check rq("skip=3", "iflag=skip_bytes").srcOff == Pos[spSrc](3)
+    check rq("seek=3").dstOff == Pos[spDst](12288)
+    check rq("seek=3", "oflag=seek_bytes").dstOff == Pos[spDst](3)
+    check rq("count=3").count == some(3072'i64)
+    check rq("count=3", "iflag=count_bytes").count == some(3'i64)
+
+  test "bs overrides both units, wherever it is given":
+    for args in [@["bs=2K", "skip=3", "seek=3", "count=3"],
+                 @["skip=3", "seek=3", "count=3", "bs=2K"]]:
+      let r = req(@units & args)
+      check r.srcOff == Pos[spSrc](6144)
+      check r.dstOff == Pos[spDst](6144)
+      check r.count == some(6144'i64)
+    let b = req(@units & @["bs=2K", "skip=3", "seek=3", "count=3", "iflag=skip_bytes,count_bytes",
+                           "oflag=seek_bytes"])
+    check b.srcOff == Pos[spSrc](3)
+    check b.dstOff == Pos[spDst](3)
+    check b.count == some(3'i64)
+
+  test "a B in the value counts bytes for that operand, and the last given wins":
+    check rq("skip=1kB").srcOff == Pos[spSrc](1000)
+    check rq("seek=3B").dstOff == Pos[spDst](3)
+    check rq("count=2kB").count == some(2000'i64)
+    check rq("skip=1kB", "skip=5").srcOff == Pos[spSrc](5120)
+    check rq("skip=5", "skip=1kB").srcOff == Pos[spSrc](1000)
+    check rq("skip=1kB", "skip=5", "iflag=skip_bytes").srcOff == Pos[spSrc](5)
+
+  test "the count clamps to the largest byte offset; skip and seek at the limit are exact":
+    let top = 1'i64 shl 62
+    check rq("count=9223372036854775807").count == some(top)
+    check rq("count=4503599627370497").count == some(top)
+    check rq("count=4503599627370496").count == some(top)
+    check rq("count=4611686018427387905", "iflag=count_bytes").count == some(top)
+    check rq("count=4611686018427387903", "iflag=count_bytes").count == some(top - 1)
+    check rq("skip=4503599627370496").srcOff == Pos[spSrc](top)
+    check rq("seek=1125899906842624").dstOff == Pos[spDst](top)
+    check req("skip=0", "ibs=4E").srcOff == Pos[spSrc](0)
+
+suite "overflow against the other faults of a line":
+  const big = "skip=9999999999999999"
+  const bigSeek = "seek=9999999999999999"
+  proc msg(args: openArray[string]): string =
+    let e = refusalOf(args)
+    doAssert e.isSome, "accepted: " & $(@args)
+    e.get.msg
+
+  test "the overflow is a refusal with no synopsis, skip before seek":
+    for args in [@[big], @[bigSeek], @[big, bigSeek], @[bigSeek, big]]:
+      check not errOf(copyArgs(args)).showUsage
+    check msg(copyArgs(big)) == "skip is too large: it overflows a byte offset"
+    check msg(copyArgs(bigSeek)) == "seek is too large: it overflows a byte offset"
+    check msg(copyArgs(big, bigSeek)) == "skip is too large: it overflows a byte offset"
+    check msg(copyArgs(bigSeek, big)) == "skip is too large: it overflows a byte offset"
+
+  test "every other fault of the line wins over an overflow":
+    check msg(@[big, "of=b"]) == msg(@["of=b"])
+    check msg(@["if=a", big]) == msg(@["if=a"])
+    check msg(@["if=a", "of=b", big, "foo=1"]) == "unrecognized operand 'foo=1'"
+    check msg(@["if=a", "of=b", big, "bs=abc"]) == "invalid number: bs=abc"
+    check msg(@["if=a", "of=b", big, "conv=excl,nocreat"]) ==
+      "conv=excl and conv=nocreat cannot be combined"
+    check msg(@["if=a", "of=b", big, "iflag=direct,nocache"]) ==
+      "direct and nocache cannot be combined"
+    check msg(@["if=a", "of=b", big, "conv=sync"]) ==
+      "conv=sync is not supported yet (planned: RFC-0005, rescue reads)"
+    check parse(@["if=a", "of=b", big, "--help"]).get.action == aHelp
+    check parse(@["if=a", "of=b", bigSeek, "--version"]).get.action == aVersion
+
 suite "policy":
   test "operands that act on the open and the end":
-    let p = policy(okOf("conv=excl", "oflag=sync", "conv=fsync", "status=noxfer"))
+    let p = okOf("conv=excl", "oflag=sync", "conv=fsync", "status=noxfer").policy
     check p.disposition == tdCreateNew
     check p.writeThrough
     check p.flush
-    check policy(okOf("oflag=dsync")).writeThrough
-    check policy(okOf("conv=fdatasync")).flush
-    check policy(okOf("conv=nocreat")).disposition == tdExisting
-    check policy(okOf("conv=notrunc")).disposition == tdAlways
-    let d = policy(okOf())
+    check okOf("oflag=dsync").policy.writeThrough
+    check okOf("conv=fdatasync").policy.flush
+    check okOf("conv=nocreat").policy.disposition == tdExisting
+    check okOf("conv=notrunc").policy.disposition == tdAlways
+    let d = okOf().policy
     check d.disposition == tdAlways
     check not d.writeThrough and not d.flush
     check not d.srcDirect and not d.dstDirect
 
   test "direct is carried per role":
-    let s = policy(okOf("iflag=direct"))
+    let s = okOf("iflag=direct").policy
     check s.srcDirect and not s.dstDirect
-    let t = policy(okOf("oflag=direct"))
+    let t = okOf("oflag=direct").policy
     check t.dstDirect and not t.srcDirect
 
 suite "refusals and usage errors":
@@ -345,7 +441,7 @@ suite "refusals and usage errors":
   test "the - spelling is the spelling layer's, not this one's":
     let o = parse(["if=-", "of=b"])
     check o.isOk
-    check o.get.src == "-"
+    check copyOf(o.get).src == "-"
 
   test "empty argv asks for the synopsis only":
     let e = errOf(newSeq[string]())
@@ -358,15 +454,23 @@ suite "characterization (RFC-0007 s18a)":
   ## written literally so a table-driven rewrite cannot move a message unseen.
 
   test "every accepted flag spelling lands in its set":
-    for (v, f) in [("skip_bytes", ifSkipBytes), ("count_bytes", ifCountBytes),
-                   ("direct", ifDirect), ("fullblock", ifFullblock), ("nocache", ifNocache)]:
-      check okOf("iflag=" & v).iflag == {f}
-    for (v, f) in [("seek_bytes", ofSeekBytes), ("sync", ofSync), ("dsync", ofDsync),
-                   ("direct", ofDirect), ("nocache", ofNocache)]:
-      check okOf("oflag=" & v).oflag == {f}
-    for (v, f) in [("notrunc", cvNotrunc), ("excl", cvExcl), ("nocreat", cvNocreat),
-                   ("fsync", cvFsync), ("fdatasync", cvFdatasync)]:
-      check okOf("conv=" & v).conv == {f}
+    # Each spelling's whole effect, against the plain copy.
+    let plain = okOf("bs=1K", "skip=2", "seek=2", "count=2")
+    check okOf("iflag=skip_bytes", "bs=1K", "skip=2", "seek=2", "count=2").srcOff == Pos[spSrc](2)
+    check okOf("iflag=count_bytes", "bs=1K", "skip=2", "seek=2", "count=2").count == some(2'i64)
+    check okOf("iflag=direct").policy.srcDirect
+    check okOf("iflag=fullblock", "bs=1K", "skip=2", "seek=2", "count=2") == plain
+    check okOf("iflag=nocache", "bs=1K", "skip=2", "seek=2", "count=2") == plain
+    check okOf("oflag=seek_bytes", "bs=1K", "skip=2", "seek=2", "count=2").dstOff == Pos[spDst](2)
+    check okOf("oflag=sync").policy.writeThrough
+    check okOf("oflag=dsync").policy.writeThrough
+    check okOf("oflag=direct").policy.dstDirect
+    check okOf("oflag=nocache", "bs=1K", "skip=2", "seek=2", "count=2") == plain
+    check okOf("conv=notrunc").eof == eofKeep
+    check okOf("conv=excl").policy.disposition == tdCreateNew
+    check okOf("conv=nocreat").policy.disposition == tdExisting
+    check okOf("conv=fsync").policy.flush
+    check okOf("conv=fdatasync").policy.flush
 
   test "a refused conv or oflag spelling is a refusal, exactly, without the synopsis":
     for (v, want) in [
@@ -518,8 +622,6 @@ suite "operand tables (RFC-0007 s18a)":
       let r = parse(copyArgs(d.example))
       if r.isErr:
         rejected.add d.example & ": " & r.error.msg
-      elif r.get.action == aCopy and toPlanRequest(r.get).isErr:
-        rejected.add d.example & ": no plan request"
     check rejected == newSeq[string]()
     check tried == 27
     # Each row's own example is among those tried: a row dropped from the

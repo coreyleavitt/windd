@@ -440,7 +440,7 @@ body  = "`EofPolicy = eofTruncate | eofKeep` (a two-member enum) replaces `notru
 [[slice]]
 id    = "s26"
 title = "Operands: counts resolve to bytes in parse's epilogue, and Operands is a variant on action"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "No Quantity type. skip, count and seek resolve to bytes in parse's epilogue (after the operand loop, operands.nim:316 onward, where skipB/countB/seekB are folded into the flag sets at :331-333), so the _bytes flags never exist after parse and `toPlanRequest` (operands.nim:354; the flag consumers are :357-359) becomes a field copy. Overflow of skip or seek is a refusal there, as today (`mulBytes` at operands.nim:338-341, called at :360-363); a count past any possible source keeps its documented clamp to maxByteOffset (operands.nim:365-368), because that is deliberate GNU behaviour and the goldens are byte-identical. `Operands` (operands.nim:27) already carries `action: Action` (:24); it becomes a variant on that field: aCopy carries the payload (including `CopyPolicy`, operands.nim:343-352); aHelp, aVersion and aList carry none. No distinct BlockSize. Note for 0003: bs=auto. Note for 0002: guards key on the device number read from the opened handle, never the spec. Modules: operands.nim, plan.nim (PlanRequest), cli.nim. Operand behaviour byte-identical. Needs: s18c, s22c, s3b1. Gate: tests/unit/t_operands.nim."
 

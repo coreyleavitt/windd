@@ -76,17 +76,30 @@ type
     rows*: array[T, Row]
     multi*: bool
 
-  Operands* = object
-    action*: Action
+  CopyPolicy* = object
+    ## What the operands ask of the endpoints, apart from the plan.
+    disposition*: TargetDisposition
+    writeThrough*, flush*: bool
+    srcDirect*, dstDirect*: bool   ## iflag=direct / oflag=direct: no buffered fallback
+
+  CopyOperands* = object
+    ## A copy, resolved: every count is in bytes and the flags that changed how
+    ## one is read have been applied, so none of them survives the parse.
     src*, dst*: string
     ibs*, obs*: int64              # bytes; bs= sets both
-    skip*, seek*: int64            # ibs / obs units, or bytes under the _bytes flag
-    count*: Option[int64]          # likewise
-    iflag*: set[IFlag]
-    oflag*: set[OFlag]
-    conv*: set[Conv]
+    skipGiven*: int64              # skip= as typed: the skip warning names it
+    srcOff*: Pos[spSrc]
+    dstOff*: Pos[spDst]
+    count*: Option[int64]          # bytes; none: to the end of the source
+    eof*: EofPolicy
+    transferSize*: int             # --transfer-size, else max(ibs, obs, 1 MiB)
+    policy*: CopyPolicy
     status*: Option[Status]        # none: the operand was not given
-    transferSize*: Option[int64]   # --transfer-size, bytes
+
+  Operands* = object
+    case action*: Action
+    of aCopy: copy*: CopyOperands
+    of aHelp, aVersion, aList: discard
 
   UsageError* = object
     msg*: string                   # empty: print only the synopsis
@@ -408,6 +421,13 @@ proc parseNumber(operand, value: string; minimum: int64): Result[int64, UsageErr
                         " (must be at least " & $minimum & ")"))
   ok(n.get)
 
+proc mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
+  ## A refusal, not a usage error: it is its own full answer, as it was when the
+  ## plan request made it.
+  if n != 0 and n > maxByteOffset div unit:
+    return err(refusalErr(operand & " is too large: it overflows a byte offset"))
+  ok(n * unit)
+
 func parse*(args: openArray[string]): Result[Operands, UsageError] =
   if args.len == 0:
     return err(usageErr(""))
@@ -418,10 +438,15 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       return err(usageErr("list takes no arguments"))
     return ok(Operands(action: aList))
 
-  var o = Operands(action: aCopy)
-  var bs, ibs, obs = none(int64)
+  var src, dst = ""
+  var bs, ibs, obs, transferSize, count = none(int64)
   var haveSrc, haveDst = false
   var skipB, seekB, countB = false
+  var skip, seek = 0'i64
+  var iflag: set[IFlag] = {}
+  var oflag: set[OFlag] = {}
+  var conv: set[Conv] = {}
+  var status = none(Status)
 
   for arg in args:
     let eq = arg.find('=')
@@ -447,18 +472,18 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
         if n.isErr: return err(n.error)
         if n.get > maxTransferSize:
           return err(usageErr("number too large: " & name & "=" & val))
-        o.transferSize = some(n.get)
+        transferSize = some(n.get)
       continue
     let op = known.get
 
     case op
     of opIf:
       if val.len == 0: return err(usageErr("if= needs a value"))
-      o.src = val
+      src = val
       haveSrc = true
     of opOf:
       if val.len == 0: return err(usageErr("of= needs a value"))
-      o.dst = val
+      dst = val
       haveDst = true
     of opBs, opIbs, opObs:
       let n = parseNumber(name, val, 1)
@@ -473,83 +498,71 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       # GNU: a value containing 'B' (as in 1kB, 4MiB) counts bytes, not records.
       let bytes = 'B' in val
       case op
-      of opSkip: (o.skip = n.get; skipB = bytes)
-      of opSeek: (o.seek = n.get; seekB = bytes)
-      else: (o.count = some(n.get); countB = bytes)
+      of opSkip: (skip = n.get; skipB = bytes)
+      of opSeek: (seek = n.get; seekB = bytes)
+      else: (count = some(n.get); countB = bytes)
     of opIflag:
       let r = parseFlags(iflagSpec, op, val)
       if r.isErr: return err(r.error)
-      o.iflag = o.iflag + r.get
+      iflag = iflag + r.get
     of opOflag:
       let r = parseFlags(oflagSpec, op, val)
       if r.isErr: return err(r.error)
-      o.oflag = o.oflag + r.get
+      oflag = oflag + r.get
     of opConv:
       let r = parseFlags(convSpec, op, val)
       if r.isErr: return err(r.error)
-      o.conv = o.conv + r.get
+      conv = conv + r.get
     of opStatus:
       let r = parseFlags(statusSpec, op, val)
       if r.isErr: return err(r.error)
-      for s in r.get: o.status = some(s)
+      for s in r.get: status = some(s)
 
   if not haveSrc:
     return err(usageErr(missingOperand(fStdin, "if")))
   if not haveDst:
     return err(usageErr(missingOperand(fStdout, "of")))
-  if cvExcl in o.conv and cvNocreat in o.conv:
+  if cvExcl in conv and cvNocreat in conv:
     return err(usageErr("conv=excl and conv=nocreat cannot be combined"))
-  if ifDirect in o.iflag and ifNocache in o.iflag or
-     ofDirect in o.oflag and ofNocache in o.oflag:
+  if ifDirect in iflag and ifNocache in iflag or
+     ofDirect in oflag and ofNocache in oflag:
     return err(usageErr("direct and nocache cannot be combined"))
 
   # bs overrides ibs and obs, wherever it appears.
-  o.ibs = bs.get(ibs.get(defaultBlock))
-  o.obs = bs.get(obs.get(defaultBlock))
-  if skipB: o.iflag.incl ifSkipBytes
-  if countB: o.iflag.incl ifCountBytes
-  if seekB: o.oflag.incl ofSeekBytes
-  ok(o)
-
-# ---- mapping --------------------------------------------------------------
-
-proc mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
-  if n != 0 and n > maxByteOffset div unit:
-    return err(usageErr(operand & " is too large: it overflows a byte offset"))
-  ok(n * unit)
-
-type CopyPolicy* = object
-  ## What the operands ask of the endpoints, apart from the plan.
-  disposition*: TargetDisposition
-  writeThrough*, flush*: bool
-  srcDirect*, dstDirect*: bool   ## iflag=direct / oflag=direct: no buffered fallback
-
-proc policy*(o: Operands): CopyPolicy =
-  # The parse has refused conv=excl with conv=nocreat, so the order here decides nothing.
-  CopyPolicy(disposition: if cvExcl in o.conv: tdCreateNew
-                          elif cvNocreat in o.conv: tdExisting
-                          else: tdAlways,
-             writeThrough: o.oflag * {ofSync, ofDsync} != {},
-             flush: o.conv * {cvFsync, cvFdatasync} != {},
-             srcDirect: ifDirect in o.iflag, dstDirect: ofDirect in o.oflag)
-
-proc toPlanRequest*(o: Operands): Result[PlanRequest, UsageError] =
-  ## Applies ibs/obs units and the _bytes flags, with overflow checking, and
-  ## picks the transfer size: --transfer-size, else max(ibs, obs, 1 MiB).
-  let srcUnit = if ifSkipBytes in o.iflag: 1'i64 else: o.ibs
-  let dstUnit = if ofSeekBytes in o.oflag: 1'i64 else: o.obs
-  let cntUnit = if ifCountBytes in o.iflag: 1'i64 else: o.ibs
-  let so = mulBytes("skip", o.skip, srcUnit)
+  let inBlock = bs.get(ibs.get(defaultBlock))
+  let outBlock = bs.get(obs.get(defaultBlock))
+  # Counts resolve to bytes here, after every other refusal of the line, so the
+  # overflow reports only when nothing else is wrong. skip and count read the
+  # input unit, seek the output unit; a B in the value or the matching _bytes
+  # flag makes that operand bytes.
+  let srcUnit = if skipB or ifSkipBytes in iflag: 1'i64 else: inBlock
+  let dstUnit = if seekB or ofSeekBytes in oflag: 1'i64 else: outBlock
+  let cntUnit = if countB or ifCountBytes in iflag: 1'i64 else: inBlock
+  let so = mulBytes("skip", skip, srcUnit)
   if so.isErr: return err(so.error)
-  let dof = mulBytes("seek", o.seek, dstUnit)
+  let dof = mulBytes("seek", seek, dstUnit)
   if dof.isErr: return err(dof.error)
-  var count = none(int64)
-  if o.count.isSome:
+  var bytes = none(int64)
+  if count.isSome:
     # A count past any possible source is just "everything"; clamp, do not fail.
-    let c = mulBytes("count", o.count.get, cntUnit)
-    count = some(if c.isOk: min(c.get, maxByteOffset) else: maxByteOffset)
-  let ts = if o.transferSize.isSome: o.transferSize.get
-           else: min(max(max(o.ibs, o.obs), 1'i64 shl 20), maxTransferSize)
-  ok(PlanRequest(srcOff: Pos[spSrc](so.get), dstOff: Pos[spDst](dof.get), count: count,
-                 eof: if cvNotrunc in o.conv: eofKeep else: eofTruncate,
-                 transferSize: int(ts)))
+    let c = mulBytes("count", count.get, cntUnit)
+    bytes = some(if c.isOk: min(c.get, maxByteOffset) else: maxByteOffset)
+  let ts = if transferSize.isSome: transferSize.get
+           else: min(max(max(inBlock, outBlock), 1'i64 shl 20), maxTransferSize)
+  # The parse has refused conv=excl with conv=nocreat, so the order here decides nothing.
+  let pol = CopyPolicy(disposition: if cvExcl in conv: tdCreateNew
+                                    elif cvNocreat in conv: tdExisting
+                                    else: tdAlways,
+                       writeThrough: oflag * {ofSync, ofDsync} != {},
+                       flush: conv * {cvFsync, cvFdatasync} != {},
+                       srcDirect: ifDirect in iflag, dstDirect: ofDirect in oflag)
+  ok(Operands(action: aCopy, copy: CopyOperands(
+    src: src, dst: dst, ibs: inBlock, obs: outBlock, skipGiven: skip,
+    srcOff: Pos[spSrc](so.get), dstOff: Pos[spDst](dof.get), count: bytes,
+    eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: int(ts),
+    policy: pol, status: status)))
+
+func toPlanRequest*(c: CopyOperands): PlanRequest =
+  ## The plan's view of a resolved copy.
+  PlanRequest(srcOff: c.srcOff, dstOff: c.dstOff, count: c.count, eof: c.eof,
+              transferSize: c.transferSize)

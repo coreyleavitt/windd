@@ -142,10 +142,8 @@ proc planVectors(): seq[Vector] =
 proc operandsVectors(): seq[Vector] =
   proc text(args: openArray[string]): string =
     let p = parse(args)
-    if p.isErr: return parseText(p.error)
-    let r = toPlanRequest(p.get)
-    doAssert r.isErr, "no refusal for " & args.join(" ")
-    usageLine(r.error.msg)
+    doAssert p.isErr, "no refusal for " & args.join(" ")
+    parseText(p.error)
   const copy = ["if=in.bin", "of=out.bin"]
   for (name, args) in [
       ("no-arguments", newSeq[string]()),

@@ -5,7 +5,7 @@
 import std/[atomics, options, unittest]
 import vendor/results
 import windd/[endpoint, errors, nullendpoint, plan, engine, stop]
-import ../support/memendpoint
+import ../support/[window, memendpoint]
 
 proc pattern(n: int; seed = 0): seq[byte] =
   ## Non-repeating bytes, never zero, so zeros in a result are always padding.
@@ -129,14 +129,14 @@ suite "count beyond the source":
   test "a count past the source's end is clamped to what is there":
     let src = newMemEndpoint(pattern(3000), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100000'i64)), src.info, dst.info).get.len ==
+    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100000'i64), transferSize: anyTransfer), src.info, dst.info).get.len ==
           1976
-    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100'i64)), src.info, dst.info).get.len ==
+    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100'i64), transferSize: anyTransfer), src.info, dst.info).get.len ==
           100
-    check plan(PlanRequest(srcOff: Pos[spSrc](5000), count: some(100'i64)), src.info, dst.info).get.len == 0
+    check plan(PlanRequest(srcOff: Pos[spSrc](5000), count: some(100'i64), transferSize: anyTransfer), src.info, dst.info).get.len == 0
     var lengthless = newNullEndpoint().info   # no length; readable here, as a stream would be
     lengthless.caps = {cRead}
-    check plan(PlanRequest(count: some(100'i64)), lengthless, dst.info).get.len == 100
+    check plan(PlanRequest(count: some(100'i64), transferSize: anyTransfer), lengthless, dst.info).get.len == 100
 
   test "a copy with a count past the end of the source succeeds with the short length":
     for (su, du) in combos:
@@ -390,7 +390,7 @@ suite "short reads at the edges":
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
       let p = plan(PlanRequest(dstOff: Pos[spDst](int64(2 * u + 5)), count: some(100'i64),
-                               eof: eofKeep), src.info, dst.info).get
+                               eof: eofKeep, transferSize: anyTransfer), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
       let o = copy(p, src, dst, nil, noStop())
       check o.ending.kind == ekFailed
@@ -404,7 +404,7 @@ suite "short reads at the edges":
       let u = max(su, du)
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
-      let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(100'i64), eof: eofKeep),
+      let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(100'i64), eof: eofKeep, transferSize: anyTransfer),
                    src.info, dst.info).get
       check dst.setEof(50).isOk
       let o = copy(p, src, dst, nil, noStop())
@@ -439,7 +439,7 @@ suite "the source read stays inside the source":
     let srcData = pattern(n)
     let src = newMemEndpoint(srcData, 512, role = rSrc)
     let dst = newMemEndpoint(@[], 4096, role = rDst)
-    let p = plan(PlanRequest(count: none(int64)), src.info, dst.info).get
+    let p = plan(PlanRequest(count: none(int64), transferSize: anyTransfer), src.info, dst.info).get
     let ts = all(p)
     check ts.len >= 1
     for t in ts:
@@ -453,7 +453,7 @@ suite "the source read stays inside the source":
     let src = newMemEndpoint(srcData, 512, role = rSrc)
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
-    let p = plan(PlanRequest(count: none(int64)), src.info, dst.info).get
+    let p = plan(PlanRequest(count: none(int64), transferSize: anyTransfer), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == int64(n)
@@ -464,7 +464,7 @@ suite "the source read stays inside the source":
     let src = newMemEndpoint(pattern(n + 412), 512, role = rSrc)   # 4608 bytes
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
-    let p = plan(PlanRequest(count: some(int64(n))), src.info, dst.info).get
+    let p = plan(PlanRequest(count: some(int64(n)), transferSize: anyTransfer), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.ending.kind != ekFailed
     check dst.contents.len == n

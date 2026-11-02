@@ -7,6 +7,7 @@
 import std/[options, strutils, unittest]
 import vendor/results
 import windd/[endpoint, plan, refusal]
+import ../support/window
 
 proc fileId(n: uint8): Identity =
   var f = FileIdentity(volume: 7, source: idFileId)
@@ -24,7 +25,7 @@ proc refusedText(r: PlanRequest; src, dst: EndpointInfo; created = false): strin
   render(p.error, "in.bin", "out.bin", created)
 
 suite "every plan refusal reads as it always has":
-  let base = PlanRequest(count: some(1024'i64))
+  let base = PlanRequest(count: some(1024'i64), transferSize: anyTransfer)
 
   test "an identity that cannot be established names the side":
     check refusedText(base, side(unverifiable()), side(fileId(2))) ==
@@ -39,20 +40,20 @@ suite "every plan refusal reads as it always has":
       "the source does not support reading: in.bin"
     check refusedText(base, side(), side(caps = {cRead})) ==
       "the target does not support writing: out.bin"
-    check refusedText(PlanRequest(dstOff: Pos[spDst](100), eof: eofKeep, count: some(1024'i64)),
+    check refusedText(PlanRequest(dstOff: Pos[spDst](100), eof: eofKeep, count: some(1024'i64), transferSize: anyTransfer),
                       side(), side(fileId(2), caps = {cWrite})) ==
       "the target does not support reading, which keeping its existing bytes needs: out.bin"
 
   test "a geometry that cannot carry the copy":
     check refusedText(base, side(maxTransfer = boundedBytes(256)), side()) ==
       "the endpoints' maximum transfer is too small for the sector size"
-    check refusedText(PlanRequest(), side(length = unboundedExtent), side(fileId(2))) ==
+    check refusedText(PlanRequest(transferSize: anyTransfer), side(length = unboundedExtent), side(fileId(2))) ==
       "the source has no length, so a count is required"
 
   test "the same file, and the overlap":
     check refusedText(base, side(), side()) ==
       "source and target are the same file (copying a file onto itself needs conv=notrunc)"
-    check refusedText(PlanRequest(eof: eofKeep, dstOff: Pos[spDst](512), count: some(2048'i64)),
+    check refusedText(PlanRequest(eof: eofKeep, dstOff: Pos[spDst](512), count: some(2048'i64), transferSize: anyTransfer),
                       side(), side()) ==
       "source and target are the same file and their ranges overlap with the target " &
       "ahead of the source: a forward copy would overwrite bytes it has not read yet"

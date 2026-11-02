@@ -5,7 +5,7 @@
 
 import std/[options, unittest]
 import windd/[endpoint, plan]
-import ../support/memendpoint
+import ../support/[window, memendpoint]
 
 proc pattern(n: int; seed = 0): seq[byte] =
   ## Non-repeating bytes, never zero, so zeros in a result are always padding.
@@ -41,23 +41,23 @@ suite "plan fields":
     check p.eof == eofTruncate
     check p.oldLen == Pos[spDst](4096)
     for t in transfers(p): check t.tailMerge == 0
-    let n = plan(PlanRequest(dstOff: Pos[spDst](700), eof: eofKeep, count: some(1'i64)),
+    let n = plan(PlanRequest(dstOff: Pos[spDst](700), eof: eofKeep, count: some(1'i64), transferSize: anyTransfer),
                  src.info, dst.info).get
     check n.eof == eofKeep
 
   test "finalEof: dstOff + confirmed when truncating, at least oldLen under notrunc":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
-    let t = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64)), src.info, dst.info).get
+    let t = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), transferSize: anyTransfer), src.info, dst.info).get
     check finalEof(t, 0) == Pos[spDst](700)
     check finalEof(t, 1000) == Pos[spDst](1700)
-    let n = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep),
+    let n = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
     check finalEof(n, 0) == Pos[spDst](4096)
     check finalEof(n, 1000) == Pos[spDst](4096)
     check finalEof(n, 3500) == Pos[spDst](4200)
     let short = newMemEndpoint(pattern(100), 512, role = rDst)
-    let z = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep),
+    let z = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, short.info).get
     check finalEof(z, 0) == Pos[spDst](100)
     check finalEof(z, 1) == Pos[spDst](701)
@@ -69,15 +69,33 @@ suite "plan fields":
                              transferSize: 8 shl 30), src.info, dst.info).get
     check p.transfer == 8 shl 30
     check windowBytes(p) == 3584
-    check windowBytes(plan(PlanRequest(count: some(0'i64)), src.info, dst.info).get) == 0
+    check windowBytes(plan(PlanRequest(count: some(0'i64), transferSize: anyTransfer), src.info, dst.info).get) == 0
+
+suite "the requested window is stated, never defaulted":
+  test "a request must carry a window size, and a literal outside 1 .. maxTransferSize is refused":
+    check compiles(PlanRequest(transferSize: anyTransfer))
+    check compiles(PlanRequest(transferSize: 1))
+    check compiles(PlanRequest(transferSize: maxTransferSize))
+    check not compiles(PlanRequest())
+    check not compiles(PlanRequest(count: some(1'i64)))
+    check not compiles(PlanRequest(transferSize: 0))
+    check not compiles(PlanRequest(transferSize: -1))
+
+  test "the window planned is the one asked for, rounded up to the unit":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(@[], 512, role = rDst)
+    check plan(PlanRequest(transferSize: 1), src.info, dst.info).get.transfer == 512
+    check plan(PlanRequest(transferSize: 513), src.info, dst.info).get.transfer == 1024
+    check plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get.transfer ==
+          int(anyTransfer)
 
 suite "maxTransfer with a shifted source":
   test "a source cap that leaves no room for a shifted window is refused":
     let dst = newMemEndpoint(@[], 512, role = rDst)
     let src = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(512), role = rSrc)
-    check plan(PlanRequest(srcOff: Pos[spSrc](17)), src.info, dst.info).isErr
-    check plan(PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](17)), src.info, dst.info).isOk
-    check plan(PlanRequest(srcOff: Pos[spSrc](512)), src.info, dst.info).isOk
+    check plan(PlanRequest(srcOff: Pos[spSrc](17), transferSize: anyTransfer), src.info, dst.info).isErr
+    check plan(PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](17), transferSize: anyTransfer), src.info, dst.info).isOk
+    check plan(PlanRequest(srcOff: Pos[spSrc](512), transferSize: anyTransfer), src.info, dst.info).isOk
     let wide = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(1024), role = rSrc)
     let p = plan(PlanRequest(srcOff: Pos[spSrc](17), transferSize: 1 shl 20), wide.info, dst.info).get
     check p.transfer == 512
@@ -112,8 +130,8 @@ suite "the bridges between the spaces":
     check not overlapsAhead(Pos[spSrc](512), Pos[spDst](0), 4096)    # behind it: reads first
     check not compiles(overlapsAhead(d, s, 1'i64))
   test "a plan field holds only its own space":
-    check not compiles(PlanRequest(srcOff: d))
-    check not compiles(PlanRequest(dstOff: s))
+    check not compiles(PlanRequest(srcOff: d, transferSize: anyTransfer))
+    check not compiles(PlanRequest(dstOff: s, transferSize: anyTransfer))
     check not compiles(Transfer(srcOff: d))
     check not compiles(CopyPlan(dstOff: s))
 
@@ -149,6 +167,6 @@ suite "staging is the old four-field predicate, and target reads imply it":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
     for (d, c) in [(0'i64, 0'i64), (700, 0), (9000, 10), (700, 1000)]:
-      let p = plan(PlanRequest(dstOff: Pos[spDst](d), count: some(c)), src.info, dst.info).get
+      let p = plan(PlanRequest(dstOff: Pos[spDst](d), count: some(c), transferSize: anyTransfer), src.info, dst.info).get
       check p.eof == eofTruncate
       check finalEof(p, 0) == Pos[spDst](d)

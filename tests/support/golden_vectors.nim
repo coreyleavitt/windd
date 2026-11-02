@@ -21,7 +21,7 @@ import windd/cli {.all.}
 import windd/engine {.all.}
 import windd/nullendpoint
 import windd/win32file {.all.}
-import rawoff, scratch
+import window, rawoff, scratch
 
 type Vector* = tuple[name, text: string]
 
@@ -118,7 +118,7 @@ proc planVectors(): seq[Vector] =
     let p = plan(r, src, dst)
     doAssert p.isErr, name
     ("refusal-plan-" & name, usageLine(render(p.error, "in.bin", "out.bin", created)))
-  let base = PlanRequest(count: some(1024'i64))
+  let base = PlanRequest(count: some(1024'i64), transferSize: anyTransfer)
   result.add refused("source-unverifiable", base, side(rSrc, identity = unverifiable()),
                      side(rDst, identity = fileId(2)))
   result.add refused("target-unverifiable", base, side(rSrc, identity = fileId(1)),
@@ -126,13 +126,13 @@ proc planVectors(): seq[Vector] =
   result.add refused("source-cannot-read", base, side(rSrc, caps = {}), side(rDst))
   result.add refused("target-cannot-write", base, side(rSrc), side(rDst, caps = {cRead}))
   result.add refused("transfer-too-small", base, side(rSrc, maxTransfer = boundedBytes(256)), side(rDst))
-  result.add refused("no-length", PlanRequest(), side(rSrc, length = unboundedExtent),
+  result.add refused("no-length", PlanRequest(transferSize: anyTransfer), side(rSrc, length = unboundedExtent),
                      side(rDst, identity = fileId(2)))
   result.add refused("same-file", base, side(rSrc), side(rDst))
-  result.add refused("overlap", PlanRequest(eof: eofKeep, dstOff: Pos[spDst](512), count: some(2048'i64)),
+  result.add refused("overlap", PlanRequest(eof: eofKeep, dstOff: Pos[spDst](512), count: some(2048'i64), transferSize: anyTransfer),
                      side(rSrc), side(rDst))
   result.add refused("target-cannot-read", PlanRequest(dstOff: Pos[spDst](100), eof: eofKeep,
-                     count: some(1024'i64)), side(rSrc), side(rDst, caps = {cWrite},
+                     count: some(1024'i64), transferSize: anyTransfer), side(rSrc), side(rDst, caps = {cWrite},
                      identity = fileId(2)))
   # A refusal after the open created the target says so (F109).
   result.add refused("same-file-created", base, side(rSrc), side(rDst), created = true)

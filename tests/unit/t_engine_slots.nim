@@ -4,7 +4,7 @@
 import std/[options, unittest]
 import vendor/results
 import windd/[endpoint, engine, errors, plan, stop]
-import ../support/[manualendpoint, memendpoint, teststop]
+import ../support/[window, manualendpoint, memendpoint, teststop]
 
 const
   cancelled = 995'u32
@@ -25,7 +25,7 @@ proc rig(dstResizes = true): Rig =
   # does not resize is how a test keeps the final setEof from adding an error.
   var planned = dst.info
   planned.caps.incl cResize
-  let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(1000'i64), eof: eofKeep),
+  let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                src.info, planned).get
   Rig(src: src, dst: dst, p: p)
 
@@ -55,7 +55,7 @@ suite "the engine's single exit":
   test "stop during a pending read cancels it; 995 is a stop, not an error":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
-    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep),
+    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
@@ -70,7 +70,7 @@ suite "the engine's single exit":
   test "a 995 read with no stop is an ordinary error, not a stop (F76)":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
-    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep),
+    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       e.completeErr(io, cancelled)                    # an independent abort of the read
@@ -118,7 +118,7 @@ suite "the engine's single exit":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
     src.cancelFails = true
-    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep),
+    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
@@ -135,7 +135,7 @@ suite "the engine's single exit":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
     src.blindPoll = true                    # the first poll says pending, so the engine waits
-    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep),
+    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead:
@@ -153,7 +153,7 @@ suite "the engine's single exit":
   test "a read already complete is finished without entering the wait (F55)":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
-    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep),
+    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
@@ -192,7 +192,7 @@ suite "a stop before the copy begins (R3a, F75)":
   test "an existing target is neither truncated nor extended, and the copy is a stop":
     let src = newMemEndpoint(newSeq[byte](4096), 512, role = rSrc)
     let dst = newMemEndpoint(newSeq[byte](16384), 512, role = rDst)
-    let p = plan(PlanRequest(count: some(1024'i64)), src.info, dst.info).get
+    let p = plan(PlanRequest(count: some(1024'i64), transferSize: anyTransfer), src.info, dst.info).get
     check p.eof == eofTruncate                    # without the stop this copy truncates
     let ts = newTestStop()
     ts.trigger()

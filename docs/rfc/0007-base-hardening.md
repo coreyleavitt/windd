@@ -461,7 +461,7 @@ body  = "`probe.filesystemObject` (the proc at probe.nim:24; `FsObject = Result[
 [[slice]]
 id    = "s27c"
 title = "PlanRequest.transferSize without the 0 sentinel"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_plan_edges.nim"
 body  = "`PlanRequest.transferSize` (plan.nim:13, 0 means the default; the plan.nim:174 test) becomes an Option or a named type. Prefixed enum clashes (hk*, ek*) are NOT a mass rename: each clash is renamed in the slice that touches that enum (s3b2 removes Hint, s11a2 removes ErrorKind). Modules: plan.nim, operands.nim, cli.nim. Needs: s26, s24. Gate: tests/unit/t_plan_edges.nim."
 

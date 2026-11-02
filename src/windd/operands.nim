@@ -38,7 +38,10 @@ type
     cvUnblock = "unblock", cvLcase = "lcase", cvUcase = "ucase", cvSwab = "swab"
   Status* = enum
     stProgress = "progress", stNoxfer = "noxfer", stNone = "none"
-  Action* = enum aCopy, aHelp, aVersion, aList
+  Action* = enum
+    ## aHelp first: the default arm of Operands must carry no CopyOperands, whose
+    ## transfer size has no zero, or Result[Operands, _] will not compile.
+    aHelp, aVersion, aList, aCopy
 
   Operand* = enum
     ## Every operand the copy form takes, spelled as typed. The parse loop is a
@@ -92,7 +95,7 @@ type
     dstOff*: Pos[spDst]
     count*: Option[int64]          # bytes; none: to the end of the source
     eof*: EofPolicy
-    transferSize*: int             # --transfer-size, else max(ibs, obs, 1 MiB)
+    transferSize*: TransferSize    # --transfer-size, else max(ibs, obs, 1 MiB)
     policy*: CopyPolicy
     status*: Option[Status]        # none: the operand was not given
 
@@ -107,7 +110,6 @@ type
 
 const
   defaultBlock = 512'i64
-  maxTransferSize* = 1'i64 shl 40
   maxByteOffset = 1'i64 shl 62     # keeps plan arithmetic clear of int64 overflow
 
 # ---- GNU numbers ----------------------------------------------------------
@@ -470,7 +472,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       of swTransferSize:
         let n = parseNumber(name, val, 1)
         if n.isErr: return err(n.error)
-        if n.get > maxTransferSize:
+        if n.get > int64(maxTransferSize):
           return err(usageErr("number too large: " & name & "=" & val))
         transferSize = some(n.get)
       continue
@@ -548,7 +550,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     let c = mulBytes("count", count.get, cntUnit)
     bytes = some(if c.isOk: min(c.get, maxByteOffset) else: maxByteOffset)
   let ts = if transferSize.isSome: transferSize.get
-           else: min(max(max(inBlock, outBlock), 1'i64 shl 20), maxTransferSize)
+           else: min(max(max(inBlock, outBlock), 1'i64 shl 20), int64(maxTransferSize))
   # The parse has refused conv=excl with conv=nocreat, so the order here decides nothing.
   let pol = CopyPolicy(disposition: if cvExcl in conv: tdCreateNew
                                     elif cvNocreat in conv: tdExisting
@@ -559,7 +561,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
   ok(Operands(action: aCopy, copy: CopyOperands(
     src: src, dst: dst, ibs: inBlock, obs: outBlock, skipGiven: skip,
     srcOff: Pos[spSrc](so.get), dstOff: Pos[spDst](dof.get), count: bytes,
-    eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: int(ts),
+    eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: TransferSize(ts),
     policy: pol, status: status)))
 
 func toPlanRequest*(c: CopyOperands): PlanRequest =

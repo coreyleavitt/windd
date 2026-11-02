@@ -10,9 +10,13 @@ export units
 
 {.push raises: [], tags: [].}
 
-const defaultTransfer = 1024 * 1024
+const maxTransferSize* = 1 shl 40   ## the largest window a caller may ask for
 
 type
+  TransferSize* = range[1 .. maxTransferSize]
+    ## A requested window in bytes. No zero in it: the default is operands' to
+    ## choose, so a request built without one does not compile.
+
   EofPolicy* = enum
     eofTruncate  ## the target ends where the copy does: cut at dstOff, the default
     eofKeep      ## conv=notrunc: never shorten the target
@@ -25,7 +29,7 @@ type
     srcOff*: Pos[spSrc]
     dstOff*: Pos[spDst]
     count*: Option[int64]     # bytes; none = to the source's end
-    transferSize*: int        # requested; 0 means the default (1 MiB)
+    transferSize*: TransferSize  # requested; operands owns the default
     eof*: EofPolicy
 
   TargetRead* = object
@@ -206,7 +210,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     return err(aboutSide(wCannotWrite, rDst))
 
   let unit = max(src.geo.unit, dst.geo.unit)
-  let requested = if r.transferSize == 0: defaultTransfer else: r.transferSize
+  let requested = int(r.transferSize)
   # A source window is one read: with differing shifts it is up to one unit
   # longer than the target window, so the window shrinks to leave that room.
   let shifted = skew(r.srcOff, r.dstOff) mod unit != 0

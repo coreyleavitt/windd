@@ -3,7 +3,7 @@
 import std/[options, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, stop]
-import ../support/[memendpoint, rawoff]
+import ../support/[window, memendpoint, rawoff]
 
 proc pattern(n: int): seq[byte] =
   ## Non-repeating bytes: each index hashed, so a shifted copy cannot match.
@@ -76,11 +76,11 @@ suite "plan":
     check r.get.len == 1 shl 20
 
   test "the default transfer size is 1 MiB":
-    let r = plan(PlanRequest(), geo(512, knownExtent(1'i64 shl 30)), geo(512))
+    let r = plan(PlanRequest(transferSize: anyTransfer), geo(512, knownExtent(1'i64 shl 30)), geo(512))
     check r.get.transfer == 1 shl 20
 
   test "mixed units plan at the larger unit":
-    let r = plan(PlanRequest(), geo(512, knownExtent(8192'i64)), geo(4096))
+    let r = plan(PlanRequest(transferSize: anyTransfer), geo(512, knownExtent(8192'i64)), geo(4096))
     check r.get.unit == 4096
 
   test "maxTransfer caps the transfer, rounded down to the unit":
@@ -98,15 +98,15 @@ suite "plan":
     check n == 64
 
   test "a cap below the unit is refused":
-    let r = plan(PlanRequest(), geo(4096, knownExtent(8192'i64)), geo(4096, maxTransfer = boundedBytes(2048)))
+    let r = plan(PlanRequest(transferSize: anyTransfer), geo(4096, knownExtent(8192'i64)), geo(4096, maxTransfer = boundedBytes(2048)))
     check r.isErr
 
   test "no count on a lengthless source is refused":
-    check plan(PlanRequest(), geo(512), geo(512)).isErr
-    check plan(PlanRequest(count: some(4096'i64)), geo(512), geo(512)).isOk
+    check plan(PlanRequest(transferSize: anyTransfer), geo(512), geo(512)).isErr
+    check plan(PlanRequest(count: some(4096'i64), transferSize: anyTransfer), geo(512), geo(512)).isOk
 
   test "srcOff past the end plans zero bytes":
-    let r = plan(PlanRequest(srcOff: Pos[spSrc](16384)), geo(4096, knownExtent(8192'i64)), geo(4096))
+    let r = plan(PlanRequest(srcOff: Pos[spSrc](16384), transferSize: anyTransfer), geo(4096, knownExtent(8192'i64)), geo(4096))
     check r.get.len == 0
     var n = 0
     for t in transfers(r.get): inc n
@@ -149,7 +149,7 @@ suite "engine":
 
   test "a 512 source into a 4096 target copies at the larger unit":
     let data = pattern(16384)
-    let r = runCopy(data, 512, @[], 4096, PlanRequest())
+    let r = runCopy(data, 512, @[], 4096, PlanRequest(transferSize: anyTransfer))
     check r.outcome.ending.kind != ekFailed
     check r.dst.contents == data
 
@@ -169,7 +169,7 @@ suite "engine":
   test "srcOff past the end copies nothing but still truncates":
     let old = pattern(16384)
     let r = runCopy(pattern(8192), 4096, old, 4096,
-                    PlanRequest(srcOff: Pos[spSrc](32768), dstOff: Pos[spDst](4096)))
+                    PlanRequest(srcOff: Pos[spSrc](32768), dstOff: Pos[spDst](4096), transferSize: anyTransfer))
     check r.outcome.ending.kind != ekFailed
     check r.outcome.bytesIn == 0
     check r.dst.contents == old[0 ..< 4096]
@@ -203,7 +203,7 @@ suite "engine":
     let data = pattern(32768)
     let src = newMemEndpoint(data, 512, role = rSrc)
     let dst = newNullEndpoint()
-    let p = plan(PlanRequest(), src.info, dst.info).get
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == data.len
@@ -247,7 +247,7 @@ suite "planner capability refusals (F7)":
   test "a source without cRead is refused for the source":
     let src = newNullEndpoint(Unit(512))          # {cWrite}: cannot be read
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    let p = plan(PlanRequest(count: some(4096'i64)), src.info, dst.info)
+    let p = plan(PlanRequest(count: some(4096'i64), transferSize: anyTransfer), src.info, dst.info)
     check p.isErr
     check p.error.role == some(rSrc)
     check render(p.error).len > 0
@@ -255,14 +255,14 @@ suite "planner capability refusals (F7)":
   test "a target without cWrite is refused for the target":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst, caps = {cRead, cResize})
-    let p = plan(PlanRequest(), src.info, dst.info)
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info)
     check p.isErr
     check p.error.role == some(rDst)
 
   test "a target that must be read for a merge needs cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst, caps = {cWrite, cResize})
-    let p = plan(PlanRequest(dstOff: Pos[spDst](100), count: some(1000'i64), eof: eofKeep),
+    let p = plan(PlanRequest(dstOff: Pos[spDst](100), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info)
     check p.isErr
     check p.error.role == some(rDst)
@@ -270,12 +270,12 @@ suite "planner capability refusals (F7)":
   test "a target that is never merged needs no cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst, caps = {cWrite, cResize})
-    check plan(PlanRequest(), src.info, dst.info).isOk     # aligned, truncating
+    check plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).isOk     # aligned, truncating
 
   test "a write-only target needs no cRead when nothing merges":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newNullEndpoint(Unit(512))
-    let p = plan(PlanRequest(), src.info, dst.info).get
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == 4096
@@ -364,7 +364,7 @@ suite "endpoint interface is total (F14)":
     let geo = Geometry(length: knownExtent(0), unit: Unit(512), maxTransfer: unlimited)
     # Resizable: the engine's first call, setEof, reports it.
     let resizable = newBareDst(OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
-    let p = plan(PlanRequest(), src.info, resizable.info).get
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, resizable.info).get
     let o = copy(p, src, resizable, nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opSetEof

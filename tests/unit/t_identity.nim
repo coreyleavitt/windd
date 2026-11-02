@@ -3,6 +3,7 @@
 import std/[options, strutils, unittest]
 import vendor/results
 import windd/[endpoint, plan, refusal]
+import ../support/window
 
 proc fid(lo: uint64; hi: uint64 = 0): array[16, uint8] =
   for i in 0 ..< 8:
@@ -66,41 +67,41 @@ suite "the planner decides every identity refusal":
   let b = known(ident(idFileId, wideSerial, 43))
 
   test "the same file is refused without notrunc":
-    let r = plan(PlanRequest(), side(a), side(a))
+    let r = plan(PlanRequest(transferSize: anyTransfer), side(a), side(a))
     check r.isErr
     check "the same file" in refusal(r)
 
   test "one file reached through two providers is refused (F6)":
     let viaIndex = known(ident(idIndex, narrowSerial, 42))
-    check plan(PlanRequest(), side(a), side(viaIndex)).isErr
-    check plan(PlanRequest(), side(viaIndex), side(a)).isErr
+    check plan(PlanRequest(transferSize: anyTransfer), side(a), side(viaIndex)).isErr
+    check plan(PlanRequest(transferSize: anyTransfer), side(viaIndex), side(a)).isErr
 
   test "different files, and a mixed pair that must not match, are planned":
-    check plan(PlanRequest(), side(a), side(b)).isOk
-    check plan(PlanRequest(), side(a), side(known(ident(idIndex, narrowSerial + 1, 42)))).isOk
-    check plan(PlanRequest(), side(known(ident(idFileId, wideSerial, 42, hi = 1))),
+    check plan(PlanRequest(transferSize: anyTransfer), side(a), side(b)).isOk
+    check plan(PlanRequest(transferSize: anyTransfer), side(a), side(known(ident(idIndex, narrowSerial + 1, 42)))).isOk
+    check plan(PlanRequest(transferSize: anyTransfer), side(known(ident(idFileId, wideSerial, 42, hi = 1))),
                side(known(ident(idIndex, narrowSerial, 42)))).isOk
 
   test "notrunc allows the same file unless the target is ahead of the source":
-    check plan(PlanRequest(eof: eofKeep), side(a), side(a)).isOk
-    check "overlap" in refusal(plan(PlanRequest(dstOff: Pos[spDst](512), eof: eofKeep), side(a), side(a)))
+    check plan(PlanRequest(eof: eofKeep, transferSize: anyTransfer), side(a), side(a)).isOk
+    check "overlap" in refusal(plan(PlanRequest(dstOff: Pos[spDst](512), eof: eofKeep, transferSize: anyTransfer), side(a), side(a)))
 
   test "a device or nul is never the same file":
-    check plan(PlanRequest(), side(Identity()), side(a)).isOk
-    check plan(PlanRequest(), side(a), side(Identity())).isOk
-    check plan(PlanRequest(), side(Identity()), side(Identity())).isOk
+    check plan(PlanRequest(transferSize: anyTransfer), side(Identity()), side(a)).isOk
+    check plan(PlanRequest(transferSize: anyTransfer), side(a), side(Identity())).isOk
+    check plan(PlanRequest(transferSize: anyTransfer), side(Identity()), side(Identity())).isOk
 
   test "an unverifiable file side is refused, naming its role":
     let u = unverifiable()
-    let rs = plan(PlanRequest(), side(u), side(b))
+    let rs = plan(PlanRequest(transferSize: anyTransfer), side(u), side(b))
     check "identity could not be established" in refusal(rs)
     check rs.error.role == some(rSrc)
-    let rd = plan(PlanRequest(), side(a), side(u))
+    let rd = plan(PlanRequest(transferSize: anyTransfer), side(a), side(u))
     check "identity could not be established" in refusal(rd)
     check rd.error.role == some(rDst)
 
   test "an unverifiable side is refused before any other refusal":
-    let r = plan(PlanRequest(), side(unverifiable(), caps = {}), side(b))
+    let r = plan(PlanRequest(transferSize: anyTransfer), side(unverifiable(), caps = {}), side(b))
     check "identity could not be established" in refusal(r)
 
   test "trace names the source of the identity":

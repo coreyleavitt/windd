@@ -278,6 +278,11 @@ suite "units":
     check req("ibs=512", "obs=8M").transferSize == int(8 * MiB)
     check req("bs=4M", "--transfer-size=64K").transferSize == int(64 * KiB)
 
+  test "the transfer size is capped at maxTransferSize, by flag or by block size":
+    check req("--transfer-size=1T").transferSize == maxTransferSize
+    check req("ibs=1T", "obs=512").transferSize == maxTransferSize
+    check req("ibs=2T", "obs=512").transferSize == maxTransferSize
+
 suite "units by flag and by bs":
   # ibs=1K obs=4K: skip and count read the input unit, seek the output unit.
   const units = ["ibs=1K", "obs=4K"]

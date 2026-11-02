@@ -7,7 +7,7 @@
 # rule | module | defines | lint | mutation | expected-message
 raises | plan.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | plan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | plan.nim | - | func:roundUp,floorTo,ceilTo,skew,rebase,overlapsAhead,finalEof,windowBytes,windowAt,staged,scheduleNeeds,plan,skipWarning | effect | can have side effects
+func | plan.nim | - | func:roundUp,floorTo,ceilTo,skew,rebase,overlapsAhead,finalEof,windowBytes,windowAt,scheduleNeeds,plan,skipWarning | effect | can have side effects
 raises | admit.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | admit.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 func | admit.nim | - | func:refusedBySpelling,deviceTargetRefusal,streamsRefusal,admitSource,admitTarget | effect | can have side effects

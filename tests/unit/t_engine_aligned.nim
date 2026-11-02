@@ -262,7 +262,7 @@ suite "planner capability refusals (F7)":
   test "a target that must be read for a merge needs cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst, caps = {cWrite, cResize})
-    let p = plan(PlanRequest(dstOff: Pos[spDst](100), count: some(1000'i64), notrunc: true),
+    let p = plan(PlanRequest(dstOff: Pos[spDst](100), count: some(1000'i64), eof: eofKeep),
                  src.info, dst.info)
     check p.isErr
     check p.error.role == some(rDst)

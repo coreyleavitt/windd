@@ -551,4 +551,5 @@ proc toPlanRequest*(o: Operands): Result[PlanRequest, UsageError] =
   let ts = if o.transferSize.isSome: o.transferSize.get
            else: min(max(max(o.ibs, o.obs), 1'i64 shl 20), maxTransferSize)
   ok(PlanRequest(srcOff: Pos[spSrc](so.get), dstOff: Pos[spDst](dof.get), count: count,
-                 notrunc: cvNotrunc in o.conv, transferSize: int(ts)))
+                 eof: if cvNotrunc in o.conv: eofKeep else: eofTruncate,
+                 transferSize: int(ts)))

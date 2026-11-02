@@ -237,9 +237,9 @@ suite "units":
 
   test "no count stays unbounded; notrunc comes from conv":
     check req().count.isNone
-    check not req().notrunc
-    check req("conv=notrunc").notrunc
-    check not req("conv=fsync").notrunc
+    check req().eof == eofTruncate
+    check req("conv=notrunc").eof == eofKeep
+    check req("conv=fsync").eof == eofTruncate
 
   test "byte offsets that overflow are usage errors":
     for bad in ["skip=1E", "seek=4E", "skip=4000000000G", "seek=2P"]:

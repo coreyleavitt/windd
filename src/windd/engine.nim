@@ -113,8 +113,8 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
     result.stopped = true
     return
 
-  if resizable and p.truncateTo.isSome:
-    let r = dst.issueEof(p.truncateTo.get)
+  if resizable and p.eof == eofTruncate:
+    let r = dst.issueEof(p.dstOff)
     if r.isErr:
       result.error = some(r.error)
       return
@@ -127,7 +127,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
         break
 
       let w = win.data
-      let staged = t.staged
+      let staged = t.staging == sStaged
       let into = if staged: stageData else: w
 
       # 1. A staged source read goes out first: it lands in the stage, which
@@ -137,21 +137,24 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
 
       # 2. The target sectors that keep existing bytes.
       var leave = false
-      for r in t.targetReads:
-        discard dst.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
-        if awaitOrStop((dst, dstIo), stop).isErr:
-          result.stopped = true      # the stop won the wait and the engine cancelled the read
-          leave = true
-        else:
-          let got = dst.finish(dstIo)
-          if got.isErr:
-            result.error = some(got.error)
+      case t.staging
+      of sDirect: discard            # nothing is kept, so nothing is read
+      of sStaged:
+        for r in t.targetReads:
+          discard dst.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
+          if awaitOrStop((dst, dstIo), stop).isErr:
+            result.stopped = true      # the stop won the wait and the engine cancelled the read
             leave = true
-          elif got.get < r.need:
-            result.error = some(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
-                                           cause: ownCause(targetShorterMsg)))
-            leave = true
-        if leave: break
+          else:
+            let got = dst.finish(dstIo)
+            if got.isErr:
+              result.error = some(got.error)
+              leave = true
+            elif got.get < r.need:
+              result.error = some(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
+                                             cause: ownCause(targetShorterMsg)))
+              leave = true
+          if leave: break
       if leave: break
 
       # 3. The source window.

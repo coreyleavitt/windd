@@ -13,12 +13,20 @@ export units
 const defaultTransfer = 1024 * 1024
 
 type
+  EofPolicy* = enum
+    eofTruncate  ## the target ends where the copy does: cut at dstOff, the default
+    eofKeep      ## conv=notrunc: never shorten the target
+
+  Staging* = enum
+    sDirect  ## the source read lands in the window itself: no skew, no kept bytes
+    sStaged  ## the source read goes through the stage buffer
+
   PlanRequest* = object
     srcOff*: Pos[spSrc]
     dstOff*: Pos[spDst]
     count*: Option[int64]     # bytes; none = to the source's end
     transferSize*: int        # requested; 0 means the default (1 MiB)
-    notrunc*: bool            # conv=notrunc: never shorten the target
+    eof*: EofPolicy
 
   TargetRead* = object
     ## One read of existing target sectors that a window keeps part of.
@@ -39,8 +47,11 @@ type
     dstSkip*: int             # payload starts at window byte dstSkip
     headMerge*, tailMerge*: int  # bytes kept from the target's existing sectors
     payload*: int             # bytes copied; the rest of the window is zero
-    targetReads*: seq[TargetRead]  # none, one, or two (one when head and tail
-                                   # share a unit), issued before compose
+    case staging*: Staging    # sStaged: skew or kept bytes, see windowAt
+    of sDirect: discard
+    of sStaged:
+      targetReads*: seq[TargetRead]  # none, one, or two (one when head and tail
+                                     # share a unit), issued before compose
 
   CopyPlan* = object
     srcOff*: Pos[spSrc]
@@ -52,8 +63,7 @@ type
     needsTargetRead*: bool    # some transfer keeps existing target bytes
     needsStage*: bool         # some source read goes through the stage buffer
     transfer*: int            # multiple of unit, <= both maxTransfers
-    notrunc*: bool
-    truncateTo*: Option[Pos[spDst]]  # applied before the first write
+    eof*: EofPolicy           # eofTruncate cuts the target at dstOff before the first write
 
 func roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
 func floorTo[S: static Space](p: Pos[S]; unit: int): Pos[S] = p + -(p mod unit)
@@ -80,7 +90,7 @@ proc at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
 func finalEof*(p: CopyPlan; confirmed: int64): Pos[spDst] =
   ## The target's length once `confirmed` payload bytes are on disk.
   ## Under notrunc, nothing written means nothing touched.
-  if not p.notrunc: p.dstOff + confirmed
+  if p.eof == eofTruncate: p.dstOff + confirmed
   elif confirmed == 0: p.oldLen
   else: max(p.oldLen, p.dstOff + confirmed)
 
@@ -105,25 +115,32 @@ func windowAt(p: CopyPlan; wd: Pos[spDst]): Transfer =
   let srcSkip = int(s - so)
   let head = int(clamp(min(p.oldLen, p.dstOff) - wd, 0'i64, int64(dstSkip)))
   let tail =
-    if p.notrunc and wd + wl > endAt:
+    if p.eof == eofKeep and wd + wl > endAt:
       int(clamp(p.oldLen - pe, 0'i64, wd + wl - pe))
     else: 0
   # The head and tail sectors that keep bytes. A one-unit window whose
   # head and tail share the sector is read once.
   let tailAt = dstSkip + payload      # window offset of the payload end
-  var reads: seq[TargetRead] = @[]
-  if head > 0 and tail > 0 and wl == p.unit:
-    reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
-  else:
-    if head > 0: reads.add TargetRead(at: 0, len: p.unit, need: head)
-    if tail > 0:
-      let at = wl - p.unit
-      reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
   # Rounded to the larger unit, but never past the source's own end.
   let srcLen = int(p.srcEnd.clampedTo(so + roundUp(srcSkip + payload, p.unit)) - so)
-  Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
-           srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
-           tailMerge: tail, payload: payload, targetReads: reads)
+  # Staged exactly when the source read does not land in the window as it is.
+  # A target read needs a head or tail merge, so it implies staged.
+  if srcSkip != 0 or dstSkip != 0 or head > 0 or tail > 0:
+    var reads: seq[TargetRead] = @[]
+    if head > 0 and tail > 0 and wl == p.unit:
+      reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
+    else:
+      if head > 0: reads.add TargetRead(at: 0, len: p.unit, need: head)
+      if tail > 0:
+        let at = wl - p.unit
+        reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
+    Transfer(staging: sStaged, dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
+             srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
+             tailMerge: tail, payload: payload, targetReads: reads)
+  else:
+    Transfer(staging: sDirect, dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
+             srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
+             tailMerge: tail, payload: payload)
 
 iterator transfers*(p: CopyPlan): Transfer {.noSideEffect.} =
   if p.len > 0:
@@ -133,11 +150,6 @@ iterator transfers*(p: CopyPlan): Transfer {.noSideEffect.} =
       let t = windowAt(p, wd)
       yield t
       wd = wd + t.len
-
-func staged*(t: Transfer): bool =
-  ## Whether the source read goes through the stage buffer. Otherwise it
-  ## lands in the window itself: no skew, no kept bytes.
-  t.srcSkip != 0 or t.dstSkip != 0 or t.headMerge > 0 or t.tailMerge > 0
 
 func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   ## Whether any transfer reads existing target sectors, and whether any
@@ -156,8 +168,11 @@ func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   for wd in [a, a + step, last]:
     if wd >= b: continue
     let t = windowAt(p, wd)
-    if t.targetReads.len > 0: result.targetRead = true
-    if t.staged: result.stage = true
+    case t.staging
+    of sDirect: discard
+    of sStaged:
+      result.stage = true
+      if t.targetReads.len > 0: result.targetRead = true
 
 proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
   ## Builds the write window once the reads are in. `window` holds the
@@ -165,9 +180,10 @@ proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
   ## source read itself); `stage` holds the source read. Kept bytes stay,
   ## the payload lands at dstSkip, every other byte is zero, so nothing in
   ## the window is stale and bytes the source read did not return are zero.
-  if not t.staged:
+  case t.staging
+  of sDirect:
     zeroMem(window.at(t.payload), t.len - t.payload)
-  else:
+  of sStaged:
     zeroMem(window.at(t.headMerge), t.dstSkip - t.headMerge)
     copyMem(window.at(t.dstSkip), stage.at(t.srcSkip), t.payload)
     let after = t.dstSkip + t.payload
@@ -214,16 +230,15 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
   if sameIdentity(src.identity, dst.identity):
-    if not r.notrunc:
+    if r.eof == eofTruncate:
       return err(Refusal(why: Why(kind: wSameFile)))
     if overlapsAhead(r.srcOff, r.dstOff, len):
       return err(Refusal(why: Why(kind: wOverlap)))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: Pos[spDst](dst.geo.length.heldBytes), unit: int(unit), transfer: transfer,
-                   notrunc: r.notrunc,
-                   srcEnd: src.geo.length.roundedUp(src.geo.unit),
-                   truncateTo: if r.notrunc: none(Pos[spDst]) else: some(r.dstOff))
+                   eof: r.eof,
+                   srcEnd: src.geo.length.roundedUp(src.geo.unit))
   let needs = scheduleNeeds(p)
   p.needsTargetRead = needs.targetRead
   p.needsStage = needs.stage

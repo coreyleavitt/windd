@@ -8,8 +8,11 @@ import windd/[plan, openinfo]
 
 proc walked(p: CopyPlan): tuple[targetRead, stage: bool] =
   for t in transfers(p):
-    if t.targetReads.len > 0: result.targetRead = true
-    if t.staged: result.stage = true
+    case t.staging
+    of sDirect: discard
+    of sStaged:
+      result.stage = true
+      if t.targetReads.len > 0: result.targetRead = true
 
 suite "scheduleNeeds agrees with the walk":
   test "every plan on a grid of units, offsets, lengths, old lengths and transfers":
@@ -24,7 +27,8 @@ suite "scheduleNeeds agrees with the walk":
                 for notrunc in [false, true]:
                   let p = CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len,
                                    oldLen: Pos[spDst](oldLen), unit: unit,
-                                   transfer: unit * mult, notrunc: notrunc,
+                                   transfer: unit * mult,
+                                   eof: (if notrunc: eofKeep else: eofTruncate),
                                    srcEnd: unboundedExtent)
                   let w = walked(p)
                   let n = scheduleNeeds(p)
@@ -41,6 +45,6 @@ suite "scheduleNeeds agrees with the walk":
 
   test "an aligned plan that keeps nothing needs neither":
     let p = CopyPlan(srcOff: Pos[spSrc](0), dstOff: Pos[spDst](0), len: 1 shl 20, oldLen: Pos[spDst](1 shl 20),
-                     unit: 4096, transfer: 65536, notrunc: false,
+                     unit: 4096, transfer: 65536, eof: eofTruncate,
                      srcEnd: unboundedExtent)
     check scheduleNeeds(p) == (targetRead: false, stage: false)

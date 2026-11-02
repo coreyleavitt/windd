@@ -21,7 +21,7 @@ suite "plan fields":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
     let req = PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](700), count: some(1000'i64),
-                          transferSize: 1024, notrunc: true)
+                          transferSize: 1024, eof: eofKeep)
     let ts = all(plan(req, src.info, dst.info).get)
     check ts.len == 2
     check (ts[0].dstOff, ts[0].len, ts[0].srcOff, ts[0].srcLen, ts[0].srcSkip) ==
@@ -33,17 +33,17 @@ suite "plan fields":
     check (ts[1].dstSkip, ts[1].headMerge, ts[1].tailMerge, ts[1].payload) ==
           (0, 0, 348, 164)
 
-  test "truncate mode plans no tail merge and truncateTo = dstOff":
+  test "truncate mode plans no tail merge and the eofTruncate policy":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
     let p = plan(PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](700), count: some(1000'i64),
                              transferSize: 1024), src.info, dst.info).get
-    check p.truncateTo == some(Pos[spDst](700))
+    check p.eof == eofTruncate
     check p.oldLen == Pos[spDst](4096)
     for t in transfers(p): check t.tailMerge == 0
-    let n = plan(PlanRequest(dstOff: Pos[spDst](700), notrunc: true, count: some(1'i64)),
+    let n = plan(PlanRequest(dstOff: Pos[spDst](700), eof: eofKeep, count: some(1'i64)),
                  src.info, dst.info).get
-    check n.truncateTo.isNone
+    check n.eof == eofKeep
 
   test "finalEof: dstOff + confirmed when truncating, at least oldLen under notrunc":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
@@ -51,13 +51,13 @@ suite "plan fields":
     let t = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64)), src.info, dst.info).get
     check finalEof(t, 0) == Pos[spDst](700)
     check finalEof(t, 1000) == Pos[spDst](1700)
-    let n = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), notrunc: true),
+    let n = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep),
                  src.info, dst.info).get
     check finalEof(n, 0) == Pos[spDst](4096)
     check finalEof(n, 1000) == Pos[spDst](4096)
     check finalEof(n, 3500) == Pos[spDst](4200)
     let short = newMemEndpoint(pattern(100), 512, role = rDst)
-    let z = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), notrunc: true),
+    let z = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep),
                  src.info, short.info).get
     check finalEof(z, 0) == Pos[spDst](100)
     check finalEof(z, 1) == Pos[spDst](701)
@@ -116,3 +116,39 @@ suite "the bridges between the spaces":
     check not compiles(PlanRequest(dstOff: s))
     check not compiles(Transfer(srcOff: d))
     check not compiles(CopyPlan(dstOff: s))
+
+suite "staging is the old four-field predicate, and target reads imply it":
+  test "every window on a grid: sStaged exactly when it skews or keeps bytes":
+    var staged, direct, withReads = 0
+    for unit in [512, 4096]:
+      for mult in [1, 3]:
+        for srcOff in [0'i64, 100, 512, 700, 5000]:
+          for dstOff in [0'i64, 100, 512, 700, 4096]:
+            for len in [0'i64, 1, 512, 4097, 20000]:
+              for oldLen in [0'i64, 300, 9000, 40000]:
+                for eof in [eofTruncate, eofKeep]:
+                  let p = CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len,
+                                   oldLen: Pos[spDst](oldLen), unit: unit,
+                                   transfer: unit * mult, eof: eof, srcEnd: unboundedExtent)
+                  for t in transfers(p):
+                    let skewed = t.srcSkip != 0 or t.dstSkip != 0 or
+                                 t.headMerge > 0 or t.tailMerge > 0
+                    check (t.staging == sStaged) == skewed
+                    case t.staging
+                    of sDirect: inc direct
+                    of sStaged:
+                      inc staged
+                      if t.targetReads.len > 0:
+                        inc withReads
+                        check t.headMerge > 0 or t.tailMerge > 0
+                      else:
+                        check t.headMerge == 0 and t.tailMerge == 0
+    check staged > 0 and direct > 0 and withReads > 0
+
+  test "the eof policy alone decides the cut: eofTruncate at dstOff, even for nothing to copy":
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
+    for (d, c) in [(0'i64, 0'i64), (700, 0), (9000, 10), (700, 1000)]:
+      let p = plan(PlanRequest(dstOff: Pos[spDst](d), count: some(c)), src.info, dst.info).get
+      check p.eof == eofTruncate
+      check finalEof(p, 0) == Pos[spDst](d)

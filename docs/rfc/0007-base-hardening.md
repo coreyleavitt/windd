@@ -433,7 +433,7 @@ body  = "A declared atomic, mechanical sweep. `Io.off` (endpoint.nim:71), `arm`'
 [[slice]]
 id    = "s24"
 title = "Plan variants: EofPolicy as a two-member enum and a staging-tagged Transfer"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_plan_edges.nim"
 body  = "`EofPolicy = eofTruncate | eofKeep` (a two-member enum) replaces `notrunc: bool` (plan.nim:14 in PlanRequest, :47 in CopyPlan), and `truncateTo` (plan.nim:48, set at :213, consumed at engine.nim:128-129) is deleted: its value is always dstOff, which closes the F73 remainder. Transfer stays one type with `case staging: sDirect | sStaged`, targetReads present only in sStaged, replacing the `staged()` predicate over four fields (plan.nim:114-117; callers plan.nim:136 and :144, engine.nim:142); the strictCaseObjects guards in engine are planned in this slice. Enum prefixes: no new ek*/ev* clashes (use eof*, te* or pure enums). Modules: plan.nim, engine.nim, tests/unit/t_plan_edges.nim. Pure refactor under the plan unit tests: every vector and e2e vector passes unchanged. Probe first: fact h. Needs: s22c, s10. Gate: tests/unit/t_plan_edges.nim."
 

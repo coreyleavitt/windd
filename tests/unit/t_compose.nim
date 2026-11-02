@@ -23,7 +23,7 @@ proc uniform(s: seq[byte]; a, b: int; v: byte): bool =
 suite "compose":
   test "head only: kept bytes, payload, zeros":
     # window of two units; 100 kept, payload 600 at 100, then zeros
-    let t = Transfer(len: 2 * u, srcLen: 2 * u, srcSkip: 0, dstSkip: 100,
+    let t = Transfer(staging: sStaged, len: 2 * u, srcLen: 2 * u, srcSkip: 0, dstSkip: 100,
                      headMerge: 100, payload: 600)
     var w = filled(2 * u, 0xAA)          # head merge read landed at 0
     var s = filled(2 * u + u, 0x55)
@@ -34,7 +34,7 @@ suite "compose":
 
   test "tail only: payload from 0, kept bytes after, zeros between":
     # payload 600 from 0; tail keeps 200 bytes after it, read into the last unit
-    let t = Transfer(len: 2 * u, srcLen: 2 * u, dstSkip: 0, tailMerge: 200, payload: 600)
+    let t = Transfer(staging: sStaged, len: 2 * u, srcLen: 2 * u, dstSkip: 0, tailMerge: 200, payload: 600)
     var w = filled(2 * u, 0)
     for i in u ..< 2 * u: w[i] = 0xBB    # the tail unit as read
     var s = filled(2 * u, 0x55)
@@ -44,7 +44,7 @@ suite "compose":
     check uniform(r, 800, 2 * u, 0)
 
   test "tail kept bytes sit at the payload end":
-    let t = Transfer(len: u, srcLen: u, tailMerge: 100, payload: 300)
+    let t = Transfer(staging: sStaged, len: u, srcLen: u, tailMerge: 100, payload: 300)
     var w = filled(u, 0xBB)
     var s = filled(u, 0x55)
     let r = run(t, w, s)
@@ -53,7 +53,7 @@ suite "compose":
     check uniform(r, 400, u, 0)
 
   test "one sector, head and tail: kept, payload, kept, zeros":
-    let t = Transfer(len: u, srcLen: u, dstSkip: 50, headMerge: 50, tailMerge: 70,
+    let t = Transfer(staging: sStaged, len: u, srcLen: u, dstSkip: 50, headMerge: 50, tailMerge: 70,
                      payload: 200)
     var w = filled(u, 0xCC)
     var s = filled(u, 0x55)
@@ -64,7 +64,7 @@ suite "compose":
     check uniform(r, 320, u, 0)
 
   test "source skew: the payload is taken from srcSkip":
-    let t = Transfer(len: u, srcLen: 2 * u, srcSkip: 17, dstSkip: 0, payload: 300)
+    let t = Transfer(staging: sStaged, len: u, srcLen: 2 * u, srcSkip: 17, dstSkip: 0, payload: 300)
     var w = filled(u, 0xEE)
     var s = newSeq[byte](2 * u)
     for i in 0 ..< s.len: s[i] = byte(i mod 251 + 1)
@@ -74,7 +74,7 @@ suite "compose":
 
   test "bytes past what the source returned are zero, not stale stage bytes":
     # payload 100 of a 512 window; the stage beyond 100 holds junk
-    let t = Transfer(len: u, srcLen: u, srcSkip: 3, dstSkip: 0, payload: 100)
+    let t = Transfer(staging: sStaged, len: u, srcLen: u, srcSkip: 3, dstSkip: 0, payload: 100)
     var w = filled(u, 0xEE)
     var s = filled(u, 0x77)
     let r = run(t, w, s)
@@ -82,8 +82,8 @@ suite "compose":
     check uniform(r, 100, u, 0)
 
   test "unstaged: the source read is already in the window, only the pad is cleared":
-    let t = Transfer(len: 2 * u, srcLen: 2 * u, payload: 900)
-    check not t.staged
+    let t = Transfer(staging: sDirect, len: 2 * u, srcLen: 2 * u, payload: 900)
+    check t.staging == sDirect
     var w = filled(2 * u, 0x66)
     var s = filled(1, 0)
     let r = run(t, w, s)
@@ -96,7 +96,7 @@ suite "target reads":
 
   proc cp(srcOff, dstOff, len, oldLen: int64; transfer: int; notrunc: bool): CopyPlan =
     CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len, oldLen: Pos[spDst](oldLen), unit: u,
-             transfer: transfer, notrunc: notrunc, srcEnd: unboundedExtent)
+             transfer: transfer, eof: (if notrunc: eofKeep else: eofTruncate), srcEnd: unboundedExtent)
 
   test "head only: one read of the first unit needing headMerge bytes":
     let ts = all(cp(0, 700, 2000, 4096, 1024, false))
@@ -129,4 +129,4 @@ suite "target reads":
 
   test "nothing kept: no reads":
     let ts = all(cp(0, 0, 2048, 4096, 1024, false))
-    for t in ts: check t.targetReads.len == 0
+    for t in ts: check t.staging == sDirect

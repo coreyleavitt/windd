@@ -70,11 +70,15 @@ import errors, summary
 
 type
   BusType* = enum
-    btUnknown, btScsi, btAtapi, btAta, btFirewire, btSsa, btFibre, btUsb, btRaid,
-    btIscsi, btSas, btSata, btSd, btMmc, btVirtual, btFileBackedVirtual, btSpaces,
-    btNvme, btScm, btUfs
-      ## STORAGE_BUS_TYPE, in the numeric order of the Windows enum, so the
-      ## producer converts with `BusType(value)` where the value is in range.
+    ## STORAGE_BUS_TYPE, in the numeric order of the Windows enum, so the
+    ## producer converts with `BusType(value)` where the value is in range.
+    ## Each member's string is its word in the BUS column.
+    btUnknown = "Unknown", btScsi = "SCSI", btAtapi = "ATAPI", btAta = "ATA",
+    btFirewire = "1394", btSsa = "SSA", btFibre = "Fibre", btUsb = "USB",
+    btRaid = "RAID", btIscsi = "iSCSI", btSas = "SAS", btSata = "SATA",
+    btSd = "SD", btMmc = "MMC", btVirtual = "Virtual",
+    btFileBackedVirtual = "FileVirt", btSpaces = "Spaces", btNvme = "NVMe",
+    btScm = "SCM", btUfs = "UFS"
 
   VolumeInfo* = object
     guidPath*: string                    ## \\?\Volume{GUID}\ as FindFirstVolumeW gives it
@@ -141,29 +145,6 @@ proc extentsByPartition*(volumeDevice: string; parts: openArray[PartitionEntry])
   for p in parts:
     if p.device.len > 0 and cmpIgnoreCase(p.device, volumeDevice) == 0:
       result.add (disk: p.disk, off: p.off, len: p.len)
-
-proc busName*(b: BusType): string =
-  case b
-  of btUnknown: "Unknown"
-  of btScsi: "SCSI"
-  of btAtapi: "ATAPI"
-  of btAta: "ATA"
-  of btFirewire: "1394"
-  of btSsa: "SSA"
-  of btFibre: "Fibre"
-  of btUsb: "USB"
-  of btRaid: "RAID"
-  of btIscsi: "iSCSI"
-  of btSas: "SAS"
-  of btSata: "SATA"
-  of btSd: "SD"
-  of btMmc: "MMC"
-  of btVirtual: "Virtual"
-  of btFileBackedVirtual: "FileVirt"
-  of btSpaces: "Spaces"
-  of btNvme: "NVMe"
-  of btScm: "SCM"
-  of btUfs: "UFS"
 
 proc diskSpelling*(d: DiskInfo): string = "disk:" & $d.number
 
@@ -251,7 +232,7 @@ proc cell(s: string; w: int; a: Align): string =
 proc diskCells(d: DiskInfo): array[11, string] =
   let known = d.size > 0 or d.problem.len == 0
   [diskSpelling(d), (if known: sizeText(d.size) else: "-"),
-   (if known: $d.size else: "-"), busName(d.bus),
+   (if known: $d.size else: "-"), $d.bus,
    (if d.removable: "yes" else: "no"), numOrDash(d.logicalSector),
    numOrDash(d.physicalSector),
    (if d.maxTransfer > 0: sizeText(d.maxTransfer) else: "-"),

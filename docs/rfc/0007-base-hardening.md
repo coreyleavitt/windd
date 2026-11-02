@@ -391,7 +391,7 @@ body  = "ObjectKind (endpoint.nim:33 today, openinfo.nim after s33; the case is 
 [[slice]]
 id    = "s19b"
 title = "String enums where a case maps members to words, part two: IdSource and BusType"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 body  = "IdSource (identity.nim:8; sourceName :56) and BusType (inventory.nim:65; busName :138, 20 arms) become string-valued enums, with a unit test that `$member` equals the words the trace and the list output use. Modules: identity.nim, inventory.nim, tests/unit/t_inventory_render.nim. Output byte-identical; t_trace and t_inventory_render vectors unchanged. Needs: s8, s19a. Gate: tests/unit/t_inventory_render.nim."
 

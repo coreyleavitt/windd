@@ -12,6 +12,7 @@ const
     obFile: "file", obDirectory: "directory", obStorageDevice: "device",
     obNull: "null", obPipe: "pipe", obCharDevice: "char", obAbsent: "absent"]
   roleWords: array[Role, string] = [rSrc: "src", rDst: "dst"]
+  sourceWords: array[IdSource, string] = [idFileId: "fileid", idIndex: "index"]
 
 suite "enum strings are the trace words":
   test "every ObjectKind prints its probe kind word":
@@ -24,6 +25,12 @@ suite "enum strings are the trace words":
       check $r == roleWords[r]
       check flushLine(r) == "flush role=" & roleWords[r]
     check roleNoun == ["source", "target"]
+  test "every IdSource prints the id word of the open line":
+    for s in IdSource:
+      check $s == sourceWords[s]
+      let i = OpenInfo(role: rSrc, spelling: "a", kind: ekFile,
+                       identity: known(FileIdentity(volume: 1, source: s)))
+      check openLine(i).endsWith(" id=" & sourceWords[s])
 
 proc fileId(source: IdSource): Identity =
   known(FileIdentity(volume: 1, source: source))

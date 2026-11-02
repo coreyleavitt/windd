@@ -11,8 +11,8 @@ import std/strutils
 
 type
   IdSource* = enum
-    idFileId  ## FileIdInfo: 64-bit volume serial and 128-bit id
-    idIndex   ## GetFileInformationByHandle: 32-bit serial and 64-bit index (FAT, exFAT)
+    idFileId = "fileid"  ## FileIdInfo: 64-bit volume serial and 128-bit id
+    idIndex = "index"    ## GetFileInformationByHandle: 32-bit serial and 64-bit index (FAT, exFAT)
 
   FileIdentity* = object
     ## The volume serial and file id, plus the stream, so `f` and `f:s`
@@ -59,12 +59,10 @@ func known*(f: FileIdentity): Identity = Identity(kind: idKnown, file: f)
 func unverifiable*(): Identity = Identity(kind: idUnverifiable)
 
 func sourceName*(i: Identity): string =
-  ## The trace's `id=` value: where the identity came from.
+  ## The trace's `id=` value: where the identity came from. An identity that
+  ## is not known has no source, so this wrapper stays for the "none" word.
   case i.kind
-  of idKnown:
-    case i.file.source
-    of idFileId: "fileid"
-    of idIndex: "index"
+  of idKnown: $i.file.source
   of idNotApplicable, idUnverifiable: "none"
 
 func sameFile*(a, b: FileIdentity): bool =

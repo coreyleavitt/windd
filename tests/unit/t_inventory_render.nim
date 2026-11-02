@@ -47,6 +47,26 @@ proc isGuidSpelling(tok, guid: string): bool =
 
 let mib64 = 64'i64 * 1024 * 1024
 
+# The words the list prints in the BUS column, keyed by member: a typo in an
+# enum's string is seen here, and an array keyed by the enum cannot omit one.
+const busWords: array[BusType, string] = [
+  btUnknown: "Unknown", btScsi: "SCSI", btAtapi: "ATAPI", btAta: "ATA",
+  btFirewire: "1394", btSsa: "SSA", btFibre: "Fibre", btUsb: "USB",
+  btRaid: "RAID", btIscsi: "iSCSI", btSas: "SAS", btSata: "SATA", btSd: "SD",
+  btMmc: "MMC", btVirtual: "Virtual", btFileBackedVirtual: "FileVirt",
+  btSpaces: "Spaces", btNvme: "NVMe", btScm: "SCM", btUfs: "UFS"]
+
+suite "BusType strings are the list words":
+  test "every member prints its word and the row carries it":
+    for b in BusType:
+      check $b == busWords[b]
+      let row = rowLines(render(@[disk(1, 64'i64 * 1024 * 1024, bus = b)], 200)).disks[0]
+      check busWords[b] in row.splitWhitespace
+  test "the numeric order is the Windows STORAGE_BUS_TYPE order":
+    check ord(btUsb) == 7
+    check ord(btNvme) == 17
+    check ord(btUfs) == 19
+
 suite "render: shapes":
   test "no disks says so":
     check render(@[], 120) == "no disks found\n"

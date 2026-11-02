@@ -482,7 +482,7 @@ body  = "Kind 6. WINDD_RULES_FULL=1 is set only by `dev.ps1 rules` (dev.ps1#L34-
 [[slice]]
 id    = "w2"
 title = "Wiring audit: a canary proves the push lines bind in the shipped build"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 3. Definition of done item 6 and the rule table name `dev.ps1 build` on a canary worktree; no script or test does it. The windd.nim-root jobs (tests/unit/t_compile_rules.nim#L1937-L1950) cover warning and strict rows only, never raises, tags or func. Add a generateJob (`nim c --compileOnly`) rooted at windd.nim, on a tree carrying a raising proc called from a pure module, which must be refused."
 
@@ -702,7 +702,7 @@ must reject), a named test, or review where no machine check exists.
 | Warnings that matter are errors on src/windd (one row per enabled warning) | s10 | Every build of src/windd | rules.list |
 | A Defect exits 6 with a message and no stack | s2b | Release exe and seam exe, by e2e (runtime, test only) | `t_internal_error` |
 | Runtime checks stay on in the exe | s2b | nim.cfg applies to the release exe, the seam exe and the unit builds; a lint asserts the lines are not in any `@if`, and a build with `--overflowChecks:off` turns the e2e red | `t_internal_error` |
-| The rule set is real: removing a rule turns a gate red | s1 | `t_compile_rules` mutates copies of the real modules (test/CI only) | `t_compile_rules` itself, and `dev.ps1 build` on the canary worktree |
+| The rule set is real: removing a rule turns a gate red | s1 | `t_compile_rules` mutates copies of the real modules (test/CI only) | `t_compile_rules` itself, and its shipped-build canary (w2, 2026-11-02: the `shipped` block, `generateJob` rooted at `windd.nim`, in the gate on every run, not `dev.ps1 build` on a worktree) |
 | A decorator forwards every base method | s32 | By construction in every build: each base method's default forwards to `inner`, so an omitted override forwards. That a new base method's default carries the forward is review | `t_faultmethods`' behavioural vectors (a decorator with no overrides) |
 | The target-open decision is a pure table | s31, s14a | Every build once s14a moves `openplan`'s imports and adds its tags row (`raises: []` from s6c) | `t_open_plan` (the unit vectors), rules.list (the tags row) |
 | The non-cancellable shield covers the region it names | s30b | **Test only.** A hook inside the write probe asserts `shielded > 0` on a hand-built signal | `t_probe_shield` |
@@ -770,7 +770,7 @@ certified sha (gates never run in the live checkout):
 5. The full container gate (`dev.ps1 test`, every test file, from a
    worktree at the certified sha) is green, and `host.yml` is dispatched
    green at that sha, after the interim dispatches named in Testing.
-6. s1's canary holds: `dev.ps1 build` fails on the mutated worktree it names.
+6. s1's canary holds: the shipped-build block of `t_compile_rules` (w2, 2026-11-02; it replaces a `dev.ps1 build` on a canary worktree, which no script ran) refuses a raise, a tag and a side effect in a pure module the exe calls, rooted at `src/windd.nim` with the release flags, and compiles the unmutated tree.
 7. Every finding in the Gating table is closed in `docs/rfc/0001-review.md`
    by the slice that owns it.
 8. `/wiring-audit` then flips `wiring`.
@@ -1091,10 +1091,21 @@ rules` target) and is the Definition-of-done run. s1 records both measured
 wall times and states them against the runner's per-file timeout
 (`WINDD_TEST_TIMEOUT_SEC`, default 300 s, `tools/container.ps1:86-111`) and
 `host.yml`'s 20-minute container step (`host.yml:34`), raising a limit or
-splitting a `dev.ps1` target if either is exceeded. A canary outside the
-harness: `dev.ps1 build` on a worktree carrying one mutation must fail, which
-proves the push lines bind in the shipped build and not only under `nim
-check`.
+splitting a `dev.ps1` target if either is exceeded. A canary
+inside the harness (corrected 2026-11-02 by w2; it was `dev.ps1 build` on a
+worktree carrying one mutation, which no script ran): a block of
+`t_compile_rules`, in the gate on every run, generates code
+(`generateJob`, `nim c --compileOnly`) from the real `src/windd.nim` with the
+release flags, on a copied tree carrying a raise, a tag-carrying effect and a
+side effect in a listed `func` of `errors.nim`, each in a routine the exe
+calls. Each must be refused with its rule's message, and the unmutated copy
+compiles under the same job. This proves the push lines bind in the shipped
+build and not only under `nim check`. The two jobs (control and mutated) took
+3.1 to 3.9 s together in the container, so they stay in the gate. A tags
+mutant cannot be a bare `getEnv` call in a `func` (the func rule then also
+fires on it), so it calls a helper declared `{.tags: [ReadEnvEffect].}`.
+Taking the push line, or the `func` keyword, off `errors.nim` turned each
+mutant red (the three lines named `no message with ...`).
 
 **A4 — `func` on the pure set (s7, s8).** The pure functions named in the
 slices become `func`, so a side effect in them is a compile error (this

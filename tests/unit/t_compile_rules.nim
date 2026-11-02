@@ -2293,6 +2293,51 @@ suite "the rules hold on the real sources":
     job.args[^1] = tree / "cfScopeRoot.nim"
     jobs.add job
 
+  # The push lines bind in the shipped build (RFC-0007 w2): the exe's own root, through
+  # code generation with the release flags, on a tree carrying one fault of each rule
+  # kind in errors.nim, each in a routine windd.nim calls so that no pruning of the
+  # unused can hide it. Each is refused for its rule's own message; the unmutated copy
+  # compiles under the same job, so a copy broken some other way cannot pass.
+  block shipped:
+    let exeRoot = proc(label, tree: string): Job =
+      result = generateJob(label, tree, "errors.nim")
+      result.args[^1] = tree / "src" / "windd.nim"
+    let control = copyTree("shippedControl")
+    mustPass.incl jobs.len
+    jobs.add exeRoot("the shipped build of the unmutated tree compiles", control)
+
+    let tree = copyTree("shipped")
+    let path = tree / "src" / "windd" / "errors.nim"
+    var lines = readFile(path).splitLines
+    # Each fault goes on the line after the signature of a routine the exe calls. The
+    # func's helper carries the side effect and sits before the signature, because the
+    # compiler reports the func and not the helper.
+    proc declaredAt(name: string): int =
+      lines.findIt(it.code.declaresRoutine("func", name) or it.code.declaresRoutine("proc", name))
+    for (routine, fault) in [
+        ("internalErrorMessage", "  cfShippedFuncHelper()"),
+        ("badArgumentMsg", "  cfShippedTagsHelper()"),
+        ("exitCode", "  if true: raise newException(IOError, \"cfShippedRaises\")")]:
+      let at = declaredAt(routine)
+      doAssert at >= 0 and lines[at].code.strip.endsWith("="), routine
+      lines.insert(fault, at + 1)
+    let sig = declaredAt("internalErrorMessage")
+    lines.insert("proc cfShippedFuncHelper() {.sideEffect.} = discard", sig)
+    lines.insert("proc cfShippedTagsHelper() {.tags: [ReadEnvEffect].} = discard", sig)
+    lines.insert("import std/envvars", lines.findIt(it.startsWith("{.push")))
+    writeFile(path, lines.join("\n"))
+    # Where each fault is is read back from the written file.
+    let at = lines.findIt(it.startsWith("proc cfShippedFuncHelper()")) + 1
+    let found = @[
+      Mutant(id: "cfShippedFunc", expected: "can have side effects", named: "internalErrorMessage",
+             first: at, last: at + 2),
+      Mutant(id: "cfShippedTags", expected: "can have an unlisted effect: ReadEnvEffect",
+             first: lines.find("  cfShippedTagsHelper()") + 1, last: lines.find("  cfShippedTagsHelper()") + 1),
+      Mutant(id: "cfShippedRaises", expected: "can raise an unlisted exception: ref IOError",
+             first: lines.findIt("cfShippedRaises" in it) + 1, last: lines.findIt("cfShippedRaises" in it) + 1)]
+    expected[jobs.len] = ("errors.nim", found)
+    jobs.add exeRoot("the shipped build refuses a raise, a tag and a side effect in a pure module", tree)
+
   let runs = runAll(jobs)
 
   test "every unmutated module and fact fixture passes, and every mutant passes once its rule is gone":

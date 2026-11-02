@@ -449,7 +449,7 @@ id    = "s27a"
 title = "Outcome as one value: bytesIn, bytesOut, ending = ended | stopped | failed(err); the flush stays in cli"
 state = "done"
 gate  = "tests/unit/t_errors_render.nim"
-body  = "A declared mechanical sweep. `Outcome = {bytesIn, bytesOut, ending: ended | stopped | failed(err)}`; with s29b's Setback already carrying the stop, the remaining work is folding `error`, `stopped` and the early-end flag into `ending`. `flushFailed` stays OUTSIDE Outcome: the conv=fsync flush runs in cli after `copy` returns (cli.nim:221-234), so the engine cannot know it. `copyClass` (errors.nim:70-77) already takes `(copyErr, flushErr, earlyEnd)`; it is re-signed as `copyClass(ending, flushErr)` and its truth table is unchanged (3 beats 4; a flush failure is 3; the error wins over a flush failure). Commit 406d4df removed the stopped-flush arm: a stop skips the flush, so no stop-plus-flush vector is added. Modules: outcome.nim, errors.nim, summary.nim, engine.nim, cli.nim, tests/unit/t_errors_render.nim. Needs: s11a2, s8, s22b, s29b. Gate: tests/unit/t_errors_render.nim."
+body  = "A declared mechanical sweep. `Outcome = {bytesIn, bytesOut, ending: ended | stopped | failed(err)}`; with s29b's Setback already carrying the stop, the remaining work is folding `error`, `stopped` and the early-end flag into `ending`. `flushFailed` stays OUTSIDE Outcome: the conv=fsync flush runs in cli after `copy` returns (cli.nim:221-234), so the engine cannot know it. `copyClass` (errors.nim:70-77) already takes `(copyErr, flushErr, earlyEnd)`; it is re-signed as `copyClass(ending, flushErr)` and its truth table is unchanged (3 beats 4; a flush failure is 3; the error wins over a flush failure). Commit 406d4df removed a stopped-flush test, but a stop does not skip the flush: cli flushes whatever the copy's status, so a stop and a flush failure can meet, and the answer is 3. Modules: outcome.nim, errors.nim, summary.nim, engine.nim, cli.nim, tests/unit/t_errors_render.nim. Needs: s11a2, s8, s22b, s29b. Gate: tests/unit/t_errors_render.nim."
 
 [[slice]]
 id    = "s27b"
@@ -1355,8 +1355,8 @@ stopped | failed(err)}` (s27a). `flushFailed` stays OUTSIDE Outcome: the
 `conv=fsync` flush runs in cli after `copy` returns (`cli.nim:221-234`), so the
 engine does not know it; `copyClass` already takes the flush error beside the
 copy error (`errors.nim:70-77`) and is re-signed as `copyClass(ending,
-flushErr)` with its truth table unchanged; there is no stop-plus-flush vector,
-because a stop skips the flush. `probe.filesystemObject` (`probe.nim:24`; its
+flushErr)` with its truth table unchanged; a stop does not skip the flush, so
+a stop and a flush failure can meet and the answer is 3. `probe.filesystemObject` (`probe.nim:24`; its
 `Result[Option[bool], WinddError]` alias at `:22`) returns an enum in place of
 the inner `Option[bool]` (s27b); `PlanRequest.transferSize` without the 0
 sentinel (`plan.nim:13`) (s27c). Prefixed enum clashes (`hk*`, `ek*`) are

@@ -161,8 +161,8 @@ func failureClass*(e: WinddError): ExitClass =
 func copyClass*(ending: Ending; flushErr: Option[WinddError]): ExitClass =
   ## The class of a finished copy, each error classified once: the copy's
   ## error; else the final flush's (a failed flush is 3 and beats an interrupt);
-  ## else 4 if the engine stopped; else 0. A stop skips the flush, so a stop
-  ## and a flush error never meet.
+  ## else 4 if the engine stopped; else 0. The CLI flushes whatever the copy's
+  ## status, so a stop and a flush error can meet, and the answer is 3.
   case ending.kind
   of ekFailed: failureClass(ending.error)
   of ekStopped:

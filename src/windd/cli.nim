@@ -199,7 +199,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
     return usageFail(planRefusalText(p.error, a.src, a.dst, opened.get.created))
   tr.traceXfer(p.get.transfer)
   let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
-                       a.status == stNone)
+                       a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
 
   # Copy.
@@ -208,7 +208,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
   var seen = 0'i64
   let width = consoleWidth(sErr)
   var obs: Observer
-  if a.status == stProgress:
+  if a.status == some(stProgress):
     obs = proc (dstOff: int64; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
@@ -236,7 +236,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
   # a failure above (exit 3) wins over the interrupt.
   let code = exitCode(copyClass(outcome.error, flushErr, outcome.stopped))
   # GNU prints the statistics after a mid-copy error too, after the message.
-  if a.status != stNone: emit(sErr, notices)
+  if a.status != some(stNone): emit(sErr, notices)
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))
   code
 

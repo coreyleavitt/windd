@@ -14,37 +14,16 @@ type Doc* = tuple[name, example, text: string]
   ## `name` as printed; `example` is one operand that must parse (empty for
   ## `if=` and `of=`, which every copy carries); `text` is the explanation.
 
-const
-  acceptedOperands*: array[29, Doc] = [
-    ("if=SOURCE", "", "source: a file, or an endpoint spelling (below)"),
-    ("of=TARGET", "", "target: a file, or nul"),
-    ("bs=N", "bs=512", "block size for input and output (default 512)"),
-    ("ibs=N", "ibs=512", "input block size (bs= overrides)"),
-    ("obs=N", "obs=512", "output block size (bs= overrides)"),
-    ("count=N", "count=1", "copy N input blocks"),
-    ("skip=N", "skip=0", "skip N input blocks"),
-    ("seek=N", "seek=0", "seek N output blocks into the target"),
-    ("iflag=skip_bytes", "iflag=skip_bytes", "skip= counts bytes"),
-    ("iflag=count_bytes", "iflag=count_bytes", "count= counts bytes"),
-    ("iflag=direct", "iflag=direct", "require unbuffered I/O on the source (fail rather than fall back)"),
-    ("iflag=fullblock", "iflag=fullblock", "accepted, no effect (reads are always full)"),
-    ("iflag=nocache", "iflag=nocache", "accepted, no effect"),
-    ("oflag=seek_bytes", "oflag=seek_bytes", "seek= counts bytes"),
-    ("oflag=sync", "oflag=sync", "open the target write-through"),
-    ("oflag=dsync", "oflag=dsync", "open the target write-through"),
-    ("oflag=direct", "oflag=direct", "require unbuffered I/O on the target (fail rather than fall back)"),
-    ("oflag=nocache", "oflag=nocache", "accepted, no effect"),
-    ("conv=notrunc", "conv=notrunc", "do not shorten the target"),
-    ("conv=excl", "conv=excl", "fail if the target exists"),
-    ("conv=nocreat", "conv=nocreat", "fail if the target does not exist"),
-    ("conv=fsync", "conv=fsync", "flush the target once, at the end"),
-    ("conv=fdatasync", "conv=fdatasync", "same as fsync"),
-    ("status=progress", "status=progress", "show progress on stderr"),
-    ("status=noxfer", "status=noxfer", "omit the final transfer line"),
-    ("status=none", "status=none", "print nothing but errors"),
-    ("--transfer-size=N", "--transfer-size=65536", "I/O transfer size in bytes (a multiple of the sector size)"),
-    ("--help", "--help", "show this text"),
-    ("--version", "--version", "show the version")]
+func operandDocs(): seq[Doc] =
+  ## One line per accepted spelling, in operand order: an operand with its own
+  ## line gives it, a flag operand gives a line for each spelling it accepts.
+  result = @[]
+  for op in Operand:
+    let row = operandRows[op]
+    if row.name.len > 0: result.add (row.name, row.example, row.text)
+    else: result.add flagLines(op)
+
+let acceptedOperands* = operandDocs()
 
 const acceptedCommands*: array[1, Doc] = [
   ("list", "list", "list disks and volumes with the disk:N / vol:X spelling to paste (no elevation needed)")]

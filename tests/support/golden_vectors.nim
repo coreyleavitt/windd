@@ -268,16 +268,16 @@ proc codedVectors(): seq[Vector] =
 proc summaryVectors(): seq[Vector] =
   func secs(s: float): Duration = initDuration(milliseconds = int(s * 1000))
   for (name, bytes, ibs, obs, elapsed, status) in [
-      ("default", 3 * 512 + 17'i64, 512, 512, secs(2), stDefault),
-      ("unequal-blocks", 9000'i64, 512, 4096, secs(1), stDefault),
-      ("noxfer", 4096'i64, 512, 512, secs(1), stNoxfer),
-      ("none", 4096'i64, 512, 512, secs(1), stNone),
-      ("zero-bytes-no-time", 0'i64, 512, 512, DurationZero, stDefault),
-      ("one-byte", 1'i64, 512, 512, secs(1), stDefault),
-      ("below-a-kilobyte", 999'i64, 512, 512, secs(1), stDefault),
-      ("kilobyte-only-si", 1000'i64, 512, 512, secs(1), stDefault),
-      ("fractional-seconds", 1048576'i64, 4096, 4096, secs(1.5), stDefault),
-      ("gibibytes", 5368709137'i64, 1048576, 1048576, secs(90), stDefault)]:
+      ("default", 3 * 512 + 17'i64, 512, 512, secs(2), none(Status)),
+      ("unequal-blocks", 9000'i64, 512, 4096, secs(1), none(Status)),
+      ("noxfer", 4096'i64, 512, 512, secs(1), some(stNoxfer)),
+      ("none", 4096'i64, 512, 512, secs(1), some(stNone)),
+      ("zero-bytes-no-time", 0'i64, 512, 512, DurationZero, none(Status)),
+      ("one-byte", 1'i64, 512, 512, secs(1), none(Status)),
+      ("below-a-kilobyte", 999'i64, 512, 512, secs(1), none(Status)),
+      ("kilobyte-only-si", 1000'i64, 512, 512, secs(1), none(Status)),
+      ("fractional-seconds", 1048576'i64, 4096, 4096, secs(1.5), none(Status)),
+      ("gibibytes", 5368709137'i64, 1048576, 1048576, secs(90), none(Status))]:
     result.add ("summary-" & name,
                 render(Outcome(bytesIn: bytes, bytesOut: bytes), ibs, obs, elapsed, status))
 

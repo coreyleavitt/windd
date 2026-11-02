@@ -22,11 +22,55 @@ import plan, probetypes
 type
   SizeError* = enum seInvalid, seOverflow
 
-  IFlag* = enum ifSkipBytes, ifCountBytes, ifDirect, ifFullblock, ifNocache
-  OFlag* = enum ofSeekBytes, ofSync, ofDsync, ofDirect, ofNocache
-  Conv* = enum cvNotrunc, cvExcl, cvNocreat, cvFsync, cvFdatasync
-  Status* = enum stDefault, stProgress, stNoxfer, stNone
+  # Each flag enum lists every spelling dd knows, in the spelling the operand
+  # takes: `$member` is what is typed. A spelling windd does not accept still has
+  # a member, so its row says why; a spelling no row names is just invalid.
+  IFlag* = enum
+    ifSkipBytes = "skip_bytes", ifCountBytes = "count_bytes", ifDirect = "direct",
+    ifFullblock = "fullblock", ifNocache = "nocache"
+  OFlag* = enum
+    ofSeekBytes = "seek_bytes", ofSync = "sync", ofDsync = "dsync", ofDirect = "direct",
+    ofNocache = "nocache", ofAppend = "append"
+  Conv* = enum
+    cvNotrunc = "notrunc", cvExcl = "excl", cvNocreat = "nocreat", cvFsync = "fsync",
+    cvFdatasync = "fdatasync", cvNoerror = "noerror", cvSync = "sync", cvSparse = "sparse",
+    cvAscii = "ascii", cvEbcdic = "ebcdic", cvIbm = "ibm", cvBlock = "block",
+    cvUnblock = "unblock", cvLcase = "lcase", cvUcase = "ucase", cvSwab = "swab"
+  Status* = enum
+    stProgress = "progress", stNoxfer = "noxfer", stNone = "none"
   Action* = enum aCopy, aHelp, aVersion, aList
+
+  Operand* = enum
+    ## Every operand the copy form takes, spelled as typed. The parse loop is a
+    ## `case` over it and `operandRows` is indexed by it, so a new operand needs both.
+    opIf = "if", opOf = "of", opBs = "bs", opIbs = "ibs", opObs = "obs",
+    opCount = "count", opSkip = "skip", opSeek = "seek", opIflag = "iflag",
+    opOflag = "oflag", opConv = "conv", opStatus = "status",
+    opTransferSize = "--transfer-size", opHelp = "--help", opVersion = "--version"
+
+  SupportKind* = enum supported, planned, outOfScope
+  Support* = object
+    ## What windd does with a spelling. A planned one names the RFC that will
+    ## take it and its topic: the refusal message says both.
+    case kind*: SupportKind
+    of supported, outOfScope: discard
+    of planned:
+      rfc*: int
+      topic*: string
+
+  Row* = object
+    ## One spelling's row. `doc` is the help line of a supported spelling; a
+    ## refused one is described by the refusal it gives, and has no help line.
+    doc*: string
+    support*: Support
+
+  FlagSpec*[T: enum] = object
+    ## How one flag operand reads its comma list: `noun` heads the message for a
+    ## spelling no row names, `multi` is whether the members accumulate (a set) or
+    ## the last one wins (a single value).
+    noun*: string
+    rows*: array[T, Row]
+    multi*: bool
 
   Operands* = object
     action*: Action
@@ -37,7 +81,7 @@ type
     iflag*: set[IFlag]
     oflag*: set[OFlag]
     conv*: set[Conv]
-    status*: Status
+    status*: Option[Status]        # none: the operand was not given
     transferSize*: Option[int64]   # --transfer-size, bytes
 
   UsageError* = object
@@ -45,12 +89,6 @@ type
     showUsage*: bool               # false for a refusal, which is its own full answer
 
 const
-  usageSynopsis* =
-    "usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]\n" &
-    "             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]\n" &
-    "             [--transfer-size=N]\n" &
-    "       windd list\n" &
-    "       windd --help | --version"
   defaultBlock = 512'i64
   maxTransferSize* = 1'i64 shl 40
   maxByteOffset = 1'i64 shl 62     # keeps plan arithmetic clear of int64 overflow
@@ -175,32 +213,157 @@ func parseGnuSize*(str: string): Result[int64, SizeError] =
 
 # ---- refusals -------------------------------------------------------------
 
-type Owner = object
-  rfc, topic: string     # empty rfc: out of scope
-
 const
-  noerror = Owner(rfc: "0005", topic: "rescue reads")
-  streams = Owner(rfc: "0006", topic: "streams and images")
-  outOfScope = Owner()
-  convRefusals = [
-    ("noerror", noerror), ("sync", noerror), ("sparse", streams),
-    ("ascii", outOfScope), ("ebcdic", outOfScope), ("ibm", outOfScope),
-    ("block", outOfScope), ("unblock", outOfScope), ("lcase", outOfScope),
-    ("ucase", outOfScope), ("swab", outOfScope)]
-  oflagRefusals = [("append", outOfScope)]
+  yes = Support(kind: supported)
+  rescue = Support(kind: planned, rfc: 5, topic: "rescue reads")
+  streams = Support(kind: planned, rfc: 6, topic: "streams and images")
+  never = Support(kind: outOfScope)
 
-proc refusalFor(operand, value: string; table: openArray[(string, Owner)]): Option[string] =
-  result = none(string)
-  for (name, owner) in table:
-    if value == name:
-      let spelled = operand & "=" & value
-      return some(
-        if owner.rfc.len == 0: spelled & " is out of scope for windd"
-        else: spelled & " is not supported yet (planned: RFC-" & owner.rfc & ", " &
-              owner.topic & ")")
+  # One row for every member: an array indexed by the enum is a compile error with
+  # a member missing. A refused spelling is a refusal (no synopsis), whatever else
+  # it is; a spelling no member names is a usage error.
+  iflagSpec = FlagSpec[IFlag](noun: "invalid input flag", multi: true, rows: [
+    ifSkipBytes: Row(doc: "skip= counts bytes", support: yes),
+    ifCountBytes: Row(doc: "count= counts bytes", support: yes),
+    ifDirect: Row(doc: "require unbuffered I/O on the source (fail rather than fall back)",
+                  support: yes),
+    ifFullblock: Row(doc: "accepted, no effect (reads are always full)", support: yes),
+    ifNocache: Row(doc: "accepted, no effect", support: yes)])
+  oflagSpec = FlagSpec[OFlag](noun: "invalid output flag", multi: true, rows: [
+    ofSeekBytes: Row(doc: "seek= counts bytes", support: yes),
+    ofSync: Row(doc: "open the target write-through", support: yes),
+    ofDsync: Row(doc: "open the target write-through", support: yes),
+    ofDirect: Row(doc: "require unbuffered I/O on the target (fail rather than fall back)",
+                  support: yes),
+    ofNocache: Row(doc: "accepted, no effect", support: yes),
+    ofAppend: Row(support: never)])
+  convSpec = FlagSpec[Conv](noun: "invalid conversion", multi: true, rows: [
+    cvNotrunc: Row(doc: "do not shorten the target", support: yes),
+    cvExcl: Row(doc: "fail if the target exists", support: yes),
+    cvNocreat: Row(doc: "fail if the target does not exist", support: yes),
+    cvFsync: Row(doc: "flush the target once, at the end", support: yes),
+    cvFdatasync: Row(doc: "same as fsync", support: yes),
+    cvNoerror: Row(support: rescue),
+    cvSync: Row(support: rescue),
+    cvSparse: Row(support: streams),
+    cvAscii: Row(support: never),
+    cvEbcdic: Row(support: never),
+    cvIbm: Row(support: never),
+    cvBlock: Row(support: never),
+    cvUnblock: Row(support: never),
+    cvLcase: Row(support: never),
+    cvUcase: Row(support: never),
+    cvSwab: Row(support: never)])
+  statusSpec = FlagSpec[Status](noun: "invalid status level", multi: false, rows: [
+    stProgress: Row(doc: "show progress on stderr", support: yes),
+    stNoxfer: Row(doc: "omit the final transfer line", support: yes),
+    stNone: Row(doc: "print nothing but errors", support: yes)])
+
+type OperandRow* = object
+  ## An operand's place in the synopsis and in help. `usage` is its token in the
+  ## synopsis (empty: the last line names it); `name`, `example` and `text` are
+  ## its help line, where `example` is one spelling that must parse (empty for
+  ## `if=` and `of=`, which every copy carries). An operand whose values are
+  ## flags has no `name`: help lists one line per flag spelling it accepts.
+  usage*, name*, example*, text*: string
+
+const operandRows*: array[Operand, OperandRow] = [
+  opIf: OperandRow(usage: "if=<source>", name: "if=SOURCE",
+                   text: "source: a file, or an endpoint spelling (below)"),
+  opOf: OperandRow(usage: "of=<target>", name: "of=TARGET",
+                   text: "target: a file, or nul"),
+  opBs: OperandRow(usage: "[bs=N]", name: "bs=N", example: "bs=512",
+                   text: "block size for input and output (default 512)"),
+  opIbs: OperandRow(usage: "[ibs=N]", name: "ibs=N", example: "ibs=512",
+                    text: "input block size (bs= overrides)"),
+  opObs: OperandRow(usage: "[obs=N]", name: "obs=N", example: "obs=512",
+                    text: "output block size (bs= overrides)"),
+  opCount: OperandRow(usage: "[count=N]", name: "count=N", example: "count=1",
+                      text: "copy N input blocks"),
+  opSkip: OperandRow(usage: "[skip=N]", name: "skip=N", example: "skip=0",
+                     text: "skip N input blocks"),
+  opSeek: OperandRow(usage: "[seek=N]", name: "seek=N", example: "seek=0",
+                     text: "seek N output blocks into the target"),
+  opIflag: OperandRow(usage: "[iflag=FLAGS]"),
+  opOflag: OperandRow(usage: "[oflag=FLAGS]"),
+  opConv: OperandRow(usage: "[conv=CONVS]"),
+  opStatus: OperandRow(usage: "[status=LEVEL]"),
+  opTransferSize: OperandRow(usage: "[--transfer-size=N]", name: "--transfer-size=N",
+                             example: "--transfer-size=65536",
+                             text: "I/O transfer size in bytes (a multiple of the sector size)"),
+  opHelp: OperandRow(name: "--help", example: "--help", text: "show this text"),
+  opVersion: OperandRow(name: "--version", example: "--version", text: "show the version")]
+
+const synopsisWidth = 80
+
+func buildSynopsis(): string =
+  ## The copy form's tokens in operand order, wrapped under the first at
+  ## `synopsisWidth`, then the two commands.
+  result = "usage: windd"
+  var width = result.len
+  for op in Operand:
+    let token = operandRows[op].usage
+    if token.len == 0: continue
+    if width + 1 + token.len > synopsisWidth:
+      result.add "\n             " & token
+      width = 13 + token.len
+    else:
+      result.add " " & token
+      width += 1 + token.len
+  result.add "\n       windd list\n       windd --help | --version"
+
+let usageSynopsis* = buildSynopsis()
+
+type FlagDoc* = tuple[name, example, text: string]
+
+func flagDocs[T: enum](op: Operand; spec: FlagSpec[T]): seq[FlagDoc] =
+  result = @[]
+  for m in T:
+    if spec.rows[m].support.kind == supported:
+      let spelled = $op & "=" & $m
+      result.add (spelled, spelled, spec.rows[m].doc)
+
+func flagLines*(op: Operand): seq[FlagDoc] =
+  ## The help lines of a flag operand: one per spelling it accepts, in the order
+  ## of its enum. Empty for an operand with a line of its own.
+  case op
+  of opIflag: flagDocs(op, iflagSpec)
+  of opOflag: flagDocs(op, oflagSpec)
+  of opConv: flagDocs(op, convSpec)
+  of opStatus: flagDocs(op, statusSpec)
+  else: @[]
 
 proc usageErr(msg: string): UsageError = UsageError(msg: msg, showUsage: true)
 proc refusalErr(msg: string): UsageError = UsageError(msg: msg, showUsage: false)
+
+func parseFlags[T: enum](spec: FlagSpec[T]; op: Operand;
+                         value: string): Result[set[T], UsageError] =
+  ## A comma list read against the enum's spellings, whole strings only. The
+  ## first item that is refused or unknown reports, so the error is item by item.
+  var got: set[T] = {}
+  for f in value.split(','):
+    var known = false
+    for m in T:
+      if $m != f: continue
+      known = true
+      let row = spec.rows[m]
+      let spelled = $op & "=" & f
+      case row.support.kind
+      of supported:
+        if spec.multi: got.incl m else: got = {m}
+      of planned:
+        return err(refusalErr(spelled & " is not supported yet (planned: RFC-" &
+                              intToStr(row.support.rfc, 4) & ", " & row.support.topic & ")"))
+      of outOfScope:
+        return err(refusalErr(spelled & " is out of scope for windd"))
+      break
+    if not known: return err(usageErr(spec.noun & ": " & f))
+  ok(got)
+
+func operandNamed(name: string): Option[Operand] =
+  result = none(Operand)
+  for op in Operand:
+    if $op == name: return some(op)
 
 # ---- parse ----------------------------------------------------------------
 
@@ -231,93 +394,67 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
   var skipB, seekB, countB = false
 
   for arg in args:
-    case arg
-    of "--help": return ok(Operands(action: aHelp))
-    of "--version": return ok(Operands(action: aVersion))
-    else: discard
+    let eq = arg.find('=')
+    let name = if eq < 0: arg else: arg[0 ..< eq]
+    let val = if eq < 0: "" else: arg[eq + 1 .. ^1]
+    let known = operandNamed(name)
+    # --help and --version stand alone; every other operand carries `=value`. Any
+    # other shape is no operand, and one that opens with `--` is called an option.
+    if known.isNone or (known.get in {opHelp, opVersion}) != (eq < 0):
+      return err(usageErr(
+        if arg.startsWith("--"): "unrecognized option '" & arg & "'"
+        else: "unrecognized operand '" & arg & "'"))
+    let op = known.get
 
-    if arg.startsWith("--transfer-size="):
-      let v = arg["--transfer-size=".len .. ^1]
-      let n = parseNumber("--transfer-size", v, 1)
+    case op
+    of opHelp: return ok(Operands(action: aHelp))
+    of opVersion: return ok(Operands(action: aVersion))
+    of opTransferSize:
+      let n = parseNumber(name, val, 1)
       if n.isErr: return err(n.error)
       if n.get > maxTransferSize:
-        return err(usageErr("number too large: --transfer-size=" & v))
+        return err(usageErr("number too large: --transfer-size=" & val))
       o.transferSize = some(n.get)
-      continue
-    if arg.startsWith("--"):
-      return err(usageErr("unrecognized option '" & arg & "'"))
-
-    let eq = arg.find('=')
-    if eq < 0:
-      return err(usageErr("unrecognized operand '" & arg & "'"))
-    let name = arg[0 ..< eq]
-    let val = arg[eq + 1 .. ^1]
-
-    case name
-    of "if":
+    of opIf:
       if val.len == 0: return err(usageErr("if= needs a value"))
       o.src = val
       haveSrc = true
-    of "of":
+    of opOf:
       if val.len == 0: return err(usageErr("of= needs a value"))
       o.dst = val
       haveDst = true
-    of "bs", "ibs", "obs":
+    of opBs, opIbs, opObs:
       let n = parseNumber(name, val, 1)
       if n.isErr: return err(n.error)
-      case name
-      of "bs": bs = some(n.get)
-      of "ibs": ibs = some(n.get)
+      case op
+      of opBs: bs = some(n.get)
+      of opIbs: ibs = some(n.get)
       else: obs = some(n.get)
-    of "skip", "seek", "count":
+    of opSkip, opSeek, opCount:
       let n = parseNumber(name, val, 0)
       if n.isErr: return err(n.error)
       # GNU: a value containing 'B' (as in 1kB, 4MiB) counts bytes, not records.
       let bytes = 'B' in val
-      case name
-      of "skip": (o.skip = n.get; skipB = bytes)
-      of "seek": (o.seek = n.get; seekB = bytes)
+      case op
+      of opSkip: (o.skip = n.get; skipB = bytes)
+      of opSeek: (o.seek = n.get; seekB = bytes)
       else: (o.count = some(n.get); countB = bytes)
-    of "iflag":
-      for f in val.split(','):
-        case f
-        of "skip_bytes": o.iflag.incl ifSkipBytes
-        of "count_bytes": o.iflag.incl ifCountBytes
-        of "direct": o.iflag.incl ifDirect
-        of "fullblock": o.iflag.incl ifFullblock
-        of "nocache": o.iflag.incl ifNocache
-        else: return err(usageErr("invalid input flag: " & f))
-    of "oflag":
-      for f in val.split(','):
-        let r = refusalFor("oflag", f, oflagRefusals)
-        if r.isSome: return err(refusalErr(r.get))
-        case f
-        of "seek_bytes": o.oflag.incl ofSeekBytes
-        of "sync": o.oflag.incl ofSync
-        of "dsync": o.oflag.incl ofDsync
-        of "direct": o.oflag.incl ofDirect
-        of "nocache": o.oflag.incl ofNocache
-        else: return err(usageErr("invalid output flag: " & f))
-    of "conv":
-      for f in val.split(','):
-        let r = refusalFor("conv", f, convRefusals)
-        if r.isSome: return err(refusalErr(r.get))
-        case f
-        of "notrunc": o.conv.incl cvNotrunc
-        of "excl": o.conv.incl cvExcl
-        of "nocreat": o.conv.incl cvNocreat
-        of "fsync": o.conv.incl cvFsync
-        of "fdatasync": o.conv.incl cvFdatasync
-        else: return err(usageErr("invalid conversion: " & f))
-    of "status":
-      for f in val.split(','):
-        case f
-        of "progress": o.status = stProgress
-        of "noxfer": o.status = stNoxfer
-        of "none": o.status = stNone
-        else: return err(usageErr("invalid status level: " & f))
-    else:
-      return err(usageErr("unrecognized operand '" & arg & "'"))
+    of opIflag:
+      let r = parseFlags(iflagSpec, op, val)
+      if r.isErr: return err(r.error)
+      o.iflag = o.iflag + r.get
+    of opOflag:
+      let r = parseFlags(oflagSpec, op, val)
+      if r.isErr: return err(r.error)
+      o.oflag = o.oflag + r.get
+    of opConv:
+      let r = parseFlags(convSpec, op, val)
+      if r.isErr: return err(r.error)
+      o.conv = o.conv + r.get
+    of opStatus:
+      let r = parseFlags(statusSpec, op, val)
+      if r.isErr: return err(r.error)
+      for s in r.get: o.status = some(s)
 
   if not haveSrc:
     return err(usageErr("missing if= (reading standard input is planned: " &

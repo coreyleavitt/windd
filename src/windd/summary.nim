@@ -9,7 +9,7 @@
 include "warnings.inc"
 include "strict.inc"
 
-import std/times
+import std/[options, times]
 import operands, outcome
 
 {.push raises: [], tags: [].}
@@ -138,14 +138,14 @@ func transferLine*(bytes: int64; elapsed: Duration; progress = false): string =
   else:
     $w & " bytes (" & si & ", " & iec & ") copied, " & secs & ", " & rate
 
-func render*(o: Outcome; ibs, obs: int; elapsed: Duration; status: Status): string =
+func render*(o: Outcome; ibs, obs: int; elapsed: Duration; status: Option[Status]): string =
   ## print_stats: records in and out, then the transfer line. Records are
   ## counted as GNU would have by reading in ibs units and writing in obs
   ## units: full blocks plus at most one partial.
-  if status == stNone: return ""
+  if status == some(stNone): return ""
   let r = records(o.bytesIn, ibs)
   let w = records(o.bytesOut, obs)
   result = $r.full & "+" & $r.partial & " records in\n" &
            $w.full & "+" & $w.partial & " records out\n"
-  if status != stNoxfer:
+  if status != some(stNoxfer):
     result.add transferLine(o.bytesOut, elapsed) & "\n"

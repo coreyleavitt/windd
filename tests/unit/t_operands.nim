@@ -3,7 +3,7 @@
 
 import std/[options, unittest]
 import vendor/results
-import windd/[operands, plan, probetypes]
+import windd/[help, operands, plan, probetypes]
 
 const
   KiB = 1024'i64
@@ -125,7 +125,7 @@ suite "accepted operands":
     check o.skip == 3
     check o.seek == 4
     check o.count == some(5'i64)
-    check o.status == stDefault
+    check o.status.isNone
     check o.transferSize.isNone
 
   test "defaults: ibs and obs are 512, count is unbounded":
@@ -163,13 +163,13 @@ suite "accepted operands":
     check o.iflag == {ifSkipBytes, ifCountBytes, ifFullblock, ifNocache}
     check o.oflag == {ofSeekBytes, ofSync, ofDsync, ofDirect}
     check o.conv == {cvNotrunc, cvFsync, cvFdatasync}
-    check o.status == stProgress
+    check o.status == some(stProgress)
     check okOf("iflag=direct").iflag == {ifDirect}
     check okOf("oflag=nocache").oflag == {ofNocache}
     check okOf("conv=excl").conv == {cvExcl}
     check okOf("conv=nocreat").conv == {cvNocreat}
-    check okOf("status=noxfer").status == stNoxfer
-    check okOf("status=none").status == stNone
+    check okOf("status=noxfer").status == some(stNoxfer)
+    check okOf("status=none").status == some(stNone)
 
   test "--transfer-size":
     check okOf("--transfer-size=64K").transferSize == some(64 * KiB)
@@ -194,7 +194,7 @@ suite "repetition":
     check okOf("skip=1", "skip=9").skip == 9
     check okOf("seek=1", "seek=9").seek == 9
     check okOf("count=1", "count=9").count == some(9'i64)
-    check okOf("status=none", "status=progress").status == stProgress
+    check okOf("status=none", "status=progress").status == some(stProgress)
     let r = parse(@["if=a", "if=c", "of=b", "of=d"])
     check r.get.src == "c"
     check r.get.dst == "d"
@@ -352,3 +352,155 @@ suite "refusals and usage errors":
     check e.msg == ""
     check e.showUsage
     check usageSynopsis.len > 0
+
+suite "characterization (RFC-0007 s18a)":
+  ## Every spelling the grammar accepts or refuses today, with its exact outcome,
+  ## written literally so a table-driven rewrite cannot move a message unseen.
+
+  test "every accepted flag spelling lands in its set":
+    for (v, f) in [("skip_bytes", ifSkipBytes), ("count_bytes", ifCountBytes),
+                   ("direct", ifDirect), ("fullblock", ifFullblock), ("nocache", ifNocache)]:
+      check okOf("iflag=" & v).iflag == {f}
+    for (v, f) in [("seek_bytes", ofSeekBytes), ("sync", ofSync), ("dsync", ofDsync),
+                   ("direct", ofDirect), ("nocache", ofNocache)]:
+      check okOf("oflag=" & v).oflag == {f}
+    for (v, f) in [("notrunc", cvNotrunc), ("excl", cvExcl), ("nocreat", cvNocreat),
+                   ("fsync", cvFsync), ("fdatasync", cvFdatasync)]:
+      check okOf("conv=" & v).conv == {f}
+
+  test "a refused conv or oflag spelling is a refusal, exactly, without the synopsis":
+    for (v, want) in [
+        ("noerror", "conv=noerror is not supported yet (planned: RFC-0005, rescue reads)"),
+        ("sync", "conv=sync is not supported yet (planned: RFC-0005, rescue reads)"),
+        ("sparse", "conv=sparse is not supported yet (planned: RFC-0006, streams and images)"),
+        ("ascii", "conv=ascii is out of scope for windd"),
+        ("ebcdic", "conv=ebcdic is out of scope for windd"),
+        ("ibm", "conv=ibm is out of scope for windd"),
+        ("block", "conv=block is out of scope for windd"),
+        ("unblock", "conv=unblock is out of scope for windd"),
+        ("lcase", "conv=lcase is out of scope for windd"),
+        ("ucase", "conv=ucase is out of scope for windd"),
+        ("swab", "conv=swab is out of scope for windd")]:
+      let e = errOf(copyArgs("conv=" & v))
+      check e.msg == want
+      check not e.showUsage
+    let a = errOf(copyArgs("oflag=append"))
+    check a.msg == "oflag=append is out of scope for windd"
+    check not a.showUsage
+
+  test "the order an error is reported across a list is item by item":
+    check msgOf("conv=notrunc,noerror,wat") ==
+      "conv=noerror is not supported yet (planned: RFC-0005, rescue reads)"
+    check msgOf("conv=wat,noerror") == "invalid conversion: wat"
+    check msgOf("conv=sparse,sync") ==
+      "conv=sparse is not supported yet (planned: RFC-0006, streams and images)"
+    check msgOf("conv=swab,ascii") == "conv=swab is out of scope for windd"
+    check msgOf("conv=notrunc,fsync,") == "invalid conversion: "
+    check msgOf("conv=,noerror") == "invalid conversion: "
+    check msgOf("oflag=sync,append") == "oflag=append is out of scope for windd"
+    check msgOf("oflag=append,wat") == "oflag=append is out of scope for windd"
+    check msgOf("oflag=wat,append") == "invalid output flag: wat"
+    check msgOf("oflag=sync,fullblock,append") == "invalid output flag: fullblock"
+    check msgOf("iflag=wat,direct,nocache") == "invalid input flag: wat"
+    check msgOf("iflag=direct,nocache,wat") == "invalid input flag: wat"
+    check msgOf("iflag=direct,append") == "invalid input flag: append"
+    check errOf(copyArgs("conv=wat,noerror")).showUsage
+    check not errOf(copyArgs("oflag=append,wat")).showUsage
+    check errOf(copyArgs("iflag=wat")).showUsage
+    # across operands the first one in argv order reports
+    check msgOf("conv=wat", "oflag=append") == "invalid conversion: wat"
+    check msgOf("oflag=append", "conv=wat") == "oflag=append is out of scope for windd"
+    check msgOf("bs=abc", "conv=wat") == "invalid number: bs=abc"
+
+  test "status takes a comma list, the last good level wins, the first bad one reports":
+    check okOf("status=progress,none").status == some(stNone)
+    check okOf("status=none,progress,noxfer").status == some(stNoxfer)
+    check okOf("status=noxfer", "status=progress").status == some(stProgress)
+    check msgOf("status=progress,loud,none") == "invalid status level: loud"
+    check msgOf("status=loud,none") == "invalid status level: loud"
+    check msgOf("status=none,loud") == "invalid status level: loud"
+    check msgOf("status=") == "invalid status level: "
+    check msgOf("status=none,") == "invalid status level: "
+    check msgOf("status=default") == "invalid status level: default"
+    check msgOf("status=stDefault") == "invalid status level: stDefault"
+    check errOf(copyArgs("status=loud")).showUsage
+
+  test "spellings are exact: case, underscores and padding are not normalised":
+    check msgOf("iflag=skipbytes") == "invalid input flag: skipbytes"
+    check msgOf("iflag=SKIP_BYTES") == "invalid input flag: SKIP_BYTES"
+    check msgOf("iflag=Skip_Bytes") == "invalid input flag: Skip_Bytes"
+    check msgOf("iflag=count_Bytes") == "invalid input flag: count_Bytes"
+    check msgOf("iflag=countbytes") == "invalid input flag: countbytes"
+    check msgOf("iflag=ifSkipBytes") == "invalid input flag: ifSkipBytes"
+    check msgOf("oflag=seekbytes") == "invalid output flag: seekbytes"
+    check msgOf("oflag=SEEK_BYTES") == "invalid output flag: SEEK_BYTES"
+    check msgOf("oflag=Sync") == "invalid output flag: Sync"
+    check msgOf("oflag=APPEND") == "invalid output flag: APPEND"
+    check msgOf("conv=NOTRUNC") == "invalid conversion: NOTRUNC"
+    check msgOf("conv=Noerror") == "invalid conversion: Noerror"
+    check msgOf("conv=no_trunc") == "invalid conversion: no_trunc"
+    check msgOf("conv=fData_sync") == "invalid conversion: fData_sync"
+    check msgOf("conv= notrunc") == "invalid conversion:  notrunc"
+    check msgOf("conv=notrunc ") == "invalid conversion: notrunc "
+    check msgOf("status=Progress") == "invalid status level: Progress"
+    check msgOf("status=NONE") == "invalid status level: NONE"
+    check msgOf("status= none") == "invalid status level:  none"
+
+  test "operand names are exact and a value is needed for the equals sign":
+    check msgOf("IF=a") == "unrecognized operand 'IF=a'"
+    check msgOf("Bs=1") == "unrecognized operand 'Bs=1'"
+    check msgOf("conv") == "unrecognized operand 'conv'"
+    check msgOf("if") == "unrecognized operand 'if'"
+    check msgOf("=x") == "unrecognized operand '=x'"
+    check msgOf("") == "unrecognized operand ''"
+    check msgOf("-x") == "unrecognized operand '-x'"
+    check msgOf("list") == "unrecognized operand 'list'"
+    check msgOf("skipbytes=1") == "unrecognized operand 'skipbytes=1'"
+    check msgOf("--transfer-size") == "unrecognized option '--transfer-size'"
+    check msgOf("--bs=4") == "unrecognized option '--bs=4'"
+    check msgOf("--help=x") == "unrecognized option '--help=x'"
+    check msgOf("--version=1") == "unrecognized option '--version=1'"
+    check msgOf("--HELP") == "unrecognized option '--HELP'"
+    check msgOf("--transfer-size=") == "invalid number: --transfer-size="
+    check msgOf("--") == "unrecognized option '--'"
+
+  test "--help and --version are acted on where they are reached":
+    check parse(["foo=1", "--help"]).error.msg == "unrecognized operand 'foo=1'"
+    check parse(["--help", "foo=1"]).get.action == aHelp
+    check parse(["--version", "foo=1"]).get.action == aVersion
+    check parse(["if=a", "--help"]).get.action == aHelp
+    check parse(["list", "x"]).error.msg == "list takes no arguments"
+    check parse(["list"]).get.action == aList
+
+  test "the missing-endpoint and conflict checks come after every operand parses":
+    check errOf(["bs=abc"]).msg == "invalid number: bs=abc"
+    check errOf(["conv=excl,nocreat"]).msg ==
+      "missing if= (reading standard input is planned: RFC-0006, streams and images)"
+    check msgOf("conv=excl,nocreat", "iflag=direct,nocache") ==
+      "conv=excl and conv=nocreat cannot be combined"
+    check msgOf("iflag=direct,nocache", "oflag=direct,nocache") ==
+      "direct and nocache cannot be combined"
+
+suite "operand tables (RFC-0007 s18a)":
+  test "skipbytes and SKIP_BYTES are refused, as is any spelling only a normalising parser takes":
+    check msgOf("iflag=skipbytes") == "invalid input flag: skipbytes"
+    check msgOf("iflag=SKIP_BYTES") == "invalid input flag: SKIP_BYTES"
+    check msgOf("oflag=SeekBytes") == "invalid output flag: SeekBytes"
+    check msgOf("conv=NoTrunc") == "invalid conversion: NoTrunc"
+    check msgOf("status=Progress") == "invalid status level: Progress"
+
+  test "the synopsis built from the operand rows is the one help has always printed":
+    check usageSynopsis ==
+      "usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]\n" &
+      "             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]\n" &
+      "             [--transfer-size=N]\n" &
+      "       windd list\n" &
+      "       windd --help | --version"
+
+  test "every operand has a row, and the help lines are the 29 the help has always listed":
+    check ord(high(Operand)) + 1 == 15
+    check acceptedOperands.len == 29
+    check acceptedOperands[0].name == "if=SOURCE"
+    check acceptedOperands[8].name == "iflag=skip_bytes"
+    check acceptedOperands[26].name == "--transfer-size=N"
+    check acceptedOperands[28].name == "--version"

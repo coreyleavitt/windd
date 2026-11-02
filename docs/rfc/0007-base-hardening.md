@@ -472,6 +472,90 @@ state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "The CLAUDE.md convention line and the 'a new module is classified in the slice that creates it' rule landed in s1; this slice keeps the rest. src/vendor/README.md notes that results.nim is exempt from the per-module rules (the s1 completeness lint's exempt list names it); RFC-0004's Depends text (Observer is already widened by R1h3, engine.nim:33). The gate lints that every module in rules.list exists, that no module is still on s1's `pending` rule kind, that the exempt list matches the README, and that CLAUDE.md names the rules file. Modules: src/vendor/README.md, docs/rfc/0004-integrity.md, CLAUDE.md (conventions summary of the win32types split and 'check before .get' as review-only). Needs: every other slice. Gate: tests/unit/t_compile_rules.nim."
 
+[[slice]]
+id    = "w1"
+title = "Wiring audit: the full rules sweep has a runner in the repository"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 6. WINDD_RULES_FULL=1 is set only by `dev.ps1 rules` (dev.ps1#L34-L41), and neither host.yml#L35 nor anything else in the repo invokes it, so 146 of 153 rows' proofs ran only because a session-local script did. Add a `dev.ps1 rules` step to host.yml after the container gate, and a lint that holds it there. Re-measure against the 345 s bound on the runner: local readings on one tree were 300.7 s and 335.8 s, and two runs timed out, so this bound fails on load and w1 settles it from what it guards. Definition of done item 1 names the sha the sweep ran at."
+
+[[slice]]
+id    = "w2"
+title = "Wiring audit: a canary proves the push lines bind in the shipped build"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 3. Definition of done item 6 and the rule table name `dev.ps1 build` on a canary worktree; no script or test does it. The windd.nim-root jobs (tests/unit/t_compile_rules.nim#L1937-L1950) cover warning and strict rows only, never raises, tags or func. Add a generateJob (`nim c --compileOnly`) rooted at windd.nim, on a tree carrying a raising proc called from a pure module, which must be refused."
+
+[[slice]]
+id    = "w3"
+title = "Wiring audit: a failed open-time probe is an open failure, exit 2"
+state = "pending"
+gate  = "tests/e2e/t_errors.nim"
+body  = "Kind 2. issueProbe builds opRead or opWrite (src/windd/win32file.nim#L268-L271). openSteps rewrites the op to opOpen only under direct (#L395-L397); the non-fallback arm returns it unchanged (#L390-L391), so failureClass (src/windd/errors.nim#L158) answers ecCopy: exit 3, 'reading source at offset 0', for a copy that never started. Confirmed by reading; RED proves it with a source locked at offset 0, expecting exit 2 (the t_errors lock sits at 2T, so nothing reaches this). Lift inside issueProbe, for read and write probes alike."
+
+[[slice]]
+id    = "w4"
+title = "Wiring audit: the list elevation hint reaches refusing disks and interfaces"
+state = "pending"
+gate  = "tests/unit/t_inventory_render.nim"
+body  = "Kind 2. mapRefused appends the hint (src/windd/win32inventory.nim#L346); describeDisk (#L84) and the interface row (#L173) do not. Thread `elevated` through both. Same module: `replyTruncatedMsg` (src/windd/errors.nim#L86) replaces the three hand spellings (win32inventory.nim#L95, #L111, #L200)."
+
+[[slice]]
+id    = "w5"
+title = "Wiring audit: diskExtents' two-call path and the fallback's failures run through injected replies"
+state = "pending"
+gate  = "tests/unit/t_inventory_render.nim"
+body  = "Replaces issue #1's two-VHD host vector, which cannot exist: `convert dynamic` is refused on a file-backed VHD on Windows 11 26100 (Mount-DiskImage and diskpart attach, fixed and expandable, MBR and GPT) and on the windows-2025 runner (Mount-DiskImage), 'The operation is not supported by the object'. The script is at 0b2bde5, reverted by the next commit. Split diskExtents (src/windd/win32inventory.nim#L188) over an injected call, so ERROR_MORE_DATA then the sized reply, an implausible count and a count that keeps changing are vectors; give dosDeviceTarget's failure arm and the partition-table failures the same injection; pin error 21's unmapped text in a golden. The real two-call path stays unproven on a real span, stated in RFC-0001 Listing."
+
+[[slice]]
+id    = "w6"
+title = "Wiring audit: a Cause is resolved once, and Win32 results carry it"
+state = "pending"
+gate  = "tests/unit/t_errors_render.nim"
+body  = "Kinds 5 and 7, against the RFC's 'resolved once, at the funnel'. OpenOutcome and Verdict carry Cause instead of failedCode then a second FormatMessage (src/windd/win32file.nim#L208, #L168). fullPath returns a Cause and wInvalidPath renders its text, a stated golden change (src/windd/wide.nim#L67-L77, src/windd/refusal.nim#L135). ioctl and callBytes return Answer[Result[int, Cause]], dropping the opOpen and rSrc stamp list never reads (src/windd/devquery.nim#L27). The storage hook takes a Cause. Fixed-struct queries refuse STATUS_BUFFER_OVERFLOW."
+
+[[slice]]
+id    = "w7"
+title = "Wiring audit: the set side, hand-laid headers and the device and probe opens use the same vocabulary"
+state = "pending"
+gate  = "tests/unit/t_devicecap.nim"
+body  = "Kind 2. setInfoEx[T] beside getInfoEx, through src/windd/win32file.nim#L289 and #L448. sdkLayout rows and layout.read for SYSTEM_INFO (src/windd/devquery.nim#L146-L149), the setup-API structs (src/windd/win32inventory.nim#L146-L170) and FILE_NAME_INFORMATION (src/windd/probe.nim#L33, src/windd/win32handle.nim#L137). devicePlan and probePlan beside sourcePlan (src/windd/openplan.nim#L102), read by src/windd/win32device.nim#L81-L83 and src/windd/probe.nim#L66-L68."
+
+[[slice]]
+id    = "w8"
+title = "Wiring audit: Unit reaches past the plan boundary"
+state = "pending"
+gate  = "tests/unit/t_units.nim"
+body  = "Kind 2. CopyPlan.unit and roundUp, floorTo, ceilTo take Unit (src/windd/plan.nim#L65, #L72-L74, src/windd/engine.nim#L77). Inventory holds Option[Unit] and TransferLimit, with absent rendering the dash (src/windd/win32inventory.nim#L119, #L127, src/windd/inventory.nim#L113)."
+
+[[slice]]
+id    = "w9"
+title = "Wiring audit: one text for each fact"
+state = "pending"
+gate  = "tests/unit/t_operands.nim"
+body  = "Kinds 1, 2 and 3. featureWords reads the topic row (src/windd/refusal.nim#L127 against #L74). --transfer-size's row stops claiming a multiple of the sector size (src/windd/operands.nim#L320 against #L473-L477, RFC-0001 rounds up). One const per environment variable, read by help and by the reader (src/windd/help.nim#L35-L37, src/windd/tracewriter.nim#L40, src/windd/cli.nim#L194, src/windd/progress.nim#L35). skipGiven's comment says what it stores (src/windd/operands.nim#L93, #L562). rfcTraceKinds covers the open lines' kind and evidence (tests/unit/t_trace.nim#L109-L125). Each text change is stated."
+
+[[slice]]
+id    = "w10"
+title = "Wiring audit: the recorded end-to-end gaps"
+state = "pending"
+gate  = "tests/e2e/t_errors.nim"
+body  = "Stop plus flush failure through cli (seam marker, answers 3). Identity unreadable at the plan and buffered reopen through the seam exe. Trace values quoted so a space in endpoint= parses (amends RFC-0001's Trace contract and tests/support/trace_parse.nim). A lint holds engine.nim as the only caller of the issuers. The NT-denial hint through win32device has no producer on a host; say so at hintedOnDevice's vector and in the RFC table."
+
+[[slice]]
+id    = "w11"
+title = "Wiring audit: the lints cover what the rule table claims"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 2. func rows for openplan, inventory, trace, help, progress, and a lint refusing a top-level var in a poisoned module, since tags: [] does not refuse a global write. forbiddenFlagProblems refuses any .cfg or .nims but nim.cfg (tests/unit/t_compile_rules.nim#L1798-L1802, copyTree at #L1152-L1157). checkLines holds --exceptions:goto. The unit root runs unit flags (#L1939-L1948 against tools/container.ps1#L107)."
+
+[[slice]]
+id    = "w12"
+title = "Wiring audit: documents match the code, and later RFCs own their hooks"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 7. Rule table: six 'rules.list' cells say t_compile_rules block; the exit-6 row says seam exe; handleCtrl's lines. C1 states that wNoLength, wCannotRead, wCannotWrite and wNoTargetRead are reachable only through test endpoints until RFC-0006. The contract section records s16's help change. help.nim#L64-L65 names t_operands. Slices in later RFCs retire their rows: fDeviceTarget (0002), fStdin, fStdout, fPipe and cvSparse (0006), and exit 5's ExitClass arm, exitDoc row and verify trace arm (0004)."
+
 +++
 
 # RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land

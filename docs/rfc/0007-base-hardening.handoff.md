@@ -1,8 +1,10 @@
 # RFC-0007 base hardening — handoff
 
-- **Stage:** 3.5 wiring audit (all slices committed)   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger (`[[slice]]` rows; order in the RFC's Order section). 66 of 66 committed, through s28, plus the empty-target note fix at be6cfc7. Host CI green at 5e612a0 (s2b), eb48c08 (s3b2), 92e5b4a (s11c3), 08a4417 (s12d), e023eea (s14c) and d0a9f9f (s23). Issue #1's two-VHD host vector is unblocked by s14c and is not a slice; it runs with the wiring audit, which needs its refusing disk for the partition-layout and partition-link failure producers. Next: the wiring audit, with the two-VHD host vector, then DoD item 4 and code review. The gate also runs `dev.ps1 rules`, which read 132 s and 171.5 s on the same 133 rows at s14a, against a bound of 345 s; warning and strict rows cost most because each adds an exe build and a unit build. One s10 agent stalled for over an hour with no edits and was stopped, cause unknown; a slice agent with no tree changes after about 25 min gets checked. Gates take about 5 min; the s6b gate's 9.1 min was not repeated and was never explained.
-- **Resume:** `/wiring-audit docs/rfc/0007-base-hardening.md`
+- **Stage:** 3 (audit gaps), after the stage 3.5 wiring audit at bd26f3d returned the RFC to `/tdd`   •   **Round:** architecture closed after round 4
+- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: 0 of 12, in that order, load-bearing first. Gate-certified and host CI green at bd26f3d (run 41505863547). `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4 and code review.
+- **Audit verdict:** the load-bearing property holds in every build, and its proof is not wired: nothing in the repo runs the full rules sweep (w1), and no canary shows the push lines bind in the shipped build (w2). w3 is a behaviour defect: a failed open-time probe exits 3 for a copy that never started.
+- **Gate:** the repo's `dev.ps1 test tests` runs one canary per rule. The session's scratch gate script added `dev.ps1 rules`, and until w1 nothing else runs it. Its full sweep read 300.7 s at bd26f3d and 335.8 s at 0279a54, the same tree, against a bound of 345 s, and timed out twice at bd26f3d under heavier load, so a gate can fail on load alone until w1 settles the bound; warning and strict rows cost most because each adds an exe build and a unit build. One s10 agent stalled for over an hour with no edits and was stopped, cause unknown; a slice agent with no tree changes after about 25 min gets checked.
+- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w1 onward) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
 - **Open forks:** none.
 
 ## Grind method
@@ -69,6 +71,8 @@
 - Testing plan decided by Corey, 2026-11-02: nelli, fuzzing and the Z3 spike are slices s0a-s0d of RFC-0002, with parser targets as 0005 s5 and 0006 s4; crisol waits until after the first release.
 - s20b: e2e helpers are `ChildRun`, `field`, `linesOf`, `readTrace` and `scratchPath` in tests/support.
 - s0c: trace goldens are stored masked in tests/golden/trace/. Regenerate only through `pwsh -NoProfile -File dev.ps1 test tests/support/trace_golden_regen.nim`, and a slice that changes trace text amends the RFC-0001 Trace contract in the same commit.
+
+- Wiring audit, issue #1: a dynamic disk cannot be made on a file-backed VHD here. Windows 11 26100 refuses `convert dynamic` under Mount-DiskImage and diskpart attach, fixed and expandable, MBR and GPT; the windows-2025 runner refuses it under Mount-DiskImage (run 41510062288). `tests/host/span_e2e.ps1` is at 0b2bde5 for any machine with a physical pair, and was reverted because it kept host.yml red. Issue #1's first measurement stays unanswered. Trap: `diskpart /s` stops at the first error, so a `detach vdisk` after a failing line never runs; detach in its own step.
 
 ## Round 3 decisions (2026-10-31, against d54d53a)
 

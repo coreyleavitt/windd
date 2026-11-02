@@ -205,9 +205,11 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   emit(sErr, prog.finish())
 
   # Report.
-  if outcome.error.isSome:
-    let oe = outcome.error.get
+  case outcome.ending.kind
+  of ekFailed:
+    let oe = outcome.ending.error
     complain(oe, if oe.role == rSrc: a.src else: a.dst)
+  of ekEnded, ekStopped: discard
   var flushErr = none(WinddError)    # outside Outcome: the flush is the CLI's step
   if pol.flush:
     # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
@@ -221,7 +223,7 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.
-  let code = exitCode(copyClass(outcome.error, flushErr, outcome.stopped))
+  let code = exitCode(copyClass(outcome.ending, flushErr))
   # GNU prints the statistics after a mid-copy error too, after the message.
   if a.status != some(stNone): emit(sErr, notices)
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))

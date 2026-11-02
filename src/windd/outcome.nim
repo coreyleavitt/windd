@@ -5,13 +5,12 @@
 include "warnings.inc"
 include "strict.inc"
 
-import std/options
 import errors
+export errors.Ending, errors.EndingKind, errors.stoppedEnd, errors.failedEnd
 
 {.push raises: [], tags: [].}
 
 type
   Outcome* = object
     bytesIn*, bytesOut*: int64    # bytesOut = the confirmed payload prefix
-    stopped*: bool                # the stop flag ended the copy early
-    error*: Option[WinddError]    # takes precedence over stopped
+    ending*: Ending               # ekEnded unless the engine says otherwise

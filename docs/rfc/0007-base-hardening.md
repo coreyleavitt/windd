@@ -447,7 +447,7 @@ body  = "No Quantity type. skip, count and seek resolve to bytes in parse's epil
 [[slice]]
 id    = "s27a"
 title = "Outcome as one value: bytesIn, bytesOut, ending = ended | stopped | failed(err); the flush stays in cli"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "A declared mechanical sweep. `Outcome = {bytesIn, bytesOut, ending: ended | stopped | failed(err)}`; with s29b's Setback already carrying the stop, the remaining work is folding `error`, `stopped` and the early-end flag into `ending`. `flushFailed` stays OUTSIDE Outcome: the conv=fsync flush runs in cli after `copy` returns (cli.nim:221-234), so the engine cannot know it. `copyClass` (errors.nim:70-77) already takes `(copyErr, flushErr, earlyEnd)`; it is re-signed as `copyClass(ending, flushErr)` and its truth table is unchanged (3 beats 4; a flush failure is 3; the error wins over a flush failure). Commit 406d4df removed the stopped-flush arm: a stop skips the flush, so no stop-plus-flush vector is added. Modules: outcome.nim, errors.nim, summary.nim, engine.nim, cli.nim, tests/unit/t_errors_render.nim. Needs: s11a2, s8, s22b, s29b. Gate: tests/unit/t_errors_render.nim."
 

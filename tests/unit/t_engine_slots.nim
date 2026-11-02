@@ -35,8 +35,8 @@ suite "the engine's single exit":
     r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead: e.completeErr(io, lockViolation)
     let o = copy(r.p, r.src, r.dst, nil, noStop())
-    check o.error.isSome
-    check o.error.get.cause.code == Win32Code(lockViolation)
+    check o.ending.kind == ekFailed
+    check o.ending.error.cause.code == Win32Code(lockViolation)
     check r.src.log == @["start", "cancel", "finish"]
     check r.dst.log == @["start", "finish"]
 
@@ -61,8 +61,8 @@ suite "the engine's single exit":
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()                 # the operator presses Ctrl+C mid-read
     let o = copy(p, src, dst, nil, ts.sig)
-    check o.error.isNone
-    check o.stopped
+    check o.ending.kind != ekFailed
+    check o.ending.kind == ekStopped
     check o.bytesOut == 0
     check src.log == @["start", "poll", "cancel", "finish"]
     check dst.log.len == 0
@@ -76,9 +76,9 @@ suite "the engine's single exit":
       e.completeErr(io, cancelled)                    # an independent abort of the read
     let ts = newTestStop()                            # a stop exists, never set
     let o = copy(p, src, dst, nil, ts.sig)
-    check o.error.isSome
-    check o.error.get.cause.code == Win32Code(cancelled)
-    check not o.stopped
+    check o.ending.kind == ekFailed
+    check o.ending.error.cause.code == Win32Code(cancelled)
+    check o.ending.kind != ekStopped
 
   test "a real error from the cancelled read is reported, not hidden by the stop (R3c)":
     # The stop wins the wait, the engine cancels, and the read settles with a
@@ -94,10 +94,10 @@ suite "the engine's single exit":
         r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
           if io.kind == ioRead: complete(io, io.len)
       let o = copy(r.p, r.src, r.dst, nil, ts.sig)
-      check o.error.isSome
-      if o.error.isSome:
-        check o.error.get.cause.code == Win32Code(lockViolation)
-      check not o.stopped
+      check o.ending.kind == ekFailed
+      if o.ending.kind == ekFailed:
+        check o.ending.error.cause.code == Win32Code(lockViolation)
+      check o.ending.kind != ekStopped
 
   test "a cancel that fails still leaves both records finished (F51)":
     let r = rig()
@@ -124,8 +124,8 @@ suite "the engine's single exit":
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()
     let o = copy(p, src, dst, nil, ts.sig)
-    check o.error.isNone
-    check o.stopped
+    check o.ending.kind != ekFailed
+    check o.ending.kind == ekStopped
     check src.log == @["start", "poll", "cancel", "finish"]
 
   test "a wait the OS refuses becomes a poll: the read completes, no stop (F88)":
@@ -145,8 +145,8 @@ suite "the engine's single exit":
       if io.kind == ioWrite: complete(io, io.len)
     let ts = newTestStop()
     let o = copy(p, src, dst, nil, ts.sig)
-    check o.error.isNone
-    check not o.stopped
+    check o.ending.kind != ekFailed
+    check o.ending.kind != ekStopped
     check o.bytesOut == 1024
     check "cancel" notin src.log
 
@@ -162,8 +162,8 @@ suite "the engine's single exit":
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
     let o = copy(p, src, dst, nil, ts.sig)
-    check o.error.isNone
-    check not o.stopped
+    check o.ending.kind != ekFailed
+    check o.ending.kind != ekStopped
     check o.bytesOut == 1024
     check src.log == @["start", "poll", "finish"]
 
@@ -183,7 +183,7 @@ suite "the observer's payload view":
         offs.add int64(dstOff)
         for b in payload: seen.add b
     let o = copy(p, src, dst, obs, noStop())
-    check o.error.isNone
+    check o.ending.kind != ekFailed
     check seen == data[100 ..< 8100]
     check offs[0] == 512
     check dst.contents[700 ..< 8700] == data[100 ..< 8100]
@@ -197,7 +197,7 @@ suite "a stop before the copy begins (R3a, F75)":
     let ts = newTestStop()
     ts.trigger()
     let o = copy(p, src, dst, nil, ts.sig)
-    check o.stopped
-    check o.error.isNone
+    check o.ending.kind == ekStopped
+    check o.ending.kind != ekFailed
     check o.bytesOut == 0
     check dst.contents.len == 16384               # not truncated to the copy's end

@@ -27,7 +27,6 @@
 
 include "warnings.inc"
 
-import std/options
 import alignedbuf, endpoint, outcome, plan, stop, stopwait
 export outcome
 
@@ -80,7 +79,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
   let winSize = max(wmax, unit)
   let winBuf = alloc(winSize)
   if winBuf.isErr:
-    result.error = some(allocFailure(winSize, winBuf.error))
+    result.ending = failedEnd(allocFailure(winSize, winBuf.error))
     return
   # The stage exists only for a plan with a staged transfer: an aligned copy
   # with nothing kept reads straight into the window.
@@ -89,18 +88,18 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
     let stageSize = wmax + unit
     let stageBuf = alloc(stageSize)
     if stageBuf.isErr:
-      result.error = some(allocFailure(stageSize, stageBuf.error))
+      result.ending = failedEnd(allocFailure(stageSize, stageBuf.error))
       return
     stage = stageBuf.get
   let win = winBuf.get
   let stageData = if stage == nil: nil else: stage.data
   let srcSlot = src.newIo()
   if srcSlot.isErr:
-    result.error = some(srcSlot.error)
+    result.ending = failedEnd(srcSlot.error)
     return
   let dstSlot = dst.newIo()
   if dstSlot.isErr:
-    result.error = some(dstSlot.error)
+    result.ending = failedEnd(dstSlot.error)
     return
   let srcIo = srcSlot.get
   let dstIo = dstSlot.get
@@ -110,20 +109,20 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
   # is checked before the truncate (the caller also checks when the pre-copy
   # region closes; this is the engine's own guarantee).
   if stop.stopped:
-    result.stopped = true
+    result.ending = stoppedEnd()
     return
 
   if resizable and p.eof == eofTruncate:
     let r = dst.issueEof(p.dstOff)
     if r.isErr:
-      result.error = some(r.error)
+      result.ending = failedEnd(r.error)
       return
 
   # The one exit (see the header): everything between here and the finally.
   try:
     for t in transfers(p):
       if stop.stopped:
-        result.stopped = true
+        result.ending = stoppedEnd()
         break
 
       let w = win.data
@@ -143,16 +142,16 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
         for r in t.targetReads:
           discard dst.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
           if awaitOrStop((dst, dstIo), stop).isErr:
-            result.stopped = true      # the stop won the wait and the engine cancelled the read
+            result.ending = stoppedEnd()      # the stop won the wait and the engine cancelled the read
             leave = true
           else:
             let got = dst.finish(dstIo)
             if got.isErr:
-              result.error = some(got.error)
+              result.ending = failedEnd(got.error)
               leave = true
             elif got.get < r.need:
-              result.error = some(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
-                                             cause: ownCause(targetShorterMsg)))
+              result.ending = failedEnd(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
+                                                   cause: ownCause(targetShorterMsg)))
               leave = true
           if leave: break
       if leave: break
@@ -161,15 +160,15 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       if not staged:
         discard src.issueRead(srcIo, t.srcOff, t.srcLen, into)
       if awaitOrStop((src, srcIo), stop).isErr:
-        result.stopped = true        # the engine cancelled this read: whatever it settled as
+        result.ending = stoppedEnd()        # the engine cancelled this read: whatever it settled as
         break
       let read = src.finish(srcIo)
       if read.isErr:
-        result.error = some(read.error)
+        result.ending = failedEnd(read.error)
         break
       if read.get < t.srcSkip + t.payload:
-        result.error = some(WinddError(op: opRead, role: rSrc, at: int64(t.srcOff),
-                                       cause: ownCause(sourceShorterMsg)))
+        result.ending = failedEnd(WinddError(op: opRead, role: rSrc, at: int64(t.srcOff),
+                                             cause: ownCause(sourceShorterMsg)))
         break
       result.bytesIn += t.payload
 
@@ -180,11 +179,11 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       discard dst.issueWrite(dstIo, t.dstOff, t.len, w)
       let put = dst.finish(dstIo)
       if put.isErr:
-        result.error = some(put.error)
+        result.ending = failedEnd(put.error)
         break
       if put.get != t.len:
-        result.error = some(WinddError(op: opWrite, role: rDst, at: int64(t.dstOff),
-                                       cause: ownCause("short write")))
+        result.ending = failedEnd(WinddError(op: opWrite, role: rDst, at: int64(t.dstOff),
+                                             cause: ownCause("short write")))
         break
       result.bytesOut += t.payload
       if obs != nil:
@@ -197,5 +196,5 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
 
   if resizable:
     let r = dst.issueEof(finalEof(p, result.bytesOut))
-    if r.isErr and result.error.isNone:
-      result.error = some(r.error)
+    if r.isErr and result.ending.kind != ekFailed:
+      result.ending = failedEnd(r.error)

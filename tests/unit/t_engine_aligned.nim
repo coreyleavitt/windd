@@ -134,7 +134,7 @@ suite "engine":
   test "a 4 KiB-unit source copies byte for byte":
     let data = pattern(3 * 65536 + 4096)
     let r = runCopy(data, 4096, @[], 4096, PlanRequest(transferSize: 65536))
-    check r.outcome.error.isNone
+    check r.outcome.ending.kind != ekFailed
     check r.dst.contents == data
     check r.outcome.bytesIn == data.len
     check r.outcome.bytesOut == data.len
@@ -142,7 +142,7 @@ suite "engine":
   test "a 512-unit source copies byte for byte":
     let data = pattern(200 * 512)
     let r = runCopy(data, 512, @[], 512, PlanRequest(transferSize: 8192))
-    check r.outcome.error.isNone
+    check r.outcome.ending.kind != ekFailed
     check r.dst.contents == data
     check r.outcome.bytesIn == data.len
     check r.outcome.bytesOut == data.len
@@ -150,7 +150,7 @@ suite "engine":
   test "a 512 source into a 4096 target copies at the larger unit":
     let data = pattern(16384)
     let r = runCopy(data, 512, @[], 4096, PlanRequest())
-    check r.outcome.error.isNone
+    check r.outcome.ending.kind != ekFailed
     check r.dst.contents == data
 
   test "a window copies exactly that window and truncates the target after it":
@@ -159,7 +159,7 @@ suite "engine":
     let req = PlanRequest(srcOff: Pos[spSrc](8192), dstOff: Pos[spDst](16384), count: some(24576'i64),
                           transferSize: 8192)
     let r = runCopy(data, 4096, old, 4096, req)
-    check r.outcome.error.isNone
+    check r.outcome.ending.kind != ekFailed
     let got = r.dst.contents
     check got.len == 16384 + 24576
     check got[0 ..< 16384] == old[0 ..< 16384]
@@ -170,7 +170,7 @@ suite "engine":
     let old = pattern(16384)
     let r = runCopy(pattern(8192), 4096, old, 4096,
                     PlanRequest(srcOff: Pos[spSrc](32768), dstOff: Pos[spDst](4096)))
-    check r.outcome.error.isNone
+    check r.outcome.ending.kind != ekFailed
     check r.outcome.bytesIn == 0
     check r.dst.contents == old[0 ..< 4096]
 
@@ -179,7 +179,7 @@ suite "engine":
     let cap = 64 * 1024 + 100
     let r = runCopy(data, 512, @[], 512, PlanRequest(transferSize: 1 shl 20),
                     srcMax = boundedBytes(cap), dstMax = boundedBytes(cap))
-    check r.outcome.error.isNone
+    check r.outcome.ending.kind != ekFailed
     check r.dst.contents == data
 
   test "a short source read is the source-shorter error at its offset":
@@ -188,12 +188,12 @@ suite "engine":
     let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
     let p = plan(PlanRequest(dstOff: Pos[spDst](8192), transferSize: 32768), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
-    check o.error.isSome
-    check o.error.get.op == opRead
-    check o.error.get.role == rSrc
-    check o.error.get.at == 64 * 1024
-    check o.error.get.cause.origin == oOwn
-    check o.error.get.cause.text == "source shorter than planned (changed during the copy?)"
+    check o.ending.kind == ekFailed
+    check o.ending.error.op == opRead
+    check o.ending.error.role == rSrc
+    check o.ending.error.at == 64 * 1024
+    check o.ending.error.cause.origin == oOwn
+    check o.ending.error.cause.text == "source shorter than planned (changed during the copy?)"
     check o.bytesIn == 64 * 1024
     check o.bytesOut == 64 * 1024
     check dst.contents.len == 8192 + 64 * 1024
@@ -205,7 +205,7 @@ suite "engine":
     let dst = newNullEndpoint()
     let p = plan(PlanRequest(), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
-    check o.error.isNone
+    check o.ending.kind != ekFailed
     check o.bytesOut == data.len
     check o.bytesIn == data.len
 
@@ -231,12 +231,12 @@ suite "engine write count":
     dst.init(base.facts)
     let p = plan(PlanRequest(dstOff: Pos[spDst](4096), transferSize: 8192), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
-    check o.error.isSome
-    check o.error.get.op == opWrite
-    check o.error.get.role == rDst
-    check o.error.get.at == 4096 + 8192
-    check o.error.get.cause.origin == oOwn
-    check o.error.get.cause.text == "short write"
+    check o.ending.kind == ekFailed
+    check o.ending.error.op == opWrite
+    check o.ending.error.role == rDst
+    check o.ending.error.at == 4096 + 8192
+    check o.ending.error.cause.origin == oOwn
+    check o.ending.error.cause.text == "short write"
     check o.bytesOut == 8192
     check dst.contents.len == 4096 + 8192
 
@@ -277,7 +277,7 @@ suite "planner capability refusals (F7)":
     let dst = newNullEndpoint(Unit(512))
     let p = plan(PlanRequest(), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
-    check o.error.isNone
+    check o.ending.kind != ekFailed
     check o.bytesOut == 4096
 
 suite "engine allocation (F1)":
@@ -303,11 +303,11 @@ suite "engine allocation (F1)":
 
   test "a window that cannot be allocated is an opAlloc error, nothing written":
     let r = attempt(1, Win32Code(8))
-    check r.o.error.isSome
-    check r.o.error.get.op == opAlloc
-    check r.o.error.get.cause.code == errNotEnoughMemory
-    check r.o.error.get.cause.text.startsWith("32768 bytes requested")
-    check r.o.error.get.hint.len > 0
+    check r.o.ending.kind == ekFailed
+    check r.o.ending.error.op == opAlloc
+    check r.o.ending.error.cause.code == errNotEnoughMemory
+    check r.o.ending.error.cause.text.startsWith("32768 bytes requested")
+    check r.o.ending.error.hint.len > 0
     check r.o.bytesIn == 0
     check r.o.bytesOut == 0
     check r.dst.writeLog.len == 0
@@ -315,26 +315,26 @@ suite "engine allocation (F1)":
 
   test "an aligned copy that keeps nothing allocates the window alone (F63)":
     let r = attempt(0, Win32Code(0))          # no allocation fails
-    check r.o.error.isNone
+    check r.o.ending.kind != ekFailed
     check r.sizes[] == @[32768]
 
   test "a stage buffer that cannot be allocated is the same error, with its size":
     let r = attempt(2, Win32Code(1455), srcOff = 512)    # a shifted source stages
-    check r.o.error.isSome
-    check r.o.error.get.op == opAlloc
-    check r.o.error.get.cause.code == Win32Code(1455)
-    check r.o.error.get.cause.text.startsWith("36864 bytes requested")
+    check r.o.ending.kind == ekFailed
+    check r.o.ending.error.op == opAlloc
+    check r.o.ending.error.cause.code == Win32Code(1455)
+    check r.o.ending.error.cause.text.startsWith("36864 bytes requested")
     check r.sizes[] == @[32768, 36864]
     check r.dst.writeLog.len == 0
     check r.dst.contents == pattern(128 * 1024)
 
   test "it renders as a normal windd error and exits 2":
     let r = attempt(1, Win32Code(8))
-    let text = $r.o.error.get
+    let text = $r.o.ending.error
     check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
     check "(error 8)" in text
     check "smaller bs=" in text
-    check exitCode(copyClass(r.o.error, none(WinddError), r.o.stopped)) == 2
+    check exitCode(copyClass(r.o.ending, none(WinddError))) == 2
 
 type BareDst = ref object of Endpoint
   ## An endpoint that overrides nothing.
@@ -366,13 +366,13 @@ suite "endpoint interface is total (F14)":
     let resizable = newBareDst(OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
     let p = plan(PlanRequest(), src.info, resizable.info).get
     let o = copy(p, src, resizable, nil, noStop())
-    check o.error.isSome
-    check o.error.get.op == opSetEof
-    check o.error.get.role == rDst
+    check o.ending.kind == ekFailed
+    check o.ending.error.op == opSetEof
+    check o.ending.error.role == rDst
     check o.bytesOut == 0
     # Not resizable: the first write reports it.
     let fixed = newBareDst(OpenInfo(role: rDst, caps: {cWrite}, geo: geo))
     let o2 = copy(p, src, fixed, nil, noStop())
-    check o2.error.isSome
-    check o2.error.get.op == opWrite
+    check o2.ending.kind == ekFailed
+    check o2.ending.error.op == opWrite
     check o2.bytesOut == 0

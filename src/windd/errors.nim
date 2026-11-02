@@ -62,6 +62,24 @@ type
     ecStopped   ## 4: interrupted
     ecInternal  ## 6: a Defect, or a CatchableError that escaped the shell (5 is RFC-0004's)
 
+type
+  EndingKind* = enum
+    ekEnded     ## the plan ran to its end
+    ekStopped   ## the stop flag ended the copy early
+    ekFailed    ## a step failed; a stop seen before the failure is not reported
+
+  Ending* = object
+    ## How a copy ended, as one fact: an error and a stop cannot both be set.
+    ## The final flush is not part of it: it runs in the CLI after `copy`
+    ## returns, so the engine cannot know it.
+    case kind*: EndingKind
+    of ekEnded, ekStopped: discard
+    of ekFailed: error*: WinddError
+
+func stoppedEnd*(): Ending = Ending(kind: ekStopped)
+
+func failedEnd*(e: WinddError): Ending = Ending(kind: ekFailed, error: e)
+
 func ownCause*(text: string): Cause =
   Cause(origin: oOwn, text: text)
 
@@ -140,18 +158,21 @@ func failureClass*(e: WinddError): ExitClass =
   if e.op in setupOps: ecOpen
   else: ecCopy
 
-func copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass =
+func copyClass*(ending: Ending; flushErr: Option[WinddError]): ExitClass =
   ## The class of a finished copy, each error classified once: the copy's
   ## error; else the final flush's (a failed flush is 3 and beats an interrupt);
-  ## else 4 if the engine ended early; else 0.
-  if copyErr.isSome: failureClass(copyErr.get)
-  elif flushErr.isSome: failureClass(flushErr.get)
-  elif earlyEnd: ecStopped
-  else: ecOk
+  ## else 4 if the engine stopped; else 0. A stop skips the flush, so a stop
+  ## and a flush error never meet.
+  case ending.kind
+  of ekFailed: failureClass(ending.error)
+  of ekStopped:
+    if flushErr.isSome: failureClass(flushErr.get) else: ecStopped
+  of ekEnded:
+    if flushErr.isSome: failureClass(flushErr.get) else: ecOk
 
 const interruptedWhileOpening* = "interrupted while opening"
   ## What a call the stop aborted says: only the pre-copy phase has calls a stop
-  ## cancels, and the copy's own stop is `Outcome.stopped`.
+  ## cancels, and the copy's own stop is `ekStopped`.
 
 const elevationHint* = "run from an elevated prompt"
 

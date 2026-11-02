@@ -113,24 +113,27 @@ suite "exitCode":
   ## Policy: an error before any I/O (open, buffers) is 2; any other copy error
   ## or a failed final flush is 3; otherwise a stop is 4; otherwise 0. 3 beats 4.
   test "the truth table":
-    let e = some(WinddError(op: opRead, role: rSrc))
-    let fl = some(WinddError(op: opFlush, role: rDst))
+    let e = WinddError(op: opRead, role: rSrc)
+    let fl = WinddError(op: opFlush, role: rDst)
     let nothing = none(WinddError)
-    check exitCode(copyClass(nothing, nothing, false)) == 0
-    check exitCode(copyClass(nothing, nothing, true)) == 4
-    check exitCode(copyClass(nothing, fl, false)) == 3
-    check exitCode(copyClass(nothing, fl, true)) == 3
-    check exitCode(copyClass(e, nothing, false)) == 3
-    check exitCode(copyClass(e, nothing, true)) == 3
-    check exitCode(copyClass(e, fl, false)) == 3
-    check exitCode(copyClass(e, fl, true)) == 3
+    let ended = Ending(kind: ekEnded)
+    let stopped = stoppedEnd()
+    let failed = failedEnd(e)
+    check exitCode(copyClass(ended, nothing)) == 0
+    check exitCode(copyClass(stopped, nothing)) == 4
+    check exitCode(copyClass(ended, some(fl))) == 3
+    check exitCode(copyClass(stopped, some(fl))) == 3
+    check exitCode(copyClass(failed, nothing)) == 3
+    check exitCode(copyClass(failed, some(fl))) == 3
+    # The error and the stop are one field, so (error, stopped) has no vector:
+    # the type cannot hold it.
+    check exitCode(copyClass(failedEnd(WinddError(op: opOpen, role: rDst)), some(fl))) == 2  # the error wins over a flush failure
 
   test "an error before any I/O (an open, or the buffers) is 2, not 3":
-    let open = some(WinddError(op: opOpen, role: rDst))
-    let alloc = some(WinddError(op: opAlloc, cause: win32Cause(Win32Code(8))))
+    let open = WinddError(op: opOpen, role: rDst)
+    let alloc = WinddError(op: opAlloc, cause: win32Cause(Win32Code(8)))
     for e in [open, alloc]:
-      check exitCode(copyClass(e, none(WinddError), false)) == 2
-      check exitCode(copyClass(e, none(WinddError), true)) == 2
+      check exitCode(copyClass(failedEnd(e), none(WinddError))) == 2
 
 suite "exit classes":
   test "the numbers are the RFC table, and appear nowhere else":
@@ -150,14 +153,14 @@ suite "exit classes":
     let e = WinddError(op: opOpen, role: rDst, endpoint: "out.img",
                        cause: ownCause("target changed while opening"))
     check failureClass(e) == ecOpen
-    check copyClass(some(e), none(WinddError), false) == ecOpen
+    check copyClass(failedEnd(e), none(WinddError)) == ecOpen
     check $e == "opening target out.img: target changed while opening"
 
   test "copyClass: 3 beats 4, a flush failure is 3":
-    let fl = some(WinddError(op: opFlush, role: rDst))
-    check copyClass(none(WinddError), fl, true) == ecCopy
-    check copyClass(none(WinddError), none(WinddError), true) == ecStopped
-    check copyClass(none(WinddError), none(WinddError), false) == ecOk
+    let fl = WinddError(op: opFlush, role: rDst)
+    check copyClass(stoppedEnd(), some(fl)) == ecCopy
+    check copyClass(stoppedEnd(), none(WinddError)) == ecStopped
+    check copyClass(Ending(kind: ekEnded), none(WinddError)) == ecOk
 
 suite "rendering the transfer buffers":
   test "an allocation names neither endpoint nor an offset":

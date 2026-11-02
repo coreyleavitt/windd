@@ -52,7 +52,7 @@ proc caseOk(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   ## A bool, not `check`: unittest's check only counts inside a test body.
   let r = runCase(su, du, srcData, old, s, d, l, t, notrunc)
   let want = oracle(old, srcData, s, d, l, notrunc)
-  result = r.outcome.error.isNone and r.dst.contents == want and
+  result = r.outcome.ending.kind != ekFailed and r.dst.contents == want and
            r.outcome.bytesIn == l and r.outcome.bytesOut == l
   if not result:
     echo "    case failed: units ", su, "/", du, " s=", s, " d=", d, " l=", l,
@@ -120,7 +120,7 @@ suite "unaligned target":
       let src = pattern(8 * u)
       let old = pattern(12 * u + 77, 13)
       let r = runCase(su, du, src, old, 17, 2 * u + 123, 3 * u + 1, 2 * u)
-      check r.outcome.error.isNone
+      check r.outcome.ending.kind != ekFailed
       check r.dst.contents.len == 2 * u + 123 + 3 * u + 1
       check r.dst.contents[0 ..< 2 * u + 123] == old[0 ..< 2 * u + 123]
       check r.dst.contents[2 * u + 123 .. ^1] == src[17 ..< 17 + 3 * u + 1]
@@ -145,7 +145,7 @@ suite "count beyond the source":
       let old = pattern(9 * u, 4)
       for nt in [false, true]:
         let r = runCase(su, du, src, old, u + 3, u + 5, 100 * u, 2 * u, nt)
-        check r.outcome.error.isNone
+        check r.outcome.ending.kind != ekFailed
         check r.dst.contents == oracle(old, src, u + 3, u + 5, 2 * u + 14, nt)
 
 suite "the zero pad":
@@ -156,7 +156,7 @@ suite "the zero pad":
       for (s, d) in [(0, 0), (100, 17), (0, 17), (100, 0)]:
         let l = 2 * u + 10
         let r = runCase(su, du, src, pattern(10 * u, 4), s, d, l, 2 * u)
-        check r.outcome.error.isNone
+        check r.outcome.ending.kind != ekFailed
         check r.dst.writeLog.len >= 2
         let last = r.dst.writeLog[^1]
         check last.data.len mod u == 0
@@ -178,7 +178,7 @@ suite "notrunc and truncate":
       let src = pattern(20 * u)
       let old = pattern(10 * u + 123, 21)
       let r = runCase(su, du, src, old, 9, u + 5, 3 * u + 7, 2 * u, notrunc = true)
-      check r.outcome.error.isNone
+      check r.outcome.ending.kind != ekFailed
       let got = r.dst.contents
       check got.len == old.len
       check got[0 ..< u + 5] == old[0 ..< u + 5]
@@ -196,7 +196,7 @@ suite "notrunc and truncate":
       let u = max(su, du)
       let old = pattern(100, 8)
       let r = runCase(su, du, pattern(4 * u), old, 0, 3 * u + 9, 0, 2 * u, notrunc = true)
-      check r.outcome.error.isNone
+      check r.outcome.ending.kind != ekFailed
       check r.dst.writeLog.len == 0
       check r.dst.contents == old
 
@@ -207,12 +207,12 @@ suite "notrunc and truncate":
       let src = pattern(8 * u)
       let w = runCase(su, du, src, old, 0, 3 * u + 9, 2 * u, 2 * u, notrunc = true,
                       dstFail = some(int64(3 * u + 9)))
-      check w.outcome.error.isSome
+      check w.outcome.ending.kind == ekFailed
       check w.outcome.bytesOut == 0
       check w.dst.contents == old
       let r = runCase(su, du, src, old, 0, 3 * u + 9, 2 * u, 2 * u, notrunc = true,
                       srcFail = some(0'i64))
-      check r.outcome.error.isSome
+      check r.outcome.ending.kind == ekFailed
       check r.dst.contents == old
 
   test "len 0 in truncate mode truncates to dstOff and writes nothing":
@@ -220,7 +220,7 @@ suite "notrunc and truncate":
       let u = max(su, du)
       let old = pattern(6 * u + 3, 8)
       let r = runCase(su, du, pattern(4 * u), old, 0, u + 17, 0, 2 * u)
-      check r.outcome.error.isNone
+      check r.outcome.ending.kind != ekFailed
       check r.dst.writeLog.len == 0
       check r.dst.contents == old[0 ..< u + 17]
       let g = runCase(su, du, pattern(4 * u), pattern(100, 8), 0, 3 * u + 9, 0, 2 * u)
@@ -242,8 +242,8 @@ suite "failure and stop":
         let r = runCase(su, du, src, old, s, d, l, 2 * u, nt,
                         srcFail = some(int64(bad.srcOff) + bad.srcLen - 1))
         let done = prefix(ts, 2)
-        check r.outcome.error.isSome
-        let e = r.outcome.error.get
+        check r.outcome.ending.kind == ekFailed
+        let e = r.outcome.ending.error
         check (e.op, e.role, e.at, e.cause.code) == (opRead, rSrc, int64(bad.srcOff), Win32Code(33))
         check r.outcome.bytesOut == done
         check r.outcome.bytesIn == done
@@ -263,8 +263,8 @@ suite "failure and stop":
         let r = runCase(su, du, src, old, s, d, l, 2 * u, nt,
                         dstFail = some(int64(bad.dstOff) + 5))
         let done = prefix(ts, 2)
-        check r.outcome.error.isSome
-        let e = r.outcome.error.get
+        check r.outcome.ending.kind == ekFailed
+        let e = r.outcome.ending.error
         check (e.op, e.role, e.at, e.cause.code) == (opWrite, rDst, int64(bad.dstOff), Win32Code(33))
         check r.outcome.bytesOut == done
         check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
@@ -283,8 +283,8 @@ suite "failure and stop":
         let r = runCase(su, du, src, old, s, d, l, 2 * u, nt, stop = addr flag,
                         stopAfter = 2)
         let done = prefix(ts, 2)
-        check r.outcome.stopped
-        check r.outcome.error.isNone
+        check r.outcome.ending.kind == ekStopped
+        check r.outcome.ending.kind != ekFailed
         check r.dst.writeLog.len == 2
         check r.outcome.bytesOut == done
         check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
@@ -295,7 +295,7 @@ suite "failure and stop":
     flag.store(true)
     let old = pattern(6 * 512, 3)
     let r = runCase(512, 512, pattern(8192), old, 0, 1000, 2048, 1024, stop = addr flag)
-    check r.outcome.stopped
+    check r.outcome.ending.kind == ekStopped
     check r.dst.writeLog.len == 0
     check r.dst.contents == old
 
@@ -331,8 +331,8 @@ suite "interrupt at an unaligned edge (F26)":
         check ts.len >= 4
         check ts[0].headMerge > 0                 # the first dst read is the head merge
         let done = prefix(ts, 1)
-        check r.outcome.stopped
-        check r.outcome.error.isNone
+        check r.outcome.ending.kind == ekStopped
+        check r.outcome.ending.kind != ekFailed
         check r.dst.writeLog.len == 1
         check r.outcome.bytesOut == done
         check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
@@ -344,7 +344,7 @@ suite "interrupt at an unaligned edge (F26)":
         let (r, ts, old, src) = edgeRun(su, du, nt, rSrc, 2)
         let u = max(su, du)
         let done = prefix(ts, 2)
-        check r.outcome.stopped
+        check r.outcome.ending.kind == ekStopped
         check r.dst.writeLog.len == 2
         check r.outcome.bytesOut == done
         check r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
@@ -359,7 +359,7 @@ suite "interrupt at an unaligned edge (F26)":
       for t in ts:
         if t.staging == sStaged: targetReads += t.targetReads.len
       let (r, _, old, src) = edgeRun(su, du, true, rDst, targetReads)   # the last dst read
-      check r.outcome.error.isNone
+      check r.outcome.ending.kind != ekFailed
       check r.outcome.bytesOut == prefix(ts, ts.len)
       check r.dst.writeLog.len == ts.len
       check r.dst.contents == oracle(old, src, 17, u + 5, 9 * u + 33, true)
@@ -378,8 +378,8 @@ suite "short reads at the edges":
       let short = newMemEndpoint(src, su, role = rSrc)
       let dst = newMemEndpoint(@[], du, role = rDst)
       let o = copy(probe.p, short, dst, nil, noStop())
-      check o.error.isSome
-      let e = o.error.get
+      check o.ending.kind == ekFailed
+      let e = o.ending.error
       check (e.op, e.role, e.cause.origin, e.cause.text) == (opRead, rSrc, oOwn, sourceShorterMsg)
       check e.at == int64(ts[k].srcOff)
       check o.bytesOut == prefix(ts, k)
@@ -393,8 +393,8 @@ suite "short reads at the edges":
                                eof: eofKeep), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
       let o = copy(p, src, dst, nil, noStop())
-      check o.error.isSome
-      let e = o.error.get
+      check o.ending.kind == ekFailed
+      let e = o.ending.error
       check (e.op, e.role, e.at) == (opRead, rDst, int64(2 * u))
       check e.cause.text == "target shorter than planned (changed during the copy?)"
       check o.bytesOut == 0
@@ -408,9 +408,9 @@ suite "short reads at the edges":
                    src.info, dst.info).get
       check dst.setEof(50).isOk
       let o = copy(p, src, dst, nil, noStop())
-      check o.error.isSome
-      check (o.error.get.op, o.error.get.role) == (opRead, rDst)
-      check o.error.get.cause.text == "target shorter than planned (changed during the copy?)"
+      check o.ending.kind == ekFailed
+      check (o.ending.error.op, o.ending.error.role) == (opRead, rDst)
+      check o.ending.error.cause.text == "target shorter than planned (changed during the copy?)"
 
 suite "maxTransfer with a shifted source":
   test "every transfer's source and window length fit the endpoint caps":
@@ -430,7 +430,7 @@ suite "maxTransfer with a shifted source":
     for (su, du) in combos:
       for (s, d) in [(17, 33), (0, 17), (17, 0), (100, 100), (3, 5000)]:
         let r = runCase(su, du, src, old, s, d, 300 * 1024 + 7, 1 shl 20, cap = boundedBytes(cap))
-        check r.outcome.error.isNone      # a read over the cap would be error 87
+        check r.outcome.ending.kind != ekFailed      # a read over the cap would be error 87
         check r.dst.contents == oracle(old, src, s, d, 300 * 1024 + 7, false)
 
 suite "the source read stays inside the source":
@@ -455,7 +455,7 @@ suite "the source read stays inside the source":
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: none(int64)), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
-    check o.error.isNone
+    check o.ending.kind != ekFailed
     check o.bytesOut == int64(n)
     check dst.contents == srcData
 
@@ -466,5 +466,5 @@ suite "the source read stays inside the source":
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: some(int64(n))), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
-    check o.error.isNone
+    check o.ending.kind != ekFailed
     check dst.contents.len == n

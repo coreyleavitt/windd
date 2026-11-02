@@ -51,17 +51,17 @@ suite "an independent 995 is an ordinary error":
     check $io(opWrite) == "writing target at offset 0: x (error 995)"
 
 suite "copyClass classifies each error once":
-  test "a copy error decides, whatever the flush and the early end":
-    check copyClass(some(io(opRead, 33)), none(WinddError), false) == ecCopy
-    check copyClass(some(io(opOpen)), none(WinddError), true) == ecOpen
+  test "a copy error decides, whatever the flush":
+    check copyClass(failedEnd(io(opRead, 33)), none(WinddError)) == ecCopy
+    check copyClass(failedEnd(io(opOpen)), none(WinddError)) == ecOpen
 
   test "a flush I/O error is 3, and beats an interrupt":
-    check copyClass(none(WinddError), some(io(opFlush)), false) == ecCopy
-    check copyClass(none(WinddError), some(io(opFlush, 5)), true) == ecCopy     # 3 beats 4
+    check copyClass(Ending(kind: ekEnded), some(io(opFlush))) == ecCopy
+    check copyClass(stoppedEnd(), some(io(opFlush, 5))) == ecCopy     # 3 beats 4
 
-  test "an early end alone is an interrupt; nothing is success":
-    check copyClass(none(WinddError), none(WinddError), true) == ecStopped
-    check copyClass(none(WinddError), none(WinddError), false) == ecOk
+  test "a stop alone is an interrupt; nothing is success":
+    check copyClass(stoppedEnd(), none(WinddError)) == ecStopped
+    check copyClass(Ending(kind: ekEnded), none(WinddError)) == ecOk
 
 suite "aborted: a call that came back cancelled under the stop":
   let cancelledWin32 = win32Cause(Win32Code(cancelledCode))

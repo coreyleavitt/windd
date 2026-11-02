@@ -14,19 +14,9 @@ import errors, openinfo, probetypes
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
-proc roleName(role: Role): string = (if role == rSrc: "src" else: "dst")
-
 proc probeLine*(role: Role; p: Probed): string =
   ## Always precedes the `open` line of the same role.
-  let kind = case p.kind
-    of okFile: "file"
-    of okDirectory: "directory"
-    of okStorageDevice: "device"
-    of okNull: "null"
-    of okPipe: "pipe"
-    of okCharDevice: "char"
-    of okAbsent: "absent"
-  "probe role=" & roleName(role) & " kind=" & kind & " devtype=0x" &
+  "probe role=" & $role & " kind=" & $p.kind & " devtype=0x" &
     toHex(BiggestInt(p.deviceType), 2)
 
 proc openLine*(i: OpenInfo): string =
@@ -34,7 +24,7 @@ proc openLine*(i: OpenInfo): string =
   ## `id` names where the identity came from: fileid, index or none.
   ## `evidence` (device endpoints only) names the signal that decided the
   ## device kind; it is the last key, absent on file and nul lines.
-  "open role=" & roleName(i.role) & " endpoint=" & i.spelling &
+  "open role=" & $i.role & " endpoint=" & i.spelling &
     " kind=" & $i.kind & " unit=" & $i.geo.unit & " maxxfer=" & $i.geo.maxTransfer &
     " mode=" & hex8(i.mode) & " attrs=" & hex8(i.attrs) &
     " buffered=" & (if i.buffered: "1" else: "0") & " id=" & sourceName(i.identity) &
@@ -42,4 +32,4 @@ proc openLine*(i: OpenInfo): string =
 
 proc xferLine*(size: int): string = "xfer size=" & $size
 
-proc flushLine*(role: Role): string = "flush role=" & roleName(role)
+proc flushLine*(role: Role): string = "flush role=" & $role

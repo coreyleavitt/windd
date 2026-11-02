@@ -33,29 +33,29 @@ proc dstRefusalOf(k: ObjectKind): string =
 
 suite "source admission":
   test "the probe decides a source's route":
-    check srcRouteOf(okFile) == srFile
-    check srcRouteOf(okAbsent) == srFile   # fails to open, exit 2
-    check srcRouteOf(okStorageDevice) == srDevice
-    check srcRefusalOf(okNull) == "nul is not a source: X"
-    check srcRefusalOf(okDirectory) == "source is a directory: X"
-    check srcRefusalOf(okPipe) == streams
-    check srcRefusalOf(okCharDevice) == streams
+    check srcRouteOf(obFile) == srFile
+    check srcRouteOf(obAbsent) == srFile   # fails to open, exit 2
+    check srcRouteOf(obStorageDevice) == srDevice
+    check srcRefusalOf(obNull) == "nul is not a source: X"
+    check srcRefusalOf(obDirectory) == "source is a directory: X"
+    check srcRefusalOf(obPipe) == streams
+    check srcRefusalOf(obCharDevice) == streams
 
 suite "target admission":
   test "a target follows the probe":
-    check dstRouteOf(okFile) == dsFile
-    check dstRouteOf(okAbsent) == dsFile
-    check dstRouteOf(okNull) == dsNull
-    check dstRefusalOf(okStorageDevice) == devTarget
-    check dstRefusalOf(okDirectory) == "target is a directory: X"
-    check dstRefusalOf(okPipe) == streams
-    check dstRefusalOf(okCharDevice) == streams
+    check dstRouteOf(obFile) == dsFile
+    check dstRouteOf(obAbsent) == dsFile
+    check dstRouteOf(obNull) == dsNull
+    check dstRefusalOf(obStorageDevice) == devTarget
+    check dstRefusalOf(obDirectory) == "target is a directory: X"
+    check dstRefusalOf(obPipe) == streams
+    check dstRefusalOf(obCharDevice) == streams
 
   test "a file route carries the pin of what the probe saw":
-    check admitted(okAbsent).get.pin.seen == pkAbsent
-    check admitted(okFile).get.pin.seen == pkUnidentified
+    check admitted(obAbsent).get.pin.seen == pkAbsent
+    check admitted(obFile).get.pin.seen == pkUnidentified
     let id = FileIdentity(volume: 7, source: idFileId)
-    let pin = admitTarget("X", Probed(kind: okFile, id: some(id))).get.pin
+    let pin = admitTarget("X", Probed(kind: obFile, id: some(id))).get.pin
     check pin.seen == pkIdentified
     check pin.id.volume == 7
 
@@ -67,8 +67,8 @@ suite "target admission":
     check render(deviceTargetRefusal("X")) == devTarget
 
   test "one decision: a probed device behind a path spelling gets the same text":
-    check dstRefusalOf(okStorageDevice) == devTarget
+    check dstRefusalOf(obStorageDevice) == devTarget
 
   test "refusals name the spelling the caller gave":
-    let r = admitTarget("C:\\some dir", Probed(kind: okDirectory))
+    let r = admitTarget("C:\\some dir", Probed(kind: obDirectory))
     check render(r.error).endsWith(": C:\\some dir")

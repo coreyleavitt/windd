@@ -26,19 +26,19 @@ proc spellingRefusal(s: string): string =
 
 suite "admission refusals read as they always have":
   test "a source":
-    check sourceRefusal(okNull) == "nul is not a source: X"
-    check sourceRefusal(okDirectory) == "source is a directory: X"
-    check sourceRefusal(okPipe) == streams
-    check sourceRefusal(okCharDevice) == streams
+    check sourceRefusal(obNull) == "nul is not a source: X"
+    check sourceRefusal(obDirectory) == "source is a directory: X"
+    check sourceRefusal(obPipe) == streams
+    check sourceRefusal(obCharDevice) == streams
 
   test "a target":
-    check targetRefusal(okStorageDevice) ==
+    check targetRefusal(obStorageDevice) ==
       "device targets are not supported (planned: RFC-0002, safe device writes): X"
     check render(deviceTargetRefusal("disk:1")) ==
       "device targets are not supported (planned: RFC-0002, safe device writes): disk:1"
-    check targetRefusal(okDirectory) == "target is a directory: X"
-    check targetRefusal(okPipe) == streams
-    check targetRefusal(okCharDevice) == streams
+    check targetRefusal(obDirectory) == "target is a directory: X"
+    check targetRefusal(obPipe) == streams
+    check targetRefusal(obCharDevice) == streams
 
 suite "spelling refusals read as they always have":
   test "each malformed spelling":

@@ -13,16 +13,21 @@ import identity
 
 type
   ObjectKind* = enum
-    ## What the probe found an operand to be (probe.nim); admit.nim's input.
-    okFile, okDirectory
-    okStorageDevice   ## disk, volume, partition, CD or DVD
-    okNull, okPipe, okCharDevice
-    okAbsent          ## OPEN_EXISTING failed with file or path not found
+    ## What the probe found an operand to be (probe.nim); admit.nim's input. The
+    ## string is the word the `probe` trace line carries (RFC-0001 Trace). The
+    ## `ob` prefix keeps the members clear of `ok`, the Result constructor.
+    obFile = "file"
+    obDirectory = "directory"
+    obStorageDevice = "device"   ## disk, volume, partition, CD or DVD
+    obNull = "null"
+    obPipe = "pipe"
+    obCharDevice = "char"
+    obAbsent = "absent"          ## OPEN_EXISTING failed with file or path not found
 
   Probed* = object
     kind*: ObjectKind
-    deviceType*: uint32          ## FileFsDeviceInformation; 0 for okAbsent
-    id*: Option[FileIdentity]    ## probe() on okFile only; none when neither query
+    deviceType*: uint32          ## FileFsDeviceInformation; 0 for obAbsent
+    id*: Option[FileIdentity]    ## probe() on obFile only; none when neither query
                                  ## answers. reclassify leaves it none: the caller
                                  ## has the handle's identity from queryHandleInfo.
 

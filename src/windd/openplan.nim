@@ -197,7 +197,7 @@ proc next*(plan: OpenPlan; f: OpenFacts): Step =
           # A link the probe followed to nothing is not a leaf that appeared.
           if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
             if f.reprobed.isNone: return asks(nReprobe)
-            if f.reprobed.get == okAbsent: return says(vDangling)
+            if f.reprobed.get == obAbsent: return says(vDangling)
           return says(vChanged)
       of exPinned:
         if code in [errFileNotFound, errPathNotFound]: return says(vChanged)

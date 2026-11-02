@@ -384,7 +384,7 @@ body  = "`Feature = fStdin | fStdout | fDeviceTarget | fPipe` with a table `feat
 [[slice]]
 id    = "s19a"
 title = "String enums where a case maps members to words, part one: ObjectKind and Role"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_trace.nim"
 body  = "ObjectKind (endpoint.nim:33 today, openinfo.nim after s33; the case is trace.probeLine, trace.nim:55-66) and Role (errors.nim:7; `roleName` at trace.nim:53 spells `src`/`dst`, plus `roleNoun: array[Role, string]` for prose) become string-valued enums. The `ok*` prefix on ObjectKind's members is renamed here, which closes the F50 remainder. A unit test asserts that `$member` equals the trace contract words. WinddError.$ is left alone. Modules: probetypes.nim, trace.nim, errors.nim, admit.nim, probe.nim, tests/unit/t_trace.nim. Output byte-identical. Needs: s5c, s11a2, s33. Gate: tests/unit/t_trace.nim."
 

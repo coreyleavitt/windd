@@ -91,14 +91,14 @@ proc admitVectors(): seq[Vector] =
     result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(spelling, kind).error)))
   template dst(name, spelling: string; found: ObjectKind) =
     result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(spelling, Probed(kind: found)).error)))
-  src("null", "nul", okNull)
-  src("directory", "C:\\data", okDirectory)
-  src("pipe", "\\\\.\\pipe\\p", okPipe)
-  src("char-device", "\\\\.\\COM1", okCharDevice)
-  dst("device", "\\\\.\\PhysicalDrive1", okStorageDevice)
-  dst("directory", "C:\\data", okDirectory)
-  dst("pipe", "\\\\.\\pipe\\p", okPipe)
-  dst("char-device", "\\\\.\\COM1", okCharDevice)
+  src("null", "nul", obNull)
+  src("directory", "C:\\data", obDirectory)
+  src("pipe", "\\\\.\\pipe\\p", obPipe)
+  src("char-device", "\\\\.\\COM1", obCharDevice)
+  dst("device", "\\\\.\\PhysicalDrive1", obStorageDevice)
+  dst("directory", "C:\\data", obDirectory)
+  dst("pipe", "\\\\.\\pipe\\p", obPipe)
+  dst("char-device", "\\\\.\\COM1", obCharDevice)
   result.add ("refusal-admit-target-spelling",
               usageLine(render(deviceTargetRefusal("disk:1"))))
 

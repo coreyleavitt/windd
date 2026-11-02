@@ -217,7 +217,7 @@ proc verifyIsFile(h: WinFileHandle; role: Role; spelling: string; stop: StopSign
   ## again, and must still be a file.
   let now = ?reclassify(h, role, stop)
   if now.isErr: return failed(fatal(now.error))
-  if now.get.kind != okFile:
+  if now.get.kind != obFile:
     return failed(changed(spelling))
   answered()
 

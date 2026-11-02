@@ -17,10 +17,19 @@ const
   offsetOps* = {opRead, opWrite, opSetEof}  ## the operations that happen at an offset
 
 type
-  Role* = enum rSrc, rDst
+  Role* = enum
+    ## Which end of the copy. The string is the word the trace lines carry
+    ## (RFC-0001 Trace); `roleNoun` is the prose word.
+    rSrc = "src"
+    rDst = "dst"
+
+const roleNoun*: array[Role, string] = ["source", "target"]
+  ## What messages call each end: "opening source X", "target X was opened buffered".
+
+type
 
   Origin* = enum
-    oOwn     ## windd's own words, with no OS code
+    oOwn    ## windd's own words, with no OS code
     oWin32   ## a Win32 error code
     oNt      ## an NTSTATUS, which the text already states
 
@@ -214,7 +223,7 @@ func `$`*(e: WinddError): string =
     of opFlush: "flushing"
     of opAlloc: "allocating the transfer buffers"
   if e.op != opAlloc:
-    result.add (if e.role == rSrc: " source" else: " target")
+    result.add " " & roleNoun[e.role]
     if e.endpoint.len > 0:
       result.add " " & e.endpoint
   if e.op in offsetOps:

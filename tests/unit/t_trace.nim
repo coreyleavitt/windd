@@ -3,7 +3,27 @@
 ## only on devices. Pure: no process, no files.
 
 import std/[options, strutils, unittest]
-import windd/[endpoint, nullendpoint, trace]
+import windd/[endpoint, errors, nullendpoint, probetypes, trace]
+
+# The words the trace contract names, keyed by member: a typo in an enum's string
+# is seen here, and an array keyed by the enum cannot omit a new member.
+const
+  kindWords: array[ObjectKind, string] = [
+    obFile: "file", obDirectory: "directory", obStorageDevice: "device",
+    obNull: "null", obPipe: "pipe", obCharDevice: "char", obAbsent: "absent"]
+  roleWords: array[Role, string] = [rSrc: "src", rDst: "dst"]
+
+suite "enum strings are the trace words":
+  test "every ObjectKind prints its probe kind word":
+    for k in ObjectKind:
+      check $k == kindWords[k]
+      check probeLine(rSrc, Probed(kind: k)) ==
+        "probe role=src kind=" & kindWords[k] & " devtype=0x00"
+  test "every Role prints its trace word and has a prose noun":
+    for r in Role:
+      check $r == roleWords[r]
+      check flushLine(r) == "flush role=" & roleWords[r]
+    check roleNoun == ["source", "target"]
 
 proc fileId(source: IdSource): Identity =
   known(FileIdentity(volume: 1, source: source))

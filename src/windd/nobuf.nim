@@ -29,7 +29,7 @@ proc directRefusal*(role: Role; reason: string): string =
 
 proc bufferedLine*(role: Role; spelling, reason: string): string =
   ## The text of the notice, without its line terminator.
-  "windd: " & (if role == rSrc: "source " else: "target ") & spelling &
+  "windd: " & roleNoun[role] & " " & spelling &
     " was opened buffered (the filesystem refused unbuffered I/O: " & reason & ")"
 
 proc bufferedNotice*(i: OpenInfo): string =

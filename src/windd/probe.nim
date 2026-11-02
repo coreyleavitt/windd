@@ -36,14 +36,14 @@ proc classifyHandle(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Asked[
     return failed(WinddError(op: opOpen, cause: dev.error))
   let t = dev.get.deviceType
   case deviceTypeClass(t)
-  of dtPipe: return answered(Probed(kind: okPipe, deviceType: t))
-  of dtNull: return answered(Probed(kind: okNull, deviceType: t))
-  of dtChar: return answered(Probed(kind: okCharDevice, deviceType: t))
+  of dtPipe: return answered(Probed(kind: obPipe, deviceType: t))
+  of dtNull: return answered(Probed(kind: obNull, deviceType: t))
+  of dtChar: return answered(Probed(kind: obCharDevice, deviceType: t))
   of dtCdrom, dtStorage: discard
   let fs = ?filesystemObject(h, useFsAttr, stop)
-  if fs.isNone: return answered(Probed(kind: okStorageDevice, deviceType: t))
-  if fs.get: return answered(Probed(kind: okDirectory, deviceType: t))
-  answered(Probed(kind: okFile, deviceType: t))
+  if fs.isNone: return answered(Probed(kind: obStorageDevice, deviceType: t))
+  if fs.get: return answered(Probed(kind: obDirectory, deviceType: t))
+  answered(Probed(kind: obFile, deviceType: t))
 
 proc reclassify*(h: WinFileHandle; role: Role; stop: StopSignal): Asked[Probed] =
   ## Step 2 on a handle that is already open, for a write handle about to be
@@ -65,7 +65,7 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
   if made.isErr:
     let why = made.error
     if why.isWin32(errFileNotFound) or why.isWin32(errPathNotFound):
-      return answered(Probed(kind: okAbsent))
+      return answered(Probed(kind: obAbsent))
     return failed(inContext(why, opOpen, role, 0))
   let owner = move(made.get)    # closes the probe handle on every way out
   let h = borrow(owner)
@@ -75,7 +75,7 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
     e.role = role
     return failed(e)
   var p = r.get
-  if p.kind == okFile:
+  if p.kind == obFile:
     p.id = ?queryIdentity(h, stop)    # the one identity query of the probe handle
   answered(p)
 

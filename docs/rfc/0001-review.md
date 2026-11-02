@@ -141,7 +141,7 @@ Beside them, R1x (host/CI, no container): F17, F18, F19, F23, F25.
 | F47 | fixed (cd549ba; refactor under green; plan.nim branches are live; no-length branch goes with RFC-0007 s22b) | reviewer | Dead code: `wantsElevationHint(code, false, ...)` constant false (`win32file.nim:69`); `plan.nim:57-60` no-length source and third cap refusal reachable only from units; `classifyHandle`'s unused `path`. |
 | F48 | fixed (0955f5c; t_devquery_fallbacks; answering geometry and alignment arms and CD-ROM need a real device, left to host gates) | reviewer | Untested fallbacks: device `sectorSize` geometry/FileStorageInfo branches, `adapterMaxTransfer` failure arm, CD-ROM source (`dkCdrom`). |
 | F49 | deferred (constraint recorded in RFC-0005) | reviewer | `CopyPlan` is one contiguous extent; RFC-0005's range list breaks the confirmed-prefix invariant (more than "widen plan"). |
-| F50 | fixed (cd549ba; PolicyBits is CopyPolicy; ok*, kind and hint names stay with RFC-0007 D2 and s3b2, which forbid a mass rename) | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
+| F50 | fixed (cd549ba; PolicyBits is CopyPolicy; the ok* members are ob* and string-valued: RFC-0007 s19a, t_trace; hint: RFC-0007 s3b2; the kind names stay with RFC-0007 D2, which forbids a mass rename) | reviewer | Naming: `ok*` enum members vs `ok()`, two `kind`s, two `hint`s, `PolicyBits` not a bit set. |
 
 ## Refuted / downgraded
 

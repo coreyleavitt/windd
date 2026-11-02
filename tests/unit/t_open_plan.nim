@@ -172,7 +172,7 @@ proc run(plan: OpenPlan; s: Script): Trace =
       of nReprobe: f.reprobed = some(s.reprobed)
 
 proc failedScript(code: Win32Code; attempted: bool; leaf = noAttrs;
-                  reprobed = okFile): Script =
+                  reprobed = obFile): Script =
   Script(leaf: leaf, reprobed: reprobed, outcome: failed(code, attempted))
 
 proc accept(): string = $Verdict(kind: vAccept)
@@ -211,7 +211,7 @@ proc formerBranches(plan: OpenPlan; s: Script): Trace =
       if code in [errFileExists, errAlreadyExists] or attrs != noAttrs:
         if attrs != noAttrs and (attrs and FILE_ATTRIBUTE_REPARSE_POINT) != 0:
           result.asked.add nReprobe
-          if s.reprobed == okAbsent:
+          if s.reprobed == obAbsent:
             result.verdict = dangling()
             return
         result.verdict = changed()
@@ -235,7 +235,7 @@ suite "the steps of an open (F96)":
       for code in codes:
         for attempted in [true, false]:
           for leaf in leaves:
-            for reprobed in [okAbsent, okFile]:
+            for reprobed in [obAbsent, obFile]:
               inc cells
               let s = failedScript(code, attempted, leaf, reprobed)
               let cell = $plan.role & " " & $plan.expect.kind & " code=" & $code &
@@ -285,10 +285,10 @@ suite "the steps of an open (F96)":
 
   test "a link at the leaf: the reprobe tells a dangling one from one that appeared":
     let plan = planOf(exNoLeaf)
-    let dead = run(plan, failedScript(errFileExists, true, linkAttrs, okAbsent))
+    let dead = run(plan, failedScript(errFileExists, true, linkAttrs, obAbsent))
     check dead.asked == @[nOpen, nLeafAttrs, nReprobe]
     check dead.verdict == dangling()
-    let live = run(plan, failedScript(errFileExists, true, linkAttrs, okFile))
+    let live = run(plan, failedScript(errFileExists, true, linkAttrs, obFile))
     check live.asked == @[nOpen, nLeafAttrs, nReprobe]
     check live.verdict == changed()
 
@@ -317,7 +317,7 @@ suite "an open a hook refused was not attempted":
     let t = run(planOf(exNoLeaf), failedScript(Win32Code(87), false, plainAttrs))
     check t.asked == @[nOpen]
     check t.verdict == plain(Win32Code(87))
-    let e = run(planOf(exNoLeaf), failedScript(errFileExists, false, linkAttrs, okAbsent))
+    let e = run(planOf(exNoLeaf), failedScript(errFileExists, false, linkAttrs, obAbsent))
     check e.asked == @[nOpen]
     check e.verdict == plain(errFileExists)
 

@@ -43,11 +43,11 @@ func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusa
   ## `spelling` is what the user typed; refusals name it. The spelling does not
   ## matter to a source: the probe decides.
   case probed
-  of okFile, okAbsent: ok(srFile)   # an absent source fails to open, exit 2
-  of okStorageDevice: ok(srDevice)
-  of okNull: err(refusal(Why(kind: wNulSource, spelling: spelling)))
-  of okDirectory: err(refusal(Why(kind: wSourceDirectory, spelling: spelling)))
-  of okPipe, okCharDevice: err(streamsRefusal(spelling))
+  of obFile, obAbsent: ok(srFile)   # an absent source fails to open, exit 2
+  of obStorageDevice: ok(srDevice)
+  of obNull: err(refusal(Why(kind: wNulSource, spelling: spelling)))
+  of obDirectory: err(refusal(Why(kind: wSourceDirectory, spelling: spelling)))
+  of obPipe, obCharDevice: err(streamsRefusal(spelling))
 
 func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
   ## The decision on a path-spelled target, by what its probe found (a
@@ -55,9 +55,9 @@ func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
   ## `deviceTargetRefusal`). A device behind a path spelling is refused with
   ## the same text.
   case probed.kind
-  of okFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
-  of okAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
-  of okNull: ok(DstRoute(kind: dsNull))
-  of okStorageDevice: err(deviceTargetRefusal(spelling))
-  of okDirectory: err(refusal(Why(kind: wTargetDirectory, spelling: spelling)))
-  of okPipe, okCharDevice: err(streamsRefusal(spelling))
+  of obFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
+  of obAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
+  of obNull: ok(DstRoute(kind: dsNull))
+  of obStorageDevice: err(deviceTargetRefusal(spelling))
+  of obDirectory: err(refusal(Why(kind: wTargetDirectory, spelling: spelling)))
+  of obPipe, obCharDevice: err(streamsRefusal(spelling))

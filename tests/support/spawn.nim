@@ -19,6 +19,7 @@
 ## values.
 
 import std/[locks, monotimes, os, osproc, sequtils, streams, strtabs, strutils, times]
+import trace_parse
 
 const defaultTimeoutMs* = 120_000
 
@@ -200,8 +201,7 @@ proc readTrace*(traceFile: string): seq[string] =
 
 proc field*(line, key: string): string =
   ## The value of `key=value` in a trace line; "" when the key is absent.
-  for part in line.splitWhitespace:
-    if part.startsWith(key & "="): return part[key.len + 1 .. ^1]
+  parseTraceLine(line).get(key)
 
 proc linesOf*(r: ChildRun; prefix: string): seq[string] =
   r.trace.filterIt(it.startsWith(prefix))

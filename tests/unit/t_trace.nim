@@ -1,9 +1,10 @@
 ## The Trace contract (RFC-0001 Trace): the `open` line is formatted from an
 ## endpoint's description of itself, keys in a fixed order, evidence last and
-## only on devices. Pure: no process, no files.
+## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
-import std/[options, strutils, unittest]
+import std/[options, os, sequtils, strutils, unittest]
 import windd/[endpoint, errors, nullendpoint, probetypes, trace]
+import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
 # is seen here, and an array keyed by the enum cannot omit a new member.
@@ -14,23 +15,27 @@ const
   roleWords: array[Role, string] = [rSrc: "src", rDst: "dst"]
   sourceWords: array[IdSource, string] = [idFileId: "fileid", idIndex: "index"]
 
+func probeEv(role: Role; p: Probed): TraceEvent =
+  TraceEvent(kind: teProbe, probeRole: role, probed: p)
+func openEv(i: OpenInfo): TraceEvent = TraceEvent(kind: teOpen, info: i)
+
 suite "enum strings are the trace words":
   test "every ObjectKind prints its probe kind word":
     for k in ObjectKind:
       check $k == kindWords[k]
-      check probeLine(rSrc, Probed(kind: k)) ==
+      check render(probeEv(rSrc, Probed(kind: k))) ==
         "probe role=src kind=" & kindWords[k] & " devtype=0x00"
   test "every Role prints its trace word and has a prose noun":
     for r in Role:
       check $r == roleWords[r]
-      check flushLine(r) == "flush role=" & roleWords[r]
+      check render(TraceEvent(kind: teFlush, flushRole: r)) == "flush role=" & roleWords[r]
     check roleNoun == ["source", "target"]
   test "every IdSource prints the id word of the open line":
     for s in IdSource:
       check $s == sourceWords[s]
       let i = OpenInfo(role: rSrc, spelling: "a", kind: ekFile,
                        identity: known(FileIdentity(volume: 1, source: s)))
-      check openLine(i).endsWith(" id=" & sourceWords[s])
+      check render(openEv(i)).endsWith(" id=" & sourceWords[s])
 
 proc fileId(source: IdSource): Identity =
   known(FileIdentity(volume: 1, source: source))
@@ -40,23 +45,81 @@ suite "open line from OpenInfo":
     let i = OpenInfo(role: rSrc, spelling: "a.bin", kind: ekFile,
                      geo: Geometry(unit: 512, maxTransfer: 4294966784'i64.int),
                      mode: 0x08, attrs: 0x20, identity: fileId(idFileId))
-    check openLine(i) == "open role=src endpoint=a.bin kind=file unit=512 " &
+    check render(openEv(i)) == "open role=src endpoint=a.bin kind=file unit=512 " &
       "maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid"
   test "a buffered index-sourced target":
     let i = OpenInfo(role: rDst, spelling: "b", kind: ekFile,
                      geo: Geometry(unit: 512, maxTransfer: 512),
                      buffered: true, identity: fileId(idIndex))
-    check "role=dst" in openLine(i)
-    check "buffered=1 id=index" in openLine(i)
+    check "role=dst" in render(openEv(i))
+    check "buffered=1 id=index" in render(openEv(i))
   test "a device line ends with evidence":
     let i = OpenInfo(role: rSrc, spelling: "vol:C", kind: ekVolume,
                      geo: Geometry(unit: 4096, maxTransfer: 65536),
                      evidence: some(evExtents))
-    check openLine(i).endsWith(" buffered=0 id=none evidence=extents")
-    check " kind=volume " in openLine(i)
+    check render(openEv(i)).endsWith(" buffered=0 id=none evidence=extents")
+    check " kind=volume " in render(openEv(i))
 
 suite "endpoints describe themselves":
   test "nul reports kind=null, its spelling and no identity":
     let n = newNullEndpoint(4096, "nul")
-    check openLine(n.facts) == "open role=dst endpoint=nul kind=null unit=4096 " &
+    check render(openEv(n.facts)) == "open role=dst endpoint=nul kind=null unit=4096 " &
       "maxxfer=" & $int.high & " mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
+
+suite "the other events":
+  test "xfer, flush and fault lines":
+    check render(TraceEvent(kind: teXfer, size: 65536)) == "xfer size=65536"
+    check render(TraceEvent(kind: teFlush, flushRole: rDst)) == "flush role=dst"
+    check render(TraceEvent(kind: teFault, fault: "hang", state: "pending")) ==
+      "fault hang pending"
+    check render(TraceEvent(kind: teFault, fault: "overflowdefect",
+                            state: "wrapped to -5")) == "fault overflowdefect wrapped to -5"
+
+suite "the trace parser":
+  test "an open line reads into ordered keys":
+    let r = parseTraceLine("open role=src endpoint=a.bin kind=file unit=512")
+    check r.event == "open"
+    check r.keys == @["role", "endpoint", "kind", "unit"]
+    check r.get("endpoint") == "a.bin"
+    check r.get("unit") == "512"
+    check r.has("kind")
+  test "an absent key is empty and not present":
+    let r = parseTraceLine("xfer size=4096")
+    check r.get("evidence") == ""
+    check not r.has("evidence")
+  test "a value holding = keeps everything after the first":
+    let r = parseTraceLine("open role=dst endpoint=a=b.bin kind=file")
+    check r.get("endpoint") == "a=b.bin"
+    check r.get("kind") == "file"
+  test "a value holding a space cannot be represented: it ends at the space":
+    # The format has no quoting; the tail becomes a bare word, a key with no value.
+    let r = parseTraceLine("open role=dst endpoint=my file.bin kind=file")
+    check r.get("endpoint") == "my"
+    check r.keys == @["role", "endpoint", "file.bin", "kind"]
+    check r.get("kind") == "file"
+  test "a rendered line reads back to the fields it was built from":
+    let line = render(TraceEvent(kind: teOpen, info: OpenInfo(
+      role: rDst, spelling: "x=y", kind: ekFile, geo: Geometry(unit: 512, maxTransfer: 512),
+      evidence: some(evHint))))
+    let r = parseTraceLine(line)
+    check r.get("endpoint") == "x=y"
+    check r.keys[^1] == "evidence"
+    check r.get("evidence") == "hint"
+
+proc rfcTraceKinds(): seq[string] =
+  ## The kind words of the `probe` line in RFC-0001's Trace contract.
+  let dir = currentSourcePath().parentDir.parentDir.parentDir / "docs" / "rfc"
+  for f in walkFiles(dir / "0001-*.md"):
+    if f.endsWith(".handoff.md"): continue
+    for line in readFile(f).splitLines:
+      if line.startsWith("probe role="):
+        return parseTraceLine(line).get("kind").split('|')
+
+suite "RFC-0001 Trace kind list":
+  test "it names exactly the members of ObjectKind":
+    let doc = rfcTraceKinds()
+    check doc.len > 0
+    for k in ObjectKind:
+      check $k in doc
+    for w in doc:
+      check w in ObjectKind.mapIt($it)

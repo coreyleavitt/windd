@@ -1,5 +1,5 @@
-## WINDD_TRACE's sink: the one place a trace line is written. The formatters
-## (trace.nim) are pure; a `Tracer` appends their lines to the named file. The
+## WINDD_TRACE's writer: the one place the CLI's trace lines are written. The
+## renderer (trace.nim) is pure; a `Tracer` appends its lines to the named file. The
 ## CLI makes one per run and every event, the endpoints' `open` lines and the
 ## final flush included, goes through it. A trace that cannot be written is
 ## dropped, never an error of the copy it describes.
@@ -7,7 +7,7 @@
 include "warnings.inc"
 
 import std/[os, strutils]
-import endpoint, probetypes, spelling, trace
+import spelling, trace
 
 {.push raises: [].}
 
@@ -39,10 +39,15 @@ proc newTracer*(path: string): Tracer =
 
 proc tracerFromEnv*(): Tracer = newTracer(getEnv("WINDD_TRACE"))
 
-proc emit*(t: Tracer; line: string) =
+type TraceSink* = proc (line: string) {.raises: [], gcsafe.}
+  ## Where a rendered line goes.
+
+proc emit*(sink: TraceSink; ev: TraceEvent) =
+  sink(render(ev))
+
+proc write(t: Tracer; line: string) =
   ## A write that fails (full disk, vanished file) drops that line: the tracer
   ## does not raise into the copy.
-  if t.path.len == 0: return
   try:
     if not t.isOpen:
       if not open(t.file, t.path, fmAppend): return
@@ -58,7 +63,7 @@ proc close*(t: Tracer) =
     try: t.file.close()
     except IOError: discard
 
-proc traceProbe*(t: Tracer; role: Role; p: Probed) = t.emit probeLine(role, p)
-proc traceOpen*(t: Tracer; e: Endpoint) = t.emit openLine(e.facts)
-proc traceXfer*(t: Tracer; size: int) = t.emit xferLine(size)
-proc traceFlush*(t: Tracer; role: Role) = t.emit flushLine(role)
+proc emit*(t: Tracer; ev: TraceEvent) =
+  ## A silent tracer renders nothing: the event is built, never formatted.
+  if t.path.len == 0: return
+  emit(proc (line: string) {.raises: [], gcsafe.} = t.write(line), ev)

@@ -1,8 +1,9 @@
 ## WINDD_TRACE: one key=value line per event. The keys and their order are a
 ## contract that tests parse (RFC-0001 Trace).
 ##
-## The formatters are pure. tracewriter.nim is the one place that writes: the
-## CLI makes a `Tracer` per run and every event goes through it.
+## `render` is pure. tracewriter.nim is the one place that writes: the CLI makes
+## a `Tracer` per run and every event goes through it (faults.nim, a test seam,
+## sends its `teFault` lines through the same `render`).
 
 include "warnings.inc"
 include "strict.inc"
@@ -14,22 +15,47 @@ import errors, openinfo, probetypes
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
-proc probeLine*(role: Role; p: Probed): string =
-  ## Always precedes the `open` line of the same role.
-  "probe role=" & $role & " kind=" & $p.kind & " devtype=0x" &
-    toHex(BiggestInt(p.deviceType), 2)
+type
+  TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault
 
-proc openLine*(i: OpenInfo): string =
-  ## `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
-  ## `id` names where the identity came from: fileid, index or none.
-  ## `evidence` (device endpoints only) names the signal that decided the
-  ## device kind; it is the last key, absent on file and nul lines.
-  "open role=" & $i.role & " endpoint=" & i.spelling &
-    " kind=" & $i.kind & " unit=" & $i.geo.unit & " maxxfer=" & $i.geo.maxTransfer &
-    " mode=" & hex8(i.mode) & " attrs=" & hex8(i.attrs) &
-    " buffered=" & (if i.buffered: "1" else: "0") & " id=" & sourceName(i.identity) &
-    (if i.evidence.isSome: " evidence=" & $i.evidence.get else: "")
+  TraceEvent* = object
+    ## One event of the trace, as data. Each arm has its own field names, so a
+    ## read needs only the `case` on `kind`.
+    case kind*: TraceEventKind
+    of teProbe:
+      probeRole*: Role
+      probed*: Probed
+    of teOpen:
+      info*: OpenInfo
+    of teXfer:
+      size*: int
+    of teFlush:
+      flushRole*: Role
+    of teFault:
+      fault*: string   ## the seam fault's name, e.g. `hang`
+      state*: string   ## what it announces, e.g. `pending`
 
-proc xferLine*(size: int): string = "xfer size=" & $size
-
-proc flushLine*(role: Role): string = "flush role=" & $role
+proc render*(ev: TraceEvent): string =
+  ## The event's line. No `else`: a new arm without a line does not compile.
+  case ev.kind
+  of teProbe:
+    # Always precedes the `open` line of the same role.
+    "probe role=" & $ev.probeRole & " kind=" & $ev.probed.kind & " devtype=0x" &
+      toHex(BiggestInt(ev.probed.deviceType), 2)
+  of teOpen:
+    # `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
+    # `id` names where the identity came from: fileid, index or none.
+    # `evidence` (device endpoints only) names the signal that decided the
+    # device kind; it is the last key, absent on file and nul lines.
+    "open role=" & $ev.info.role & " endpoint=" & ev.info.spelling &
+      " kind=" & $ev.info.kind & " unit=" & $ev.info.geo.unit &
+      " maxxfer=" & $ev.info.geo.maxTransfer &
+      " mode=" & hex8(ev.info.mode) & " attrs=" & hex8(ev.info.attrs) &
+      " buffered=" & (if ev.info.buffered: "1" else: "0") &
+      " id=" & sourceName(ev.info.identity) &
+      (if ev.info.evidence.isSome: " evidence=" & $ev.info.evidence.get else: "")
+  of teXfer: "xfer size=" & $ev.size
+  of teFlush: "flush role=" & $ev.flushRole
+  of teFault:
+    # A seam's announcement, which a test waits on instead of sleeping.
+    "fault " & ev.fault & " " & ev.state

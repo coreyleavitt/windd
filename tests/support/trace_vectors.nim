@@ -10,7 +10,7 @@
 ## decoded fields and never as raw text.
 
 import std/[os, sequtils, strutils]
-import scratch, spawn
+import scratch, spawn, trace_parse
 
 type TraceVector* = object
   name*: string
@@ -41,8 +41,8 @@ proc vectors*(): seq[TraceVector] =
 
 proc keysOf(line: string): seq[string] =
   ## The words of a line in order: the event name, then each key.
-  for i, part in line.splitWhitespace.toSeq:
-    result.add(if i == 0 or '=' notin part: part else: part[0 ..< part.find('=')])
+  let r = parseTraceLine(line)
+  @[r.event] & r.keys
 
 proc masked*(line: string): string =
   ## `line` with the value of every machine-dependent field replaced by `*`.

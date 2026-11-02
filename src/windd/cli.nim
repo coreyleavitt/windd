@@ -8,7 +8,7 @@ include "warnings.inc"
 import std/[monotimes, options, os]
 import elevation, errors, setback, wide
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
-       refusal, spelling, summary, tracewriter, version, win32device, win32file, win32inventory
+       refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -72,7 +72,7 @@ template blockingStep(stop: StopSignal; target: string; call: untyped): untyped 
 proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, Setback]
                 ): Result[Probed, Setback] =
   ## The probe's trace line, written after its region has closed.
-  if r.isOk: tr.traceProbe(role, r.get)
+  if r.isOk: tr.emit TraceEvent(kind: teProbe, probeRole: role, probed: r.get)
   r
 
 proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
@@ -147,14 +147,14 @@ proc openOperands(a: Operands; ss, ds: OpenSpec; pol: CopyPolicy;
   let so = blockingStep(stop, a.dst, openSource(srcRoute.get, ss, sp.get, pol, stop))
   if so.isErr: return err(halt(report(so.error, ss.spelling)))
   let src = so.get
-  tr.traceOpen(src)
+  tr.emit TraceEvent(kind: teOpen, info: src.facts)
   let to = blockingStep(stop, a.dst,
                         openTarget(dstRoute.get, ds, pol, src, stop))
   if to.isErr: return err(halt(reportTargetOpen(to.error, ds.spelling)))
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
   let dst = to.get
-  tr.traceOpen(dst)
+  tr.emit TraceEvent(kind: teOpen, info: dst.facts)
   ok(Opened(src: src, dst: dst, created: dst.facts.created))
 
 proc runCopy(a: Operands; phase: var Phase): int =
@@ -185,7 +185,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
   let p = plan(reqResult.get, src.info, dst.info)
   if p.isErr:
     return usageFail(render(p.error, a.src, a.dst, opened.get.created))
-  tr.traceXfer(p.get.transfer)
+  tr.emit TraceEvent(kind: teXfer, size: p.get.transfer)
   let sw = skipWarning("skip=" & $a.skip, a.src, reqResult.get.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
@@ -219,7 +219,7 @@ proc runCopy(a: Operands; phase: var Phase): int =
       complain(fl.error, a.dst)
       flushErr = some(fl.error)
     else:
-      tr.traceFlush(rDst)
+      tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
   # Interrupted: the engine has already finalised EOF by the final-length rule;
   # a failure above (exit 3) wins over the interrupt.
   let code = exitCode(copyClass(outcome.error, flushErr, outcome.stopped))

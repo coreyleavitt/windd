@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, stop, stopwait, tracewriter, wide, win32, win32error, win32own, win32file, win32io
+import alignedbuf, endpoint, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32io
 
 {.push raises: [].}
 
@@ -54,9 +54,11 @@ const
   stallBoundMs = 60000
   swapContent* = "THEIRS"
 
-proc faultTrace(line: string) {.raises: [].} =
-  ## A fault announcing that it is in effect, appended to WINDD_TRACE: the
-  ## positive signal an e2e test waits for instead of sleeping.
+proc appendToTrace(line: string) {.raises: [], gcsafe.} =
+  ## Faults run before the CLI's Tracer exists, and the seam is not the CLI:
+  ## this sink reads WINDD_TRACE itself and opens, appends and closes per line,
+  ## so it stays outside the Tracer. The line's format is not decided here:
+  ## `render` owns it, as for every other event.
   try:
     let path = getEnv("WINDD_TRACE")
     if path.len == 0 or traceTargetRefused(path): return
@@ -66,7 +68,12 @@ proc faultTrace(line: string) {.raises: [].} =
       f.close()
   except IOError, OSError: discard
 
-proc blockInSyncCall(announce: string): uint32 =
+proc faultTrace(fault, state: string) {.raises: [].} =
+  ## A fault announcing that it is in effect, appended to WINDD_TRACE: the
+  ## positive signal an e2e test waits for instead of sleeping.
+  emit(appendToTrace, TraceEvent(kind: teFault, fault: fault, state: state))
+
+proc blockInSyncCall(fault, state: string): uint32 =
   ## ConnectNamedPipe, synchronous, on a private pipe no client ever opens:
   ## the call returns only when something cancels it, and its error (995 when
   ## CancelSynchronousIo did) is the result, as a refused open's code.
@@ -75,7 +82,7 @@ proc blockInSyncCall(announce: string): uint32 =
                                     PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil))
   if made.isErr: return uint32(failedCode(made.error))
   let pipe = move(made.get)
-  faultTrace announce
+  faultTrace fault, state
   if connectNamedPipe(borrow(pipe), nil) != 0: return uint32(errInvalidParameter)   # cannot happen: no client
   uint32(lastError())
 
@@ -137,7 +144,7 @@ method start*(e: FaultEndpoint; io: Io; kind: IoKind; off: int64; len: int;
               buf: ptr UncheckedArray[byte]): Started =
   if fHang in e.faults:
     io.arm(kind, off, len, buf)
-    faultTrace "fault hang pending"
+    faultTrace "hang", "pending"
     return stPending
   e.inner.start(io, kind, off, len, buf)
 
@@ -157,7 +164,7 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
     discard waitForSingleObject(io.wake, INFINITE)
     # What says the drain reached this slot: nothing else watches a record whose
     # transfer never existed.
-    faultTrace "fault hang finished"
+    faultTrace "hang", "finished"
     return io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
                                             e.spelling)))
   # The transfer completes first so its resources are released; its outcome is
@@ -170,7 +177,7 @@ method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   # other slot.
   if fIndexDefect in e.faults and not e.indexDefectSpent:
     e.indexDefectSpent = true
-    faultTrace "fault indexdefect raising"
+    faultTrace "indexdefect", "raising"
     discard indexPastEnd(e.spelling)
   if (fIoRef in e.faults and not e.facts.buffered) or (fMidFail in e.faults and io.off > 0):
     # The injected error becomes the record's outcome, so a second finish
@@ -186,7 +193,7 @@ method flush*(e: FaultEndpoint): Result[void, WinddError] =
   if fOverflowDefect in e.faults and e.role == rDst:
     # Printed so the sum is used; with --overflowChecks:off it wraps and the
     # flush goes on, which is how t_internal_error proves the cfg's line is live.
-    faultTrace "fault overflowdefect wrapped to " & $overflowedSum(e.spelling)
+    faultTrace "overflowdefect", "wrapped to " & $overflowedSum(e.spelling)
   e.inner.flush()
 
 proc faultHooks*(stop: StopSignal): OpenHooks =
@@ -199,7 +206,7 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
       real.beforeOpen(spelling, role)
       let fs = parseFaults(spelling)
       if fStall in fs:
-        faultTrace "fault stall pending"
+        faultTrace "stall", "pending"
         # Ends when the stop arrives, so a press cannot miss it by a margin; the
         # bound only keeps a run nobody interrupts from waiting forever.
         discard waitAny([stop.waitable], stallBoundMs)
@@ -211,7 +218,7 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
         except OSError, IOError: discard,
     refuseOpen: proc (spelling: string): uint32 =
       let fs = parseFaults(spelling)
-      if fBlockOpen in fs: blockInSyncCall("fault blockopen pending")
+      if fBlockOpen in fs: blockInSyncCall("blockopen", "pending")
       elif fNoBuf in fs: uint32(errInvalidParameter)
       else: real.refuseOpen(spelling),
     refuseProbe: proc (spelling: string): uint32 =
@@ -221,7 +228,7 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
       if fHangProbe in parseFaults(spelling):
         let hung = hungReadHandle()
         if pointer(hung) != invalidHandleValue:
-          faultTrace "fault hangprobe pending"
+          faultTrace "hangprobe", "pending"
           return hung
       real.probeHandle(spelling, h),
     reprobe: real.reprobe,
@@ -229,7 +236,7 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
     beforeProbe: real.beforeProbe,
     storage: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
       let fs = parseFaults(spelling)
-      if fBlockUnit in fs: return blockInSyncCall("fault blockunit pending")
+      if fBlockUnit in fs: return blockInSyncCall("blockunit", "pending")
       if fUnitFail in fs: return uint32(errInvalidParameter)
       if fAssertDefect in fs: doAssert spelling.len == 0, "fault assertdefect"
       result = real.storage(spelling, h, storage)

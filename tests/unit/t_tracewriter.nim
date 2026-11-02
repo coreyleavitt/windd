@@ -3,16 +3,16 @@
 ## target spelled in the device namespace.
 
 import std/[os, strutils, unittest]
-import windd/[endpoint, tracewriter]
+import windd/[endpoint, trace, tracewriter]
 
 suite "tracer":
   test "no path is silent; a path is opened once and appended to":
-    emit(newTracer(""), "ignored")
+    emit(newTracer(""), TraceEvent(kind: teXfer, size: 1))
     let p = getTempDir() / ("windd_trace_unit_" & $getCurrentProcessId() & ".txt")
     removeFile(p)
     let t = newTracer(p)
-    t.traceFlush(rDst)
-    t.traceXfer(512)
+    t.emit TraceEvent(kind: teFlush, flushRole: rDst)
+    t.emit TraceEvent(kind: teXfer, size: 512)
     t.close()
     check readFile(p).splitLines == @["flush role=dst", "xfer size=512", ""]
     removeFile(p)
@@ -41,6 +41,16 @@ suite "tracer":
     check not traceTargetRefused(r"\/?\C:\x\trace.txt")
     check not traceTargetRefused("x/y/trace.txt")
     let t = newTracer(dev)
-    t.traceFlush(rDst)
+    t.emit TraceEvent(kind: teFlush, flushRole: rDst)
     t.close()
     check not fileExists(p)
+
+var sunk {.threadvar.}: seq[string]
+
+proc collect(line: string) {.raises: [], gcsafe.} = sunk.add line
+
+suite "sink":
+  test "emit renders the event for any sink":
+    sunk = @[]
+    emit(collect, TraceEvent(kind: teXfer, size: 7))
+    check sunk == @["xfer size=7"]

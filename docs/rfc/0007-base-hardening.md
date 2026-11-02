@@ -398,7 +398,7 @@ body  = "IdSource (identity.nim:8; sourceName :56) and BusType (inventory.nim:65
 [[slice]]
 id    = "s20a"
 title = "TraceEvent with a pure render in trace.nim and emit in tracewriter.nim; the parser lives in tests/support"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_trace.nim"
 body  = "`TraceEvent` (arms prefixed `te*`: teProbe | teOpen | teXfer | teFlush) replaces the *Line procs (trace.nim:55-81) and their Tracer wrappers (:83-86). `render` (pure) is in trace.nim; `emit(sink, ev)` is in tracewriter.nim and takes a sink `proc(line: string) {.raises: [], gcsafe.}`; cli emits via render at its five sites (cli.nim:85, :161, :168, :199, :231). faults.nim's `faultTrace` (faults.nim:51-61) writes outside the Tracer today: it becomes a `teFault` arm, or the slice states why it stays the one exception. The parser is test-only, so it lives in tests/support (trace_parse.nim, new in this slice), not src. No `parse(render(e)) == e` claim (OpenInfo.identity renders lossy): the parser reads a line into a typed key/value record, and render is tested against the hand-written goldens in t_trace.nim, which stay the independent oracle. The RFC-0001 Trace kind list is checked against ObjectKind by a unit test, not a static. Modules: trace.nim, tracewriter.nim, cli.nim, tests/support/trace_parse.nim, tests/unit/t_trace.nim. WINDD_TRACE output byte-identical (s0c). Needs: s3c, s19a, s20b, s0c. Gate: tests/unit/t_trace.nim."
 
@@ -1425,7 +1425,7 @@ asserts that `$member` equals the trace contract words. `WinddError.$` is left
 alone.
 
 **D3 — `TraceEvent` (s20a; helpers in s20b).** `teProbe | teOpen | teXfer |
-teFlush` (arms prefixed `te*`). The pure `render` lives in `trace.nim`;
+teFlush | teFault` (arms prefixed `te*`; `teFault` carries the seam's `fault <name> <state>` lines, which faults.nim sends through `render` to its own append, outside the Tracer). The pure `render` lives in `trace.nim`;
 `emit(sink, ev)` lives in `tracewriter.nim` and takes a sink `proc(line:
 string) {.raises: [], gcsafe.}`, replacing the `*Line` procs, and cli emits via
 `render`. s3c has already moved the Tracer sink to `tracewriter.nim` (decided,

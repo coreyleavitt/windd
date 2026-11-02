@@ -77,11 +77,12 @@ proc wideAt(b: openArray[byte]; off: int): string =
     i += 2
   fromWide(w)
 
-proc describeDisk(n: int): DiskInfo =
+proc describeDisk(n: int; elevated: Elevated): DiskInfo =
   var d = DiskInfo(number: n)
   let z = openZero("\\\\.\\PhysicalDrive" & $n)
   if z.isErr:
-    d.problem = problemText("opening PhysicalDrive" & $n, z.error)
+    d.problem = openProblem("opening PhysicalDrive" & $n, z.error,
+                            elevationHintFor(z.error, true, elevated).get(""))
     return d
   let h = borrow(z.get)
 
@@ -92,7 +93,7 @@ proc describeDisk(n: int): DiskInfo =
     return d
   let size = parseGeometryEx(geo, geoQuery.get).diskSize
   if size.isNone:
-    d.problem = "reading disk geometry: the reply was truncated"
+    d.problem = stepFailed("reading disk geometry", truncatedReply())
     return d
   d.size = size.get
 
@@ -108,7 +109,7 @@ proc describeDisk(n: int): DiskInfo =
     d.serial = dd.serial
     d.bus = dd.bus
   elif descQuery.isOk:
-    d.problem = "reading device properties: the reply was truncated"
+    d.problem = stepFailed("reading device properties", truncatedReply())
   else:
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
@@ -128,7 +129,7 @@ proc describeDisk(n: int): DiskInfo =
   d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512))
   d
 
-proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =
+proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =
   # GUID_DEVINTERFACE_DISK {53f56307-b6bf-11d0-94f2-00a0c91efb8b}, little endian.
   var guid: array[16, byte] = [0x07'u8, 0x63, 0xf5, 0x53, 0xbf, 0xb6, 0xd0, 0x11,
                                0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b]
@@ -170,7 +171,9 @@ proc diskNumbersFromSetup(): Result[tuple[numbers: seq[int], unreadable: seq[Unr
     let path = wideAt(detail, 4)
     let z = openZero(path)
     if z.isErr:
-      bad.add Unreadable(name: path, problem: problemText("opening", z.error))
+      bad.add Unreadable(name: path,
+                         problem: openProblem("opening", z.error,
+                                              elevationHintFor(z.error, true, elevated).get("")))
       continue
     let sdnQuery = call(borrow(z.get), ioctlDeviceNumber)
     if sdnQuery.isErr:
@@ -197,7 +200,7 @@ proc diskExtents(h: WinFileHandle): tuple[extents: Extents, problem: string] =
     if q.isOk:
       let ex = parseDiskExtents(buf, q.get)
       if ex.isNone:
-        result.problem = step & ": the reply was truncated"
+        result.problem = stepFailed(step, truncatedReply())
       else:
         result.extents = ex.get.extents
       return
@@ -393,7 +396,7 @@ proc firstOffset(v: VolumeInfo; disk: int): int64 =
     if e.disk == disk: result = min(result, e.off)
 
 proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListFailure] =
-  let setup = diskNumbersFromSetup()
+  let setup = diskNumbersFromSetup(elevated)
   if setup.isErr: return err(setup.error)
   var table: PartitionTable
   var tableRead = false
@@ -415,7 +418,7 @@ proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListF
   numbers.sort()
   for num in numbers:
     let n = num
-    var info = describeDisk(n)
+    var info = describeDisk(n, elevated)
     for v in vols.get:
       if firstOffset(v, n) != high(int64): info.volumes.add v
     info.volumes.sort(proc (a, b: VolumeInfo): int =

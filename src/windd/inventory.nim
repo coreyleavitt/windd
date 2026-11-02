@@ -215,6 +215,12 @@ proc refusedProblem*(open: ListFailure; fallback: openArray[ListFailure];
   if hint.len > 0:
     result.add "; " & hint
 
+proc openProblem*(step: string; cause: Cause; hint: string): string =
+  ## What a disk or an interface says when its own open was refused: the
+  ## refusal, then the hint ("" when none applies), as an unmapped volume's
+  ## row ends.
+  refusedProblem(ListFailure(step: step, cause: cause), [], hint)
+
 type Align = enum aLeft, aRight
 
 const aligns = [aLeft, aRight, aRight, aLeft, aLeft, aRight, aRight, aRight,

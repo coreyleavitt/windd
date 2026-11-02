@@ -496,7 +496,7 @@ body  = "Kind 2. issueProbe builds opRead or opWrite (src/windd/win32file.nim#L2
 [[slice]]
 id    = "w4"
 title = "Wiring audit: the list elevation hint reaches refusing disks and interfaces"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 body  = "Kind 2. mapRefused appends the hint (src/windd/win32inventory.nim#L346); describeDisk (#L84) and the interface row (#L173) do not. Thread `elevated` through both. Same module: `replyTruncatedMsg` (src/windd/errors.nim#L86) replaces the three hand spellings (win32inventory.nim#L95, #L111, #L200)."
 

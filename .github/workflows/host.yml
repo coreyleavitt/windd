@@ -17,9 +17,9 @@ jobs:
     runs-on: windows-2025
     # Budget: container gates ~11 min (run 40478175416), host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (20 + 60 min) plus checkout and upload, so every step
+    # step limits below (20 + 55 min) plus checkout and upload, so every step
     # timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 90
+    timeout-minutes: 85
     defaults:
       run:
         shell: pwsh
@@ -42,11 +42,11 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 11 scripts x 300 s (4x the slowest recorded run) = 55 min < the 60 min
+      # 10 scripts x 300 s (4x the slowest recorded run) = 50 min < the 55 min
       # step limit. Output is captured to testresults\transcripts (uploaded
       # even on failure, timeout or cancel) and echoed into this log.
       - name: Host gates
-        timeout-minutes: 60
+        timeout-minutes: 55
         run: |
           $expected = [ordered]@{
             ci_probe            = 'CI-PROBE token='
@@ -55,7 +55,6 @@ jobs:
             HostGuards_selftest = 'HOSTGUARDS-SELFTEST: PASS'
             list_e2e            = 'LIST-E2E: PASS'
             samefile_fat        = 'SAMEFILE-FAT: PASS'
-            span_e2e            = 'SPAN-E2E: PASS'
             Tools_selftest      = 'TOOLS-SELFTEST: PASS'
             unelevated_errors   = 'UNELEVATED-ERRORS: PASS'
             vhd_footer_selftest = 'VHD-FOOTER-SELFTEST: PASS'

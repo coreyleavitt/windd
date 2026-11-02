@@ -356,7 +356,7 @@ body  = "A `Switch` enum plus doc table covers --help, --version and --transfer-
 [[slice]]
 id    = "s18c"
 title = "The help-example test becomes a unit test"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "The e2e test `every operand the help lists is accepted by the parser` (tests/e2e/t_operands.nim:532-542, 27 spawns) is converted to a pure unit test over the Operand rows' example strings, and the e2e copy is deleted. Modules: tests/e2e/t_operands.nim, tests/unit/t_operands.nim. Needs: s18a. Gate: tests/unit/t_operands.nim."
 

@@ -508,18 +508,6 @@ suite "--help":
       check needle in o
     for code in 0 .. 4: check ("\n  " & $code & "  ") in o
 
-  test "every operand the help lists is accepted by the parser":
-    let sp = scratch("src.bin")
-    let dp = scratch("dst.bin")
-    writeFile(sp, pattern(4 * K))
-    for d in acceptedOperands:
-      if d.example.len == 0: continue
-      if d.example == "conv=excl": removeFile(dp) else: writeFile(dp, pattern(1000, 4))
-      let r = run(@["if=" & sp, "of=" & dp, d.example])
-      check r.code == 0
-    removeFile(sp)
-    removeFile(dp)
-
 suite "targets with their own messages":
   test "a directory target exits 1 'is a directory' and nothing changes":
     let sp = scratch("src.bin")

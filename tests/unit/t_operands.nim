@@ -506,6 +506,30 @@ suite "operand tables (RFC-0007 s18a)":
     check acceptedOperands[26].name == "--transfer-size=N"
     check acceptedOperands[28].name == "--version"
 
+  test "every operand the help lists is accepted by the parser":
+    ## Was an e2e test (27 spawns, each asserting exit 0 for `if= of= <example>`).
+    ## Exit 0 needs the parse and the plan request to succeed; --help and
+    ## --version are acted on where reached, so their examples parse to an action.
+    var tried = 0
+    var rejected: seq[string] = @[]
+    for d in acceptedOperands:
+      if d.example.len == 0: continue         # if= and of=, which every copy carries
+      inc tried
+      let r = parse(copyArgs(d.example))
+      if r.isErr:
+        rejected.add d.example & ": " & r.error.msg
+      elif r.get.action == aCopy and toPlanRequest(r.get).isErr:
+        rejected.add d.example & ": no plan request"
+    check rejected == newSeq[string]()
+    check tried == 27
+    # Each row's own example is among those tried: a row dropped from the
+    # iteration is seen here, not only in the count.
+    var seen = initHashSet[string]()
+    for d in acceptedOperands: seen.incl d.example
+    for op in Operand:
+      if operandRows[op].example.len > 0: check operandRows[op].example in seen
+    for sw in Switch: check switchRows[sw].example in seen
+
 # The Not-supported paragraph of help is hand-written (grouped, hand-wrapped), so
 # nothing renders it from the flag tables. `entries` reads what it names: the
 # paragraph's first sentence, whitespace folded, minus its parentheses, is

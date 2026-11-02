@@ -35,6 +35,13 @@ title = "Rescue phases per ddrescue: fast pass skipping around errors, then trim
 state = "pending"
 gate  = "tests/unit/t_rescue.nim"
 
+[[slice]]
+id    = "s5"
+title = "Fuzz the map file parser: a damaged or foreign map is read or refused, never crashed on"
+state = "pending"
+gate  = "tests/unit/t_mapfile.nim"
+body  = "Decided by Corey, 2026-11-02, using the nelli harness from RFC-0002 s0b. Map files can come from other tools or be damaged. Long runs stay outside the gate; the gate replays the saved corpus."
+
 [[item]]
 id       = "mapfile-format"
 title    = "Map file format: GNU ddrescue's, or our own?"

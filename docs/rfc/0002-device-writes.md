@@ -11,6 +11,34 @@ value      = "high"
 blocked_by = ["0001", "0007"]
 
 [[slice]]
+id    = "s0a"
+title = "nelli as a test-only dependency: properties for plan and for operand parsing"
+state = "pending"
+gate  = "tests/unit/t_plan_props.nim"
+body  = "Decided by Corey, 2026-11-02: coreyleavitt/nelli joins as a test-only dependency, pinned, reachable in the container, and never imported from src/. Properties before real disk writes: a plan's windows stay aligned and cover exactly the bytes asked for, whatever the offsets, count and unit; operands either parse or refuse, including at suffix and int64 limits. This slice does not import nelli's Z3 layer. The load-bearing property is still s1's: this slice hardens the logic it relies on and does not stand in for it."
+
+[[slice]]
+id    = "s0b"
+title = "Fuzz the engine under injected faults: the target is exactly the confirmed prefix"
+state = "pending"
+gate  = "tests/unit/t_engine_fuzz.nim"
+body  = "Decided by Corey, 2026-11-02. A nelli coverage-guided target chooses short reads, errors at chosen offsets, stops and odd alignments on the in-memory test endpoints, and asserts the confirmed-prefix promise and the exit class after each run. Faults come from test endpoints: RFC-0005 s1 owns the product's fault site table. Only in-memory endpoints and temporary files, never a physical disk: the harness cannot name a device path, by construction. Long runs stay outside the gate; the gate replays the saved corpus, and each crash found becomes a permanent test."
+
+[[slice]]
+id    = "s0c"
+title = "Differential against GNU dd on ordinary files"
+state = "pending"
+gate  = "tests/e2e/t_dd_differential.nim"
+body  = "Decided by Corey, 2026-11-02. The same operands go through windd and GNU dd on temporary files; the output bytes and whether each succeeded are compared. Each difference is a bug or a deviation the docs state. Git for Windows ships a dd on the host; the container needs its own copy, or the long run stays on the host and the gate replays the saved cases."
+
+[[slice]]
+id    = "s0d"
+title = "Timeboxed Z3 spike: can symbolic execution crash plan or break its invariants?"
+state = "pending"
+gate  = "tests/unit/t_plan_props.nim"
+body  = "Decided by Corey, 2026-11-02: half a day, after s0b and s0c, run outside the gate. Asks nelli's symbolic execution for accepted operands that overflow int64 in plan and offset arithmetic. nelli's symex CI is mingw and windd builds with MSVC, so whether pure plan compiles there is part of the question. Any witness is kept as a seed in t_plan_props, so the gate needs no Z3. Kept as an occasional check if it finds a real bug or runs reliably, dropped otherwise. The guards are not a target: their inputs are few enough for s2 to try every combination."
+
+[[slice]]
 id    = "s1"
 title = "Image a file onto an attached VHD that has a mounted NTFS volume, byte-exact, through windd.exe (lock + dismount every volume first)"
 state = "pending"

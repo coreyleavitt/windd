@@ -29,6 +29,13 @@ title = "conv=sparse: all-zero output blocks become holes on NTFS file targets (
 state = "pending"
 gate  = "tests/e2e/t_sparse.nim"
 
+[[slice]]
+id    = "s4"
+title = "Fuzz compressed image handling: windd's wrapper and its handling of decoder errors"
+state = "pending"
+gate  = "tests/e2e/t_compressed.nim"
+body  = "Decided by Corey, 2026-11-02, using the nelli harness from RFC-0002 s0b. This is windd's first truly untrusted input. The target is windd's own code around the decoders, not the decoders themselves. Long runs stay outside the gate; the gate replays the saved corpus."
+
 [[item]]
 id       = "codec-linkage"
 title    = "How are zlib, liblzma and zstd linked?"

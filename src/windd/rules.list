@@ -1,8 +1,7 @@
 # The rule table: which rule holds on which module, and how t_compile_rules
 # proves it (the grammar is documented at the top of that test). Every module in
 # this directory has a row or is in the test's exempt list; a new module is
-# classified in the slice that creates it. A `pending` row is a module no slice
-# has classified yet: it gets a positive control and nothing else.
+# classified in the slice that creates it.
 #
 # rule | module | defines | lint | mutation | expected-message
 raises | plan.nim | - | push | raise | can raise an unlisted exception: ref IOError

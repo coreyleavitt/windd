@@ -4,7 +4,7 @@
 include "warnings.inc"
 
 import std/options
-import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, refusal, setback, stop, stopwait, wide, win32,
+import alignedbuf, endpoint, nobuf, openplan, probe, refusal, setback, stop, stopwait, units, wide, win32,
        win32error, win32handle, win32io, win32own
 
 {.push raises: [].}
@@ -95,7 +95,7 @@ const bufferedUnit = 512
 proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
               hooks: OpenHooks): Result[int, WinddError] =
   ## FileStorageInfo.LogicalBytesPerSector, validated like a device's unit
-  ## (`isUnit`: a power of two from 512 to 64 KiB). A filesystem that rejects
+  ## (`toUnit`: a power of two from 512 to 64 KiB). A filesystem that rejects
   ## the query class, or reports a size no I/O could be aligned to, has given
   ## no usable unit; the error carries a code `fallsBack` accepts, since that
   ## is a refusal of the unbuffered path and not a windd bug.
@@ -104,12 +104,13 @@ proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
   if code != 0:
     return err(inContext(Win32Code(code), opOpen, role, 0, spelling,
                          "querying the sector size"))
-  if not isUnit(storage.logicalBytesPerSector):
+  let unit = toUnit(storage.logicalBytesPerSector)
+  if unit.isNone:
     return err(WinddError(op: opOpen, role: role, endpoint: spelling,
                           cause: win32Cause(errInvalidParameter,
                                             "the file system reported an unusable sector size (" &
                                             $storage.logicalBytesPerSector & ")")))
-  ok(int(storage.logicalBytesPerSector))
+  ok(int(unit.get))
 
 type
   OpenFailureKind = enum

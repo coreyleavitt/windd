@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, stop, stopwait, win32, win32error, win32handle, win32own
+import devdesc, endpoint, errors, stop, stopwait, units, win32, win32error, win32handle, win32own
 # Nothing here names win32io: it is imported for the `pending` and `wake` overloads
 # that stopwait's generic awaitOrStop resolves where it is instantiated, which the
 # compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
@@ -125,17 +125,22 @@ proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[int]] =
   let q = ?queryProperty(h, StorageAccessAlignmentProperty, buf, stop)
   if q.isOk:
     let n = parseAccessAlignment(buf, q.get).logicalSector
-    if n.isSome and isUnit(n.get): return ok(some(int(n.get)))
+    if n.isSome:
+      let u = toUnit(n.get)
+      if u.isSome: return ok(some(int(u.get)))
   var geo: array[256, byte]
   let g = ?callBytes(h, ioctlDriveGeometryEx, geo, stop)
   if g.isOk:
     let n = parseGeometryEx(geo, g.get).bytesPerSector
-    if n.isSome and isUnit(n.get): return ok(some(int(n.get)))
+    if n.isSome:
+      let u = toUnit(n.get)
+      if u.isSome: return ok(some(int(u.get)))
   let storage = getInfoEx[FileStorageInfo](h)
   if storage.isErr and stop.aborted(storage.error):
     return err(Stopped())
-  if storage.isOk and isUnit(storage.get.logicalBytesPerSector):
-    return ok(some(int(storage.get.logicalBytesPerSector)))
+  if storage.isOk:
+    let u = toUnit(storage.get.logicalBytesPerSector)
+    if u.isSome: return ok(some(int(u.get)))
   ok(none(int))
 
 proc pageSize(): int =

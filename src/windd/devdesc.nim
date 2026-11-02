@@ -57,8 +57,6 @@ func i64At*(b: openArray[byte]; off: int): int64 =
   let u = uint64(u32At(b, off)) or (uint64(u32At(b, off + 4)) shl 32)
   if u > uint64(high(int64)): high(int64) else: int64(u)
 
-func isUnit*(n: uint32): bool = n >= 512 and n <= 65536 and (n and (n - 1)) == 0
-
 func validBytes(b: openArray[byte]; returned: int): int =
   max(0, min(b.len, returned))
 
@@ -165,7 +163,7 @@ func parseDeviceDescriptor*(b: openArray[byte]; returned: int): Option[DeviceDes
 
 type
   AccessAlignment* = object
-    logicalSector*, physicalSector*: Option[uint32]   ## not yet checked with isUnit
+    logicalSector*, physicalSector*: Option[uint32]   ## not yet checked with toUnit
 
 func parseAccessAlignment*(b: openArray[byte]; returned: int): AccessAlignment =
   ## Version @0, Size @4, BytesPerCacheLine @8, BytesOffsetForCacheAlignment

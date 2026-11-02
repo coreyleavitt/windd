@@ -37,7 +37,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, elevation, errors, inventory, wide, win32, win32error, win32own
+import devdesc, devquery, elevation, errors, inventory, units, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -122,7 +122,9 @@ proc describeDisk(n: int): DiskInfo =
   let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al)
   if alQuery.isOk:
     let p = parseAccessAlignment(al, alQuery.get).physicalSector
-    if p.isSome and isUnit(p.get): d.physicalSector = int(p.get)
+    if p.isSome:
+      let u = toUnit(p.get)
+      if u.isSome: d.physicalSector = int(u.get)
   d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512))
   d
 

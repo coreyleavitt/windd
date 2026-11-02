@@ -3,6 +3,7 @@
 #
 #   Get-AdapterCap -Number n -Unit u    the RFC s8 transfer cap of PhysicalDriveN
 #   Get-DeviceRemovable -Number n       StorageDeviceProperty RemovableMedia
+#   Get-VolumeExtents -Letter L         a volume's extents: Disk, Offset, Length
 
 if (-not ('WinddTest.Adapter' -as [type])) {
   Add-Type -Namespace WinddTest -Name Adapter -MemberDefinition @'
@@ -55,4 +56,29 @@ function Get-DeviceRemovable([int] $Number) {
   $o[10] -ne 0
 }
 
-Export-ModuleMember -Function Get-AdapterCap, Get-DeviceRemovable
+# IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, one call with a buffer that holds any
+# count a test fixture makes: NumberOfDiskExtents at offset 0, then entries of
+# 24 bytes from offset 8 (DiskNumber, StartingOffset at 8, ExtentLength at 16).
+function Get-VolumeExtents([string] $Letter) {
+  $path = '\\.\' + $Letter + ':'
+  $h = [WinddTest.Adapter]::CreateFileW($path, 0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+  if ($h -eq [IntPtr](-1)) { throw "oracle: cannot open $path" }
+  try {
+    $o = New-Object byte[] 4096
+    [uint32] $ret = 0
+    if (-not [WinddTest.Adapter]::DeviceIoControl($h, 0x560000, $null, 0, $o, 4096, [ref]$ret, [IntPtr]::Zero)) {
+      throw "oracle: IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS failed on $path"
+    }
+  } finally { [void][WinddTest.Adapter]::CloseHandle($h) }
+  $n = [BitConverter]::ToUInt32($o, 0)
+  , @(for ($i = 0; $i -lt $n; $i++) {
+    $e = 8 + 24 * $i
+    [pscustomobject]@{
+      Disk = [int] [BitConverter]::ToUInt32($o, $e)
+      Offset = [BitConverter]::ToInt64($o, $e + 8)
+      Length = [BitConverter]::ToInt64($o, $e + 16)
+    }
+  })
+}
+
+Export-ModuleMember -Function Get-AdapterCap, Get-DeviceRemovable, Get-VolumeExtents

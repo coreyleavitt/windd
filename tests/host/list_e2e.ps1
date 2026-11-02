@@ -34,6 +34,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 . "$PSScriptRoot\New-FixedVhd.ps1"
 Import-Module "$PSScriptRoot\Demote.psm1" -Force
 Import-Module "$PSScriptRoot\DiskOracle.psm1" -Force
+Import-Module "$PSScriptRoot\ListRows.psm1" -Force
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
@@ -49,30 +50,6 @@ function Vector([string] $name, [bool] $ok, [string] $detail = '') {
     Write-Host "FAIL $name $detail"
     $script:failures++
   }
-}
-
-# The listing as rows, each tagged with the disk it sits under. The leading
-# comma keeps a one-row listing an array.
-function Get-ListRows([string] $text) {
-  $rows = New-Object System.Collections.Generic.List[object]
-  $disk = $null
-  foreach ($l in ($text -split "`r?`n")) {
-    if ($l -match '^disk:(\d+)\s') {
-      $disk = [int] $Matches[1]
-      $rows.Add([pscustomobject]@{ Kind = 'disk'; Disk = $disk; Line = $l })
-    } elseif ($l -match '^  vol:') {
-      $rows.Add([pscustomobject]@{ Kind = 'vol'; Disk = $disk; Line = $l })
-    } elseif ($l -match '^  ! ') {
-      $rows.Add([pscustomobject]@{ Kind = 'err'; Disk = $disk; Line = $l })
-    } elseif ($l -match '^(volumes not mapped to a disk|disk interfaces that could not be read):') {
-      $disk = $null
-      $rows.Add([pscustomobject]@{ Kind = 'section'; Disk = $null; Line = $l })
-    } elseif ($l -match '^  \S' -and $null -eq $disk -and $rows.Count -gt 0 -and
-              @($rows | Where-Object Kind -eq 'section').Count -gt 0) {
-      $rows.Add([pscustomobject]@{ Kind = 'trailing'; Disk = $null; Line = $l })
-    }
-  }
-  , $rows.ToArray()
 }
 
 # The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER then the

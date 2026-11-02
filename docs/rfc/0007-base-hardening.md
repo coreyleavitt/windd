@@ -468,7 +468,7 @@ body  = "`PlanRequest.transferSize` (plan.nim:13, 0 means the default; the plan.
 [[slice]]
 id    = "s28"
 title = "Docs: the vendored-file exemption note and RFC-0004's Depends text"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "The CLAUDE.md convention line and the 'a new module is classified in the slice that creates it' rule landed in s1; this slice keeps the rest. src/vendor/README.md notes that results.nim is exempt from the per-module rules (the s1 completeness lint's exempt list names it); RFC-0004's Depends text (Observer is already widened by R1h3, engine.nim:33). The gate lints that every module in rules.list exists, that no module is still on s1's `pending` rule kind, that the exempt list matches the README, and that CLAUDE.md names the rules file. Modules: src/vendor/README.md, docs/rfc/0004-integrity.md, CLAUDE.md (conventions summary of the win32types split and 'check before .get' as review-only). Needs: every other slice. Gate: tests/unit/t_compile_rules.nim."
 

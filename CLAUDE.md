@@ -16,8 +16,12 @@ endpoints, safe device writes (lock/dismount/guards), dd-compatible operands.
 - Never run two container builds concurrently.
 
 ## Conventions
-- Nim, `--mm:orc`. Win32 declarations live in `src/windd/win32.nim` (direct
-  `importc`, no winim).
+- Nim, `--mm:orc`. Direct `importc`, no winim. The `importc` declarations
+  live in `src/windd/win32.nim`; the types, constants and layout asserts they
+  use live in `win32types.nim`, which is pure, so a pure module may import it
+  (win32.nim re-exports it). Handle owners are `win32own.nim`.
+- `.get` on an err `Result` is a Defect (exit 6), which `raises: []` allows:
+  check before `.get`. No rule row or compiler holds this; review does.
 - Pure logic (operand parsing, guards, progress math, formatting) stays free
   of I/O so it is unit-testable in the container.
 - Every `src/windd` module has rows in `src/windd/rules.list` (or is in

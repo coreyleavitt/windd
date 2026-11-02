@@ -7,8 +7,7 @@
 ##
 ## Row grammar: `rule | module | defines | lint | mutation | expected-message`,
 ## with `-` for an empty column.
-##   rule      `pending` (not yet classified: a positive control only) or what
-##             the row holds: a pragma name (`raises`, `tags`), `func`, or `poison`: the
+##   rule      what the row holds: a pragma name (`raises`, `tags`), `func`, or `poison`: the
 ##             module reaches no Win32 (its define is winddPure, which win32.nim and
 ##             wide.nim turn into an error), or `init`: a type is declared
 ##             `{.requiresInit.}`, so a default-constructed one is refused. `warning`:
@@ -64,6 +63,15 @@ const
   # The modules that are not in the table, each with its reason in the RFC: the
   # shell, the entry point, and code this project does not own.
   exempt = ["windd/cli.nim", "windd.nim", "vendor/results.nim"]
+  # The vendored entries of `exempt` are the README's to explain (vendorProblems);
+  # the other two are the RFC's: the shell and the entry point.
+  vendorDir = "vendor/"
+  vendorReadme = "README.md"
+  vendorExemptNote = "exempt from the per-module rules"
+  # The rule kinds a row may name. A module no slice has classified has no row.
+  knownRules = ["raises", "tags", "func", "poison", "init", "warning", "strict"]
+  # CLAUDE.md is the summary a new contributor reads; it names the file that holds the rules.
+  rulesFile = "src/windd/rules.list"
   # One nim check of one module takes about a second; this bound only has to tell
   # a hung compiler from a slow one, under four at a time in an 8 GB container.
   checkTimeoutMs = 120_000
@@ -411,9 +419,8 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
     let at = "line " & $(n + 1) & ": "
     if row.rule.len == 0 or row.module.len == 0:
       result.add at & "a row names a rule and a module"
-    if row.rule == "pending":
-      if row.lint.len + row.mutation.len + row.expected.len > 0:
-        result.add at & "a pending row has no lint, mutation or expected message"
+    if row.rule.len > 0 and row.rule notin knownRules:
+      result.add at & "unknown rule '" & row.rule & "'"
     else:
       if row.lint.startsWith(funcLint):
         row.funcs = row.lint[funcLint.len .. ^1].split(',')
@@ -463,19 +470,51 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
 proc completenessProblems(rows: seq[Row]; sources: seq[string]): seq[string] =
   ## `sources`: every .nim under src/, relative to it, with forward slashes.
   var classified = initHashSet[string]()
-  var real, pending = initHashSet[string]()
   for r in rows:
     let path = "windd/" & r.module
     classified.incl path
-    if r.rule == "pending": pending.incl r.module else: real.incl r.module
     if path notin sources: result.add "listed but not in src/: " & r.module
     if path in exempt: result.add "exempt but listed: " & r.module
-  for m in real * pending: result.add m & " has a pending row beside real ones"
   for s in sources:
     if s notin classified and s notin exempt:
       result.add s & " is not classified: add its rows to rules.list"
   for e in exempt:
     if e notin sources: result.add "exempt but gone: " & e
+
+proc vendorProblems(exemptPaths, vendorFiles: seq[string]; readme: string): seq[string] =
+  ## The vendored files, the exempt list's `vendor/` entries and the README's
+  ## `## <name>.nim` headings are one set, and each heading's section says its file
+  ## is exempt. `vendorFiles`: the .nim files under src/vendor, by name. Single
+  ## lines only: the README is LF live and CRLF in the gate worktree.
+  var exempted, files, headed = initHashSet[string]()
+  for e in exemptPaths:
+    if e.startsWith(vendorDir): exempted.incl e[vendorDir.len .. ^1]
+  for f in vendorFiles: files.incl f
+  var section = ""
+  var noted = initHashSet[string]()
+  for raw in readme.splitLines:
+    let line = raw.strip
+    if line.startsWith("## "):
+      section = line[3 .. ^1].strip
+      headed.incl section
+    elif section.len > 0 and vendorExemptNote in line:
+      noted.incl section
+  for f in files - exempted:
+    result.add f & " is in src/vendor but not in the exempt list"
+  for e in exempted - files:
+    result.add e & " is in the exempt list but not in src/vendor"
+  for f in files - headed:
+    result.add f & " is in src/vendor but has no `## " & f & "` heading in " & vendorReadme
+  for h in headed - files:
+    result.add h & " has a heading in " & vendorReadme & " but no file in src/vendor"
+  for h in headed * files:
+    if h notin noted:
+      result.add h & "'s section in " & vendorReadme & " does not say it is " & vendorExemptNote
+
+proc claudeMdProblems(text: string): seq[string] =
+  ## CLAUDE.md names the file that holds the per-module rules.
+  if not text.splitLines.anyIt(rulesFile in it):
+    result.add "CLAUDE.md does not name " & rulesFile
 
 proc poisonProblems(rows: seq[Row]): seq[string] =
   ## The poison rows are the pure modules: every module with a tags or func row has
@@ -512,7 +551,6 @@ proc selectRows(rows: seq[Row]; full: bool; added: HashSet[string]): seq[Row] =
   ## The rows whose mutations this run proves, in table order.
   var ruleSeen = initHashSet[string]()
   for r in rows:
-    if r.rule == "pending": continue
     let canary = r.rule notin ruleSeen
     ruleSeen.incl r.rule
     if full or canary or (r.rule & ":" & r.module) in added:
@@ -1294,9 +1332,9 @@ proc parsed(text: string): seq[string] =
   parseRows(text, rows)
 
 suite "the table's grammar":
-  test "a good row and a pending row parse":
+  test "two good rows parse":
     var rows: seq[Row]
-    check parseRows(row1 & "\r\n# comment\r\n\r\npending | faults.nim | winddNobufSeam | - | - | -\r\n", rows).len == 0
+    check parseRows(row1 & "\r\n# comment\r\n\r\ntags | faults.nim | winddNobufSeam | push | getenv | x\r\n", rows).len == 0
     check rows.len == 2
     check rows[0].expected == "can raise"
     check rows[1].defines == @["winddNobufSeam"]
@@ -1306,12 +1344,17 @@ suite "the table's grammar":
     check parsed("raises | plan.nim | - | nope | raise | x").len == 1
     check parsed("raises | plan.nim | - | push | nope | x").len == 1
     check parsed("raises | plan.nim | - | push | raise | -").len == 1
-    check parsed("pending | plan.nim | - | push | - | -").len == 1
     check parsed(row1 & "\n" & row1).len == 1
+
+  test "a pending row is refused as an unknown rule":
+    # The kind once marked a module no slice had classified; every module is now
+    # classified or exempt, so a row naming it is a typo or a stale table.
+    check parsed("pending | plan.nim | - | - | - | -") == @["line 1: unknown rule 'pending'"]
+    check parsed("pending | plan.nim | - | push | raise | x").len == 1
 
 suite "the completeness lint":
   let sources = @["windd.nim", "vendor/results.nim", "windd/cli.nim", "windd/plan.nim"]
-  let planRow = Row(rule: "pending", module: "plan.nim")
+  let planRow = Row(rule: "raises", module: "plan.nim")
 
   test "every source classified or exempt holds":
     check completenessProblems(@[planRow], sources).len == 0
@@ -1320,13 +1363,41 @@ suite "the completeness lint":
     check completenessProblems(@[], sources).len == 1
 
   test "a listed module that is gone fails":
-    check completenessProblems(@[planRow, Row(rule: "pending", module: "gone.nim")], sources).len == 1
+    check completenessProblems(@[planRow, Row(rule: "raises", module: "gone.nim")], sources).len == 1
 
   test "an exempt module listed fails":
-    check completenessProblems(@[planRow, Row(rule: "pending", module: "cli.nim")], sources).len == 1
+    check completenessProblems(@[planRow, Row(rule: "raises", module: "cli.nim")], sources).len == 1
 
-  test "a pending row beside a real one fails":
-    check completenessProblems(@[planRow, Row(rule: "raises", module: "plan.nim")], sources).len == 1
+suite "the vendor lint":
+  const readme = "# Vendored code\n\n## results.nim\n\n- Upstream: x\n\nImported as `import vendor/results`; exempt from the per-module rules.\n"
+  let files = @["results.nim"]
+  let listed = @["windd/cli.nim", "windd.nim", "vendor/results.nim"]
+
+  test "files, exempt entries and headings agreeing, with the note, hold":
+    check vendorProblems(listed, files, readme).len == 0
+    check vendorProblems(listed, files, readme.replace("\n", "\r\n")).len == 0
+
+  test "a vendored file the exempt list does not name fails":
+    check vendorProblems(@["windd/cli.nim"], files, readme).len == 1
+
+  test "an exempt vendor entry with no file fails":
+    check vendorProblems(listed & "vendor/gone.nim", files, readme).len == 1
+
+  test "a vendored file with no heading fails":
+    check vendorProblems(listed, files & "stray.nim", readme).len == 2
+
+  test "a heading with no file fails":
+    check vendorProblems(listed, files, readme & "\n## ghost.nim\n").len == 1
+
+  test "a section that does not say the file is exempt fails":
+    check vendorProblems(listed, files, readme.replace("exempt from the per-module rules", "kept")).len == 1
+
+suite "the CLAUDE.md lint":
+  test "a line naming the rules file holds, in either line ending":
+    check claudeMdProblems("- see `src/windd/rules.list`\r\n").len == 0
+
+  test "a CLAUDE.md that does not name it fails":
+    check claudeMdProblems("- see rules.list\n").len == 1
 
 suite "the push lint":
   const good = "## doc\nimport std/os\nimport a,\n  b\n{.push raises: [], tags: [].}\nproc f() = discard\n"
@@ -1575,8 +1646,7 @@ suite "binding a message to a mutant":
     check rejectionProblems(run(1, "SIGSEGV"), file, m).len > 0
 
 suite "which rows run":
-  let rows = @[Row(rule: "pending", module: "a.nim"),
-               Row(rule: "raises", module: "b.nim"), Row(rule: "tags", module: "b.nim"),
+  let rows = @[Row(rule: "raises", module: "b.nim"), Row(rule: "tags", module: "b.nim"),
                Row(rule: "raises", module: "c.nim"), Row(rule: "tags", module: "c.nim"),
                Row(rule: "raises", module: "d.nim")]
 
@@ -1587,8 +1657,8 @@ suite "which rows run":
     check selectRows(rows, false, initHashSet[string]()).keys == @["raises:b.nim", "tags:b.nim"]
 
   test "and the rows this change added":
-    check selectRows(rows, false, ["raises:d.nim", "pending:a.nim"].toHashSet).keys ==
-      @["raises:b.nim", "tags:b.nim", "raises:d.nim"]
+    check selectRows(rows, false, ["raises:d.nim", "tags:c.nim"].toHashSet).keys ==
+      @["raises:b.nim", "tags:b.nim", "tags:c.nim", "raises:d.nim"]
 
   test "a full run takes every real row":
     check selectRows(rows, true, initHashSet[string]()).len == 5
@@ -1761,6 +1831,18 @@ suite "the rules hold on the real sources":
 
   test "every source module is classified or exempt":
     let problems = completenessProblems(rows, sourceFiles())
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "the vendor README speaks for the vendored files and the exempt list":
+    var vendored: seq[string]
+    for f in walkFiles(repo / "src" / "vendor" / "*.nim"): vendored.add f.extractFilename
+    let problems = vendorProblems(@exempt, vendored, readFile(repo / "src" / "vendor" / vendorReadme))
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "CLAUDE.md names the rules file":
+    let problems = claudeMdProblems(readFile(repo / "CLAUDE.md"))
     for p in problems: echo p
     check problems.len == 0
 

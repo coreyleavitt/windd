@@ -66,9 +66,11 @@ cost  = "Vendored code to audit and keep current."
 # RFC-0004 — Integrity: inline hashing and verify-after-write
 
 **Depends on:** RFC-0001 (the Observer the hash taps; verify is a plan over the
-target into NullEndpoint). This RFC widens RFC-0001's `blockDone(dstOff, len)`
-to carry the payload view, exactly the bytes copied (no discarded source head,
-no merged or zeroed target bytes), since the hash is its first reader. Verify
+target into NullEndpoint). This RFC depends on the Observer as the engine now
+has it, `Observer = proc (dstOff: Pos[spDst]; payload: openArray[byte])`
+(`engine.nim`), whose payload view is exactly the bytes copied (no discarded
+source head, no merged or zeroed target bytes), since the hash is its first
+reader. Verify
 refuses targets the trace reports as compressed or encrypted: NTFS serves
 those through the cache even with NO_BUFFERING set. Slice s2 also waits on RFC-0002 (device writes to
 verify), and s4 on RFC-0003 (the pipeline whose throughput it must hold).

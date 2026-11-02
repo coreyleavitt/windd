@@ -454,7 +454,7 @@ body  = "A declared mechanical sweep. `Outcome = {bytesIn, bytesOut, ending: end
 [[slice]]
 id    = "s27b"
 title = "probe.filesystemObject: Option[bool] becomes an enum"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "`probe.filesystemObject` (the proc at probe.nim:24; `FsObject = Result[Option[bool], WinddError]` at :22) returns `Result[FsKind, WinddError]` with `FsKind = file | directory | notFilesystem` in place of the inner `Option[bool]`. Modules: probe.nim. Behaviour unchanged. Needs: s11c3. Gate: tests/unit/t_errors_render.nim."
 

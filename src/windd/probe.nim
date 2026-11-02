@@ -4,7 +4,6 @@
 
 include "warnings.inc"
 
-import std/options
 import vendor/results
 import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
 
@@ -12,23 +11,28 @@ import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32e
 
 export probetypes
 
-proc filesystemObject(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Answer[Option[bool]] =
-  ## Step 2: some(isDirectory) when the handle names a filesystem object, none
-  ## for a raw disk, volume or partition (no file name; these queries fail). A
-  ## query the stop cancelled is the stop, not "no file name".
+type FsKind = enum
+  fsFile
+  fsDirectory
+  fsNotFilesystem   ## a raw disk, volume or partition
+
+proc filesystemObject(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Answer[FsKind] =
+  ## Step 2: what the handle names; a raw disk, volume or partition has no file
+  ## name, and these queries fail. A query the stop cancelled is the stop, not
+  ## "no file name".
   if useFsAttr:
     let attr = ?ntQueryInfo[FileFsAttributeInfo](h, stop)
-    if attr.isErr: return ok(none(bool))
+    if attr.isErr: return ok(fsNotFilesystem)
   let std = ?ntQueryInfo[FileStandardInfo](h, stop)
-  if std.isErr: return ok(none(bool))
+  if std.isErr: return ok(fsNotFilesystem)
   var iosb: IoStatusBlock
   var name: array[2048, byte]
   let ns = ?ntQueryFile(h, iosb, addr name[0], uint32(name.len),
                         FileNameInformationClass, stop)
-  if not ntOk(ns): return ok(none(bool))
+  if not ntOk(ns): return ok(fsNotFilesystem)
   if cast[ptr uint32](addr name[0])[] == 0:
-    return ok(none(bool))
-  ok(some(std.get.directory != 0))
+    return ok(fsNotFilesystem)
+  ok(if std.get.directory != 0: fsDirectory else: fsFile)
 
 proc classifyHandle(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Asked[Probed] =
   let dev = ?ntQueryInfo[FileFsDeviceInfo](h, stop)
@@ -40,10 +44,10 @@ proc classifyHandle(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Asked[
   of dtNull: return answered(Probed(kind: obNull, deviceType: t))
   of dtChar: return answered(Probed(kind: obCharDevice, deviceType: t))
   of dtCdrom, dtStorage: discard
-  let fs = ?filesystemObject(h, useFsAttr, stop)
-  if fs.isNone: return answered(Probed(kind: obStorageDevice, deviceType: t))
-  if fs.get: return answered(Probed(kind: obDirectory, deviceType: t))
-  answered(Probed(kind: obFile, deviceType: t))
+  case ?filesystemObject(h, useFsAttr, stop)
+  of fsNotFilesystem: answered(Probed(kind: obStorageDevice, deviceType: t))
+  of fsDirectory: answered(Probed(kind: obDirectory, deviceType: t))
+  of fsFile: answered(Probed(kind: obFile, deviceType: t))
 
 proc reclassify*(h: WinFileHandle; role: Role; stop: StopSignal): Asked[Probed] =
   ## Step 2 on a handle that is already open, for a write handle about to be

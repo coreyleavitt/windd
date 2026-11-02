@@ -6,7 +6,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/strutils
-import operands
+import errors, operands
 
 {.push raises: [], tags: [].}
 
@@ -56,7 +56,25 @@ const documentedEnv*: array[2, tuple[name, text: string]] = [
 proc render(d: Doc): string =
   "  " & alignLeft(d.name, 20) & " " & d.text & "\n"
 
+func exitTable*(classes: openArray[ExitClass]): string =
+  ## One line per class, the code beside its `exitDoc`, in code order whatever the
+  ## order of `classes` or of the enum. An insertion sort: `sort` with a comparator
+  ## is generic over effects this module does not allow.
+  var order = @classes
+  for i in 1 ..< order.len:
+    let c = order[i]
+    var j = i
+    while j > 0 and exitCode(order[j - 1]) > exitCode(c):
+      order[j] = order[j - 1]
+      dec j
+    order[j] = c
+  result = ""
+  for c in order:
+    result.add "  " & $exitCode(c) & "  " & exitDoc[c] & "\n"
+
 proc buildHelp(): string =
+  var every = newSeq[ExitClass]()
+  for c in ExitClass: every.add c
   result = usageSynopsis & "\n\nOperands:\n"
   for d in acceptedOperands: result.add render(d)
   result.add "\nCommands:\n"
@@ -87,16 +105,9 @@ the ranges overlap with the target ahead of the source. A file and one of its
 alternate data streams (f and f:s) are different files.
 
 Exit codes:
-  0  success
-  1  usage error or refusal; nothing was written
-  2  open, permission, sharing, excl or nocreat failure, or no memory for
-     the transfer buffers (use a smaller bs=)
-  3  I/O failure mid-copy; the target is exactly the confirmed prefix
-  4  interrupted; the target is exactly the confirmed prefix
-  6  internal error (a bug in windd); the target may be partial
-
-Environment:
 """
+  result.add exitTable(every)
+  result.add "\nEnvironment:\n"
   for e in documentedEnv:
     result.add "  " & alignLeft(e.name, 27) & " " & e.text & "\n"
   result.add "\n"

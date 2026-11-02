@@ -11,6 +11,12 @@ export wincodes
 
 type
   IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc
+
+const
+  setupOps* = {opOpen, opAlloc}             ## before the first byte moves: exit 2, not 3
+  offsetOps* = {opRead, opWrite, opSetEof}  ## the operations that happen at an offset
+
+type
   Role* = enum rSrc, rDst
 
   Origin* = enum
@@ -89,6 +95,17 @@ func exitCode*(c: ExitClass): int =
   of ecStopped: 4
   of ecInternal: 6
 
+# What help says of each exit code. A class without a line is a compile error, as
+# one without an `exitCode` arm is; a continuation line is indented to the text column.
+const exitDoc*: array[ExitClass, string] = [
+  ecOk: "success",
+  ecUsage: "usage error or refusal; nothing was written",
+  ecOpen: "open, permission, sharing, excl or nocreat failure, or no memory for\n" &
+          "     the transfer buffers (use a smaller bs=)",
+  ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
+  ecStopped: "interrupted; the target is exactly the confirmed prefix",
+  ecInternal: "internal error (a bug in windd); the target may be partial"]
+
 type
   Phase* = enum
     ## How far a run got, for the one message that needs to know: the shell owns
@@ -119,7 +136,7 @@ func failureClass*(e: WinddError): ExitClass =
   ## the first byte moved (an open, or the transfer buffers) is a set-up failure;
   ## any other is an I/O failure mid-copy. A refusal is not an error value, so it
   ## has no class here: see `setback.classOf`.
-  if e.op in {opOpen, opAlloc}: ecOpen
+  if e.op in setupOps: ecOpen
   else: ecCopy
 
 func copyClass*(copyErr, flushErr: Option[WinddError]; earlyEnd: bool): ExitClass =
@@ -208,7 +225,7 @@ func `$`*(e: WinddError): string =
     result.add (if e.role == rSrc: " source" else: " target")
     if e.endpoint.len > 0:
       result.add " " & e.endpoint
-  if e.op in {opRead, opWrite, opSetEof}:
+  if e.op in offsetOps:
     result.add " at offset " & $e.at
   let stated = withCode(reason(e), e.cause)
   if stated.len > 0:

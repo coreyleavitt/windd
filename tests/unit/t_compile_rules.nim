@@ -255,6 +255,21 @@ const
   noClassText = "no info class registered for this type"
   noClassGuard = "when not compiles(cls(T)):"
 
+  # RFC-0007 s21: an ExitClass member needs an `exitCode` arm and an `exitDoc` row. A
+  # member appended to a copy of errors.nim is refused for the arm missing (the `case`
+  # is not exhaustive), for the row missing (the array has no value for that index), and
+  # for both, each on its own line; with the arm and the row the copy compiles. The
+  # member is named in every message, which ties the refusal to the appended line.
+  exitClassMember = "ecCfProbe"
+  exitClassEnumLast = "    ecInternal  ## "
+  exitClassCase = "  case c"
+  exitClassArmAfter = "  of ecInternal: 6"
+  exitClassDoc = "const exitDoc*: array[ExitClass, string] = ["
+  exitClassRowLast = "  ecInternal: "
+  exitClassRowNamed = "array[0..5, string]"
+  # The array one short of the class: six values where the enum has seven.
+  exitClassRowText = "type mismatch"
+
 type
   Row = object
     rule, module: string
@@ -996,6 +1011,28 @@ proc copyTree(name: string): string =
   writeFile(result / "src" / "windd" / (stubModule & ".nim"), "const cfWarnStubValue* = 1\n")
   writeFile(result / "src" / "vendor" / (vendorStub & ".nim"), "const cfWarnVendorValue* = 1\n")
 
+proc exitClassTree(name: string; arm, row: bool): tuple[tree: string; caseLine, docLine: int] =
+  ## A copy of the tree whose ExitClass has one more member, with an `exitCode` arm
+  ## for it when `arm`, and an `exitDoc` row when `row`. The lines are where the
+  ## compiler reports a missing arm and a missing row.
+  result.tree = copyTree(name)
+  let path = result.tree / "src" / "windd" / "errors.nim"
+  var lines = readFile(path).splitLines
+  var at = 0
+  while at < lines.len:
+    let line = lines[at]
+    if line.startsWith(exitClassEnumLast): lines.insert("    " & exitClassMember, at + 1)
+    elif line == exitClassArmAfter and arm: lines.insert("  of " & exitClassMember & ": 7", at + 1)
+    elif line.startsWith(exitClassRowLast) and row:
+      lines[at] = line[0 ..< line.high] & ","
+      lines.insert("  " & exitClassMember & ": \"probe\"]", at + 1)
+    inc at
+  let exitCodeAt = lines.find("func exitCode*(c: ExitClass): int =")
+  doAssert exitCodeAt >= 0
+  result.caseLine = exitCodeAt + 1 + lines[exitCodeAt + 1 .. ^1].find(exitClassCase) + 1
+  result.docLine = lines.find(exitClassDoc) + 1
+  doAssert result.docLine > 0
+  writeFile(path, lines.join("\n"))
 proc addBridge(tree: string) =
   ## The module the bridge mutant imports: it reaches win32 only through wide.
   writeFile(tree / "src" / "windd" / (bridgeModule & ".nim"), "import wide\nexport wide\n")
@@ -1804,6 +1841,28 @@ suite "the rules hold on the real sources":
     jobs.add checkJob("an unregistered info structure refused with its own message", refused,
                       noClassModule, @[])
 
+  # An ExitClass member needs an exitCode arm and an exitDoc row (RFC-0007 s21).
+  block exitClass:
+    for (name, arm, row) in [("exitClassNoArm", false, true), ("exitClassNoRow", true, false),
+                             ("exitClassNeither", false, false)]:
+      let made = exitClassTree(name, arm, row)
+      var found: seq[Mutant]
+      if not arm:
+        found.add Mutant(id: name & "Arm", named: exitClassMember, expected: "not all cases are covered",
+                         first: made.caseLine, last: made.caseLine)
+        # What the compiler says of the arms once the case cannot cover its type.
+        for follow in ["has to be used", "Cannot prove that 'result' is initialized"]:
+          found.add Mutant(id: name & follow, named: follow, expected: follow,
+                           first: made.caseLine, last: made.caseLine + 8)
+      if not row:
+        found.add Mutant(id: name & "Row", named: exitClassRowNamed, expected: exitClassRowText,
+                         first: made.docLine, last: made.docLine)
+      expected[jobs.len] = ("errors.nim", found)
+      jobs.add checkJob("a class without " & (if not arm and not row: "an arm or a row" elif not arm: "an arm" else: "a row") &
+                        " refused", made.tree, "errors.nim", @[])
+    let control = exitClassTree("exitClassBoth", true, true)
+    mustPass.incl jobs.len
+    jobs.add checkJob("a class with an arm and a row compiles", control.tree, "errors.nim", @[])
   # The same module with the guards' condition false: still refused, but by the
   # compiler's words (the test below reads the output).
   let unguardedAt = jobs.len

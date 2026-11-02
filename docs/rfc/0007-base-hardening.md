@@ -335,7 +335,7 @@ body  = "A `sdkLayout` template puts `offsetOf` asserts beside the existing `siz
 [[slice]]
 id    = "s21"
 title = "exitCode stays the one class-to-code mapping; help's exit table is generated from exitDoc, sorted by code; named op sets beside IoOp"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "ExitClass stays a plain enum (contiguous ordinals, so it indexes arrays) and `exitCode` stays the single exhaustive `case` from class to code; `exitDoc: array[ExitClass, string]` with help printing `exitCode(c)` beside `exitDoc[c]`, rendered sorted by exitCode so the table order is the code order whatever the enum order; e2e tests keep literal ints as the oracle. A new class (0004's verify) fails to compile until it has a code and a line. Red-when-removed row: an ExitClass member with no exitCode arm or no exitDoc row is rejected (mutation appends a member to a copy). setupOps and offsetOps named beside IoOp in errors.nim (IoOp is at errors.nim:6, not endpoint.nim; ExitClass and exitCode at errors.nim:34-49, the hand-written exit table at help.nim:84-90). Modules: errors.nim, help.nim, rules.list. Help text byte-identical against s0a's golden (with s2b's exit-6 line). Needs: s2b, s8. Gate: tests/unit/t_errors_render.nim."
 

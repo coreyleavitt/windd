@@ -1,8 +1,8 @@
 ## s16: error values rendered purely. The system text is injected, so nothing
 ## here calls FormatMessageW; the e2e gate checks the real text.
 
-import std/[options, unittest]
-import windd/[errors, inventory]
+import std/[options, strutils, unittest]
+import windd/[errors, help, inventory]
 
 const lockText = "The process cannot access the file because another process " &
                  "has locked a portion of the file"
@@ -178,3 +178,19 @@ suite "listing failures are not copy errors (F14)":
   test "no system text leaves the step and the code":
     check $ListFailure(step: "enumerating disk devices", cause: win32Cause(Win32Code(99999))) ==
           "listing disks: enumerating disk devices (error 99999)"
+
+suite "exit table":
+  test "the lines follow the code, whatever order the classes come in":
+    let want = exitTable([ecOk, ecUsage, ecOpen, ecCopy, ecStopped, ecInternal])
+    check exitTable([ecInternal, ecStopped, ecCopy, ecOpen, ecUsage, ecOk]) == want
+    check exitTable([ecCopy, ecInternal, ecOk, ecStopped, ecUsage, ecOpen]) == want
+    check want.startsWith("  0  success\n  1  usage error")
+    check want.endsWith("  6  internal error (a bug in windd); the target may be partial\n")
+
+  test "a line is the code, two spaces, and the class's own text":
+    check exitTable([ecOpen]) == "  2  " & exitDoc[ecOpen] & "\n"
+
+  test "every class has a line, and the help carries them all":
+    for c in ExitClass:
+      check exitDoc[c].len > 0
+      check ("  " & $exitCode(c) & "  " & exitDoc[c] & "\n") in helpText

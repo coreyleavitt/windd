@@ -10,7 +10,7 @@
 
 import std/[os, unittest]
 import vendor/results
-import windd/[admit, endpoint, probe, probetypes, stop, win32file]
+import windd/[admit, endpoint, errors, probe, probetypes, setback, stop, win32file]
 import ../support/[scratch, teststop]
 
 proc fresh(name: string): string =
@@ -75,3 +75,31 @@ suite "the probe's shield (F97)":
                            hooks = hooks)
     check r.isOk
     check seen == @[false]
+
+suite "a refused probe is an open failure (RFC-0007 w3)":
+  ## The probe runs inside the open, before the copy has moved a byte, so
+  ## whichever probe fails, the failure is the open's: exit 2.
+  proc refusing(code: uint32): OpenHooks =
+    result = realHooks()
+    result.refuseProbe = proc (spelling: string): uint32 = code
+
+  const lockViolation = 33'u32
+
+  test "the write probe of an absent target":
+    let path = fresh("wabsent") / "t.bin"
+    let r = openTargetFile(path, path, pinOf(path), noStop(),
+                           hooks = refusing(lockViolation))
+    check r.isErr
+    check r.error.kind == sbFailed
+    check r.error.err.op == opOpen
+    check failureClass(r.error.err) == ecOpen
+    check r.error.created
+
+  test "the read probe of a source with data":
+    let path = fresh("rsource") / "s.bin"
+    writeFile(path, "DATA")
+    let r = openSourceFile(path, path, noStop(), hooks = refusing(lockViolation))
+    check r.isErr
+    check r.error.kind == sbFailed
+    check r.error.err.op == opOpen
+    check failureClass(r.error.err) == ecOpen

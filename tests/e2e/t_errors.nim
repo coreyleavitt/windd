@@ -179,6 +179,26 @@ suite "exit 3: a locked source range":
     removeFile(sp)
     removeFile(dp)
 
+suite "exit 2: a source whose open-time probe fails":
+  test "a source locked at offset 0: exit 2 opening the source, nothing written":
+    # The unbuffered probe reads the first unit; the lock refuses it, which is
+    # a failure to open, not a copy that began and failed at offset 0.
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(4 * K))
+    let h = openHandle(sp, GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING)
+    doAssert h != invalidHandle, "could not open the source for locking"
+    doAssert lockRange(h, 0, 4 * K), "LockFileEx failed"
+    let r = run(@["if=" & sp, "of=" & dp])
+    discard CloseHandle(h)
+    check r.code == 2
+    check "windd: opening source " & sp & ": " in r.err
+    check "(error " & $ERROR_LOCK_VIOLATION & ")" in r.err
+    check "reading source" notin r.err
+    check not fileExists(dp) or getFileSize(dp) == 0
+    removeFile(sp)
+    if fileExists(dp): removeFile(dp)
+
 suite "exit 2: a sharing violation on open":
   test "a source held with share mode 0: exit 2, names the source, creates nothing":
     let sp = scratch("src.bin")

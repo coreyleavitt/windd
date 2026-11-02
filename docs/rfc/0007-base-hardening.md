@@ -489,7 +489,7 @@ body  = "Kind 3. Definition of done item 6 and the rule table name `dev.ps1 buil
 [[slice]]
 id    = "w3"
 title = "Wiring audit: a failed open-time probe is an open failure, exit 2"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_errors.nim"
 body  = "Kind 2. issueProbe builds opRead or opWrite (src/windd/win32file.nim#L268-L271). openSteps rewrites the op to opOpen only under direct (#L395-L397); the non-fallback arm returns it unchanged (#L390-L391), so failureClass (src/windd/errors.nim#L158) answers ecCopy: exit 3, 'reading source at offset 0', for a copy that never started. Confirmed by reading; RED proves it with a source locked at offset 0, expecting exit 2 (the t_errors lock sits at 2T, so nothing reaches this). Lift inside issueProbe, for read and write probes alike."
 

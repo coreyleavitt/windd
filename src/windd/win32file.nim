@@ -243,6 +243,13 @@ proc chooseUnit(h: WinFileHandle; role: Role; spelling: string;
   if buffered: return ok(bufferedUnit)
   err(atPhase(q.error, phProbe))
 
+proc asOpenFailure(e: WinddError): WinddError =
+  ## The probe runs inside the open, before any byte of the copy moves, so its
+  ## failure is an open failure (exit 2) whichever way it transferred.
+  result = e
+  result.op = opOpen
+  result.at = 0
+
 proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; unit: int;
                 buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                 stop: StopSignal): OpenStep[void] =
@@ -265,10 +272,9 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
     if r.isErr:
       if waited.isErr or stop.aborted(r.error.cause):
         return err(Stopped())
-      return failed(atPhase(r.error, phProbe))
+      return failed(atPhase(asOpenFailure(r.error), phProbe))
   if code != 0:
-    return failed(atPhase(inContext(Win32Code(code), if kind == ioWrite: opWrite else: opRead,
-                                    role, 0, spelling), phProbe))
+    return failed(atPhase(inContext(Win32Code(code), opOpen, role, 0, spelling), phProbe))
   answered()
 
 proc probeRead(h: WinFileHandle; role: Role; spelling: string; unit: int;
@@ -393,7 +399,6 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
     # iflag=direct / oflag=direct: the refusal is the answer (GNU fails an
     # O_DIRECT open the filesystem refuses). Nothing was written.
     var e = failure.err
-    e.op = opOpen
     e.endpoint = spelling
     e.cause.text = directRefusal(role, reason(e))
     e.context = ""

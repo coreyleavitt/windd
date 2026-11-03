@@ -129,6 +129,9 @@ const
   # An owner's release runs in `=destroy`, where nothing can catch, and the compiler
   # only warns about a hook that raises. A kind whose release can raise is refused, at
   # the line of win32own.nim that calls it; the same kind with a total release is not.
+  iteratorModule = "cfNoSideEffectIter.nim"
+  iteratorSource = "iterator cfIter*(): int {.noSideEffect.} =\n$1  yield 1\n"
+  sideEffectText = "can have side effects"
   releaserModule = "cfOwnedRelease.nim"
   raisingRelease = "{.raises: [IOError].} =\n  raise newException(IOError, \"no\")\n"
   totalRelease = "= discard\n"
@@ -730,6 +733,40 @@ proc routineProblems(module, source: string; funcs: seq[string]): seq[string] =
   for e in funcExempt:
     if e.module == module and e.name notin declared:
       result.add module & ": funcExempt names " & e.name & ", which is not a proc declared there"
+
+proc startsWord(line, word: string): bool =
+  line.startsWith(word) and (line.len == word.len or line[word.len] notin IdentChars)
+
+const
+  declarationOpeners = ["import", "include", "export", "from", "type", "const", "let",
+                        "proc", "func", "iterator", "template", "macro", "when"]
+
+proc topLevelProblems(module, source: string): seq[string] =
+  ## Every column-0 line of a pure module is a declaration, a pragma line, or the
+  ## content of a triple-quoted literal that a declaration opened: any other statement
+  ## (an `echo`, a bare call) runs at module init and compiles in every build, which no
+  ## other hold sees. Two forms are accepted by name because they run at compile time
+  ## only: `static:` (win32types' size asserts) and the `sdkLayout(` template, which
+  ## expands to a static assert. Indented lines are continuations; a column-0 closing
+  ## bracket is not accepted, as no real pure module has one.
+  var inLiteral = false
+  for n, raw in source.splitLines.toSeq:
+    let wasIn = inLiteral
+    if raw.count("\"\"\"") mod 2 == 1: inLiteral = not inLiteral
+    if wasIn: continue
+    let line = raw.code
+    if line.len == 0 or line[0] in {' ', '\t', '\r'}: continue
+    if line.startsWith("{.") or line.startsWith("static:") or line.startsWith("sdkLayout("): continue
+    if declarationOpeners.anyIt(line.startsWord(it)): continue
+    result.add module & "(" & $(n + 1) & ") is a top-level statement: " & raw.strip
+
+proc exemptModuleProblems(poisonModules: seq[string]): seq[string] =
+  ## A funcExempt entry names a module the poison rows hold. routineProblems reads an
+  ## entry only for the module it is called on, so an entry naming any other module
+  ## would never be checked there.
+  for e in funcExempt:
+    if e.module notin poisonModules:
+      result.add "funcExempt names " & e.name & " of " & e.module & ", which is not a poison module"
 
 proc initDeclaration(line, typ: string): bool =
   ## Whether `line` starts the top-level declaration of `typ`, exported or not.
@@ -1969,6 +2006,31 @@ suite "the check policy's lints":
     # an exempt entry whose proc is gone or became a func is stale
     check routineProblems("help.nim", "func buildHelp(): string = \"\"\n", @[]).len == 1
 
+  test "a pure module's top-level statement fails unless it is a declaration or a compile-time check":
+    check topLevelProblems("m.nim", "echo \"x\"\n").len == 1
+    check topLevelProblems("m.nim", "discard f()\n").len == 1
+    check topLevelProblems("m.nim", "f()\r\n").len == 1
+    check topLevelProblems("m.nim", "letx = 1\n").len == 1
+    check topLevelProblems("m.nim", "staticFoo()\n").len == 1
+    check topLevelProblems("m.nim", "let a = 1\n]\n").len == 1
+    check topLevelProblems("m.nim", "let h = \"\"\"\nx\n\"\"\"\necho 1\n").len == 1
+    check topLevelProblems("m.nim", "import a\nimport b/[c, d]\nfrom a import x\nexport a\ninclude i\n").len == 0
+    check topLevelProblems("m.nim", "let x = f()\nconst c = 2\ntype\n  A = int\n").len == 0
+    check topLevelProblems("m.nim", "proc f() =\n  echo 1\nfunc g*(): int = 1\n").len == 0
+    check topLevelProblems("m.nim", "iterator it(): int =\n  yield 1\ntemplate t() = discard\nmacro m() = discard\n").len == 0
+    check topLevelProblems("m.nim", "when defined(x):\n  echo 1\n{.push raises: [].}\n{.pop.}\n").len == 0
+    check topLevelProblems("m.nim", "static: doAssert 1 == 1\nstatic:\n  doAssert true\nsdkLayout(T, f, 0, 4)  # c\n").len == 0
+    check topLevelProblems("m.nim", "let h = \"\"\"\necho 1\n\"\"\"\n# echo 2\n").len == 0
+    check topLevelProblems("m.nim", "let h = \"\"\"a\nb\n\"\"\"\r\n\r\n").len == 0
+
+  test "a funcExempt entry naming a module outside the poison rows fails":
+    var modules = funcExempt.mapIt(it.module)
+    check exemptModuleProblems(modules).len == 0
+    modules.keepItIf(it != "summary.nim")
+    let problems = exemptModuleProblems(modules)
+    check problems.len == 1
+    check "snprintf" in problems[0]
+
   test "a Nim config other than the root nim.cfg fails, in any directory":
     check strayConfigProblems(@["nim.cfg", "src/windd.nim", "tests/unit/t_x.nim"]).len == 0
     check strayConfigProblems(@["config.nims"]).len == 1
@@ -2125,6 +2187,25 @@ suite "the rules hold on the real sources":
       check mutant.len == 1
       check "cfStray" in mutant.join("\n")
     check checked > 0
+
+  test "no pure module holds a top-level statement, and one added to a real source is found":
+    var checked = 0
+    for r in rows:
+      if r.rule != "poison": continue
+      inc checked
+      let source = readFile(repo / "src" / "windd" / r.module)
+      let problems = topLevelProblems(r.module, source)
+      for p in problems: echo p
+      check problems.len == 0
+      let mutant = topLevelProblems(r.module, source & "\necho \"cfTop\"\n")
+      check mutant.len == 1
+      check "cfTop" in mutant.join("\n")
+    check checked > 0
+
+  test "every funcExempt entry names a poison module":
+    let problems = exemptModuleProblems(rows.filterIt(it.rule == "poison").mapIt(it.module))
+    for p in problems: echo p
+    check problems.len == 0
 
   test "the poison carriers hold the guard":
     for c in poisonCarriers:
@@ -2301,6 +2382,20 @@ suite "the rules hold on the real sources":
     writeFile(total / "src" / "windd" / releaserModule, releaserSource % totalRelease)
     mustPass.incl jobs.len
     jobs.add generateJob("the same kind with a total release accepted", total, releaserModule)
+
+  # routineProblems accepts a pure module's `iterator ... {.noSideEffect.}` because an
+  # iterator cannot be a func and the compiler holds that pragma: one that echoes is
+  # refused, and the same iterator without the echo compiles.
+  block iterators:
+    let refused = copyTree("iterator")
+    writeFile(refused / "src" / "windd" / iteratorModule, iteratorSource % "  echo \"x\"\n")
+    expected[jobs.len] = (iteratorModule, @[Mutant(id: "cfIter", expected: sideEffectText,
+                                                   first: 1, last: 3)])
+    jobs.add checkJob("a noSideEffect iterator that echoes refused", refused, iteratorModule, @[])
+    let quiet = copyTree("iteratorQuiet")
+    writeFile(quiet / "src" / "windd" / iteratorModule, iteratorSource % "")
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same iterator without the echo accepted", quiet, iteratorModule, @[])
 
   # The kinds (RFC-0007 s12b): a find handle to the kind-erased close, and an event to
   # the file read, are each a type mismatch on their own line; with the distinctions

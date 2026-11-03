@@ -556,6 +556,55 @@ state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 7. Rule table: six 'rules.list' cells say t_compile_rules block; the exit-6 row says seam exe; handleCtrl's lines. C1 states that wNoLength, wCannotRead, wCannotWrite and wNoTargetRead are reachable only through test endpoints until RFC-0006. The contract section records s16's help change. help.nim#L64-L65 names t_operands. Slices in later RFCs retire their rows: fDeviceTarget (0002), fStdin, fStdout, fPipe and cvSparse (0006), and exit 5's ExitClass arm, exitDoc row and verify trace arm (0004)."
 
+[[slice]]
+id    = "w13"
+title = "Wiring re-audit: every routine of a pure module is a func or named exempt"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 2, on the load-bearing property. Rule table row 2 (#L693) says a pure module has no side effect, but funcProblems (tests/unit/t_compile_rules.nim#L663-L670, applied at #L2044-L2047) holds only the names a func: row lists, and nothing requires a routine to be listed. Unlisted body-bearing routines called only from impure modules, so an echo in them compiles in every build: plan.nim#L91 at, #L181 compose, devdesc.nim#L281 readExtents, #L312 readLayout, #L326 readDosTarget; also help.nim#L68 buildHelp, win32types.nim#L392 waitable and the borrows at wincodes.nim#L16-L18 and win32types.nim#L234-L236. Add a lint over every poison module requiring each top-level proc or iterator to be in its func: row or in a named exempt list with its reason (buildHelp reads module lets; a func cannot call an injected proc parameter), proven by a vector and a mutated real source. Convert and list the rest. Row 2's red-when-removed cell names the global-variable lint and the new one beside rules.list."
+
+[[slice]]
+id    = "w14"
+title = "Wiring re-audit: the source lints walk every shipped source, and a classified module has a raises row"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 2. nim.cfg#L13-L15 says no check is turned off outside a named kernel, but checksOffProblems' real-tree walk (tests/unit/t_compile_rules.nim#L1951-L1956) and the fileOffEscapes walk (#L1924) cover src/windd only; src/windd.nim and src/vendor/results.nim, whose generics every module instantiates, are never scanned. Walk src. completenessProblems (#L471-L483) accepts a module with any row, so a new module carrying only a warning row ships without raises: []; require a raises row for every classified module, proven by a vector."
+
+[[slice]]
+id    = "w15"
+title = "Wiring re-audit: Nt wrappers return NtStatus, and every open hook carries a Cause"
+state = "pending"
+gate  = "tests/unit/t_wincodes.nim"
+body  = "Kind 2. NtStatus (src/windd/wincodes.nim#L14) is lifted by hand from int32 at four sites: win32handle.nim#L83, #L88, win32inventory.nim#L224, #L234, because the wrappers at win32.nim#L209-L225 return int32; win32types imports wincodes (both pure) so the wrappers return NtStatus and a bare less-than-zero test stops compiling. OpenHooks' refuseOpen, refuseProbe and readback (src/windd/win32file.nim#L27, #L29, #L52) return uint32 with 0 as no failure, lifted at #L202, #L279, #L344-L345 with an rb != 0 sentinel at #L343, while w6 gave storage Result[void, Cause] (#L32-L33); give the three the same type, with faults.nim#L220-L238 producing Causes."
+
+[[slice]]
+id    = "w16"
+title = "Wiring re-audit: Unit reaches the transfer bound and the probes, and the bound has one computation"
+state = "pending"
+gate  = "tests/unit/t_devicecap.nim"
+body  = "Kinds 1 and 2. adapterMaxTransfer's doc says it is the one place maxTransfer is computed (src/windd/devquery.nim#L157-L165), but the file open spells the DWORD bound again at src/windd/win32file.nim#L364; it calls deviceMaxTransfer (devdesc.nim#L353) with no adapter limits, or both read one dwordBound(unit). adapterMaxTransfer (devquery.nim#L157, #L188), deviceMaxTransfer and issueProbe, probeRead, probeWrite, probeUnbuffered (win32file.nim#L255, #L282, #L288, #L303) take unit: int, erased at win32device.nim#L118, win32inventory.nim#L127 and win32file.nim#L356; they take Unit, and the allocation is the one erasure. win32inventory.nim#L45 spells FILE_DEVICE_DISK again beside devdesc's table (devdesc.nim#L2-L3, #L33); an isDiskType beside isCdromType is read at win32inventory.nim#L181."
+
+[[slice]]
+id    = "w17"
+title = "Wiring re-audit: a storage property query is typed by the property it asks"
+state = "pending"
+gate  = "tests/unit/t_ioctl_call.nim"
+body  = "Kind 2. Ioctl[I, O] (src/windd/win32types.nim#L287) binds a code to its reply, but IOCTL_STORAGE_QUERY_PROPERTY's reply depends on propertyId, a bare uint32 (win32types.nim#L303-L309, #L339; devquery.nim#L116, #L178), and the parser is picked at each caller (devquery.nim#L128-L130, #L163-L164, win32inventory.nim#L100-L101, #L121-L123), so a parser over the wrong property's reply compiles. A StorageProperty enum and a query generic over a static property returning that property's parsed reply; a t_compile_rules block proves a crossed pair is refused, with a control."
+
+[[slice]]
+id    = "w18"
+title = "Wiring re-audit: one planned-RFC table, one remedy text, one progress default"
+state = "pending"
+gate  = "tests/unit/t_operands.nim"
+body  = "Kinds 1 and 3. RFC-0006's topic is 'streams' for fPipe (src/windd/refusal.nim#L78) and 'streams and images' for fStdin, fStdout (#L74-L75) and operands' planned row (src/windd/operands.nim#L238): one table of planned RFCs (id to topic) read by featureInfo and Support, and t_operands' repoRfc check (#L723-L733) then holds operands' rows too. help.nim#L58-L59 hand-writes the conv groups' RFC numbers and the drift test strips parentheses (tests/unit/t_operands.nim#L655-L658); compare them with the rows. The bs= remedy is spelled at errors.nim#L122-L123 and engine.nim#L58; one const. The progress default 1000 is a literal at progress.nim#L37, #L40 and help.nim#L37; one const. Each text change is stated in the contracts section and DoD item 3."
+
+[[slice]]
+id    = "w19"
+title = "Wiring re-audit: the documents record what changed and where hooks live"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 7. DoD item 3 (#L739-L742) and the Help and Refusals contract bullets omit s16 (help), w6 (refusal-spelling-invalid-path, error 206) and w9 (help --transfer-size, refusal-spelling-stdio), all visible in git log of tests/golden. RFC-0001 Listing's DiskInfo sketch (docs/rfc/0001-copy-engine.md#L930-L944) predates w8 (src/windd/inventory.nim#L83-L116). 0006's body (docs/rfc/0006-streams-and-images.md#L25) puts the - sentence in notSupportedText (it is help.nim#L88) and missingOperand in operands.nim (it is refusal.nim#L85-L88); 0002's fDeviceTarget retirement (docs/rfc/0002-device-writes.md#L53) omits help.nim#L83-L86, operands.nim#L293, admit.nim#L27-L32 and cli.nim#L123-L133. The Gating cell for F96 (#L626) still says partly landed; 0001-review.md#L375 still counts 6 deferred to 0007, all fixed."
+
 +++
 
 # RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land

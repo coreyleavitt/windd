@@ -470,15 +470,18 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
 
 proc completenessProblems(rows: seq[Row]; sources: seq[string]): seq[string] =
   ## `sources`: every .nim under src/, relative to it, with forward slashes.
-  var classified = initHashSet[string]()
+  var classified, raising = initHashSet[string]()
   for r in rows:
     let path = "windd/" & r.module
     classified.incl path
+    if r.rule == "raises": raising.incl path
     if path notin sources: result.add "listed but not in src/: " & r.module
     if path in exempt: result.add "exempt but listed: " & r.module
   for s in sources:
     if s notin classified and s notin exempt:
       result.add s & " is not classified: add its rows to rules.list"
+    elif s in classified and s notin raising:
+      result.add s & " has no raises row: every classified module holds raises: []"
   for e in exempt:
     if e notin sources: result.add "exempt but gone: " & e
 
@@ -1131,6 +1134,19 @@ proc checksOffProblems(module, source: string): seq[string] =
     if "checks:off" in raw.code.toLowerAscii.replace(" ", ""):
       result.add module & "(" & $(n + 1) & ") turns a check off: " & raw.strip
 
+proc checksOffProblemsUnder(srcDir: string): seq[string] =
+  ## Every .nim under src/, not src/windd alone: windd.nim and the vendored
+  ## results.nim, whose generics every module instantiates, are held to nim.cfg's
+  ## "no check turned off outside a named kernel" too.
+  for f in walkDirRec(srcDir):
+    if f.endsWith(".nim"): result.add checksOffProblems(f.extractFilename, readFile(f))
+
+proc fileOffProblemsUnder(srcDir: string): seq[string] =
+  ## fileOffEscapes over the same set: a vendored file has no use for the private
+  ## field either, and the scan is as cheap there as anywhere.
+  for f in walkDirRec(srcDir):
+    if f.endsWith(".nim"): result.add fileOffEscapes(f.extractFilename, readFile(f))
+
 proc globalVarProblems(name, source: string): seq[string] =
   ## A pure module holds no mutable global. `tags: []` and `raises: []` do not see a write
   ## to one (only a func is refused one), so the module is held to having none: no
@@ -1467,6 +1483,10 @@ suite "the completeness lint":
 
   test "an exempt module listed fails":
     check completenessProblems(@[planRow, Row(rule: "raises", module: "cli.nim")], sources).len == 1
+
+  test "a classified module with no raises row fails, whatever other rows it carries":
+    check completenessProblems(@[Row(rule: "warning", module: "plan.nim")], sources).len == 1
+    check completenessProblems(@[planRow, Row(rule: "tags", module: "plan.nim")], sources).len == 0
 
 suite "the vendor lint":
   const readme = "# Vendored code\n\n## results.nim\n\n- Upstream: x\n\nImported as `import vendor/results`; exempt from the per-module rules.\n"
@@ -1977,10 +1997,19 @@ suite "the check policy holds on the real tree":
     check fileOffEscapes("x.nim", "# cast[FileOff] in a comment").len == 0
     check fileOffEscapes("x.nim", "e.start(io, kind, fileStart, n, b)").len == 0
     check fileOffEscapes(posEngine, "e.start(io, kind, fileStart, n, b)").len == 1
-    for path in walkFiles(repo / "src" / "windd" / "*.nim"):
-      let problems = fileOffEscapes(path.extractFilename, readFile(path))
-      for p in problems: echo p
-      check problems.len == 0
+    let problems = fileOffProblemsUnder(repo / "src")
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "the source lints walk every shipped source: the entry point and the vendored code too":
+    let tree = scratchPath("rules", "lintwalk")
+    createDir tree / "windd"
+    createDir tree / "vendor"
+    writeFile(tree / "windd.nim", "{.push boundChecks: off.}\n")
+    writeFile(tree / "vendor" / "v.nim", "let o = cast[FileOff](n)\n")
+    writeFile(tree / "windd" / "m.nim", "let ok = 1\n")
+    check checksOffProblemsUnder(tree).len == 1
+    check fileOffProblemsUnder(tree).len == 1
 
   test "no Nim config but nim.cfg exists in the checkout":
     var files: seq[string]
@@ -2005,11 +2034,9 @@ suite "the check policy holds on the real tree":
     check "-d:release" notin unitFlags
 
   test "no module turns a check off but a named hot kernel":
-    for f in walkDirRec(repo / "src" / "windd"):
-      if f.endsWith(".nim"):
-        let problems = checksOffProblems(f.extractFilename, readFile(f))
-        for p in problems: echo p
-        check problems.len == 0
+    let problems = checksOffProblemsUnder(repo / "src")
+    for p in problems: echo p
+    check problems.len == 0
 
 suite "the rules hold on the real sources":
   test "the build flags came from the container script":

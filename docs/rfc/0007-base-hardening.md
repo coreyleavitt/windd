@@ -566,7 +566,7 @@ body  = "Kind 2, on the load-bearing property. Rule table row 2 (#L693) says a p
 [[slice]]
 id    = "w14"
 title = "Wiring re-audit: the source lints walk every shipped source, and a classified module has a raises row"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 2. nim.cfg#L13-L15 says no check is turned off outside a named kernel, but checksOffProblems' real-tree walk (tests/unit/t_compile_rules.nim#L1951-L1956) and the fileOffEscapes walk (#L1924) cover src/windd only; src/windd.nim and src/vendor/results.nim, whose generics every module instantiates, are never scanned. Walk src. completenessProblems (#L471-L483) accepts a module with any row, so a new module carrying only a warning row ships without raises: []; require a raises row for every classified module, proven by a vector."
 

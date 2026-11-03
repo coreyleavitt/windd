@@ -26,7 +26,8 @@ endpoints, safe device writes (lock/dismount/guards), dd-compatible operands.
 - Pure logic (operand parsing, guards, progress math, formatting) stays free
   of I/O so it is unit-testable in the container.
 - Every `src/windd` module has rows in `src/windd/rules.list` (or is in
-  `t_compile_rules`' exempt list), which state the rules the compiler holds on
+  `t_compile_rules`' exempt list), and every classified module carries a `raises`
+  row; the rows state the rules the compiler holds on
   it; `t_compile_rules` proves them by mutating copies of the real sources, and
   `dev.ps1 rules` runs every row. A new module is classified in the slice that
   creates it.

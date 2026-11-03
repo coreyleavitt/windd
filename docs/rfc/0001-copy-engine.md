@@ -920,6 +920,13 @@ of the volume on each partition; the join is pure (`extentsByPartition`).
 That covers basic MBR and GPT volumes; a volume neither route maps is listed
 in the unmapped section with the open error as its reason.
 
+The two-call extents path (`ERROR_MORE_DATA`, then the sized buffer) is proven
+only over injected replies: an implausible count, a count that keeps changing,
+and the fallback's read failures are vectors in `t_inventory_render`. It stays
+unproven on a real span, because a spanned volume needs a dynamic disk and
+`convert dynamic` is refused on a file-backed VHD (Windows 11 build 26100 and
+the windows-2025 runner: "The operation is not supported by the object").
+
 ```nim
 type
   VolumeInfo = object

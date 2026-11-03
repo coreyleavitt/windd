@@ -326,6 +326,11 @@ proc listVectors(): seq[Vector] =
   result.add ("list-wide", render(disks, 120, unmapped, unreadable))
   result.add ("list-clipped", render(disks, 60, unmapped, unreadable))
   result.add ("list-unclipped", render(disks, 0, unmapped, unreadable))
+  result.add ("list-unmapped-not-ready",
+              render(@[], 120, @[vol("01234567-89ab-cdef-0123-456789abcdef", @["D:\\"], @[],
+                                     refusedProblem(ListFailure(step: "opening volume",
+                                       cause: win32Cause(Win32Code(21), "The device is not ready")),
+                                       [], ""))]))
   result.add ("list-empty", render(@[], 120))
   result.add ("list-failure",
               usageLine($ListFailure(step: "enumerating volumes (FindFirstVolumeW)",

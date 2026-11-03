@@ -43,7 +43,6 @@ import devdesc, devquery, elevation, errors, inventory, units, wide, win32, win3
 
 const
   fileDeviceDisk = 7'u32
-  maxExtents = 4096
 
 proc openZero*(path: string): Result[Owned[WinFileHandle], Cause] =
   ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS. The
@@ -186,37 +185,11 @@ proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], u
       if num notin numbers: numbers.add num
   ok((numbers: numbers, unreadable: bad))
 
-type Extents* = seq[tuple[disk: int, off, len: int64]]
-
 proc diskExtents(h: WinFileHandle): tuple[extents: Extents, problem: string] =
-  ## IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, two calls: a buffer for one extent
-  ## first; ERROR_MORE_DATA still reports NumberOfDiskExtents, then the sized
-  ## buffer. No extents and no problem when the volume is not on a disk
-  ## (CD-ROM: the ioctl is not supported there, which is not a failure to list).
-  const step = "reading extents"
-  var buf = newSeq[byte](8 + 24)
-  for attempt in 0 .. 2:
-    let q = callBytes(h, ioctlVolumeDiskExtents, buf)
-    if q.isOk:
-      let ex = parseDiskExtents(buf, q.get)
-      if ex.isNone:
-        result.problem = stepFailed(step, truncatedReply())
-      else:
-        result.extents = ex.get.extents
-      return
-    let e = q.error.cause
-    if not e.isWin32(errMoreData):
-      if not e.isWin32(errInvalidFunction):
-        result.problem = problemText(step, e)
-      return
-    # The failed call reports no byte count, but fills NumberOfDiskExtents.
-    let more = parseDiskExtents(buf, buf.len)
-    let n = if more.isSome: more.get.count else: 0
-    if n < 1 or n > maxExtents:
-      result.problem = step & ": implausible extent count " & $n
-      return
-    buf = newSeq[byte](8 + 24 * n)
-  result.problem = step & ": the extent count kept changing"
+  readExtents(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
+    let q = callBytes(h, ioctlVolumeDiskExtents, b)
+    if q.isOk: ok(q.get) else: err(q.error.cause))
+
 
 proc mountPoints(volumeName: string): tuple[points: seq[string], problem: string] =
   ## GetVolumePathNamesForVolumeNameW, two calls; `volumeName` ends in a
@@ -270,20 +243,12 @@ proc dosDeviceTarget*(name: string): Result[string, ListFailure] =
   ## The current target of the `\??\` link `name` (QueryDosDeviceW's first
   ## string). "" when there is no such link; any other failure is carried.
   let w = toWide(name)
-  let step = "reading the DOS device " & name
-  var buf = newSeq[uint16](512)
-  for attempt in 0 .. 2:
-    let n = queryDosDeviceW(addr w[0], addr buf[0], DWORD(buf.len))
-    if n > 0:
-      var e = 0
-      while e < int(n) and buf[e] != 0: inc e
-      return ok(fromWide(buf.toOpenArray(0, e - 1)))
-    let code = lastError()
-    if code == errFileNotFound: return ok("")
-    if code != errInsufficientBuffer:
-      return err(listError(code, step))
-    buf = newSeq[uint16](buf.len * 4)
-  err(ListFailure(step: step, cause: ownCause("the target did not fit the buffer")))
+  let r = readDosTarget(proc (b: var seq[uint16]): Result[int, Cause] {.raises: [], tags: [].} =
+    let n = queryDosDeviceW(addr w[0], addr b[0], DWORD(b.len))
+    if n > 0: ok(int(n)) else: err(systemCause(lastError())))
+  if r.isErr:
+    return err(ListFailure(step: "reading the DOS device " & name, cause: r.error))
+  ok(fromWide(r.get))
 
 type
   PartitionTable* = object
@@ -306,24 +271,14 @@ proc partitionTable*(disks: openArray[int]): PartitionTable =
     if z.isErr:
       result.failures.add ListFailure(step: "opening " & name, cause: z.error)
       continue
-    var buf = newSeq[byte](48 + 144 * 128)
-    var returned = -1
-    var why = ownCause("the layout kept growing")
-    for attempt in 0 .. 2:
-      let q = callBytes(borrow(z.get), ioctlDriveLayoutEx, buf)
-      if q.isOk:
-        returned = q.get
-        break
-      let e = q.error.cause
-      if not e.isWin32(errInsufficientBuffer) and not e.isWin32(errMoreData):
-        why = e
-        break
-      buf = newSeq[byte](buf.len * 2)
-    if returned < 0:
+    let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
+      let q = callBytes(borrow(z.get), ioctlDriveLayoutEx, b)
+      if q.isOk: ok(q.get) else: err(q.error.cause))
+    if layout.isErr:
       result.failures.add ListFailure(step: "reading the partition table of " & name,
-                                      cause: why)
+                                      cause: layout.error)
       continue
-    for p in parseDriveLayout(buf, returned):
+    for p in layout.get:
       let link = symbolicLinkTarget(partitionLinkName(n, p.number))
       var device = ""
       if link.isOk: device = link.get

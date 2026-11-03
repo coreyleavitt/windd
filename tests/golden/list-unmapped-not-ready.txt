@@ -1,0 +1,4 @@
+no disks found
+
+volumes not mapped to a disk:
+  vol:D  D:\  opening volume: The device is not ready (error 21)

@@ -5,7 +5,7 @@
 import std/[options, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, errors, inventory, spelling]
+import windd/[devdesc, errors, inventory, spelling, wincodes]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -416,3 +416,157 @@ suite "render: a corrupt driver extent":
     let t = render(@[disk(0, size, vols = @[v])], 300)
     check "9223372036854775807" in t
     check rowLines(t).vols.len == 1
+
+# The calls behind the producer, answered from a script. A reply the machine
+# cannot be made to give (a volume that spans two disks cannot be built here:
+# `convert dynamic` is refused on a file-backed VHD) is a vector instead; the
+# real two-call path stays unproven on a real span (RFC-0001, Listing).
+
+type
+  Reply = tuple[fill: seq[byte], res: Result[int, Cause]]
+  Script = ref object
+    replies: seq[Reply]
+    asked: seq[int]       ## the buffer length each ask was made with
+
+proc u32le(v: uint32): seq[byte] =
+  @[byte(v and 0xFF), byte((v shr 8) and 0xFF), byte((v shr 16) and 0xFF), byte(v shr 24)]
+
+proc extentBytes(list: openArray[(uint32, uint32, uint32)]): seq[byte] =
+  ## NumberOfDiskExtents, padding, then DiskNumber / StartingOffset / ExtentLength
+  ## (offset and length below 2^32, so the high words are zero).
+  result = u32le(uint32(list.len)) & u32le(0)
+  for (d, o, l) in list:
+    result.add u32le(d) & u32le(0) & u32le(o) & u32le(0) & u32le(l) & u32le(0)
+
+proc fails(code: Win32Code; fill: seq[byte] = @[]): Reply =
+  (fill, Result[int, Cause].err(win32Cause(code, "reply " & $int(code))))
+
+proc answers(n: int; fill: seq[byte] = @[]): Reply = (fill, Result[int, Cause].ok(n))
+
+proc next(s: Script; size: int; copyTo: var openArray[byte]): Result[int, Cause] =
+  s.asked.add size
+  let r = s.replies[min(s.asked.len, s.replies.len) - 1]
+  for i in 0 ..< min(r.fill.len, copyTo.len): copyTo[i] = r.fill[i]
+  r.res
+
+proc bytesCall(s: Script): BytesCall =
+  result = proc (buf: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
+    s.next(buf.len, buf)
+
+proc scripted(replies: varargs[Reply]): Script = Script(replies: @replies)
+
+suite "readExtents: the two-call path over injected replies":
+  test "ERROR_MORE_DATA then the sized reply gives every extent":
+    let two = extentBytes([(0'u32, 1'u32, 100'u32), (1'u32, 0'u32, 50'u32)])
+    let s = scripted(fails(errMoreData, u32le(2) & u32le(0)),
+                     answers(two.len, two))
+    let r = readExtents(bytesCall(s))
+    check r.problem == ""
+    check r.extents == @[(disk: 0, off: 1'i64, len: 100'i64), (disk: 1, off: 0'i64, len: 50'i64)]
+    check s.asked == @[8 + 24, 8 + 48]
+
+  test "one extent is answered by the first call":
+    let one = extentBytes([(3'u32, 4096'u32, 8192'u32)])
+    let s = scripted(answers(one.len, one))
+    let r = readExtents(bytesCall(s))
+    check r.problem == ""
+    check r.extents.len == 1
+    check s.asked == @[8 + 24]
+
+  test "a count of zero is implausible":
+    let s = scripted(fails(errMoreData, u32le(0) & u32le(0)))
+    check readExtents(bytesCall(s)).problem == "reading extents: implausible extent count 0"
+
+  test "a count past the bound is implausible":
+    let s = scripted(fails(errMoreData, u32le(4097) & u32le(0)))
+    check readExtents(bytesCall(s)).problem == "reading extents: implausible extent count 4097"
+
+  test "the largest plausible count is sized for, not refused":
+    let s = scripted(fails(errMoreData, u32le(4096) & u32le(0)), answers(8, u32le(0) & u32le(0)))
+    discard readExtents(bytesCall(s))
+    check s.asked == @[8 + 24, 8 + 24 * 4096]
+
+  test "a count that keeps changing stops after three asks":
+    let s = scripted(fails(errMoreData, u32le(2) & u32le(0)))
+    let r = readExtents(bytesCall(s))
+    check r.problem == "reading extents: the extent count kept changing"
+    check r.extents.len == 0
+    check s.asked == @[8 + 24, 8 + 48, 8 + 48]
+
+  test "ERROR_MORE_DATA that names no count is implausible, not a retry":
+    let s = scripted(fails(errMoreData))
+    check readExtents(bytesCall(s)).problem == "reading extents: implausible extent count 0"
+
+  test "a success that did not return the count is a truncated reply":
+    let s = scripted(answers(4, u32le(1)))
+    check readExtents(bytesCall(s)).problem.startsWith("reading extents: ")
+
+  test "a volume the ioctl does not apply to has no extents and no problem":
+    let r = readExtents(bytesCall(scripted(fails(errInvalidFunction))))
+    check r.problem == ""
+    check r.extents.len == 0
+
+  test "any other refusal is the problem, as the rows print it":
+    let r = readExtents(bytesCall(scripted(fails(errAccessDenied))))
+    check r.problem == "reading extents: reply 5 (error 5)"
+
+suite "readLayout: the partition-table read over injected replies":
+  test "a buffer that is too small is doubled and asked again":
+    let s = scripted(fails(errInsufficientBuffer), fails(errMoreData), answers(0))
+    check readLayout(bytesCall(s)).isOk
+    check s.asked == @[48 + 144 * 128, 2 * (48 + 144 * 128), 4 * (48 + 144 * 128)]
+
+  test "a layout that keeps growing is a failure after three asks":
+    let s = scripted(fails(errInsufficientBuffer))
+    let r = readLayout(bytesCall(s))
+    check r.isErr
+    check reason(ListFailure(step: "reading the partition table of PhysicalDrive0", cause: r.error)) ==
+      "reading the partition table of PhysicalDrive0: the layout kept growing"
+    check s.asked.len == 3
+
+  test "any other refusal ends the asking and is carried":
+    let s = scripted(fails(errAccessDenied))
+    let r = readLayout(bytesCall(s))
+    check r.isErr
+    check r.error.isWin32(errAccessDenied)
+    check s.asked.len == 1
+
+proc wideCall(replies: seq[(int, Cause, seq[uint16])]): (WideCall, ref seq[int]) =
+  var sizes = new(seq[int])
+  let r = replies
+  result = (proc (buf: var seq[uint16]): Result[int, Cause] {.raises: [], tags: [].} =
+    sizes[].add buf.len
+    let (n, why, fill) = r[min(sizes[].len, r.len) - 1]
+    for i in 0 ..< min(fill.len, buf.len): buf[i] = fill[i]
+    if n > 0: ok(n) else: err(why), sizes)
+
+suite "readDosTarget: the DOS device query over injected replies":
+  let none = ownCause("unused")
+  let units = @[uint16('a'), uint16('b'), 0, uint16('c'), 0, 0]
+
+  test "the first string is the target":
+    let (c, _) = wideCall(@[(units.len, none, units)])
+    check readDosTarget(c).get == @[uint16('a'), uint16('b')]
+
+  test "no such link is an empty target":
+    let (c, _) = wideCall(@[(0, win32Cause(errFileNotFound), newSeq[uint16]())])
+    check readDosTarget(c).get.len == 0
+
+  test "a refusal is carried":
+    let (c, sizes) = wideCall(@[(0, win32Cause(errAccessDenied, "Access is denied"), newSeq[uint16]())])
+    let r = readDosTarget(c)
+    check r.isErr
+    check r.error.isWin32(errAccessDenied)
+    check sizes[] == @[512]
+
+  test "a small buffer grows fourfold, and the third failure is the buffer's":
+    let (c, sizes) = wideCall(@[(0, win32Cause(errInsufficientBuffer), newSeq[uint16]())])
+    let r = readDosTarget(c)
+    check r.isErr
+    check reason(ListFailure(step: "reading the DOS device X", cause: r.error)) ==
+      "reading the DOS device X: the target did not fit the buffer"
+    check sizes[] == @[512, 2048, 8192]
+
+  test "a reply that fits after growing is the target":
+    let (c, _) = wideCall(@[(0, win32Cause(errInsufficientBuffer), newSeq[uint16]()), (units.len, none, units)])
+    check readDosTarget(c).get == @[uint16('a'), uint16('b')]

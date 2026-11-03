@@ -10,7 +10,8 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import inventory, layout
+import vendor/results
+import errors, inventory, layout, wincodes
 from win32types import sdkLayout
 
 {.push raises: [], tags: [].}
@@ -261,6 +262,82 @@ func parseDiskExtents*(b: openArray[byte]; returned: int): Option[VolumeExtents]
     if o + 24 > n: break
     v.extents.add (disk: int(u32At(b, o)), off: i64At(b, o + 8), len: i64At(b, o + 16))
   some(v)
+
+# ---- the calls behind them, as injected replies ----
+#
+# win32inventory asks the kernel; what it does with the answers (the growing
+# buffer, the retry bound, the failures that are not failures) is here, over a
+# call it is handed, so a reply the machine cannot be made to give is a vector.
+
+type
+  BytesCall* = proc (buf: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].}
+    ## One ask with the caller's buffer: the byte count, or why not.
+  WideCall* = proc (buf: var seq[uint16]): Result[int, Cause] {.raises: [], tags: [].}
+    ## The same over UTF-16 units: the count of units written.
+  Extents* = seq[DiskExtent]
+
+const maxExtents = 4096
+
+proc readExtents*(call: BytesCall): tuple[extents: Extents, problem: string] =
+  ## IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, two calls: a buffer for one extent
+  ## first; ERROR_MORE_DATA still reports NumberOfDiskExtents, then the sized
+  ## buffer. No extents and no problem when the volume is not on a disk
+  ## (CD-ROM: the ioctl is not supported there, which is not a failure to list).
+  const step = "reading extents"
+  result = (extents: @[], problem: "")
+  var buf = newSeq[byte](8 + 24)
+  for attempt in 0 .. 2:
+    let q = call(buf)
+    if q.isOk:
+      let ex = parseDiskExtents(buf, q.get)
+      if ex.isNone:
+        result.problem = stepFailed(step, truncatedReply())
+      else:
+        result.extents = ex.get.extents
+      return
+    let e = q.error
+    if not e.isWin32(errMoreData):
+      if not e.isWin32(errInvalidFunction):
+        result.problem = stepFailed(step, e)
+      return
+    # The failed call reports no byte count, but fills NumberOfDiskExtents.
+    let more = parseDiskExtents(buf, buf.len)
+    let n = if more.isSome: more.get.count else: 0
+    if n < 1 or n > maxExtents:
+      result.problem = step & ": implausible extent count " & $n
+      return
+    buf = newSeq[byte](8 + 24 * n)
+  result.problem = step & ": the extent count kept changing"
+
+proc readLayout*(call: BytesCall): Result[seq[PartitionSpan], Cause] =
+  ## IOCTL_DISK_GET_DRIVE_LAYOUT_EX into a buffer that doubles while the
+  ## driver says it is too small, three asks at most.
+  var buf = newSeq[byte](48 + 144 * 128)
+  for attempt in 0 .. 2:
+    let q = call(buf)
+    if q.isOk:
+      return ok(parseDriveLayout(buf, q.get))
+    let e = q.error
+    if not e.isWin32(errInsufficientBuffer) and not e.isWin32(errMoreData):
+      return err(e)
+    buf = newSeq[byte](buf.len * 2)
+  err(ownCause("the layout kept growing"))
+
+proc readDosTarget*(call: WideCall): Result[seq[uint16], Cause] =
+  ## QueryDosDeviceW's first string, as the units before its NUL. Empty when
+  ## there is no such link; any other failure is carried, and so is a target
+  ## that does not fit after the buffer has grown twice.
+  var buf = newSeq[uint16](512)
+  for attempt in 0 .. 2:
+    let q = call(buf)
+    if q.isOk:
+      var e = 0
+      while e < min(q.get, buf.len) and buf[e] != 0: inc e
+      return ok(buf[0 ..< e])
+    if q.error.isWin32(errFileNotFound): return ok(newSeq[uint16]())
+    if not q.error.isWin32(errInsufficientBuffer): return err(q.error)
+    buf = newSeq[uint16](buf.len * 4)
+  err(ownCause("the target did not fit the buffer"))
 
 # ---- STORAGE_DEVICE_NUMBER ----
 

@@ -503,7 +503,7 @@ body  = "Kind 2. mapRefused appends the hint (src/windd/win32inventory.nim#L346)
 [[slice]]
 id    = "w5"
 title = "Wiring audit: diskExtents' two-call path and the fallback's failures run through injected replies"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 body  = "Replaces issue #1's two-VHD host vector, which cannot exist: `convert dynamic` is refused on a file-backed VHD on Windows 11 26100 (Mount-DiskImage and diskpart attach, fixed and expandable, MBR and GPT) and on the windows-2025 runner (Mount-DiskImage), 'The operation is not supported by the object'. The script is at 0b2bde5, reverted by the next commit. Split diskExtents (src/windd/win32inventory.nim#L188) over an injected call, so ERROR_MORE_DATA then the sized reply, an implausible count and a count that keeps changing are vectors; give dosDeviceTarget's failure arm and the partition-table failures the same injection; pin error 21's unmapped text in a golden. The real two-call path stays unproven on a real span, stated in RFC-0001 Listing."
 

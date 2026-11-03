@@ -23,6 +23,13 @@ state = "pending"
 gate  = "tests/host/device_write_e2e.ps1"
 
 [[slice]]
+id    = "s2a"
+title = "Exit 5 lands with its producer: an ExitClass arm, an exitDoc row and a verify trace arm"
+state = "pending"
+gate  = "tests/unit/t_errors_render.nim"
+body  = "Added by RFC-0007 w12 (RFC-0007 adds no class for exit 5 because no producer exists: a member without one is dormant). In the same commit as s2's mismatch producer: an `ExitClass` member for a verify mismatch whose `exitCode` arm is 5, an `exitDoc` row (help renders the exit table from it, so tests/golden/help.txt changes by hand and t_errors_render holds the pair), a `TraceEventKind` arm for verify with its field and `render` line in trace.nim (no `else`, so the arm needs its line to compile), and the golden trace vector for the line. The t_compile_rules blocks `exitClass` and the trace rows are re-run; the `exitClass` block's mutants cover the new member without an edit, which the slice confirms."
+
+[[slice]]
 id    = "s3"
 title = "expect=<hex>: fail before writing anything if the source digest does not match (two-pass for files, refused for non-seekable sources)"
 state = "pending"

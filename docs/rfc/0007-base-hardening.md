@@ -552,7 +552,7 @@ body  = "Kind 2. func rows for openplan, inventory, trace, help, progress, and a
 [[slice]]
 id    = "w12"
 title = "Wiring audit: documents match the code, and later RFCs own their hooks"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 7. Rule table: six 'rules.list' cells say t_compile_rules block; the exit-6 row says seam exe; handleCtrl's lines. C1 states that wNoLength, wCannotRead, wCannotWrite and wNoTargetRead are reachable only through test endpoints until RFC-0006. The contract section records s16's help change. help.nim#L64-L65 names t_operands. Slices in later RFCs retire their rows: fDeviceTarget (0002), fStdin, fStdout, fPipe and cvSparse (0006), and exit 5's ExitClass arm, exitDoc row and verify trace arm (0004)."
 
@@ -684,29 +684,30 @@ revision; each later RFC benefits from named slices (see Motivation).
 enforces which rule is stated here, so nothing is claimed that only a test
 checks. The last column names what turns red when the rule is removed: a
 `rules.list` row (a mutation of a copy of the real source that `nim check`
-must reject), a named test, or review where no machine check exists.
+must reject), a named `t_compile_rules` block (a rejected tree of its own,
+with a control that compiles), a named test, or review where no machine check exists.
 
 | Rule | Slice | Enforced by | Red when removed |
 |---|---|---|---|
 | A raising proc in a `raises: []` module is rejected | s1, s5, s6 | Every build: release exe, seam exe and unit builds, because the push is in the source | rules.list |
 | A pure module has no side effect | s1, s7, s8 | Every build: `{.push tags: [].}` plus `func`, which the compiler checks (stdlib getEnv and file I/O carry tags). Neither sees an importc without a tags pragma (fact o): reaching win32 is the next row's | rules.list |
 | A pure module does not reach win32 | s4 | Second layer, `nim check -d:winddPure` from `t_compile_rules` (test/CI only); the first layer is the row above | rules.list |
-| A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | rules.list |
-| `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | rules.list |
-| A source-space position used as a target-space position | s22c | Every build (`Pos[spSrc]` and `Pos[spDst]` are different types; the typed issuers in the engine are the only place the sides meet) | rules.list |
-| An operand enum member with no table row | s18a | Every build (exhaustive `case` and enum-indexed array) | rules.list |
-| An `ExitClass` member with no `exitCode` arm or `exitDoc` row | s21 | Every build (exhaustive `case` and enum-indexed array) | rules.list |
-| A `Why` arm with no `render` arm | s17b | Every build (exhaustive `case`) | rules.list |
+| A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
+| `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |
+| A source-space position used as a target-space position | s22c | Every build (`Pos[spSrc]` and `Pos[spDst]` are different types; the typed issuers in the engine are the only place the sides meet) | `t_compile_rules` block `posSpaces` |
+| An operand enum member with no table row | s18a | Every build (exhaustive `case` and enum-indexed array) | `t_compile_rules` block `tables` |
+| An `ExitClass` member with no `exitCode` arm or `exitDoc` row | s21 | Every build (exhaustive `case` and enum-indexed array) | `t_compile_rules` block `exitClass` |
+| A `Why` arm with no `render` arm | s17b | Every build (exhaustive `case`) | `t_compile_rules` block `whyArms` |
 | `Progress` default-constructed (zero interval) | s9 | Every build (`requiresInit`; the row has a positive control so a typo cannot pass) | rules.list |
 | A zero `Unit` | s22a | Every build, at run time: `Unit` divides by its stored byte value, so zero is a `DivByZeroDefect` (exit 6), loud, not a masked 0 | `t_units`: the `Unit(0)` divisor vector raises `DivByZeroDefect` |
 | Warnings that matter are errors on src/windd (one row per enabled warning) | s10 | Every build of src/windd | rules.list |
-| A Defect exits 6 with a message and no stack | s2b | Release exe and seam exe, by e2e (runtime, test only) | `t_internal_error` |
+| A Defect exits 6 with a message and no stack | s2b | Seam exe only, by e2e (runtime, test only): the release exe has no seam to provoke a Defect, so its test asks for the help line | `t_internal_error` |
 | Runtime checks stay on in the exe | s2b | nim.cfg applies to the release exe, the seam exe and the unit builds; a lint asserts the lines are not in any `@if`, and a build with `--overflowChecks:off` turns the e2e red | `t_internal_error` |
 | The rule set is real: removing a rule turns a gate red | s1 | `t_compile_rules` mutates copies of the real modules (test/CI only) | `t_compile_rules` itself, and its shipped-build canary (w2, 2026-11-02: the `shipped` block, `generateJob` rooted at `windd.nim`, in the gate on every run, not `dev.ps1 build` on a worktree) |
 | A decorator forwards every base method | s32 | By construction in every build: each base method's default forwards to `inner`, so an omitted override forwards. That a new base method's default carries the forward is review | `t_faultmethods`' behavioural vectors (a decorator with no overrides) |
 | The target-open decision is a pure table | s31, s14a | Every build once s14a moves `openplan`'s imports and adds its tags row (`raises: []` from s6c) | `t_open_plan` (the unit vectors), rules.list (the tags row) |
 | The non-cancellable shield covers the region it names | s30b | **Test only.** A hook inside the write probe asserts `shielded > 0` on a hand-built signal | `t_probe_shield` |
-| The handler thread is Defect-free by construction | s2b | **Not machine-enforced (review).** No indexing, no allocation, no `.get` in `handleCtrl` (interrupt.nim:63-104) | review |
+| The handler thread is Defect-free by construction | s2b | **Not machine-enforced (review).** No indexing, no allocation, no `.get` in `handleCtrl` (interrupt.nim:81-121) | review |
 | "Check before `.get`" | s6a | **Not machine-enforced (review).** `.get` on an err is a Defect and exits 6 | review |
 
 Not in the table, on purpose: the `offsetOf` asserts of s14d are static
@@ -974,8 +975,8 @@ are typed `{.closure, raises: [], gcsafe.}` (the Observer already is,
 and the `faultHooks` closures that fill them (`faults.nim:166-204`); the
 remaining bare proc types are `Partitions` (`win32inventory.nim:291`) and
 `runCli`'s `installStop` parameter (`cli.nim:240`)). The interrupt handler
-`handler` (`interrupt.nim:106-107`) is a plain `{.stdcall.}` proc that calls
-`handleCtrl` (`:63-104`) under `cast(gcsafe)`; s6b types it `raises: []`. It
+`handler` (`interrupt.nim:123-124`) is a plain `{.stdcall.}` proc that calls
+`handleCtrl` (`:81-121`) under `cast(gcsafe)`; s6b types it `raises: []`. It
 takes the region lock and signals events; it never allocates or indexes.
 strictEffects is on per module,
 starting with plan, admit and operands. The rule on `Result`: `.get` and
@@ -1337,7 +1338,10 @@ spelling (stated); s17b converts those and deletes `wText`. `Feature` (s16)
 covers only the non-value features (stdin, stdout, device target, pipe) and
 lands ONCE, as a single `wFeature` arm of `Why` with its `featureInfo` table;
 the value-like "planned" strings are rows of the operand table (D1). Operand
-parse errors stay `UsageError`, rendered from the table, not `Why`. Order:
+parse errors stay `UsageError`, rendered from the table, not `Why`. `wNoLength`,
+`wCannotRead`, `wCannotWrite` and `wNoTargetRead` are reachable only through
+test endpoints until RFC-0006: `plan` produces them, but no endpoint the exe
+opens today lacks the capability or the length they refuse for. Order:
 s18a-c, s17a, s17b, s16. Eases 0002 s2 (the guard engine returns `Why` values
 and tests them exhaustively) and 0006 (`-` becomes a Feature row that is
 removed, not a string hunt).
@@ -1633,7 +1637,11 @@ Output stays byte-identical except where a slice says so. Per contract:
   flush failure is 3) through s27a's Outcome change.
 - **Help.** Gains one exit line (s2b). s18a-b and s21 generate the flag and
   exit sections from tables; the generated text must equal the current text
-  byte for byte, pinned by s0a's goldens.
+  byte for byte, pinned by s0a's goldens. s16 adds a sentence to the
+  hand-written not-supported prose (pipes and character devices are planned
+  for RFC-0006), the one `Feature` help never named; `tests/golden/help.txt`
+  changed by hand, and `t_operands` now holds the prose to a line for every
+  `Feature`.
 - **Refusals and error text** (`render`, FormatMessage text). Unchanged,
   except s11a1, both for F31: an NTSTATUS error renders as an NTSTATUS, and an
   NT access denial on a device endpoint gets the elevation hint. That hint has

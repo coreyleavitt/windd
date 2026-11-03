@@ -62,7 +62,8 @@ const notSupportedText* = """Not supported (refused with exit 1): conv=noerror, 
   RFC-0006.
 """
   ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
-  ## t_golden holds it to the refused rows of the flag tables, in both directions.
+  ## t_operands holds it to the refused rows of the flag tables, in both directions, and to a
+  ## line for every Feature; t_golden pins the rendered help.
 
 proc buildHelp(): string =
   var every = newSeq[ExitClass]()

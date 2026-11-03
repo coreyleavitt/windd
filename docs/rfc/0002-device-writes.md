@@ -46,6 +46,13 @@ gate  = "tests/host/device_write_e2e.ps1"
 body  = "Produces the load-bearing property first. Enumerate volumes on the target disk (FindFirstVolumeW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS), open each, FSCTL_LOCK_VOLUME then FSCTL_DISMOUNT_VOLUME, hold the handles for the whole copy, write, IOCTL_DISK_UPDATE_PROPERTIES, release. E2E: VHD formatted NTFS and assigned a letter, then overwritten with a pattern image; readback must match."
 
 [[slice]]
+id    = "s1a"
+title = "Device targets are accepted: fDeviceTarget and its refusal retire"
+state = "pending"
+gate  = "tests/unit/t_operands.nim"
+body  = "Added by RFC-0007 w12 (the base refuses a disk or volume target with a Feature row that this RFC owns). When s1 makes a disk:N or vol:X target writable, the row that refused it goes in the same commit, not later: `fDeviceTarget` in refusal.nim, its `featureInfo` row, its `featureWords` branch, `admit.deviceTargetRefusal` and its use before the source probe, its name in the func row of admit.nim in src/windd/rules.list, the `helpLine` row in t_operands, the sentence in help.nim's `notSupportedText` that says writing to a disk or volume is planned for RFC-0002, and tests/golden/help.txt. A grep for fDeviceTarget in src and tests finds nothing afterward, and every test that asserts the refusal or the help text is run."
+
+[[slice]]
 id    = "s2"
 title = "Guards: refuse the disk hosting the system, boot, pagefile or hiberfile volume; refuse writes larger than the target"
 state = "pending"

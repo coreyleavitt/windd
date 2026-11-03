@@ -333,7 +333,7 @@ suite "engine allocation (F1)":
     let text = $r.o.ending.error
     check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
     check "(error 8)" in text
-    check "smaller bs=" in text
+    check allocRemedy in text
     check exitCode(copyClass(r.o.ending, none(WinddError))) == 2
 
 type BareDst = ref object of Endpoint

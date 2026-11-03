@@ -27,7 +27,7 @@
 
 include "warnings.inc"
 
-import alignedbuf, endpoint, outcome, plan, stop, stopwait
+import alignedbuf, endpoint, errors, outcome, plan, stop, stopwait
 export outcome
 
 {.push raises: [].}
@@ -55,7 +55,7 @@ proc allocFailure(size: int; why: Cause): WinddError =
     of oOwn: ownCause(words)
     of oNt: Cause(origin: oNt, status: why.status, text: words)
   WinddError(op: opAlloc, cause: cause,
-             hint: "use a smaller bs= or --transfer-size=")
+             hint: allocRemedy)
 
 proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   ## The exit rule for one record: leave nothing pending. Reads are cancelled,

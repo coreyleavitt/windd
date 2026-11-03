@@ -12,6 +12,13 @@ import errors
 {.push raises: [], tags: [].}
 
 type
+  PlannedRfc* = enum
+    ## The RFCs that will take what windd refuses today, spelled as a refusal names
+    ## them. `plannedTopic` is the one place each says what it is about.
+    rfc0002 = "RFC-0002"
+    rfc0005 = "RFC-0005"
+    rfc0006 = "RFC-0006"
+
   Feature* = enum
     ## What windd does not (yet) do, named once. Each has a row in `featureInfo`, and
     ## the words that name it come from there wherever it is refused.
@@ -70,22 +77,27 @@ type
     why*: Why
     role*: Option[Role]
 
-const featureInfo*: array[Feature, tuple[rfc, topic, what: string]] = [
-  fStdin: (rfc: "RFC-0006", topic: "streams and images", what: "reading standard input"),
-  fStdout: (rfc: "RFC-0006", topic: "streams and images", what: "writing standard output"),
-  fDeviceTarget: (rfc: "RFC-0002", topic: "safe device writes",
-                  what: "device targets are not supported"),
-  fPipe: (rfc: "RFC-0006", topic: "streams",
-          what: "pipes and character devices are not supported")]
-  ## The one table of what is not supported yet: the RFC that owns it, the topic that
-  ## RFC names, and the words that open its refusal. The usage errors for a missing
+const plannedTopic*: array[PlannedRfc, string] = [
+  rfc0002: "safe device writes",
+  rfc0005: "rescue reads",
+  rfc0006: "streams and images"]
+  ## What each planned RFC is about: read by every refusal that names one, whether
+  ## a feature's or a flag spelling's (operands).
+
+const featureInfo*: array[Feature, tuple[rfc: PlannedRfc, what: string]] = [
+  fStdin: (rfc: rfc0006, what: "reading standard input"),
+  fStdout: (rfc: rfc0006, what: "writing standard output"),
+  fDeviceTarget: (rfc: rfc0002, what: "device targets are not supported"),
+  fPipe: (rfc: rfc0006, what: "pipes and character devices are not supported")]
+  ## The one table of what is not supported yet: the RFC that owns it and the words
+  ## that open its refusal. The usage errors for a missing
   ## if= or of= read it too (`missingOperand`); they are not Whys. Help's prose is
   ## hand-written; t_operands holds it to these rows.
 
 func missingOperand*(f: Feature; operand: string): string =
   ## The usage text for an if= or of= left out, which would have meant `f`.
   "missing " & operand & "= (" & featureInfo[f].what & " is planned: " &
-    featureInfo[f].rfc & ", " & featureInfo[f].topic & ")"
+    $featureInfo[f].rfc & ", " & plannedTopic[featureInfo[f].rfc] & ")"
 
 func refusal*(why: Why): Refusal =
   ## A refusal whose reason names its own spelling, so it names no side.
@@ -124,10 +136,11 @@ func featureWords(why: Why): string =
     let info = featureInfo[why.feature]
     case why.feature
     of fStdin, fStdout:
-      "'-' (standard streams) is not supported yet (planned: " & info.rfc & ", " &
-        info.topic & ")"
+      "'-' (standard streams) is not supported yet (planned: " & $info.rfc & ", " &
+        plannedTopic[info.rfc] & ")"
     of fDeviceTarget, fPipe:
-      info.what & " (planned: " & info.rfc & ", " & info.topic & "): " & why.operand
+      info.what & " (planned: " & $info.rfc & ", " & plannedTopic[info.rfc] & "): " &
+        why.operand
   else: ""
 
 func invalidPathWords(why: Why): string =

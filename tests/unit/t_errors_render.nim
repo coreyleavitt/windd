@@ -190,6 +190,10 @@ suite "exit table":
     check want.startsWith("  0  success\n  1  usage error")
     check want.endsWith("  6  internal error (a bug in windd); the target may be partial\n")
 
+  test "the open class names the remedy the allocation error carries, as one text":
+    check allocRemedy in exitDoc[ecOpen]
+    check allocRemedy == "use a smaller bs= or --transfer-size="
+
   test "a line is the code, two spaces, and the class's own text":
     check exitTable([ecOpen]) == "  2  " & exitDoc[ecOpen] & "\n"
 

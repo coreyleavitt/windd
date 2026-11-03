@@ -6,7 +6,7 @@ import windd/[admit, endpoint, identity, probetypes, refusal, spelling]
 
 const
   devTarget = "device targets are not supported (planned: RFC-0002, safe device writes): X"
-  streams = "pipes and character devices are not supported (planned: RFC-0006, streams): X"
+  streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
 
 proc admitted(k: ObjectKind): Result[DstRoute, Refusal] =
   admitTarget("X", Probed(kind: k))

@@ -706,6 +706,28 @@ suite "help's Not-supported paragraph":
     check "oflag=append" in got     # after `and`
     check "conv=RFC-0005" notin got
 
+func rfcDrift(planned: seq[tuple[spelling: string, rfc: PlannedRfc]];
+              paragraph: string): seq[string] =
+  ## A planned row whose parenthesised RFC in the paragraph is not the row's own.
+  result = @[]
+  let folded = paragraph.splitWhitespace.join(" ")
+  for p in planned:
+    let at = folded.find(p.spelling)
+    let open = folded.find('(', at)
+    let close = folded.find(')', open)
+    if at < 0 or open < 0 or close < 0 or $p.rfc notin folded[open .. close]:
+      result.add "wrong rfc: " & p.spelling
+
+suite "help's Not-supported paragraph, RFC numbers":
+  test "each planned row's RFC is the one its group is parenthesised with":
+    check rfcDrift(plannedSpellings(), notSupportedText).len == 0
+
+  test "a wrong RFC number in the text is seen":
+    check "wrong rfc: conv=sparse" in
+      rfcDrift(plannedSpellings(), notSupportedText.replace("(RFC-0006)", "(RFC-0007)"))
+    check "wrong rfc: conv=sync" in
+      rfcDrift(plannedSpellings(), notSupportedText.replace("RFC-0005", "RFC-0006"))
+
 const helpLine: array[Feature, string] = [
   # Each feature's words in help's hand-written prose, keyed so a new member needs one.
   fStdin: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
@@ -729,11 +751,10 @@ suite "not-yet-supported features":
   test "each has an owner RFC that exists, a topic, and a help line naming its owner":
     for f in Feature:
       let info = featureInfo[f]
-      check info.rfc.startsWith("RFC-")
-      check repoRfc(info.rfc).len > 0
-      check info.topic.len > 0
+      check repoRfc($info.rfc).len > 0
+      check plannedTopic[info.rfc].len > 0
       check info.what.len > 0
-      check info.rfc in helpLine[f]
+      check $info.rfc in helpLine[f]
     check unnamedFeatures(helpText).len == 0
 
   test "a feature whose line help lost is seen":
@@ -744,7 +765,19 @@ suite "not-yet-supported features":
   test "a refusal for a feature names the topic its row states":
     for f in Feature:
       let words = render(refusal(Why(kind: wFeature, feature: f, operand: "x")))
-      check ("planned: " & featureInfo[f].rfc & ", " & featureInfo[f].topic & ")") in words
+      check ("planned: " & $featureInfo[f].rfc & ", " & plannedTopic[featureInfo[f].rfc] & ")") in words
+
+  test "every planned RFC of the one table has a file, and operands' planned rows use it":
+    for r in PlannedRfc:
+      check repoRfc($r).len > 0
+      check plannedTopic[r].len > 0
+    check plannedSpellings().len == 3
+    for p in plannedSpellings():
+      check repoRfc($p.rfc).len > 0
+
+  test "the pipe refusal names the topic RFC-0006 has everywhere else":
+    check render(refusal(Why(kind: wFeature, feature: fPipe, operand: "x"))).contains(
+      "(planned: RFC-0006, streams and images)")
 
   test "the transfer size row says the size is rounded up, as RFC-0001 plans":
     check switchRows[swTransferSize].text.contains("rounded up")
@@ -753,6 +786,7 @@ suite "not-yet-supported features":
   test "help documents each environment variable under the name its reader uses":
     check documentedEnv[0].name.startsWith(traceEnv & "=")
     check documentedEnv[1].name.startsWith(progressIntervalEnv & "=")
+    check ("(default " & $defaultProgressIntervalMs & ")") in documentedEnv[1].text
 
   test "a missing if= or of= reads the table":
     check missingOperand(fStdin, "if") ==

@@ -58,12 +58,11 @@ type
   SupportKind* = enum supported, planned, outOfScope
   Support* = object
     ## What windd does with a spelling. A planned one names the RFC that will
-    ## take it and its topic: the refusal message says both.
+    ## take it; the refusal message says it and the topic `plannedTopic` holds.
     case kind*: SupportKind
     of supported, outOfScope: discard
     of planned:
-      rfc*: int
-      topic*: string
+      rfc*: PlannedRfc
 
   Row* = object
     ## One spelling's row. `doc` is the help line of a supported spelling; a
@@ -234,8 +233,8 @@ func parseGnuSize*(str: string): Result[int64, SizeError] =
 
 const
   yes = Support(kind: supported)
-  rescue = Support(kind: planned, rfc: 5, topic: "rescue reads")
-  streams = Support(kind: planned, rfc: 6, topic: "streams and images")
+  rescue = Support(kind: planned, rfc: rfc0005)
+  streams = Support(kind: planned, rfc: rfc0006)
   never = Support(kind: outOfScope)
 
   # One row for every member: an array indexed by the enum is a compile error with
@@ -357,6 +356,21 @@ func refused[T: enum](op: Operand; spec: FlagSpec[T]): seq[string] =
   for m in T:
     if spec.rows[m].support.kind != supported: result.add $op & "=" & $m
 
+func plannedOf[T: enum](op: Operand; spec: FlagSpec[T]):
+    seq[tuple[spelling: string, rfc: PlannedRfc]] =
+  result = @[]
+  for m in T:
+    let row = spec.rows[m]
+    case row.support.kind
+    of planned: result.add (spelling: $op & "=" & $m, rfc: row.support.rfc)
+    of supported, outOfScope: discard
+
+func plannedSpellings*(): seq[tuple[spelling: string, rfc: PlannedRfc]] =
+  ## The flag spellings a table plans for an RFC, with that RFC: help's
+  ## Not-supported paragraph parenthesises them.
+  plannedOf(opIflag, iflagSpec) & plannedOf(opOflag, oflagSpec) &
+    plannedOf(opConv, convSpec) & plannedOf(opStatus, statusSpec)
+
 func refusedSpellings*(): seq[string] =
   ## Every flag spelling a table refuses, as typed (`conv=sync`): the ones help
   ## names in its Not-supported paragraph.
@@ -392,8 +406,9 @@ func parseFlags[T: enum](spec: FlagSpec[T]; op: Operand;
       of supported:
         if spec.multi: got.incl m else: got = {m}
       of planned:
-        return err(refusalErr(spelled & " is not supported yet (planned: RFC-" &
-                              intToStr(row.support.rfc, 4) & ", " & row.support.topic & ")"))
+        let rfc = row.support.rfc
+        return err(refusalErr(spelled & " is not supported yet (planned: " & $rfc &
+                              ", " & plannedTopic[rfc] & ")"))
       of outOfScope:
         return err(refusalErr(spelled & " is out of scope for windd"))
       break

@@ -114,13 +114,17 @@ func exitCode*(c: ExitClass): int =
   of ecStopped: 4
   of ecInternal: 6
 
+const allocRemedy* = "use a smaller bs= or --transfer-size="
+  ## What to do about buffers that could not be allocated: the hint on that error
+  ## (engine) and the line help gives the open exit class.
+
 # What help says of each exit code. A class without a line is a compile error, as
 # one without an `exitCode` arm is; a continuation line is indented to the text column.
 const exitDoc*: array[ExitClass, string] = [
   ecOk: "success",
   ecUsage: "usage error or refusal; nothing was written",
   ecOpen: "open, permission, sharing, excl or nocreat failure, or no memory for\n" &
-          "     the transfer buffers (use a smaller bs=)",
+          "     the transfer buffers (" & allocRemedy & ")",
   ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
   ecStopped: "interrupted; the target is exactly the confirmed prefix",
   ecInternal: "internal error (a bug in windd); the target may be partial"]

@@ -48,9 +48,10 @@ suite "interval override":
   test "a positive integer is milliseconds":
     check intervalFromMs("250") == ms(250)
 
-  test "empty, zero, negative and non-numeric fall back to one second":
+  test "empty, zero, negative and non-numeric fall back to the default":
     for text in ["", "0", "-5", "abc", "99999999999999999999"]:
-      check intervalFromMs(text) == ms(1000)
+      check intervalFromMs(text) == ms(defaultProgressIntervalMs)
+    check defaultProgressIntervalMs == 1000
 
   test "the largest integer clamps instead of overflowing the Duration":
     let d = intervalFromMs("9223372036854775807")

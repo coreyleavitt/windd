@@ -7,7 +7,7 @@ import vendor/results
 import windd/[admit, probetypes, refusal, spelling]
 
 const
-  streams = "pipes and character devices are not supported (planned: RFC-0006, streams): X"
+  streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
 
 proc sourceRefusal(k: ObjectKind): string =
   let r = admitSource("X", k)

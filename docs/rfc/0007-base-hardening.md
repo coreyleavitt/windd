@@ -594,7 +594,7 @@ body  = "Kind 2. Ioctl[I, O] (src/windd/win32types.nim#L287) binds a code to its
 [[slice]]
 id    = "w18"
 title = "Wiring re-audit: one planned-RFC table, one remedy text, one progress default"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "Kinds 1 and 3. RFC-0006's topic is 'streams' for fPipe (src/windd/refusal.nim#L78) and 'streams and images' for fStdin, fStdout (#L74-L75) and operands' planned row (src/windd/operands.nim#L238): one table of planned RFCs (id to topic) read by featureInfo and Support, and t_operands' repoRfc check (#L723-L733) then holds operands' rows too. help.nim#L58-L59 hand-writes the conv groups' RFC numbers and the drift test strips parentheses (tests/unit/t_operands.nim#L655-L658); compare them with the rows. The bs= remedy is spelled at errors.nim#L122-L123 and engine.nim#L58; one const. The progress default 1000 is a literal at progress.nim#L37, #L40 and help.nim#L37; one const. Each text change is stated in the contracts section and DoD item 3."
 
@@ -789,7 +789,8 @@ certified sha (gates never run in the live checkout):
 3. The help, refusal, trace and summary goldens from s0a and s0c are
    byte-identical (trace by decoded fields with the masked fields named in
    s0c), except the deliberate changes the slices state: the exit-6 help line,
-   s11c2's unmapped row and s11a1's NTSTATUS text and hint.
+   s11c2's unmapped row, s11a1's NTSTATUS text and hint, and w18's pipe
+   refusal topic and exit-table bs= remedy.
 4. The bench (`bench/checks.ps1`) re-run at the certified sha is within the s2b
    bound of the s0b baseline (baseline and bound recorded here).
    Baseline (s0b): median 1,707 Mcycles of process CPU (QueryProcessCycleTime,
@@ -1700,7 +1701,11 @@ Output stays byte-identical except where a slice says so. Per contract:
   and no host vector has made a query on the handle that open returned
   (`queryHandleInfo`) answer `STATUS_ACCESS_DENIED`, so the NT form reaches
   `hintedOnDevice` only through the unit funnel (`t_low2_win32`, the token's
-  answer supplied).
+  answer supplied). And w18, for one spelling of each: the pipe and character
+  device refusal now ends `(planned: RFC-0006, streams and images)`, where it
+  said `streams`, so RFC-0006 has one topic everywhere; and the exit-table line
+  for the open class now says `(use a smaller bs= or --transfer-size=)`, the
+  text the allocation error's hint already carried, now one const.
 - **Summary and progress.** Unchanged (s8 proves the `snprintf` change
   bit-exact or keeps the call).
 

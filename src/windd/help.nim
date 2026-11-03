@@ -6,7 +6,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/strutils
-import errors, operands, progress, trace
+import errors, operands, progress, refusal, trace
 
 {.push raises: [], tags: [].}
 
@@ -34,7 +34,7 @@ const acceptedCommands*: array[1, Doc] = [
 
 const documentedEnv*: array[2, tuple[name, text: string]] = [
   (traceEnv & "=FILE", "append one key=value line per event to FILE"),
-  (progressIntervalEnv & "=N", "status=progress interval in milliseconds (default 1000)")]
+  (progressIntervalEnv & "=N", "status=progress interval in milliseconds (default " & $defaultProgressIntervalMs & ")")]
 
 func render(d: Doc): string =
   "  " & alignLeft(d.name, 20) & " " & d.text & "\n"
@@ -55,12 +55,11 @@ func exitTable*(classes: openArray[ExitClass]): string =
   for c in order:
     result.add "  " & $exitCode(c) & "  " & exitDoc[c] & "\n"
 
-const notSupportedText* = """Not supported (refused with exit 1): conv=noerror, conv=sync (planned:
-  RFC-0005); conv=sparse (RFC-0006); conv=ascii, ebcdic, ibm, block, unblock,
-  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or
-  volume is planned for RFC-0002. Pipes and character devices are planned for
-  RFC-0006.
-"""
+const notSupportedText* = "Not supported (refused with exit 1): conv=noerror, conv=sync (planned:\n" &
+  "  " & $rfc0005 & "); conv=sparse (" & $rfc0006 & "); conv=ascii, ebcdic, ibm, block, unblock,\n" &
+  "  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or\n" &
+  "  volume is planned for " & $rfc0002 & ". Pipes and character devices are planned for\n" &
+  "  " & $rfc0006 & ".\n"
   ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
   ## t_operands holds it to the refused rows of the flag tables, in both directions, and to a
   ## line for every Feature; t_golden pins the rendered help.

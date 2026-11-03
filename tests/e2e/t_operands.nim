@@ -6,6 +6,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import windd/[help, operands]
+from windd/trace import traceValue
 import ../support/[scratch, spawn]
 
 const
@@ -676,8 +677,9 @@ suite "argv":
       let r = runRaw("if=\"" & sp & "\" of=\"" & dp & "\"")
       check r.code == 0
       check readFile(dp) == pattern(6 * K, 4)
-      # The trace names the endpoint exactly as it came in.
-      check r.linesOf("open role=src")[0].contains("endpoint=" & sp)
+      # The trace names the endpoint exactly as it came in, quoted when it
+      # holds a space.
+      check r.linesOf("open role=src")[0].contains("endpoint=" & traceValue(sp))
     removeDir(dir)
 
   test "of=\"D:\\dir\\\" follows CommandLineToArgvW's backslash-quote rule":

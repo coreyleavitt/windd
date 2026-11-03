@@ -13,7 +13,7 @@ import errors, openinfo, probetypes
 
 {.push raises: [], tags: [].}
 
-proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
+func hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
 func traceValue*(v: string): string =
   ## A value as it is written after `key=`: bare, unless it holds whitespace or a
@@ -52,7 +52,7 @@ type
       fault*: string   ## the seam fault's name, e.g. `hang`
       state*: string   ## what it announces, e.g. `pending`
 
-proc render*(ev: TraceEvent): string =
+func render*(ev: TraceEvent): string =
   ## The event's line. No `else`: a new arm without a line does not compile.
   case ev.kind
   of teProbe:

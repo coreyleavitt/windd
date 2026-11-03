@@ -123,11 +123,11 @@ type
     off*, len*: int64
     device*: string
 
-proc partitionLinkName*(disk, number: int): string =
+func partitionLinkName*(disk, number: int): string =
   ## The object manager link of partition `number` on disk `disk`.
   "\\Device\\Harddisk" & $disk & "\\Partition" & $number
 
-proc volumeLinkName*(guidPath: string): string =
+func volumeLinkName*(guidPath: string): string =
   ## The volume's `\??\` link as QueryDosDeviceW takes it: "Volume{GUID}" out
   ## of the `\\?\Volume{GUID}\` form FindFirstVolume returns or the bare
   ## `\\?\Volume{GUID}` device name.
@@ -136,7 +136,7 @@ proc volumeLinkName*(guidPath: string): string =
   if result.startsWith("\\\\?\\") or result.startsWith("\\\\.\\"):
     result = result[4 .. ^1]
 
-proc extentsByPartition*(volumeDevice: string; parts: openArray[PartitionEntry]):
+func extentsByPartition*(volumeDevice: string; parts: openArray[PartitionEntry]):
     seq[tuple[disk: int, off, len: int64]] =
   ## The extents of the volume whose device object is `volumeDevice`: every
   ## partition whose link names that device (object names compare without
@@ -147,15 +147,15 @@ proc extentsByPartition*(volumeDevice: string; parts: openArray[PartitionEntry])
     if p.device.len > 0 and cmpIgnoreCase(p.device, volumeDevice) == 0:
       result.add (disk: p.disk, off: p.off, len: p.len)
 
-proc diskSpelling*(d: DiskInfo): string = "disk:" & $d.number
+func diskSpelling*(d: DiskInfo): string = "disk:" & $d.number
 
-proc volumeGuid(v: VolumeInfo): string =
+func volumeGuid(v: VolumeInfo): string =
   ## "{GUID}" out of \\?\Volume{GUID}\ (empty when the path has another shape).
   let a = v.guidPath.find('{')
   let b = v.guidPath.rfind('}')
   if a >= 0 and b > a: v.guidPath[a .. b] else: ""
 
-proc volumeSpelling*(v: VolumeInfo): string =
+func volumeSpelling*(v: VolumeInfo): string =
   for m in v.mountPoints:
     if m.len == 3 and m[0] in Letters and m[1] == ':' and m[2] == '\\':
       return "vol:" & m[0].toUpperAscii
@@ -165,7 +165,7 @@ proc volumeSpelling*(v: VolumeInfo): string =
   else:
     v.guidPath
 
-proc clean(s: string): string =
+func clean(s: string): string =
   ## One printable line of ASCII text; "-" when there is nothing. The free-text
   ## columns come from the device's ANSI descriptor, so a byte above 0x7f is
   ## not UTF-8 and would print as an invalid sequence: it becomes `?`. Being
@@ -175,7 +175,7 @@ proc clean(s: string): string =
     if c < ' ' or c >= '\x7f': c = '?'
   if result.len == 0: result = "-"
 
-proc cut(s: string; w: int): string =
+func cut(s: string; w: int): string =
   ## s (ASCII, see `clean`) within w characters, the last one a `~` when
   ## something was dropped.
   if s.len <= w:
@@ -185,12 +185,12 @@ proc cut(s: string; w: int): string =
   else:
     s[0 ..< w - 1] & "~"
 
-proc sizeText(n: int64): string = humanIec(n)
+func sizeText(n: int64): string = humanIec(n)
 
-proc unitText(u: Option[Unit]): string =
+func unitText(u: Option[Unit]): string =
   if u.isSome: $int(u.get) else: "-"
 
-proc limitText(t: Option[TransferLimit]): string =
+func limitText(t: Option[TransferLimit]): string =
   if t.isNone: return "-"
   let l = t.get
   case l.kind
@@ -203,14 +203,14 @@ const
   colSep = "  "
   indent = "  "
 
-proc reason*(f: ListFailure): string =
+func reason*(f: ListFailure): string =
   ## "enumerating volumes (FindFirstVolumeW): Access is denied (error 5)", also
   ## the text a disk or volume carries beside its row.
   stepFailed(f.step, f.cause)
 
-proc `$`*(f: ListFailure): string = "listing disks: " & reason(f)
+func `$`*(f: ListFailure): string = "listing disks: " & reason(f)
 
-proc refusedProblem*(open: ListFailure; fallback: openArray[ListFailure];
+func refusedProblem*(open: ListFailure; fallback: openArray[ListFailure];
                      hint: string): string =
   ## What an unmapped row says for a volume that refused the open: the refusal,
   ## then each failure of the mapping that was tried instead (in the order the
@@ -223,7 +223,7 @@ proc refusedProblem*(open: ListFailure; fallback: openArray[ListFailure];
   if hint.len > 0:
     result.add "; " & hint
 
-proc openProblem*(step: string; cause: Cause; hint: string): string =
+func openProblem*(step: string; cause: Cause; hint: string): string =
   ## What a disk or an interface says when its own open was refused: the
   ## refusal, then the hint ("" when none applies), as an unmapped volume's
   ## row ends.
@@ -236,14 +236,14 @@ const aligns = [aLeft, aRight, aRight, aLeft, aLeft, aRight, aRight, aRight,
 const headers = ["DISK", "SIZE", "BYTES", "BUS", "REM", "LOG", "PHYS", "MAXXFER",
                  "VENDOR", "PRODUCT", "SERIAL"]
 
-proc cell(s: string; w: int; a: Align): string =
+func cell(s: string; w: int; a: Align): string =
   let t = cut(s, w)
   if a == aRight:
     align(t, w)
   else:
     alignLeft(t, w)
 
-proc diskCells(d: DiskInfo): array[11, string] =
+func diskCells(d: DiskInfo): array[11, string] =
   let known = d.size > 0 or d.problem.len == 0
   [diskSpelling(d), (if known: sizeText(d.size) else: "-"),
    (if known: $d.size else: "-"), $d.bus,
@@ -252,7 +252,7 @@ proc diskCells(d: DiskInfo): array[11, string] =
    limitText(d.maxTransfer),
    clean(d.vendor), clean(d.product), clean(d.serial)]
 
-proc clip(line: string; width, keep: int): string =
+func clip(line: string; width, keep: int): string =
   ## Cuts a line that is wider than `width` and marks the cut, but never
   ## inside its first `keep` characters (the spelling) or the space after it.
   ## Characters are counted as code points, and a cut never lands inside a
@@ -265,18 +265,18 @@ proc clip(line: string; width, keep: int): string =
   else:
     line.runeSubStr(0, at) & "~"
 
-proc extentsOn(v: VolumeInfo; disk: int): seq[tuple[off, len: int64]] =
+func extentsOn(v: VolumeInfo; disk: int): seq[tuple[off, len: int64]] =
   result = @[]
   for e in v.extents:
     if e.disk == disk: result.add (e.off, e.len)
 
-proc otherDisks(v: VolumeInfo; disk: int): seq[int] =
+func otherDisks(v: VolumeInfo; disk: int): seq[int] =
   result = @[]
   for e in v.extents:
     if e.disk != disk and e.disk notin result: result.add e.disk
   result.sort()
 
-proc render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
+func render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
              unreadable: seq[Unreadable] = @[]): string =
   proc trailing(): string =
     result = ""

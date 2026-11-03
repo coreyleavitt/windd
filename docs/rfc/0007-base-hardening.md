@@ -545,7 +545,7 @@ body  = "Stop plus flush failure through cli (seam marker, answers 3). Identity 
 [[slice]]
 id    = "w11"
 title = "Wiring audit: the lints cover what the rule table claims"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 2. func rows for openplan, inventory, trace, help, progress, and a lint refusing a top-level var in a poisoned module, since tags: [] does not refuse a global write. forbiddenFlagProblems refuses any .cfg or .nims but nim.cfg (tests/unit/t_compile_rules.nim#L1798-L1802, copyTree at #L1152-L1157). checkLines holds --exceptions:goto. The unit root runs unit flags (#L1939-L1948 against tools/container.ps1#L107)."
 

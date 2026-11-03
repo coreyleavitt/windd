@@ -36,10 +36,10 @@ tags | summary.nim | - | push | getenv | can have an unlisted effect: ReadEnvEff
 func | summary.nim | - | func:cFormat,suffix,humanReadable,humanIec,abbreviationLacksPrefix,records,transferLine,render | effect | can have side effects
 raises | progress.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | progress.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | progress.nim | - | func:tick,finish | effect | can have side effects
+func | progress.nim | - | func:intervalFromMs,initProgress,due,tick,finish | effect | can have side effects
 raises | help.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | help.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | help.nim | - | func:exitTable | effect | can have side effects
+func | help.nim | - | func:operandDocs,render,exitTable | effect | can have side effects
 raises | devdesc.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | devdesc.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | layout.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -47,10 +47,12 @@ tags | layout.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffe
 func | devdesc.nim | - | func:deviceTypeClass,isCdromType,u32At,i64At,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,deviceMaxTransfer | effect | can have side effects
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | inventory.nim | - | func:partitionLinkName,volumeLinkName,extentsByPartition,diskSpelling,volumeGuid,volumeSpelling,clean,cut,sizeText,unitText,limitText,reason,`$`,refusedProblem,openProblem,cell,diskCells,clip,extentsOn,otherDisks,render | effect | can have side effects
 raises | spelling.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | spelling.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | trace.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | trace.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | trace.nim | - | func:hex8,traceValue,render | effect | can have side effects
 raises | version.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | seam.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | nobuf.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -64,6 +66,7 @@ raises | faults.nim | winddNobufSeam | push | raise | can raise an unlisted exce
 raises | interrupt.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | openplan.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | openplan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+func | openplan.nim | - | func:streamBase,sourcePlan,devicePlan,probePlan,writePlan,targetPlan,reopenPinned,openFlags,opened,failed,has,asks,says,next,afterInfo | effect | can have side effects
 raises | output.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | probe.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | wide.nim | - | push | raise | can raise an unlisted exception: ref IOError

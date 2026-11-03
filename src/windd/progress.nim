@@ -30,7 +30,7 @@ type Progress* {.requiresInit.} = object
   nextNs: int64         # elapsed at which the next line is due
   shown: int            # columns of the console line on screen (GNU progress_len)
 
-proc intervalFromMs*(text: string): Duration =
+func intervalFromMs*(text: string): Duration =
   ## The WINDD_PROGRESS_INTERVAL_MS override: one second unless `text` is a
   ## positive integer, and clamped so the Duration itself cannot overflow
   ## (an interval that long never fires, which is what was asked for).
@@ -40,11 +40,11 @@ proc intervalFromMs*(text: string): Duration =
   if ms <= 0: ms = 1000
   initDuration(milliseconds = min(ms, high(int64) div 1_000_000))
 
-proc initProgress*(interval: Duration): Progress =
+func initProgress*(interval: Duration): Progress =
   let ns = max(interval.inNanoseconds, 1'i64)
   Progress(intervalNs: ns, nextNs: ns, shown: 0)
 
-proc due(p: var Progress; elapsed: Duration): bool =
+func due(p: var Progress; elapsed: Duration): bool =
   let now = elapsed.inNanoseconds
   if now < p.nextNs: return false
   p.nextNs = (now div p.intervalNs + 1) * p.intervalNs

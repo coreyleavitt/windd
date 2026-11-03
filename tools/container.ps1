@@ -41,6 +41,9 @@ $versionDef = "-d:winddVersion=$($version.Str)"
 # (RFC-0007 s10 drops the hint rule): the warnings that matter are errors per module, in
 # src/windd/warnings.inc, so these flags need not carry them.
 $buildFlags = @('--hints:off', '-d:release', $versionDef)
+# A unit test is built without -d:release; t_compile_rules reads these too, so the
+# roots it checks as a unit test are checked the way the test is built.
+$unitFlags = @('--hints:off', $versionDef)
 
 function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]] $extra = @()) {
   $res = "$cache\windd.res"
@@ -82,6 +85,7 @@ if (-not $tests) { Write-Host 'no tests matched'; exit 1 }
 $env:WINDD_EXE = $exe
 $env:WINDD_SEAM_EXE = $seamExe
 $env:WINDD_BUILD_FLAGS = $buildFlags -join ' '
+$env:WINDD_UNIT_FLAGS = $unitFlags -join ' '
 $env:TEMP = "$scratch\tmp"
 $env:TMP = "$scratch\tmp"
 
@@ -104,7 +108,7 @@ foreach ($t in $tests) {
   $full = (Resolve-Path -LiteralPath $t).ProviderPath
   $key = ($full.Substring('C:\app\'.Length) -replace '\.nim$', '') -replace '[\\/. ]', '_'
   Write-Host "== $t"
-  & nim c --hints:off $versionDef "--nimcache:C:\nc\t\$key" "-o:$scratch\bin\$key.exe" $t
+  & nim c @unitFlags "--nimcache:C:\nc\t\$key" "-o:$scratch\bin\$key.exe" $t
   if ($LASTEXITCODE -ne 0) { $failed += $t; continue }
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $p = Start-Process -FilePath "$scratch\bin\$key.exe" -NoNewWindow -PassThru

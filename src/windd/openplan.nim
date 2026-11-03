@@ -90,7 +90,7 @@ type
     of sNeed: need*: Need
     of sVerdict: verdict*: Verdict
 
-proc streamBase*(path: string): Option[string] =
+func streamBase*(path: string): Option[string] =
   ## For a path whose last component names a stream (`dir\f:s`), the path of
   ## the file that holds it (`dir\f`); none for an ordinary path. The drive's
   ## colon is never in the last component of the prefixed paths this is given.
@@ -101,12 +101,12 @@ proc streamBase*(path: string): Option[string] =
 
 const baseFlags = FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED
 
-proc sourcePlan*(): OpenPlan =
+func sourcePlan*(): OpenPlan =
   OpenPlan(role: rSrc, access: GENERIC_READ,
            share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
-proc devicePlan*(): OpenPlan =
+func devicePlan*(): OpenPlan =
   ## A disk, volume or CD-ROM read as a source: shares read and write, not
   ## delete, as a device has no name to remove. The device is never buffered, so
   ## its caller asks `openFlags` with buffered = false.
@@ -114,7 +114,7 @@ proc devicePlan*(): OpenPlan =
            share: FILE_SHARE_READ or FILE_SHARE_WRITE,
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
-proc probePlan*(role: Role): OpenPlan =
+func probePlan*(role: Role): OpenPlan =
   ## The classifying open: no access, so it cannot write; backup semantics, so a
   ## directory opens; shared with everyone. No overlapped and no attribute word:
   ## it issues no transfer, and its caller asks `openFlags` with buffered = true,
@@ -123,14 +123,14 @@ proc probePlan*(role: Role): OpenPlan =
            share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
            createDisposition: OPEN_EXISTING, flags: FILE_FLAG_BACKUP_SEMANTICS)
 
-proc writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
+func writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
   OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
            share: FILE_SHARE_READ,
            createDisposition: if create: CREATE_NEW else: OPEN_EXISTING,
            flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT else: NO_FLAGS),
            writeThrough: writeThrough, expect: expect)
 
-proc targetPlan*(disposition: TargetDisposition; pin: TargetPin; spelling: string;
+func targetPlan*(disposition: TargetDisposition; pin: TargetPin; spelling: string;
                  writeThrough: bool): Result[OpenPlan, Why] =
   ## The plan, or the reason windd refuses this target, naming the spelling the
   ## caller gives (the adapter renders it). Nothing changed, so
@@ -163,31 +163,31 @@ proc targetPlan*(disposition: TargetDisposition; pin: TargetPin; spelling: strin
       if create: Expect(kind: exNoLeaf) else: Expect(kind: exLeafAppeared)
   ok(writePlan(create, expect, writeThrough))
 
-proc reopenPinned*(plan: OpenPlan; id: FileIdentity): OpenPlan =
+func reopenPinned*(plan: OpenPlan; id: FileIdentity): OpenPlan =
   ## The buffered reopen after the open-time probe was refused: the file as it
   ## now is, whatever disposition asked for, held to the handle this run opened.
   writePlan(false, Expect(kind: exPinned, id: id), plan.writeThrough)
 
-proc openFlags*(plan: OpenPlan; buffered: bool): OpenFlags =
+func openFlags*(plan: OpenPlan; buffered: bool): OpenFlags =
   plan.flags or (if buffered: NO_FLAGS else: FILE_FLAG_NO_BUFFERING) or
     (if plan.writeThrough: FILE_FLAG_WRITE_THROUGH else: NO_FLAGS)
 
-proc opened*(): OpenOutcome = OpenOutcome(succeeded: true)
+func opened*(): OpenOutcome = OpenOutcome(succeeded: true)
 
-proc failed*(cause: Cause; attempted: bool): OpenOutcome =
+func failed*(cause: Cause; attempted: bool): OpenOutcome =
   OpenOutcome(succeeded: false, cause: cause, attempted: attempted)
 
 const noAttributes = 0xFFFFFFFF'u32   ## GetFileAttributesW: nothing answers at that name
 
-proc has(attrs, bit: uint32): bool =
+func has(attrs, bit: uint32): bool =
   attrs != noAttributes and (attrs and bit) != 0
 
-proc asks(n: Need): Step = Step(kind: sNeed, need: n)
+func asks(n: Need): Step = Step(kind: sNeed, need: n)
 
-proc says(k: range[vAccept .. vStreamOnLink]): Step =
+func says(k: range[vAccept .. vStreamOnLink]): Step =
   Step(kind: sVerdict, verdict: Verdict(kind: k))
 
-proc next*(plan: OpenPlan; f: OpenFacts): Step =
+func next*(plan: OpenPlan; f: OpenFacts): Step =
   ## The open's next ask, or its verdict. win32file's loop answers each ask in
   ## `f` and calls again, so the decisions and their order are all here.
   if f.outcome.isNone:
@@ -229,7 +229,7 @@ proc next*(plan: OpenPlan; f: OpenFacts): Step =
         return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly))
     Step(kind: sVerdict, verdict: Verdict(kind: vFailed, cause: cause))
 
-proc afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
+func afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
   ## The checks on a handle, once it is known to be a file and its information
   ## has been read (those failures come first).
   case plan.expect.kind

@@ -36,7 +36,7 @@ const documentedEnv*: array[2, tuple[name, text: string]] = [
   (traceEnv & "=FILE", "append one key=value line per event to FILE"),
   (progressIntervalEnv & "=N", "status=progress interval in milliseconds (default 1000)")]
 
-proc render(d: Doc): string =
+func render(d: Doc): string =
   "  " & alignLeft(d.name, 20) & " " & d.text & "\n"
 
 func exitTable*(classes: openArray[ExitClass]): string =

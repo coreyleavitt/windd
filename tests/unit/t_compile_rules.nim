@@ -995,13 +995,16 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
 # ---- The check policy (RFC-0007 s2b): pure over the text of the files ----------
 
 const
+  # --exceptions:goto is held with the checks (fact j): a Defect through `raises: []` frames
+  # reaches the shell only under it, and a line inside an @if would leave a build without it.
   checkLines = ["--boundChecks:on", "--overflowChecks:on", "--rangeChecks:on",
-                "--objChecks:on", "--fieldChecks:on", "--assertions:on"]
+                "--objChecks:on", "--fieldChecks:on", "--assertions:on", "--exceptions:goto"]
   # What would take a check out of the shipped exe, in the form it is compared in
   # (`flagForm`): the whole switch, and any one line of the policy turned off.
   forbiddenFlags = ["-d:danger", "--define:danger", "--checks:off", "--x:off", "--panics:on",
                     "--boundchecks:off", "--overflowchecks:off", "--rangechecks:off",
-                    "--objchecks:off", "--fieldchecks:off", "--assertions:off"]
+                    "--objchecks:off", "--fieldchecks:off", "--assertions:off",
+                    "--exceptions:setjmp", "--exceptions:cpp", "--exceptions:quirky"]
   # The modules allowed a `{.push ...Checks: off.}`: the hot kernels s2b's bench
   # named. None: the checks cost less than the bound (Definition of done, item 4).
   hotKernels: array[0, string] = []
@@ -1087,6 +1090,44 @@ proc checksOffProblems(module, source: string): seq[string] =
     if "checks:off" in raw.code.toLowerAscii.replace(" ", ""):
       result.add module & "(" & $(n + 1) & ") turns a check off: " & raw.strip
 
+proc globalVarProblems(name, source: string): seq[string] =
+  ## A pure module holds no mutable global. `tags: []` and `raises: []` do not see a write
+  ## to one (only a func is refused one), so the module is held to having none: no
+  ## top-level `var`, and no `{.global.}` or `{.threadvar.}` anywhere. `let` and `const` hold.
+  for n, raw in source.splitLines.toSeq:
+    let line = raw.code
+    let trimmed = line.strip(leading = false)
+    if trimmed == "var" or trimmed.startsWith("var ") or "{.global.}" in line or "threadvar" in line:
+      result.add name & "(" & $(n + 1) & ") holds a mutable global: " & raw.strip
+
+proc strayConfigProblems(paths: seq[string]): seq[string] =
+  ## Nim reads a `.cfg` or `.nims` beside a source file and in every parent, and the
+  ## harness copies only src/ and the root nim.cfg (copyTree), so any other one would
+  ## bind the real build and no mutant. `paths`: relative to the repo, forward slashes.
+  for p in paths:
+    if p.splitFile.ext.toLowerAscii in [".cfg", ".nims"] and p != "nim.cfg":
+      result.add p & " is a Nim config the harness does not copy: nim.cfg is the only one"
+
+proc unitFlagProblems(container: string): seq[string] =
+  ## The unit tests are built with `$unitFlags` (no -d:release), and the harness reads
+  ## the same list from WINDD_UNIT_FLAGS for the roots that stand for a unit test.
+  var tests = 0
+  var other = 0
+  var defined = false
+  var exported = false
+  for raw in container.splitLines:
+    let line = raw.code.strip
+    if line.startsWith("$unitFlags = "):
+      defined = true
+      if "release" in line: result.add "$unitFlags holds a release flag"
+    if line.startsWith("$env:WINDD_UNIT_FLAGS = $unitFlags"): exported = true
+    if line.startsWith("& nim c @unitFlags"): inc tests
+    elif line.startsWith("& nim c") and not line.startsWith("& nim c @buildFlags"): inc other
+  if not defined: result.add "container.ps1 has no $unitFlags"
+  if not exported: result.add "container.ps1 does not export WINDD_UNIT_FLAGS"
+  if tests != 1: result.add "the test compile with @unitFlags appears " & $tests & " times"
+  if other != 0: result.add "a nim c line takes neither @buildFlags nor @unitFlags"
+
 # ---- Reading the compiler -----------------------------------------------------
 
 proc errorsOf(output: string): seq[Message] =
@@ -1164,6 +1205,8 @@ let
   repo = currentSourcePath().parentDir.parentDir.parentDir
   nim = findExe("nim")
   buildFlags = getEnv("WINDD_BUILD_FLAGS").splitWhitespace
+  # What a unit test is built with (tools/container.ps1): the release flags without -d:release.
+  unitFlags = getEnv("WINDD_UNIT_FLAGS").splitWhitespace
 
 proc copyTree(name: string): string =
   ## The whole src/ tree and nim.cfg in a fresh directory: siblings import and the
@@ -1311,9 +1354,9 @@ proc stripPoison(tree: string) =
     let path = tree / "src" / "windd" / c
     writeFile(path, withoutPoison(readFile(path)))
 
-proc checkJob(label, tree, module: string; defines: seq[string]): Job =
+proc checkJob(label, tree, module: string; defines: seq[string]; flags = buildFlags): Job =
   result = Job(label: label, program: nim,
-               args: @["check", "--errorMax:0", "--nimcache:" & tree / "nimcache"] & buildFlags)
+               args: @["check", "--errorMax:0", "--nimcache:" & tree / "nimcache"] & flags)
   for d in defines: result.args.add "-d:" & d
   result.args.add tree / "src" / "windd" / module
 
@@ -1764,7 +1807,7 @@ suite "the poison rows":
 
 suite "the check policy's lints":
   const allLines = "--boundChecks:on\n--overflowChecks:on\n--rangeChecks:on\n" &
-                   "--objChecks:on\n--fieldChecks:on\n--assertions:on\n"
+                   "--objChecks:on\n--fieldChecks:on\n--assertions:on\n--exceptions:goto\n"
   const stackOff = "@if release:\n  --stacktrace:off\n@end\n"
 
   test "every check line outside @if and the stack trace under release holds":
@@ -1777,6 +1820,14 @@ suite "the check policy's lints":
   test "a missing check line fails, a commented one does not count":
     check cfgProblems(allLines.replace("--assertions:on\n", "") & stackOff).len == 1
     check cfgProblems(allLines.replace("--assertions:on\n", "# --assertions:on\n") & stackOff).len == 1
+
+  test "the exception mode is held: missing, inside an @if or another mode fails":
+    check cfgProblems(allLines.replace("--exceptions:goto\n", "") & stackOff).len == 1
+    check cfgProblems(allLines.replace("--exceptions:goto\n", "") &
+                      "@if release:\n--exceptions:goto\n@end\n" & stackOff).len == 2
+    check forbiddenFlagProblems("f", "--exceptions:setjmp").len == 1
+    check forbiddenFlagProblems("f", "--exceptions=cpp").len == 1
+    check forbiddenFlagProblems("f", "--exceptions:goto").len == 0
 
   test "the stack trace off outside release, or twice, fails":
     check cfgProblems(allLines & "--stacktrace:off\n").len > 0
@@ -1814,6 +1865,36 @@ suite "the check policy's lints":
     check checksOffProblems("m.nim", "# {.push boundChecks: off.}\n").len == 0
     check checksOffProblems("m.nim", "{.push boundChecks: on.}\n").len == 0
 
+  test "a mutable global in a module fails: a top-level var, a global or threadvar pragma":
+    check globalVarProblems("m.nim", "var hits = 0\n").len == 1
+    check globalVarProblems("m.nim", "var hits = 0\r\n").len == 1
+    check globalVarProblems("m.nim", "var\n  a = 0\n").len == 1
+    check globalVarProblems("m.nim", "var hits {.threadvar.}: int\n").len == 1
+    check globalVarProblems("m.nim", "proc f() =\n  var n {.global.} = 0\n").len == 1
+    check globalVarProblems("m.nim", "let table = 1\nconst c = 2\n").len == 0
+    check globalVarProblems("m.nim", "proc f() =\n  var n = 0\n  n += 1\n").len == 0
+    check globalVarProblems("m.nim", "# var hits = 0\nvariant = 1\n").len == 0
+
+  test "a Nim config other than the root nim.cfg fails, in any directory":
+    check strayConfigProblems(@["nim.cfg", "src/windd.nim", "tests/unit/t_x.nim"]).len == 0
+    check strayConfigProblems(@["config.nims"]).len == 1
+    check strayConfigProblems(@["src/windd/nim.cfg"]).len == 1
+    check strayConfigProblems(@["tests/unit/t_x.nims"]).len == 1
+    check strayConfigProblems(@["src/windd.nim.cfg"]).len == 1
+    check strayConfigProblems(@["tests/CONFIG.NIMS"]).len == 1
+
+  const unitContainer = container & "$unitFlags = @('--hints:off', $versionDef)\n" &
+                        "& nim c @unitFlags \"--nimcache:x\" $t\n" &
+                        "$env:WINDD_UNIT_FLAGS = $unitFlags -join ' '\n"
+
+  test "the unit flags are defined without release, exported, and the test compile takes them":
+    check unitFlagProblems(unitContainer).len == 0
+    check unitFlagProblems(container).len > 0
+    check unitFlagProblems(unitContainer.replace("'--hints:off', $versionDef", "'-d:release', $versionDef")).len > 0
+    check unitFlagProblems(unitContainer.replace("$env:WINDD_UNIT_FLAGS = $unitFlags", "$env:X = $unitFlags")).len > 0
+    check unitFlagProblems(unitContainer.replace("& nim c @unitFlags", "& nim c --hints:off")).len > 0
+    check unitFlagProblems(unitContainer & "& nim c @unitFlags again\n").len > 0
+
 # ---- The rules, on the real tree ------------------------------------------------
 
 suite "the check policy holds on the real tree":
@@ -1844,6 +1925,28 @@ suite "the check policy holds on the real tree":
       let problems = fileOffEscapes(path.extractFilename, readFile(path))
       for p in problems: echo p
       check problems.len == 0
+
+  test "no Nim config but nim.cfg exists in the checkout":
+    var files: seq[string]
+    var dirs = @[repo]
+    while dirs.len > 0:
+      for kind, path in walkDir(dirs.pop):
+        let rel = path.relativePath(repo).replace('\\', '/')
+        if kind == pcDir:
+          if rel notin [".git", ".claude", "bin"]: dirs.add path
+        else:
+          files.add rel
+    check "nim.cfg" in files
+    let problems = strayConfigProblems(files)
+    for p in problems: echo p
+    check problems.len == 0
+
+  test "the container exports the unit flags and the test compile takes them":
+    let problems = unitFlagProblems(readFile(repo / "tools" / "container.ps1"))
+    for p in problems: echo p
+    check problems.len == 0
+    check unitFlags.len > 0
+    check "-d:release" notin unitFlags
 
   test "no module turns a check off but a named hot kernel":
     for f in walkDirRec(repo / "src" / "windd"):
@@ -1888,6 +1991,21 @@ suite "the rules hold on the real sources":
     let problems = poisonProblems(rows) & strictProblems(rows)
     for p in problems: echo p
     check problems.len == 0
+
+  test "no pure module holds a mutable global, and one added to a real source is found":
+    var checked = 0
+    for r in rows:
+      if r.rule != "poison": continue
+      inc checked
+      let source = readFile(repo / "src" / "windd" / r.module)
+      let problems = globalVarProblems(r.module, source)
+      for p in problems: echo p
+      check problems.len == 0
+      # the rule's mutant: the same source with a global appended is refused on that line
+      let mutant = globalVarProblems(r.module, source & "\nvar cfGlobal = 0\n")
+      check mutant.len == 1
+      check "cfGlobal" in mutant.join("\n")
+    check checked > 0
 
   test "the poison carriers hold the guard":
     for c in poisonCarriers:
@@ -1942,6 +2060,7 @@ suite "the rules hold on the real sources":
   var jobs: seq[Job]
   var expected = initOrderedTable[int, tuple[file: string; mutants: seq[Mutant]]]()
   var mustPass = initHashSet[int]()
+  var unitRoots: seq[int]
 
   let pristine = copyTree("pristine")
   var controls = initHashSet[string]()
@@ -1978,12 +2097,16 @@ suite "the rules hold on the real sources":
         let tree = copyTree(root)
         var mutants: seq[Mutant]
         writeFile(tree / "src" / "windd" / module, mutate(source, strictRows, mutants))
-        var job = checkJob(root & " build: " & key, tree, module, group[0].defines)
+        # A unit test is built without -d:release (tools/container.ps1), so its root is
+        # checked with the unit flags: the exe's with the release flags.
+        var job = checkJob(root & " build: " & key, tree, module, group[0].defines,
+                           if root == "exe": buildFlags else: unitFlags)
         if root == "exe":
           job.args[^1] = tree / "src" / "windd.nim"
         else:
           writeFile(tree / "cfUnitRoot.nim", "import windd/" & module.changeFileExt("") & "\n")
           job.args[^1] = tree / "cfUnitRoot.nim"
+          unitRoots.add jobs.len
         expected[jobs.len] = (module, mutants)
         jobs.add job
     for r in group:
@@ -2011,7 +2134,7 @@ suite "the rules hold on the real sources":
   proc testJob(name: string): Job =
     Job(label: "poisoned test: " & name, program: nim,
         args: @["check", "--errorMax:0", "-d:" & poisonDefine, "--nimcache:" & scratchPath("rules", "ncp")] &
-              buildFlags & @[unit / name])
+              unitFlags & @[unit / name])
   for t in pureTests:
     mustPass.incl jobs.len
     jobs.add testJob(t)
@@ -2369,6 +2492,13 @@ suite "the rules hold on the real sources":
     for (file, stub) in [("results.nim", vendorStub), ("cfScopeRoot.nim", stubModule)]:
       check runs[scopeAt].outp.splitLines.anyIt(it.contains(file) and it.contains("Warning:") and
                                                 "'" & stub & "'" in it and "[UnusedImport]" in it)
+
+  test "a unit root is checked with the unit flags, and the exe's with the release flags":
+    check unitFlags.len > 0
+    for i in unitRoots:
+      for f in unitFlags: check f in jobs[i].args
+      check "-d:release" notin jobs[i].args
+    check "-d:release" in buildFlags
 
   test "every mutant is rejected for the expected reason":
     for i, e in expected:

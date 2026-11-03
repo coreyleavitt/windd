@@ -8,6 +8,7 @@
 include "warnings.inc"
 
 import std/options
+from openplan import devicePlan, openFlags
 import devdesc, devquery, elevation, endpoint, setback, spelling, stop, wide, win32, win32handle, win32io, win32own
 
 {.push raises: [].}
@@ -78,9 +79,9 @@ const
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Asked[Win32Device] =
   let w = toWide(path)
-  var made = adopt(createFile(addr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
-                              OPEN_EXISTING,
-                              FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or FILE_FLAG_NO_BUFFERING))
+  let plan = devicePlan()
+  var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
+                              openFlags(plan, buffered = false)))
   if made.isErr:
     # openDevice is only ever reached for device endpoints.
     return failed(deviceOpenFailure(rSrc, spelling, made.error))

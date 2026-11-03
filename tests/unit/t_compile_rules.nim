@@ -250,7 +250,7 @@ const
   ioctlPairLines = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 
   # A structure with no class registered is refused with the message written for it, at
-  # the `{.error.}` in each query (win32handle.nim), and the control (line 6, a registered
+  # the `{.error.}` in each query (win32handle.nim), and the control (line 7, a registered
   # structure) compiles. A `when` inside a generic fires at the instantiation, so the
   # fixture calls both. With the guard's condition made false the same module is still
   # refused, by the compiler's own words, which is what ties the message to the guard.
@@ -259,6 +259,7 @@ const
                   "type CfNoClass = object\n  field: int\n" &
                   "discard getInfoEx[CfNoClass](WinFileHandle(nil))\n" &
                   "discard ntQueryInfo[CfNoClass](WinFileHandle(nil), noStop())\n" &
+                  "discard setInfoEx(WinFileHandle(nil), CfNoClass())\n" &
                   "discard getInfoEx[FileIdInfo](WinFileHandle(nil))\n"
   noClassHandleModule = "win32handle.nim"
   noClassText = "no info class registered for this type"
@@ -2175,7 +2176,7 @@ suite "the rules hold on the real sources":
       if noClassText in line and "{.error" in line:
         found.add Mutant(id: "cfNoClass" & $i, named: noClassText, expected: noClassText,
                          file: noClassHandleModule, first: i + 1, last: i + 1)
-    doAssert found.len == 2, "one guard in each query"
+    doAssert found.len == 3, "one guard in each query"
     expected[jobs.len] = (noClassModule, found)
     jobs.add checkJob("an unregistered info structure refused with its own message", refused,
                       noClassModule, @[])

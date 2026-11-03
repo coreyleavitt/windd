@@ -89,6 +89,27 @@ suite "the target open plan":
     check p.expect.kind == exNothing
     check not p.writeThrough
 
+  test "a device is read through an overlapped, unbuffered handle that shares read and write":
+    # The words win32device passed to CreateFileW before the plan held them.
+    let p = devicePlan()
+    check p.role == rSrc
+    check raw(p.access) == 0x80000000'u32
+    check raw(p.share) == 0x3'u32
+    check p.createDisposition == OPEN_EXISTING
+    check raw(openFlags(p, buffered = false)) == (0x80'u32 or 0x40000000'u32 or 0x20000000'u32)
+    check p.expect.kind == exNothing
+    check not p.writeThrough
+
+  test "the probe asks for no access, shares everything, and opens a directory too":
+    for role in [rSrc, rDst]:
+      let p = probePlan(role)
+      check p.role == role
+      check raw(p.access) == 0'u32
+      check raw(p.share) == 0x7'u32
+      check p.createDisposition == OPEN_EXISTING
+      check raw(openFlags(p, buffered = true)) == 0x02000000'u32
+      check p.expect.kind == exNothing
+
   test "the open's flags add buffering and write-through to the plan's":
     for wt in [false, true]:
       let p = targetPlan(tdAlways, pinOf(pkAbsent), target, writeThrough = wt).get

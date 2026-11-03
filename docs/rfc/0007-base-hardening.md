@@ -517,7 +517,7 @@ body  = "Kinds 5 and 7, against the RFC's 'resolved once, at the funnel'. OpenOu
 [[slice]]
 id    = "w7"
 title = "Wiring audit: the set side, hand-laid headers and the device and probe opens use the same vocabulary"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "Kind 2. setInfoEx[T] beside getInfoEx, through src/windd/win32file.nim#L289 and #L448. sdkLayout rows and layout.read for SYSTEM_INFO (src/windd/devquery.nim#L146-L149), the setup-API structs (src/windd/win32inventory.nim#L146-L170) and FILE_NAME_INFORMATION (src/windd/probe.nim#L33, src/windd/win32handle.nim#L137). devicePlan and probePlan beside sourcePlan (src/windd/openplan.nim#L102), read by src/windd/win32device.nim#L81-L83 and src/windd/probe.nim#L66-L68."
 

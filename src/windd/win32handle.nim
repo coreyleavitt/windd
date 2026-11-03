@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import endpoint, errors, stop, stopwait, wide, win32, win32error
+import endpoint, errors, layout, stop, stopwait, wide, win32, win32error
 
 {.push raises: [].}
 
@@ -100,6 +100,25 @@ proc getInfoEx*[T](h: WinFileHandle): Result[T, Cause] =
       return ok(info)
     err(lastCause())
 
+proc setInfoEx*[T](h: WinFileHandle; info: T): Result[void, Cause] =
+  ## SetFileInformationByHandle for the structure `T`, whose class and size are
+  ## its own; the set side of `getInfoEx`, with the same failure: the Cause read
+  ## straight after the call.
+  when not compiles(cls(T)):
+    {.error: "no info class registered for this type".}
+  else:
+    static: doAssert sizeof(T) <= 0xFFFF    # the DWORD conversion below cannot truncate
+    var arg = info
+    if setFileInformationByHandle(h, cls(T), addr arg, DWORD(sizeof T)) != 0:
+      return Result[void, Cause].ok()
+    Result[void, Cause].err(lastCause())
+
+proc fileNameLength*(buf: openArray[byte]): uint32 =
+  ## The byte length FILE_NAME_INFORMATION reports at the head of `buf`; 0 for a
+  ## buffer too short to hold it.
+  if present(buf.len, FileNameInfo, fileNameLength): read(buf, FileNameInfo, fileNameLength)
+  else: 0'u32
+
 proc ntQueryInfo*[T](h: WinFileHandle; stop: StopSignal): Answer[Result[T, Cause]] =
   ## The Nt query for the fixed-size structure `T`, in the buffer `sizeof T`. An
   ## answer is any status `ntOk` admits; STATUS_BUFFER_OVERFLOW is one only for
@@ -135,16 +154,17 @@ proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdent
   var nameStatus = ?ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
                                 FileNameInformationClass, stop)
   if nameStatus == STATUS_BUFFER_OVERFLOW:
-    let need = int(cast[ptr uint32](addr buf[0])[]) + 4
+    let need = int(fileNameLength(buf)) + offsetOf(FileNameInfo, fileName)
     if need > buf.len:
       buf = newSeq[byte](need)
       nameStatus = ?ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
                                 FileNameInformationClass, stop)
   if ntOk(nameStatus):
-    let chars = min(int(cast[ptr uint32](addr buf[0])[]) div 2, (buf.len - 4) div 2)
+    const nameAt = offsetOf(FileNameInfo, fileName)
+    let chars = min(int(fileNameLength(buf)) div 2, (buf.len - nameAt) div 2)
     if chars > 0:
       stream = streamOf(fromWide(
-        cast[ptr UncheckedArray[uint16]](addr buf[4]).toOpenArray(0, chars - 1)))
+        cast[ptr UncheckedArray[uint16]](addr buf[nameAt]).toOpenArray(0, chars - 1)))
   let fileId = getInfoEx[FileIdInfo](h)
   if fileId.isOk:
     return ok(some(FileIdentity(volume: fileId.get.volumeSerialNumber, fileId: fileId.get.fileId,

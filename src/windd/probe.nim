@@ -5,6 +5,7 @@
 include "warnings.inc"
 
 import vendor/results
+from openplan import probePlan, openFlags
 import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
 
 {.push raises: [].}
@@ -30,7 +31,7 @@ proc filesystemObject(h: WinFileHandle; useFsAttr: bool; stop: StopSignal): Answ
   let ns = ?ntQueryFile(h, iosb, addr name[0], uint32(name.len),
                         FileNameInformationClass, stop)
   if not ntOk(ns): return ok(fsNotFilesystem)
-  if cast[ptr uint32](addr name[0])[] == 0:
+  if fileNameLength(name) == 0:
     return ok(fsNotFilesystem)
   ok(if std.get.directory != 0: fsDirectory else: fsFile)
 
@@ -63,9 +64,9 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
   ## The probe short of its exit: what an open calls when it probes again, so
   ## that the open's own exit stays the one conversion.
   let w = toWide(path)
-  var made = adopt(createFile(addr w[0], NO_ACCESS,
-                              FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
-                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS))
+  let plan = probePlan(role)
+  var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
+                              openFlags(plan, buffered = true)))
   if made.isErr:
     let why = made.error
     if why.isWin32(errFileNotFound) or why.isWin32(errPathNotFound):

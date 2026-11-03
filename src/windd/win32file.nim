@@ -293,10 +293,9 @@ proc probeWrite(h: WinFileHandle; role: Role; spelling: string; unit: int;
   ## so the shield lasts for all of it.
   stop.shielded(quiet):
     through(issueProbe(h, ioWrite, role, spelling, unit, buf, hooks, quiet))
-    var eof = FileEndOfFileInfo(endOfFile: 0)
-    if setFileInformationByHandle(h, FileEndOfFileInfoClass, addr eof,
-                                  DWORD(sizeof eof)) == 0:
-      return failed(fatal(inContext(lastError(), opOpen, role, 0, spelling,
+    let restored = setInfoEx(h, FileEndOfFileInfo(endOfFile: 0))
+    if restored.isErr:
+      return failed(fatal(inContext(restored.error, opOpen, role, 0, spelling,
                                     "could not restore the empty target after the write probe")))
     return answered()
 
@@ -451,10 +450,9 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
   openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
-  var info = FileEndOfFileInfo(endOfFile: n)
-  if setFileInformationByHandle(borrow(e.fh), FileEndOfFileInfoClass, addr info,
-                                DWORD(sizeof info)) == 0:
-    return VoidResult.err(inContext(lastError(), opSetEof, e.role, n, e.spelling))
+  let r = setInfoEx(borrow(e.fh), FileEndOfFileInfo(endOfFile: n))
+  if r.isErr:
+    return VoidResult.err(inContext(r.error, opSetEof, e.role, n, e.spelling))
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =

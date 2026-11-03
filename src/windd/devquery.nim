@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, stop, stopwait, units, win32, win32error, win32handle, win32own
+import devdesc, endpoint, errors, layout, stop, stopwait, units, win32, win32error, win32handle, win32own
 # Nothing here names win32io: it is imported for the `pending` and `wake` overloads
 # that stopwait's generic awaitOrStop resolves where it is instantiated, which the
 # compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
@@ -146,10 +146,13 @@ proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[Unit]] =
     if u.isSome: return ok(u)
   ok(none(Unit))
 
-proc pageSize(): int =
+proc pageSize*(): int =
+  ## SYSTEM_INFO's dwPageSize. The buffer is larger than the 48 bytes the call
+  ## writes, so the declared head is always inside it.
   var info: array[64, byte]
   getSystemInfo(addr info[0])
-  int(u32At(info, 4))
+  if not present(info.len, SystemInfoRaw, pageSize): return 0
+  int(read(info, SystemInfoRaw, pageSize))
 
 proc adapterMaxTransfer*(h: WinFileHandle; unit: int; stop: StopSignal): Answer[int] =
   ## The adapter's limits through StorageAdapterProperty; where it does not

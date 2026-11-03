@@ -2,8 +2,8 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[elevation, endpoint, errors, probe, setback, stop, wide, win32, win32error, win32own,
-              win32handle, win32inventory]
+import windd/[devquery, elevation, endpoint, errors, probe, setback, stop, wide, win32, win32error, win32own,
+              win32handle, win32inventory, wincodes]
 import ../support/teststop
 
 proc createDirectoryW(name: pointer; sa: pointer): int32
@@ -138,3 +138,38 @@ suite "queryIdentity keeps the stream of a very long name (F35, F70)":
     check id.isOk
     check id.get.isSome
     check id.get.get.stream == "str"
+
+suite "setInfoEx sets a structure by its own class, beside getInfoEx":
+  proc scratch(): string =
+    getTempDir().replace('/', '\\') & "windd-setinfo-" & $getCurrentProcessId()
+
+  test "the end of file moves, and the handle reads it back":
+    let path = scratch()
+    let w = toWide(path)
+    let h = createFile(addr w[0], GENERIC_READ or GENERIC_WRITE, NO_SHARE, CREATE_NEW,
+                       FILE_ATTRIBUTE_NORMAL)
+    doAssert pointer(h) != invalidHandleValue, "could not create the file (error " & $lastError() & ")"
+    let set = setInfoEx(h, FileEndOfFileInfo(endOfFile: 4096))
+    var size: int64
+    let got = getFileSizeEx(h, addr size)
+    discard closeHandle(h)
+    removeFile(path)
+    check set.isOk
+    check got != 0
+    check size == 4096
+
+  test "a refusal is the Cause of the call, read where it failed":
+    let r = setInfoEx(WinFileHandle(nil), FileEndOfFileInfo(endOfFile: 0))
+    check r.isErr
+    check r.error.isWin32(errInvalidHandle)
+
+suite "the hand-laid headers are read by name":
+  test "FILE_NAME_INFORMATION's length is its first DWORD, and a short buffer has none":
+    check fileNameLength([6'u8, 0, 0, 0, 0x61, 0, 0x62, 0, 0x63, 0]) == 6'u32
+    check fileNameLength([6'u8, 0, 0]) == 0'u32
+    check fileNameLength(newSeq[byte]()) == 0'u32
+
+  test "the page size is the SYSTEM_INFO member, a power of two of at least 4096":
+    let p = pageSize()
+    check p >= 4096
+    check (p and (p - 1)) == 0

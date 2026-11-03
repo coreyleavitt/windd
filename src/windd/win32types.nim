@@ -96,6 +96,28 @@ type
     ## answers is read, so the bytes are not named.
     raw: array[512, byte]
 
+  FileNameInfo* = object              # FILE_NAME_INFORMATION
+    ## The fixed head of a variable structure: the length in bytes of the name
+    ## that follows, and its first UTF-16 unit, where the name begins.
+    fileNameLength*: uint32
+    fileName*: uint16
+
+  SystemInfoRaw* = object             # SYSTEM_INFO, to the member that is read
+    processorArchitecture*, reserved*: uint16
+    pageSize*: uint32
+
+  SpDeviceInterfaceData* = object     # SP_DEVICE_INTERFACE_DATA
+    cbSize*: uint32
+    interfaceClassGuid*: array[16, byte]
+    flags*: uint32
+    reserved*: uint
+
+  SpDeviceInterfaceDetail* = object   # SP_DEVICE_INTERFACE_DETAIL_DATA_W
+    ## The head of a variable structure: the size the API wants in cbSize (the
+    ## head padded to 8 on x64), then the path from its first unit.
+    cbSize*: uint32
+    devicePath*: uint16
+
   FileTime* = object
     low*, high*: uint32
 
@@ -133,6 +155,9 @@ static:
   doAssert sizeof(FileIdInfo) == 24            # FILE_ID_INFO
   doAssert sizeof(FileModeInfo) == 4           # FILE_MODE_INFORMATION
   doAssert sizeof(FileFsAttributeInfo) == 512  # the buffer the attribute query was always given
+  doAssert sizeof(FileNameInfo) == 8           # FILE_NAME_INFORMATION with one unit of name
+  doAssert sizeof(SpDeviceInterfaceData) == 32   # SP_DEVICE_INTERFACE_DATA
+  doAssert sizeof(SpDeviceInterfaceDetail) == 8  # the size cbSize carries on x64
   doAssert sizeof(FileTime) == 8              # FILETIME
   doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
 
@@ -144,7 +169,8 @@ static:
 # nothing reads them: FileStorageInfo's other six members, FileBasicInfo's four
 # times, FileStandardInfo's allocationSize, endOfFile, numberOfLinks and
 # deletePending (directory, which follows them, pins their widths),
-# FileFsDeviceInfo.characteristics, FileTime and ByHandleFileInformation's times,
+# FileFsDeviceInfo.characteristics, SystemInfoRaw's members before pageSize,
+# SpDeviceInterfaceData's GUID, flags and reserved, FileTime and ByHandleFileInformation's times,
 # size, link count and attributes, and FileFsAttributeInfo's bytes.
 sdkLayout(Overlapped, internal, 0, 8)             # Internal
 sdkLayout(Overlapped, internalHigh, 8, 8)         # InternalHigh
@@ -161,6 +187,12 @@ sdkLayout(FileStandardInfo, directory, 21, 1)     # Directory
 sdkLayout(FileIdInfo, volumeSerialNumber, 0, 8)   # VolumeSerialNumber
 sdkLayout(FileIdInfo, fileId, 8, 16)              # FileId (FILE_ID_128)
 sdkLayout(FileModeInfo, mode, 0, 4)               # Mode
+sdkLayout(FileNameInfo, fileNameLength, 0, 4)     # FileNameLength
+sdkLayout(FileNameInfo, fileName, 4, 2)           # FileName[0]
+sdkLayout(SystemInfoRaw, pageSize, 4, 4)          # dwPageSize
+sdkLayout(SpDeviceInterfaceData, cbSize, 0, 4)    # cbSize
+sdkLayout(SpDeviceInterfaceDetail, cbSize, 0, 4)  # cbSize
+sdkLayout(SpDeviceInterfaceDetail, devicePath, 4, 2)  # DevicePath[0]
 sdkLayout(ByHandleFileInformation, volumeSerialNumber, 28, 4)  # dwVolumeSerialNumber
 sdkLayout(ByHandleFileInformation, fileIndexHigh, 44, 4)       # nFileIndexHigh
 sdkLayout(ByHandleFileInformation, fileIndexLow, 48, 4)        # nFileIndexLow
@@ -191,6 +223,7 @@ type
 # The class a structure is asked with. A structure belongs to one API's family
 # and the type of its class says which; none is asked through both.
 func cls*(_: typedesc[FileBasicInfo]): ExInfoClass = FileBasicInfoClass
+func cls*(_: typedesc[FileEndOfFileInfo]): ExInfoClass = FileEndOfFileInfoClass
 func cls*(_: typedesc[FileStorageInfo]): ExInfoClass = FileStorageInfoClass
 func cls*(_: typedesc[FileIdInfo]): ExInfoClass = FileIdInfoClass
 func cls*(_: typedesc[FileStandardInfo]): NtFileClass = FileStandardInformationClass

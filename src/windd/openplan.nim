@@ -106,6 +106,23 @@ proc sourcePlan*(): OpenPlan =
            share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
+proc devicePlan*(): OpenPlan =
+  ## A disk, volume or CD-ROM read as a source: shares read and write, not
+  ## delete, as a device has no name to remove. The device is never buffered, so
+  ## its caller asks `openFlags` with buffered = false.
+  OpenPlan(role: rSrc, access: GENERIC_READ,
+           share: FILE_SHARE_READ or FILE_SHARE_WRITE,
+           createDisposition: OPEN_EXISTING, flags: baseFlags)
+
+proc probePlan*(role: Role): OpenPlan =
+  ## The classifying open: no access, so it cannot write; backup semantics, so a
+  ## directory opens; shared with everyone. No overlapped and no attribute word:
+  ## it issues no transfer, and its caller asks `openFlags` with buffered = true,
+  ## which adds nothing.
+  OpenPlan(role: role, access: NO_ACCESS,
+           share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+           createDisposition: OPEN_EXISTING, flags: FILE_FLAG_BACKUP_SEMANTICS)
+
 proc writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
   OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
            share: FILE_SHARE_READ,

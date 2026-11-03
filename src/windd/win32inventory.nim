@@ -143,31 +143,30 @@ proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], u
   var bad: seq[Unreadable]
   var index = 0'u32
   while true:
-    # SP_DEVICE_INTERFACE_DATA is 32 bytes on x64; cbSize is its first DWORD.
-    var ifd: array[32, byte]
-    ifd[0] = 32
-    if setupDiEnumDeviceInterfaces(devs, nil, addr guid[0], index, addr ifd[0]) == 0:
+    var ifd = SpDeviceInterfaceData(cbSize: uint32(sizeof SpDeviceInterfaceData))
+    if setupDiEnumDeviceInterfaces(devs, nil, addr guid[0], index, addr ifd) == 0:
       let e = lastError()
       if e == errNoMoreItems: break
       return err(listError(e, "enumerating disk devices (SetupDiEnumDeviceInterfaces)"))
     inc index
     var need: DWORD
-    discard setupDiGetDeviceInterfaceDetailW(devs, addr ifd[0], nil, 0, addr need, nil)
+    discard setupDiGetDeviceInterfaceDetailW(devs, addr ifd, nil, 0, addr need, nil)
     if need < 8:
       let why = lastCause()
       bad.add Unreadable(name: "disk interface " & $(index - 1),
                          problem: problemText("reading the interface path", why))
       continue
-    # SP_DEVICE_INTERFACE_DETAIL_DATA_W: cbSize (8 on x64), then the path.
+    # The path follows the head, whose cbSize is the head's size, not the buffer's.
     var detail = newSeq[byte](int(need))
-    detail[0] = 8
-    if setupDiGetDeviceInterfaceDetailW(devs, addr ifd[0], addr detail[0], need,
+    var head = SpDeviceInterfaceDetail(cbSize: uint32(sizeof SpDeviceInterfaceDetail))
+    copyMem(addr detail[0], addr head, sizeof SpDeviceInterfaceDetail)
+    if setupDiGetDeviceInterfaceDetailW(devs, addr ifd, addr detail[0], need,
                                         nil, nil) == 0:
       let why = lastCause()
       bad.add Unreadable(name: "disk interface " & $(index - 1),
                          problem: problemText("reading the interface path", why))
       continue
-    let path = wideAt(detail, 4)
+    let path = wideAt(detail, offsetOf(SpDeviceInterfaceDetail, devicePath))
     let z = openZero(path)
     if z.isErr:
       bad.add Unreadable(name: path,

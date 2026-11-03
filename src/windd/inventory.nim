@@ -62,9 +62,9 @@
 include "warnings.inc"
 include "strict.inc"
 
-import std/[algorithm, strutils]
+import std/[algorithm, options, strutils]
 from std/unicode import runeLen, runeSubStr
-import errors, summary
+import errors, openinfo, summary, units
 
 {.push raises: [], tags: [].}
 
@@ -110,7 +110,8 @@ type
     size*: int64
     bus*: BusType
     removable*: bool
-    logicalSector*, physicalSector*, maxTransfer*: int
+    logicalSector*, physicalSector*: Option[Unit]   ## none when the device did not say
+    maxTransfer*: Option[TransferLimit]            ## the adapter's largest transfer; none when not read
     volumes*: seq[VolumeInfo]
     problem*: string                     ## the failing step, rendered ("" when none)
 
@@ -184,10 +185,17 @@ proc cut(s: string; w: int): string =
   else:
     s[0 ..< w - 1] & "~"
 
-proc numOrDash(n: int): string =
-  if n > 0: $n else: "-"
-
 proc sizeText(n: int64): string = humanIec(n)
+
+proc unitText(u: Option[Unit]): string =
+  if u.isSome: $int(u.get) else: "-"
+
+proc limitText(t: Option[TransferLimit]): string =
+  if t.isNone: return "-"
+  let l = t.get
+  case l.kind
+  of tlBytes: sizeText(l.bytes)
+  of tlUnlimited: "unlimited"
 
 const
   flexFirst = 8      # VENDOR, PRODUCT, SERIAL are columns 8..10
@@ -239,9 +247,9 @@ proc diskCells(d: DiskInfo): array[11, string] =
   let known = d.size > 0 or d.problem.len == 0
   [diskSpelling(d), (if known: sizeText(d.size) else: "-"),
    (if known: $d.size else: "-"), $d.bus,
-   (if d.removable: "yes" else: "no"), numOrDash(d.logicalSector),
-   numOrDash(d.physicalSector),
-   (if d.maxTransfer > 0: sizeText(d.maxTransfer) else: "-"),
+   (if d.removable: "yes" else: "no"), unitText(d.logicalSector),
+   unitText(d.physicalSector),
+   limitText(d.maxTransfer),
    clean(d.vendor), clean(d.product), clean(d.serial)]
 
 proc clip(line: string; width, keep: int): string =

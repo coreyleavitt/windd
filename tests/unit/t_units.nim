@@ -1,5 +1,5 @@
-import std/[options, unittest]
-import windd/units
+import std/[options, strutils, unittest]
+import windd/[inventory, openinfo, plan, summary, units]
 
 proc zero(): Unit = Unit(0)
 
@@ -58,3 +58,34 @@ suite "Pos":
     check not compiles((var x = a; x = 5'i64))
     check not compiles(a == 4096'i64)
     check compiles(Pos[spDst](5'i64) + 1)
+
+suite "Unit past the plan boundary":
+  test "the plan's unit is a Unit, not a number":
+    check CopyPlan().unit is Unit
+    check not compiles(CopyPlan(unit: 512))
+    check compiles(CopyPlan(unit: Unit(512)))
+
+suite "Unit in the inventory":
+  proc row(d: DiskInfo): seq[string] =
+    for l in render(@[d], 200).splitLines:
+      if l.startsWith("disk:"): return l.splitWhitespace
+  const base = DiskInfo(number: 1, size: 1048576, vendor: "A", product: "B", serial: "C")
+  test "sector sizes are Units and the adapter limit a TransferLimit":
+    check DiskInfo().logicalSector is Option[Unit]
+    check DiskInfo().physicalSector is Option[Unit]
+    check DiskInfo().maxTransfer is Option[TransferLimit]
+    check not compiles(DiskInfo(logicalSector: 512))
+  test "an unanswered field renders the dash":
+    check row(base)[6 .. 8] == @["-", "-", "-"]
+  test "an answered field renders its size":
+    var d = base
+    d.logicalSector = some(Unit(512))
+    d.physicalSector = some(Unit(4096))
+    d.maxTransfer = some(boundedBytes(1048576))
+    let r = row(d)
+    check r[6 .. 7] == @["512", "4096"]
+    check r[8] & " " & r[9] == humanIec(1048576)
+  test "an unlimited adapter renders as such":
+    var d = base
+    d.maxTransfer = some(unlimited)
+    check row(d)[8] == "unlimited"

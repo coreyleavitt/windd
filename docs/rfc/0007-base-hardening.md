@@ -524,7 +524,7 @@ body  = "Kind 2. setInfoEx[T] beside getInfoEx, through src/windd/win32file.nim#
 [[slice]]
 id    = "w8"
 title = "Wiring audit: Unit reaches past the plan boundary"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_units.nim"
 body  = "Kind 2. CopyPlan.unit and roundUp, floorTo, ceilTo take Unit (src/windd/plan.nim#L65, #L72-L74, src/windd/engine.nim#L77). Inventory holds Option[Unit] and TransferLimit, with absent rendering the dash (src/windd/win32inventory.nim#L119, #L127, src/windd/inventory.nim#L113)."
 

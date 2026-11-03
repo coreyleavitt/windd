@@ -62,16 +62,16 @@ type
     dstOff*: Pos[spDst]
     len*: int64
     oldLen*: Pos[spDst]       # the target's end at plan time
-    unit*: int                # max(src.unit, dst.unit)
+    unit*: Unit               # max(src.unit, dst.unit)
     srcEnd*: Extent           # the source's length rounded up to its own unit
     needsTargetRead*: bool    # some transfer keeps existing target bytes
     needsStage*: bool         # some source read goes through the stage buffer
     transfer*: int            # multiple of unit, <= both maxTransfers
     eof*: EofPolicy           # eofTruncate cuts the target at dstOff before the first write
 
-func roundUp(n, unit: int): int = (n + unit - 1) div unit * unit
-func floorTo[S: static Space](p: Pos[S]; unit: int): Pos[S] = p + -(p mod unit)
-func ceilTo[S: static Space](p: Pos[S]; unit: int): Pos[S] = floorTo(p + unit + -1, unit)
+func roundUp(n: int; unit: Unit): int = (n + int(unit) - 1) div unit * int(unit)
+func floorTo[S: static Space](p: Pos[S]; unit: Unit): Pos[S] = p + -(p mod int(unit))
+func ceilTo[S: static Space](p: Pos[S]; unit: Unit): Pos[S] = floorTo(p + (int64(unit) - 1), unit)
 
 # The only places in the plan where the two sides meet.
 
@@ -131,13 +131,13 @@ func windowAt(p: CopyPlan; wd: Pos[spDst]): Transfer =
   # A target read needs a head or tail merge, so it implies staged.
   if srcSkip != 0 or dstSkip != 0 or head > 0 or tail > 0:
     var reads: seq[TargetRead] = @[]
-    if head > 0 and tail > 0 and wl == p.unit:
-      reads.add TargetRead(at: 0, len: p.unit, need: tailAt + tail)
+    if head > 0 and tail > 0 and p.unit == wl:
+      reads.add TargetRead(at: 0, len: int(p.unit), need: tailAt + tail)
     else:
-      if head > 0: reads.add TargetRead(at: 0, len: p.unit, need: head)
+      if head > 0: reads.add TargetRead(at: 0, len: int(p.unit), need: head)
       if tail > 0:
-        let at = wl - p.unit
-        reads.add TargetRead(at: at, len: p.unit, need: tailAt - at + tail)
+        let at = wl - int(p.unit)
+        reads.add TargetRead(at: at, len: int(p.unit), need: tailAt - at + tail)
     Transfer(staging: sStaged, dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
              srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
              tailMerge: tail, payload: payload, targetReads: reads)
@@ -219,7 +219,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   let cap = smaller(srcCap, dst.geo.maxTransfer)
   if not cap.admits(unit):
     return err(Refusal(why: Why(kind: wTransferTooSmall)))
-  let transfer = cap.clampedTo(roundUp(requested, int(unit)), unit)
+  let transfer = cap.clampedTo(roundUp(requested, unit), unit)
 
   # GNU: a count past the source's end copies what is there.
   var len: int64
@@ -240,7 +240,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
       return err(Refusal(why: Why(kind: wOverlap)))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
-                   oldLen: Pos[spDst](dst.geo.length.heldBytes), unit: int(unit), transfer: transfer,
+                   oldLen: Pos[spDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,
                    eof: r.eof,
                    srcEnd: src.geo.length.roundedUp(src.geo.unit))
   let needs = scheduleNeeds(p)

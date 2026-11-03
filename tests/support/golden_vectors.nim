@@ -306,14 +306,16 @@ proc listVectors(): seq[Vector] =
   let disks = @[
     DiskInfo(number: 0, vendor: "ACME", product: "FastDisk", serial: "SN0001",
              size: 512'i64 * 1024 * mib, bus: btNvme, removable: false,
-             logicalSector: 512, physicalSector: 4096, maxTransfer: 2 * int(mib),
+             logicalSector: some(Unit(512)), physicalSector: some(Unit(4096)),
+             maxTransfer: some(boundedBytes(2 * int(mib))),
              volumes: @[vol("11111111-2222-3333-4444-555555555555", @["C:\\"],
                             @[(0, mib, 100 * mib)]),
                         vol("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", @[],
                             @[(0, 101 * mib, 10 * mib), (1, 0, 5 * mib)])]),
     DiskInfo(number: 1, vendor: "", product: "", serial: "", size: 32'i64 * 1024 * mib,
-             bus: btUsb, removable: true, logicalSector: 512, physicalSector: 512,
-             maxTransfer: int(mib),
+             bus: btUsb, removable: true,
+             logicalSector: some(Unit(512)), physicalSector: some(Unit(512)),
+             maxTransfer: some(boundedBytes(int(mib))),
              problem: "reading device properties: Access is denied (error 5)")]
   let unmapped = @[
     vol("01234567-89ab-cdef-0123-456789abcdef", @["D:\\"], @[]),

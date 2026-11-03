@@ -146,7 +146,7 @@ suite "staging is the old four-field predicate, and target reads imply it":
               for oldLen in [0'i64, 300, 9000, 40000]:
                 for eof in [eofTruncate, eofKeep]:
                   let p = CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len,
-                                   oldLen: Pos[spDst](oldLen), unit: unit,
+                                   oldLen: Pos[spDst](oldLen), unit: Unit(unit),
                                    transfer: unit * mult, eof: eof, srcEnd: unboundedExtent)
                   for t in transfers(p):
                     let skewed = t.srcSkip != 0 or t.dstSkip != 0 or

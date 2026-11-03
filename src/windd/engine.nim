@@ -74,7 +74,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
   ## also wakes on its event.
   # The plan is trusted: plan() has already refused every capability the
   # copy needs, so none is checked here.
-  let unit = p.unit
+  let unit = int(p.unit)
   let wmax = windowBytes(p)
   let winSize = max(wmax, unit)
   let winBuf = alloc(winSize)

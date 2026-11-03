@@ -37,7 +37,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, elevation, errors, inventory, units, wide, win32, win32error, win32own
+import devdesc, devquery, elevation, errors, inventory, openinfo, units, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -115,8 +115,7 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
     # legitimately lack them; the descriptor is the one every disk answers.
     d.problem = problemText("reading device properties", descQuery.error)
 
-  let logical = sectorSize(h)
-  d.logicalSector = if logical.isSome: int(logical.get) else: 0
+  d.logicalSector = sectorSize(h)
   d.physicalSector = d.logicalSector
   var al: array[64, byte]
   let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al)
@@ -124,8 +123,8 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
     let p = parseAccessAlignment(al, alQuery.get).physicalSector
     if p.isSome:
       let u = toUnit(p.get)
-      if u.isSome: d.physicalSector = int(u.get)
-  d.maxTransfer = adapterMaxTransfer(h, max(d.logicalSector, 512))
+      if u.isSome: d.physicalSector = u
+  d.maxTransfer = some(boundedBytes(adapterMaxTransfer(h, int(d.logicalSector.get(Unit(512))))))
   d
 
 proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =

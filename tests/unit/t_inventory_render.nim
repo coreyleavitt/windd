@@ -5,7 +5,7 @@
 import std/[options, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, errors, inventory, spelling, wincodes]
+import windd/[devdesc, errors, inventory, openinfo, spelling, units, wincodes]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -19,8 +19,8 @@ proc vol(guid: string; mounts: seq[string];
 proc disk(n: int; size: int64; bus = btSata; removable = false; vendor = "ACME";
           product = "Disk"; serial = "SN1"; vols: seq[VolumeInfo] = @[]): DiskInfo =
   DiskInfo(number: n, vendor: vendor, product: product, serial: serial, size: size,
-           bus: bus, removable: removable, logicalSector: 512, physicalSector: 4096,
-           maxTransfer: 1048576, volumes: vols)
+           bus: bus, removable: removable, logicalSector: some(Unit(512)), physicalSector: some(Unit(4096)),
+           maxTransfer: some(boundedBytes(1048576)), volumes: vols)
 
 proc linesOf(s: string): seq[string] =
   result = s.splitLines

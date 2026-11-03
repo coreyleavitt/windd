@@ -587,7 +587,7 @@ body  = "Kinds 1 and 2. adapterMaxTransfer's doc says it is the one place maxTra
 [[slice]]
 id    = "w17"
 title = "Wiring re-audit: a storage property query is typed by the property it asks"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_ioctl_call.nim"
 body  = "Kind 2. Ioctl[I, O] (src/windd/win32types.nim#L287) binds a code to its reply, but IOCTL_STORAGE_QUERY_PROPERTY's reply depends on propertyId, a bare uint32 (win32types.nim#L303-L309, #L339; devquery.nim#L116, #L178), and the parser is picked at each caller (devquery.nim#L128-L130, #L163-L164, win32inventory.nim#L100-L101, #L121-L123), so a parser over the wrong property's reply compiles. A StorageProperty enum and a query generic over a static property returning that property's parsed reply; a t_compile_rules block proves a crossed pair is refused, with a control."
 
@@ -743,6 +743,7 @@ with a control that compiles), a named test, or review where no machine check ex
 | A pure module does not reach win32 | s4 | Second layer, `nim check -d:winddPure` from `t_compile_rules` (test/CI only); the first layer is the row above | rules.list |
 | A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
 | `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |
+| A storage property query read as another property's reply, or asked by a bare number | w17 | Every build (the query is generic over a static `StorageProperty` and returns that property's parsed reply) | `t_compile_rules` block `storageProperty` |
 | A source-space position used as a target-space position | s22c | Every build (`Pos[spSrc]` and `Pos[spDst]` are different types; the typed issuers in the engine are the only place the sides meet) | `t_compile_rules` block `posSpaces` |
 | An operand enum member with no table row | s18a | Every build (exhaustive `case` and enum-indexed array) | `t_compile_rules` block `tables` |
 | An `ExitClass` member with no `exitCode` arm or `exitDoc` row | s21 | Every build (exhaustive `case` and enum-indexed array) | `t_compile_rules` block `exitClass` |

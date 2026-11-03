@@ -3,7 +3,7 @@
 ## field the driver did not return is absent, never 0.
 
 import std/[options, unittest]
-import windd/[devdesc, inventory, units]
+import windd/[devdesc, inventory, units, win32types]
 
 proc put32(b: var seq[byte]; off: int; v: uint32) =
   for i in 0 ..< 4: b[off + i] = byte((v shr (8 * i)) and 0xFF)
@@ -281,3 +281,20 @@ suite "a device-reported Size never widens the limit":
     put32(b, 28, 7)
     check parseDeviceDescriptor(b, 100000).get.bus == btUsb
     check parseDeviceDescriptor(b, 31).isNone
+
+suite "a storage property is decoded by its own decoder":
+  test "the numbers are the SDK's STORAGE_PROPERTY_ID":
+    check uint32(spDevice) == 0'u32           # StorageDeviceProperty
+    check uint32(spAdapter) == 1'u32          # StorageAdapterProperty
+    check uint32(spAccessAlignment) == 6'u32  # StorageAccessAlignmentProperty
+  test "each property's reply is read as that property's descriptor":
+    var b = header(96, 96)
+    put32(b, 8, 262144)                       # MaximumTransferLength
+    put32(b, 16, 512)                         # BytesPerLogicalSector
+    put32(b, 20, 4096)                        # BytesPerPhysicalSector
+    put32(b, 28, 7)                           # BusType
+    check parseProperty(spAdapter, b, b.len).maxTransferLength == some(262144'u32)
+    check parseProperty(spAccessAlignment, b, b.len).physicalSector == some(4096'u32)
+    check parseProperty(spDevice, b, b.len).get.bus == btUsb
+    check parseProperty(spAdapter, b, 8).maxTransferLength.isNone   # a short reply is absent
+

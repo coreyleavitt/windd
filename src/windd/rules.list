@@ -45,7 +45,7 @@ raises | devdesc.nim | - | push | raise | can raise an unlisted exception: ref I
 tags | devdesc.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | layout.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | layout.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | devdesc.nim | - | func:deviceTypeClass,isCdromType,isDiskType,u32At,i64At,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,deviceMaxTransfer,dwordBound | effect | can have side effects
+func | devdesc.nim | - | func:deviceTypeClass,isCdromType,isDiskType,u32At,i64At,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseProperty,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,deviceMaxTransfer,dwordBound | effect | can have side effects
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 func | inventory.nim | - | func:partitionLinkName,volumeLinkName,extentsByPartition,diskSpelling,volumeGuid,volumeSpelling,clean,cut,sizeText,unitText,limitText,reason,`$`,refusedProblem,openProblem,cell,diskCells,clip,extentsOn,otherDisks,render | effect | can have side effects

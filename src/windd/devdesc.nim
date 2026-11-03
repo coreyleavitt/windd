@@ -12,7 +12,7 @@ include "strict.inc"
 import std/[options, strutils]
 import vendor/results
 import errors, inventory, layout, units, wincodes
-from win32types import sdkLayout
+from win32types import sdkLayout, StorageProperty, spDevice, spAdapter
 
 {.push raises: [], tags: [].}
 
@@ -190,6 +190,20 @@ func parseAdapterDescriptor*(b: openArray[byte]; returned: int): AdapterLimits =
   let limit = declaredBytes(b, returned)
   AdapterLimits(maxTransferLength: optField(b, limit, StorageAdapterRaw, maximumTransferLength),
                 maxPhysicalPages: optField(b, limit, StorageAdapterRaw, maximumPhysicalPages))
+
+# ---- the reply of each storage property ----
+
+func parseProperty*(p: static StorageProperty; b: openArray[byte];
+                    returned: int): auto =
+  ## The decoder of the reply to a query for `p`: the one place a property
+  ## meets its decoder, and so its reply type.
+  when p == spDevice: parseDeviceDescriptor(b, returned)
+  elif p == spAdapter: parseAdapterDescriptor(b, returned)
+  else: parseAccessAlignment(b, returned)
+
+template PropertyReply*(p: static StorageProperty): typedesc =
+  ## What a query for `p` parses to.
+  typeof(parseProperty(p, default(array[0, byte]), 0))
 
 # ---- DISK_GEOMETRY_EX ----
 

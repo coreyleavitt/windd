@@ -113,21 +113,25 @@ proc callBytes*[I: not void](h: WinFileHandle; c: Ioctl[I, ReplyBytes]; input: I
 
 const ioctlQueryProperty = Ioctl[StoragePropertyQuery, ReplyBytes](IOCTL_STORAGE_QUERY_PROPERTY)
 
-proc queryProperty*(h: WinFileHandle; propertyId: uint32; buf: var openArray[byte];
-                    stop: StopSignal): Called[int] =
-  ## IOCTL_STORAGE_QUERY_PROPERTY, standard query; the bytes returned.
-  callBytes(h, ioctlQueryProperty,
-            StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery),
-            buf, stop)
+proc queryProperty*(h: WinFileHandle; p: static StorageProperty; buf: var openArray[byte];
+                    stop: StopSignal): Called[PropertyReply(p)] =
+  ## IOCTL_STORAGE_QUERY_PROPERTY, standard query, for `p`: the reply parsed by
+  ## `p`'s own decoder. The id and the decoder are chosen by the one argument.
+  let n = ?callBytes(h, ioctlQueryProperty,
+                     StoragePropertyQuery(propertyId: uint32(p), queryType: PropertyStandardQuery),
+                     buf, stop)
+  type Reply = PropertyReply(p)
+  if n.isErr: return ok(Result[Reply, Cause].err(n.error))
+  ok(Result[Reply, Cause].ok(parseProperty(p, buf, n.get)))
 
 proc sectorSize*(h: WinFileHandle; stop: StopSignal): Answer[Option[Unit]] =
   ## StorageAccessAlignmentProperty's BytesPerLogicalSector; where the device
   ## (a USB bridge, or possibly a volume handle) does not answer, the drive
   ## geometry's BytesPerSector; last, the file system's logical sector size.
   var buf: array[64, byte]
-  let q = ?queryProperty(h, StorageAccessAlignmentProperty, buf, stop)
+  let q = ?queryProperty(h, spAccessAlignment, buf, stop)
   if q.isOk:
-    let n = parseAccessAlignment(buf, q.get).logicalSector
+    let n = q.get.logicalSector
     if n.isSome:
       let u = toUnit(n.get)
       if u.isSome: return ok(u)
@@ -160,8 +164,8 @@ proc adapterMaxTransfer*(h: WinFileHandle; unit: Unit; stop: StopSignal): Answer
   ## DWORD bound). The one place maxTransfer is computed: the copy path and
   ## `windd list` both call it.
   var adapter: array[64, byte]
-  let q = ?queryProperty(h, StorageAdapterProperty, adapter, stop)
-  let limits = if q.isOk: parseAdapterDescriptor(adapter, q.get) else: AdapterLimits()
+  let q = ?queryProperty(h, spAdapter, adapter, stop)
+  let limits = if q.isOk: q.get else: AdapterLimits()
   ok(deviceMaxTransfer(limits, pageSize(), unit))
 
 # `windd list` is not interruptible: each question has a stop-less form, so no
@@ -175,9 +179,9 @@ proc callBytes*(h: WinFileHandle; c: Ioctl[void, ReplyBytes];
                 buf: var openArray[byte]): Result[int, Cause] =
   unstoppable(callBytes(h, c, buf, noStop()))
 
-proc queryProperty*(h: WinFileHandle; propertyId: uint32;
-                    buf: var openArray[byte]): Result[int, Cause] =
-  unstoppable(queryProperty(h, propertyId, buf, noStop()))
+proc queryProperty*(h: WinFileHandle; p: static StorageProperty;
+                    buf: var openArray[byte]): Result[PropertyReply(p), Cause] =
+  unstoppable(queryProperty(h, p, buf, noStop()))
 
 proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Cause] =
   unstoppable(call(h, c, noStop()))

@@ -300,16 +300,24 @@ const
   IOCTL_STORAGE_QUERY_PROPERTY* = ctlCode(dtStorage, 0x500, imBuffered, caAny)
   FSCTL_ALLOW_EXTENDED_DASD_IO* = ctlCode(dtFileSystem, 0x20, imNeither, caAny)
 
-  StorageAdapterProperty* = 1'u32
-  StorageAccessAlignmentProperty* = 6'u32
   PropertyStandardQuery* = 0'u32
 
 type
-  StoragePropertyQuery* = object      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte
+  StorageProperty* = enum
+    ## The properties `windd` asks of a device, by the SDK's STORAGE_PROPERTY_ID
+    ## number; each is added with its first asker, and `parseProperty` (devdesc)
+    ## gives each its reply.
+    spDevice = 0           ## StorageDeviceProperty
+    spAdapter = 1          ## StorageAdapterProperty
+    spAccessAlignment = 6  ## StorageAccessAlignmentProperty
+
+  StoragePropertyQuery* = object      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte      # STORAGE_PROPERTY_QUERY, one AdditionalParameters byte
     propertyId*, queryType*: uint32
     additional*: array[4, uint8]
 
 static: doAssert sizeof(StoragePropertyQuery) == 12
+static:
+  doAssert ord(spDevice) == 0 and ord(spAdapter) == 1 and ord(spAccessAlignment) == 6   # STORAGE_PROPERTY_ID
 
 sdkLayout(StoragePropertyQuery, propertyId, 0, 4)          # PropertyId
 sdkLayout(StoragePropertyQuery, queryType, 4, 4)           # QueryType
@@ -336,7 +344,6 @@ sdkLayout(ConsoleScreenBufferInfo, windowRight, 14, 2)
 const
   IOCTL_STORAGE_GET_DEVICE_NUMBER* = ctlCode(dtStorage, 0x420, imBuffered, caAny)
   IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS* = ctlCode(dtVolume, 0, imBuffered, caAny)
-  StorageDeviceProperty* = 0'u32
 
 
   DIGCF_PRESENT* = 0x2'u32

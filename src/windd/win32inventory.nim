@@ -94,9 +94,8 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
   d.size = size.get
 
   var desc: array[2048, byte]
-  let descQuery = queryProperty(h, StorageDeviceProperty, desc)
-  let parsed = if descQuery.isOk: parseDeviceDescriptor(desc, descQuery.get)
-               else: none(DeviceDescriptor)
+  let descQuery = queryProperty(h, spDevice, desc)
+  let parsed = if descQuery.isOk: descQuery.get else: none(DeviceDescriptor)
   if parsed.isSome:
     let dd = parsed.get
     d.removable = dd.removable
@@ -115,9 +114,9 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
   d.logicalSector = sectorSize(h)
   d.physicalSector = d.logicalSector
   var al: array[64, byte]
-  let alQuery = queryProperty(h, StorageAccessAlignmentProperty, al)
+  let alQuery = queryProperty(h, spAccessAlignment, al)
   if alQuery.isOk:
-    let p = parseAccessAlignment(al, alQuery.get).physicalSector
+    let p = alQuery.get.physicalSector
     if p.isSome:
       let u = toUnit(p.get)
       if u.isSome: d.physicalSector = u

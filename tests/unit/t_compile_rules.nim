@@ -249,6 +249,24 @@ const
                     "discard callBytes(cfH, cfQuery, StoragePropertyQuery(), cfBuf, noStop())\n"
   ioctlPairLines = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
 
+  # RFC-0007 w17: a storage property query returns the reply its property parses to, so
+  # a reply bound to another property's type, and a bare property number, are refused.
+  # Lines 5 to 8 are the crossed pairs (the stop form, the stop-less form, a bare number,
+  # a decoder's own reply type read as another's); lines 9 to 11 are the controls.
+  propertyModule = "cfProperty.nim"
+  propertySource = "import vendor/results\n" &
+                   "import devdesc, devquery, errors, stop, win32\n" &
+                   "let cfH = WinFileHandle(nil)\n" &
+                   "var cfBuf: array[8, byte]\n" &
+                   "let cfCrossed: Called[AdapterLimits] = queryProperty(cfH, spDevice, cfBuf, noStop())\n" &
+                   "let cfCrossedQuiet: Result[AccessAlignment, Cause] = queryProperty(cfH, spAdapter, cfBuf)\n" &
+                   "discard queryProperty(cfH, 6'u32, cfBuf, noStop())\n" &
+                   "let cfCrossedReply: AdapterLimits = parseProperty(spAccessAlignment, cfBuf, 0)\n" &
+                   "let cfRight: Called[AdapterLimits] = queryProperty(cfH, spAdapter, cfBuf, noStop())\n" &
+                   "let cfRightQuiet: Result[AccessAlignment, Cause] = queryProperty(cfH, spAccessAlignment, cfBuf)\n" &
+                   "let cfRightReply: AdapterLimits = parseProperty(spAdapter, cfBuf, 0)\n"
+  propertyLines = [5, 6, 7, 8]
+
   # A structure with no class registered is refused with the message written for it, at
   # the `{.error.}` in each query (win32handle.nim), and the control (line 7, a registered
   # structure) compiles. A `when` inside a generic fires at the instantiation, so the
@@ -2389,6 +2407,19 @@ suite "the rules hold on the real sources":
     expected[jobs.len] = (ioctlPairModule, found)
     jobs.add checkJob("a control code called with another's input or reply refused", refused,
                       ioctlPairModule, @[])
+
+  # The property query (RFC-0007 w17): each crossed line is a type mismatch.
+  block storageProperty:
+    let refused = copyTree("storageProperty")
+    writeFile(refused / "src" / "windd" / propertyModule, propertySource)
+    var found: seq[Mutant]
+    for i, line in propertyLines:
+      found.add Mutant(id: "cfProperty" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (propertyModule, found)
+    jobs.add checkJob("a storage property's reply read as another property's refused", refused,
+                      propertyModule, @[])
 
   # An unregistered structure is refused with the message written for it.
   block noClass:

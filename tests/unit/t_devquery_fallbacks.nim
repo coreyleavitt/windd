@@ -32,7 +32,7 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     # The premise: the first query really is refused on this handle.
-    check queryProperty(h, StorageAccessAlignmentProperty, buf, noStop()).get.isErr
+    check queryProperty(h, spAccessAlignment, buf, noStop()).get.isErr
     let s = sectorSize(h, noStop())
     check s.isOk
     check s.get.isSome
@@ -44,7 +44,7 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     doAssert pointer(h) != invalidHandleValue
     defer: discard closeHandle(h)
     var buf: array[64, byte]
-    check queryProperty(h, StorageAdapterProperty, buf, noStop()).get.isErr
+    check queryProperty(h, spAdapter, buf, noStop()).get.isErr
     let m = adapterMaxTransfer(h, Unit(512), noStop())
     check m.isOk
     check m.get == dwordBound
@@ -55,5 +55,5 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     doAssert pointer(h) != invalidHandleValue
     defer: discard closeHandle(h)
     var buf: array[64, byte]
-    check queryProperty(h, StorageAdapterProperty, buf).isErr
+    check queryProperty(h, spAdapter, buf).isErr
     check callBytes(h, Ioctl[void, ReplyBytes](IOCTL_DISK_GET_LENGTH_INFO), buf).isErr

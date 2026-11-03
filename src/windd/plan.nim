@@ -88,7 +88,7 @@ func overlapsAhead*(src: Pos[spSrc]; dst: Pos[spDst]; len: int64): bool =
   ## be read, so the copy would overwrite its own input.
   int64(dst) > int64(src) and int64(dst) < int64(src) + len
 
-proc at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
+func at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
 func finalEof*(p: CopyPlan; confirmed: int64): Pos[spDst] =
@@ -178,7 +178,7 @@ func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
       result.stage = true
       if t.targetReads.len > 0: result.targetRead = true
 
-proc compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
+func compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
   ## Builds the write window once the reads are in. `window` holds the
   ## target merge reads at their offsets (or, for an unstaged transfer, the
   ## source read itself); `stage` holds the source read. Kept bytes stay,

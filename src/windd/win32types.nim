@@ -231,9 +231,9 @@ func cls*(_: typedesc[FileModeInfo]): NtFileClass = FileModeInformationClass
 func cls*(_: typedesc[FileFsDeviceInfo]): NtFsClass = FileFsDeviceInformationClass
 func cls*(_: typedesc[FileFsAttributeInfo]): NtFsClass = FileFsAttributeInformationClass
 
-proc `or`*(a, b: Access): Access {.borrow.}
-proc `or`*(a, b: ShareMode): ShareMode {.borrow.}
-proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}
+func `or`*(a, b: Access): Access {.borrow.}
+func `or`*(a, b: ShareMode): ShareMode {.borrow.}
+func `or`*(a, b: OpenFlags): OpenFlags {.borrow.}
 
 const
   FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32
@@ -389,7 +389,7 @@ const DUPLICATE_SAME_ACCESS* = 0x2'u32
 
 # ---- console control events (interrupt) ----
 
-proc waitable*(e: EventHandle): Waitable = Waitable(e)
+func waitable*(e: EventHandle): Waitable = Waitable(e)
   ## The explicit view of an event as what a wait takes.
 
 type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}

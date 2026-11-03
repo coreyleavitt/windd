@@ -13,9 +13,9 @@ type
   Win32Code* = distinct uint32
   NtStatus* = distinct uint32
 
-proc `==`*(a, b: Win32Code): bool {.borrow.}
-proc `$`*(a: Win32Code): string {.borrow.}
-proc `==`*(a, b: NtStatus): bool {.borrow.}
+func `==`*(a, b: Win32Code): bool {.borrow.}
+func `$`*(a: Win32Code): string {.borrow.}
+func `==`*(a, b: NtStatus): bool {.borrow.}
 
 const
   errSuccess* = Win32Code(0)

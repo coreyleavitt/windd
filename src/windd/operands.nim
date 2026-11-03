@@ -125,14 +125,14 @@ type
     status: TermStatus
     pos: int          # tsBadSuffix: index of the offending character; else the end
 
-proc mulOver(a, b: uint64; over: var bool): uint64 =
+func mulOver(a, b: uint64; over: var bool): uint64 =
   if a != 0 and b > high(uint64) div a:
     over = true
     high(uint64)
   else:
     a * b
 
-proc parseTerm(s: string; start: int): Term =
+func parseTerm(s: string; start: int): Term =
   ## `xstrtoumax (str, &suffix, 10, &n, "bcEGkKMPQRTwYZ0")` for one term.
   var i = start
   while i < s.len and s[i] in {' ', '\t', '\n', '\v', '\f', '\r'}: inc i
@@ -373,8 +373,8 @@ func flagLines*(op: Operand): seq[FlagDoc] =
   of opStatus: flagDocs(op, statusSpec)
   else: @[]
 
-proc usageErr(msg: string): UsageError = UsageError(msg: msg, showUsage: true)
-proc refusalErr(msg: string): UsageError = UsageError(msg: msg, showUsage: false)
+func usageErr(msg: string): UsageError = UsageError(msg: msg, showUsage: true)
+func refusalErr(msg: string): UsageError = UsageError(msg: msg, showUsage: false)
 
 func parseFlags[T: enum](spec: FlagSpec[T]; op: Operand;
                          value: string): Result[set[T], UsageError] =
@@ -412,7 +412,7 @@ func switchNamed(name: string): Option[Switch] =
 
 # ---- parse ----------------------------------------------------------------
 
-proc parseNumber(operand, value: string; minimum: int64): Result[int64, UsageError] =
+func parseNumber(operand, value: string; minimum: int64): Result[int64, UsageError] =
   let n = parseGnuSize(value)
   if n.isErr:
     return err(usageErr(
@@ -423,7 +423,7 @@ proc parseNumber(operand, value: string; minimum: int64): Result[int64, UsageErr
                         " (must be at least " & $minimum & ")"))
   ok(n.get)
 
-proc mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
+func mulBytes(operand: string; n, unit: int64): Result[int64, UsageError] =
   ## A refusal, not a usage error: it is its own full answer, as it was when the
   ## plan request made it.
   if n != 0 and n > maxByteOffset div unit:

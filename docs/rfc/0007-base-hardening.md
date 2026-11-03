@@ -559,7 +559,7 @@ body  = "Kind 7. Rule table: six 'rules.list' cells say t_compile_rules block; t
 [[slice]]
 id    = "w13"
 title = "Wiring re-audit: every routine of a pure module is a func or named exempt"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 2, on the load-bearing property. Rule table row 2 (#L693) says a pure module has no side effect, but funcProblems (tests/unit/t_compile_rules.nim#L663-L670, applied at #L2044-L2047) holds only the names a func: row lists, and nothing requires a routine to be listed. Unlisted body-bearing routines called only from impure modules, so an echo in them compiles in every build: plan.nim#L91 at, #L181 compose, devdesc.nim#L281 readExtents, #L312 readLayout, #L326 readDosTarget; also help.nim#L68 buildHelp, win32types.nim#L392 waitable and the borrows at wincodes.nim#L16-L18 and win32types.nim#L234-L236. Add a lint over every poison module requiring each top-level proc or iterator to be in its func: row or in a named exempt list with its reason (buildHelp reads module lets; a func cannot call an injected proc parameter), proven by a vector and a mutated real source. Convert and list the rest. Row 2's red-when-removed cell names the global-variable lint and the new one beside rules.list."
 
@@ -739,7 +739,7 @@ with a control that compiles), a named test, or review where no machine check ex
 | Rule | Slice | Enforced by | Red when removed |
 |---|---|---|---|
 | A raising proc in a `raises: []` module is rejected | s1, s5, s6 | Every build: release exe, seam exe and unit builds, because the push is in the source | rules.list |
-| A pure module has no side effect | s1, s7, s8 | Every build: `{.push tags: [].}` plus `func`, which the compiler checks (stdlib getEnv and file I/O carry tags). Neither sees an importc without a tags pragma (fact o): reaching win32 is the next row's | rules.list |
+| A pure module has no side effect | s1, s7, s8 | Every build: `{.push tags: [].}` plus `func`, which the compiler checks (stdlib getEnv and file I/O carry tags). Neither sees an importc without a tags pragma (fact o): reaching win32 is the next row's. Two source-text lints hold the rest, in `t_compile_rules` only (no build runs them): no mutable global, and every top-level proc or iterator is a func in its row or on the named exempt list | rules.list, the global-variable lint, and the every-routine lint |
 | A pure module does not reach win32 | s4 | Second layer, `nim check -d:winddPure` from `t_compile_rules` (test/CI only); the first layer is the row above | rules.list |
 | A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
 | `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |

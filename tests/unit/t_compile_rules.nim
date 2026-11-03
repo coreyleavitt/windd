@@ -201,9 +201,9 @@ const
   openWordsLines = [3, 4, 5, 6, 7]
   openWordDistinctions = ["Access* = distinct DWORD", "ShareMode* = distinct DWORD",
                           "OpenFlags* = distinct DWORD"]
-  openWordOrs = ["proc `or`*(a, b: Access): Access {.borrow.}",
-                 "proc `or`*(a, b: ShareMode): ShareMode {.borrow.}",
-                 "proc `or`*(a, b: OpenFlags): OpenFlags {.borrow.}"]
+  openWordOrs = ["func `or`*(a, b: Access): Access {.borrow.}",
+                 "func `or`*(a, b: ShareMode): ShareMode {.borrow.}",
+                 "func `or`*(a, b: OpenFlags): OpenFlags {.borrow.}"]
 
   # RFC-0007 s13b: FileStorageInfoClass and FileModeInformationClass are both 16, for
   # different APIs, so each API has an enum of its own. Line 3 gives GetFileInformationByHandleEx
@@ -668,6 +668,47 @@ proc funcProblems(source: string; names: seq[string]): seq[string] =
       result.add name & " is not declared func"
     if lines.anyIt(it.declaresRoutine("proc", name)):
       result.add name & " is declared proc"
+
+const
+  # The routines of a pure module that stay `proc`, each with why a func cannot hold it.
+  # Everything else a pure module declares is a func in its row, so `echo` in it would
+  # not compile (the rule table's row 2 holds the routines, not the names a row lists).
+  funcExempt: array[5, tuple[module, name, reason: string]] = [
+    ("help.nim", "buildHelp", "reads module-level lets, which a func may not"),
+    ("devdesc.nim", "readExtents", "calls the injected BytesCall, a proc parameter a func may not call"),
+    ("devdesc.nim", "readLayout", "calls the injected BytesCall, a proc parameter a func may not call"),
+    ("devdesc.nim", "readDosTarget", "calls the injected WideCall, a proc parameter a func may not call"),
+    ("summary.nim", "snprintf", "an importc: C's formatter, which formatFloat is not bit-exact with")]
+
+proc routineName(line: string): string =
+  ## The name a top-level `proc` or `iterator` line declares, backticks kept, or "".
+  for kw in ["proc ", "iterator "]:
+    if not line.startsWith(kw): continue
+    let rest = line[kw.len .. ^1]
+    if rest.startsWith('`'):
+      let close = rest.find('`', 1)
+      return if close < 0: "" else: rest[0 .. close]
+    var n = 0
+    while n < rest.len and rest[n] in IdentChars: inc n
+    return rest[0 ..< n]
+
+proc routineProblems(module, source: string; funcs: seq[string]): seq[string] =
+  ## Every top-level proc or iterator of a pure module is a func its row lists, an iterator
+  ## marked `noSideEffect` (an iterator cannot be a func), or in funcExempt; and every
+  ## funcExempt entry of the module is still a proc declared there. A name the row lists
+  ## and declares proc is funcProblems' to report.
+  var declared: seq[string]
+  for n, raw in source.splitLines.toSeq:
+    let line = raw.code
+    let name = line.routineName
+    if name.len == 0: continue
+    declared.add name
+    if name in funcs or (line.startsWith("iterator ") and "noSideEffect" in line): continue
+    if funcExempt.anyIt(it.module == module and it.name == name): continue
+    result.add module & "(" & $(n + 1) & ") " & name & " is not a func in its row or in funcExempt"
+  for e in funcExempt:
+    if e.module == module and e.name notin declared:
+      result.add module & ": funcExempt names " & e.name & ", which is not a proc declared there"
 
 proc initDeclaration(line, typ: string): bool =
   ## Whether `line` starts the top-level declaration of `typ`, exported or not.
@@ -1875,6 +1916,21 @@ suite "the check policy's lints":
     check globalVarProblems("m.nim", "proc f() =\n  var n = 0\n  n += 1\n").len == 0
     check globalVarProblems("m.nim", "# var hits = 0\nvariant = 1\n").len == 0
 
+  test "a pure module's proc fails unless it is listed, exempt, or a noSideEffect iterator":
+    check routineProblems("m.nim", "func a(): int = 1\n", @[]).len == 0
+    check routineProblems("m.nim", "proc a(): int = 1\n", @["a"]).len == 0
+    check routineProblems("m.nim", "proc a*(): int = 1\n", @[]).len == 1
+    check routineProblems("m.nim", "proc `or`*(a, b: int): int = 1\n", @[]).len == 1
+    check routineProblems("m.nim", "proc `or`*(a, b: int): int = 1\n", @["`or`"]).len == 0
+    check routineProblems("m.nim", "proc a[T](x: T) = discard\r\n", @[]).len == 1
+    check routineProblems("m.nim", "iterator it*(): int {.noSideEffect.} =\n  yield 1\n", @[]).len == 0
+    check routineProblems("m.nim", "iterator it*(): int =\n  yield 1\n", @[]).len == 1
+    check routineProblems("m.nim", "  proc inner() = discard\n# proc a() = discard\n", @[]).len == 0
+    check routineProblems("help.nim", "proc buildHelp(): string = \"\"\n", @[]).len == 0
+    check routineProblems("m.nim", "proc buildHelp(): string = \"\"\n", @[]).len == 1
+    # an exempt entry whose proc is gone or became a func is stale
+    check routineProblems("help.nim", "func buildHelp(): string = \"\"\n", @[]).len == 1
+
   test "a Nim config other than the root nim.cfg fails, in any directory":
     check strayConfigProblems(@["nim.cfg", "src/windd.nim", "tests/unit/t_x.nim"]).len == 0
     check strayConfigProblems(@["config.nims"]).len == 1
@@ -2005,6 +2061,24 @@ suite "the rules hold on the real sources":
       let mutant = globalVarProblems(r.module, source & "\nvar cfGlobal = 0\n")
       check mutant.len == 1
       check "cfGlobal" in mutant.join("\n")
+    check checked > 0
+
+  test "every routine of a pure module is a func in its row or named exempt, and a proc added to a real source is found":
+    var funcsOf = initTable[string, seq[string]]()
+    for r in rows:
+      if r.rule == "func": funcsOf.mgetOrPut(r.module, @[]).add r.funcs
+    var checked = 0
+    for r in rows:
+      if r.rule != "poison": continue
+      inc checked
+      let source = readFile(repo / "src" / "windd" / r.module)
+      let listed = funcsOf.getOrDefault(r.module)
+      let problems = routineProblems(r.module, source, listed)
+      for p in problems: echo p
+      check problems.len == 0
+      let mutant = routineProblems(r.module, source & "\nproc cfStray*() = discard\n", listed)
+      check mutant.len == 1
+      check "cfStray" in mutant.join("\n")
     check checked > 0
 
   test "the poison carriers hold the guard":

@@ -48,7 +48,7 @@ type
     of pkIdentified:
       id*: FileIdentity    ## the file the open must turn out to be
 
-proc targetPin*(id: Option[FileIdentity]): TargetPin =
+func targetPin*(id: Option[FileIdentity]): TargetPin =
   ## What the probe saw of a file at the leaf. Total: whether a file that could
   ## not be identified may be opened is the plan's decision, which knows the
   ## disposition.

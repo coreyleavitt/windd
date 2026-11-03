@@ -53,9 +53,11 @@ suite "an Nt failure as its own origin (F31)":
     check setback(failedCall, ts.sig).error.kind == sbStopped
 
 suite "the elevation hint on a device, through the funnel (F31)":
-  # No seam reaches an Nt denial in the real open, and the container's token is
-  # elevated, so the funnel every device failure passes is asked directly, with
-  # the token's answer supplied.
+  # No seam reaches an Nt denial in the real open, the container's token is
+  # elevated, and on a host an unelevated device open is refused at CreateFileW
+  # with Win32 code 5, so the NT arm has no producer outside this test (RFC-0007
+  # w10). The funnel every device failure passes is asked directly, with the
+  # token's answer supplied.
   proc notElevated(): bool {.raises: [].} = false
   proc isElevated(): bool {.raises: [].} = true
   proc neverAsked(): bool {.raises: [].} =

@@ -517,3 +517,61 @@ suite "interrupt in a blocked synchronous call":
       removeFile(sp)
       removeFile(dp)
       removeFile(tp)
+
+suite "a stop and a failing flush meet (RFC-0001 exit table: 3 beats 4)":
+  ## conv=fsync flushes after a stop too (the CLI's step, after the copy returns),
+  ## so a stopped copy whose target flush fails ends with exit 3 and the flush
+  ## message, not 4. The stop is a real press on a source read that never
+  ## completes (".hang."); the flush failure is ".flushfail." on the target. The
+  ## control has the same stop and a flush that works: exit 4.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  proc stopAfterFlush(dstName: string): tuple[why: string, code: int, text: string] =
+    let sp = scratch("flush.src.hang.bin")
+    let dp = scratch(dstName)
+    let tp = scratch("flush.trace.txt")
+    writeFile(sp, newString(1024 * 1024))
+    putEnv("WINDD_TRACE", tp)
+    var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096 conv=fsync", 80, 25,
+                     createNewProcessGroup)
+    delEnv("WINDD_TRACE")
+    result.code = -1
+    if not s.ok:
+      result.why = s.why
+      return
+    try:
+      var waited = 0
+      while not traceHas(tp, "fault hang pending"):
+        if ptyWait(s, 20):
+          result.why = "windd exited before the read was pending"
+          break
+        waited += 20
+        if waited > waitMs:
+          result.why = "no pending-read trace line within 60 s"
+          break
+      if result.why.len == 0:
+        result.why = sendEvent(s.pid, ctrlC)
+      if result.why.len == 0:
+        if ptyWait(s, 15000): result.code = ptyExitCode(s)
+        else: result.why = "windd still blocked 15 s after the event (killed)"
+    finally:
+      let r = ptyFinish(s)
+      result.text = r.raw.replace(osc, "").replace(csi, "")
+      removeFile(sp)
+      removeFile(dp)
+      removeFile(tp)
+
+  test "a stop and a failing flush: exit 3, the flush named":
+    let o = stopAfterFlush("flush.dst.flushfail.bin")
+    if o.why.len > 0: echo "vector failed: ", o.why, "\n", o.text
+    check o.why.len == 0
+    check o.code == 3
+    check "flushing target" in o.text
+    check "(error 1117)" in o.text
+
+  test "a stop and a flush that works: exit 4":
+    let o = stopAfterFlush("flush.dst.bin")
+    if o.why.len > 0: echo "vector failed: ", o.why, "\n", o.text
+    check o.why.len == 0
+    check o.code == 4
+    check "flushing target" notin o.text

@@ -118,6 +118,10 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   let maxXfer = ?adapterMaxTransfer(h, int(unit), stop)
 
   let infoQuery = ?queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
+  # The NT form of an access denial (STATUS_ACCESS_DENIED) has no producer on a
+  # host: an unelevated open is refused at CreateFileW with Win32 code 5, and
+  # no host vector has made this query on an open handle answer a denial. Only
+  # t_low2_win32's funnel test reaches the NT arm (RFC-0007 w10).
   if infoQuery.isErr: return failed(hintedOnDevice(infoQuery.error))
   let info = infoQuery.get
 

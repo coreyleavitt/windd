@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32io
+import alignedbuf, endpoint, identity, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32handle, win32io
 
 {.push raises: [].}
 
@@ -36,6 +36,7 @@ type
     fBlockOpen = ".blockopen."  ## the target's open blocks in a synchronous Win32 call nothing completes; only CancelSynchronousIo ends it, and its error is the open's
 
     fSwap = ".swap."            ## immediately before the target's data open (once) the file at the target is moved aside to <spelling>.swapped (if there is one) and a new one holding "THEIRS" put in its place: an existing target changes identity, an absent one appears
+    fNoIdent = ".noident."      ## the open handle's identity is unreadable, as on a provider that answers no identity query (no container filesystem does)
     fHangProbe = ".hangprobe." ## the source's open-time read probe never completes by itself; only a stop ends it (a source that stalls at the first read)
     # The three Defects exit 6's message tells apart, one per phase it claims.
     fIndexDefect = ".indexdefect."       ## the first finish settles its record, then an IndexDefect (during the copy)
@@ -232,7 +233,9 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
           return hung
       real.probeHandle(spelling, h),
     reprobe: real.reprobe,
-    readback: real.readback,
+    readback: proc (spelling: string; info: var HandleInfo): uint32 =
+      result = real.readback(spelling, info)
+      if result == 0 and fNoIdent in parseFaults(spelling): info.identity = unverifiable(),
     beforeProbe: real.beforeProbe,
     storage: proc (spelling: string; h: WinFileHandle;
                    storage: var FileStorageInfo): Result[void, Cause] =

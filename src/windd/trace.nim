@@ -15,6 +15,21 @@ import errors, openinfo, probetypes
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
+func traceValue*(v: string): string =
+  ## A value as it is written after `key=`: bare, unless it holds whitespace or a
+  ## double quote (an `endpoint=` spelling can), when it is wrapped in double
+  ## quotes with each inner quote doubled. A backslash is never escaped, so a
+  ## Windows path is as it always was.
+  for c in v:
+    if c in Whitespace or c == '"':
+      result = "\""
+      for d in v:
+        if d == '"': result.add "\"\""
+        else: result.add d
+      result.add '"'
+      return
+  v
+
 const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trace file
 
 type
@@ -49,7 +64,7 @@ proc render*(ev: TraceEvent): string =
     # `id` names where the identity came from: fileid, index or none.
     # `evidence` (device endpoints only) names the signal that decided the
     # device kind; it is the last key, absent on file and nul lines.
-    "open role=" & $ev.info.role & " endpoint=" & ev.info.spelling &
+    "open role=" & $ev.info.role & " endpoint=" & traceValue(ev.info.spelling) &
       " kind=" & $ev.info.kind & " unit=" & $int(ev.info.geo.unit) &
       " maxxfer=" & $ev.info.geo.maxTransfer &
       " mode=" & hex8(ev.info.mode) & " attrs=" & hex8(ev.info.attrs) &

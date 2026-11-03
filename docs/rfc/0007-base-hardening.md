@@ -538,7 +538,7 @@ body  = "Kinds 1, 2 and 3. featureWords reads the topic row (src/windd/refusal.n
 [[slice]]
 id    = "w10"
 title = "Wiring audit: the recorded end-to-end gaps"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_errors.nim"
 body  = "Stop plus flush failure through cli (seam marker, answers 3). Identity unreadable at the plan and buffered reopen through the seam exe. Trace values quoted so a space in endpoint= parses (amends RFC-0001's Trace contract and tests/support/trace_parse.nim). A lint holds engine.nim as the only caller of the issuers. The NT-denial hint through win32device has no producer on a host; say so at hintedOnDevice's vector and in the RFC table."
 
@@ -1625,7 +1625,9 @@ Output stays byte-identical except where a slice says so. Per contract:
   lines are produced (`render`), not their text. The golden literals in
   `t_trace.nim` and s0c's decoded transcripts are the oracle and are not
   regenerated. If a slice needs a trace change, it states it and amends the
-  RFC-0001 Trace contract in the same commit.
+  RFC-0001 Trace contract in the same commit. w10 does: a value holding
+  whitespace or a double quote (an `endpoint=` spelling with a space) is
+  quoted, with inner quotes doubled; every other line is as it was.
 - **Exit codes** (`0001` exit table). Adds exit 6 (s2b) and nothing else;
   0-4 keep their meanings. `copyClass` keeps its truth table (3 beats 4;
   flush failure is 3) through s27a's Outcome change.
@@ -1634,7 +1636,13 @@ Output stays byte-identical except where a slice says so. Per contract:
   byte for byte, pinned by s0a's goldens.
 - **Refusals and error text** (`render`, FormatMessage text). Unchanged,
   except s11a1, both for F31: an NTSTATUS error renders as an NTSTATUS, and an
-  NT access denial on a device endpoint gets the elevation hint.
+  NT access denial on a device endpoint gets the elevation hint. That hint has
+  no producer on a host (w10): an unelevated device open is refused at
+  `CreateFileW` with the Win32 code 5 (vectored in `unelevated_errors.ps1`),
+  and no host vector has made a query on the handle that open returned
+  (`queryHandleInfo`) answer `STATUS_ACCESS_DENIED`, so the NT form reaches
+  `hintedOnDevice` only through the unit funnel (`t_low2_win32`, the token's
+  answer supplied).
 - **Summary and progress.** Unchanged (s8 proves the `snprintf` change
   bit-exact or keeps the call).
 

@@ -14,7 +14,7 @@
 ## shrinks the source while windd is copying it. See the last suite for how that
 ## is synchronised.
 
-import std/[os, osproc, strutils, unittest]
+import std/[os, osproc, sequtils, strutils, unittest]
 import ../support/[scratch, spawn]
 
 const
@@ -585,3 +585,73 @@ suite "a dangling link at the target (F103)":
     check r.err.errLines[0] == "windd: opening target " & dp & ": the target names a new stream " &
       "of a symbolic link or junction; windd does not create a stream on a link"
     check not fileExists(victim & ":s")
+
+suite "an identity that cannot be read, through the seam exe (F105)":
+  ## ".noident." (seam build) takes the identity from the handle the open read,
+  ## as a provider that answers no identity query would; no container
+  ## filesystem does. The plan refuses a side whose identity it cannot check,
+  ## and the buffered reopen of a file this run created has no identity to hold
+  ## it to. Both are refusals (exit 1) after the open created the target.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  proc runSeam(args: openArray[string]): ChildRun = runWindd(seamExe, args)
+
+  test "a source with no identity: the plan refuses, exit 1, nothing is written":
+    let sp = scratch("src.noident.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(64 * K))
+    let r = runSeam(@["if=" & sp, "of=" & dp])
+    check r.code == 1
+    check "the source's identity could not be established" in r.err
+    check getFileSize(dp) == 0      # the open created it; the plan refused before a byte moved
+    removeFile(sp)
+    removeFile(dp)
+
+  test "a target with no identity: the plan refuses, exit 1, the created target is reported":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.noident.bin")
+    writeBytes(sp, pattern(64 * K))
+    let r = runSeam(@["if=" & sp, "of=" & dp])
+    check r.code == 1
+    check "the target's identity could not be established" in r.err
+    check getFileSize(dp) == 0
+    removeFile(sp)
+    removeFile(dp)
+
+  test "without the marker the same build copies":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeBytes(sp, pattern(64 * K))
+    check runSeam(@["if=" & sp, "of=" & dp]).code == 0
+    removeFile(sp)
+    removeFile(dp)
+
+  test "a target created with no identity whose unbuffered probe is refused is not reopened":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.noident.probefail.bin")
+    writeBytes(sp, pattern(64 * K))
+    let r = runSeam(@["if=" & sp, "of=" & dp])
+    check r.code == 1
+    check "so it cannot be checked on the buffered reopen" in r.err
+    check "target changed" notin r.err
+    check fileExists(dp) and getFileSize(dp) == 0
+    removeFile(sp)
+    removeFile(dp)
+
+suite "trace values with whitespace are quoted (amends RFC-0001 Trace)":
+  test "a spelling with a space reads back whole from the open line":
+    let sp = scratch("a src with spaces.bin")
+    let dp = scratch("a dst with spaces.bin")
+    writeBytes(sp, pattern(4 * K))
+    let traceFile = scratch("quoted.trace.txt")
+    let r = runWindd(exe, ["if=" & sp, "of=" & dp], env = {"WINDD_TRACE": traceFile})
+    check r.code == 0
+    let opens = readTrace(traceFile).filterIt(it.startsWith("open role="))
+    check opens.len == 2
+    if opens.len == 2:
+      check field(opens[0], "endpoint") == sp
+      check field(opens[1], "endpoint") == dp
+      check field(opens[0], "kind") == "file"
+      check field(opens[1], "id") != ""
+    removeFile(sp)
+    removeFile(dp)

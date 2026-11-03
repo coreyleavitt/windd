@@ -1037,6 +1037,14 @@ The `probe` line is written after a successful zero-access probe and always
 precedes the `open` line of the same role; `devtype` is the device type the
 probe read, as two hex digits. A nul target's `open` line has `kind=null`.
 
+A value that holds whitespace or a double quote (an `endpoint=` spelling with a
+space) is written in double quotes with each inner quote doubled, so `endpoint="my
+file.bin"` reads back as one value; a value without either is written bare, as
+before, and a backslash is never escaped. A reader that splits a line at
+whitespace outside quotes and strips them, undoing the doubling, recovers the
+spelling exactly (RFC-0007 w10; `tests/support/trace_parse.nim` is the reader
+tests use).
+
 `evidence` appears only on device `open` lines, as the last key; file and nul
 lines have no classification to explain, so a fixed placeholder there would be
 noise that a test could mistake for a decision. It names the signal that

@@ -66,6 +66,23 @@ suite "endpoints describe themselves":
     check render(openEv(n.facts)) == "open role=dst endpoint=nul kind=null unit=4096 " &
       "maxxfer=9223372036854775807 mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
 
+suite "values with whitespace are quoted (amends RFC-0001 Trace)":
+  proc openOf(spelling: string): string =
+    render(openEv(OpenInfo(role: rDst, spelling: spelling, kind: ekFile,
+                           geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(512)))))
+  test "a spelling with a space is wrapped in quotes":
+    check openOf("my file.bin").startsWith("open role=dst endpoint=\"my file.bin\" kind=file ")
+  test "a spelling with a tab or a quote is wrapped, the quote doubled":
+    check openOf("a\tb").startsWith("open role=dst endpoint=\"a\tb\" ")
+    check openOf("a\"b").startsWith("open role=dst endpoint=\"a\"\"b\" ")
+  test "a spelling without whitespace is as it was, backslashes included":
+    check openOf("C:\\dir\\f.bin").startsWith("open role=dst endpoint=C:\\dir\\f.bin kind=file ")
+  test "what is rendered reads back to the spelling":
+    for sp in ["my file.bin", "C:\\my dir\\a \"b\" c.bin", "x=y z", "plain"]:
+      let r = parseTraceLine(openOf(sp))
+      check r.get("endpoint") == sp
+      check r.get("kind") == "file"
+
 suite "the other events":
   test "xfer, flush and fault lines":
     check render(TraceEvent(kind: teXfer, size: 65536)) == "xfer size=65536"
@@ -91,12 +108,18 @@ suite "the trace parser":
     let r = parseTraceLine("open role=dst endpoint=a=b.bin kind=file")
     check r.get("endpoint") == "a=b.bin"
     check r.get("kind") == "file"
-  test "a value holding a space cannot be represented: it ends at the space":
-    # The format has no quoting; the tail becomes a bare word, a key with no value.
-    let r = parseTraceLine("open role=dst endpoint=my file.bin kind=file")
-    check r.get("endpoint") == "my"
-    check r.keys == @["role", "endpoint", "file.bin", "kind"]
+  test "a quoted value holding a space reads as one value":
+    let r = parseTraceLine("open role=dst endpoint=\"my file.bin\" kind=file")
+    check r.get("endpoint") == "my file.bin"
+    check r.keys == @["role", "endpoint", "kind"]
     check r.get("kind") == "file"
+  test "inside quotes a doubled quote is one quote, and a backslash is itself":
+    let r = parseTraceLine("open role=dst endpoint=\"C:\\a \"\"b\"\".bin\" kind=file")
+    check r.get("endpoint") == "C:\\a \"b\".bin"
+    check r.get("kind") == "file"
+  test "an unquoted value still ends at whitespace":
+    let r = parseTraceLine("open role=dst endpoint=C:\\dir\\f.bin kind=file")
+    check r.get("endpoint") == "C:\\dir\\f.bin"
   test "a rendered line reads back to the fields it was built from":
     let line = render(TraceEvent(kind: teOpen, info: OpenInfo(
       role: rDst, spelling: "x=y", kind: ekFile, geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(512)),

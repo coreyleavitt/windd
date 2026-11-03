@@ -1,10 +1,10 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 (audit gaps), after the stage 3.5 wiring audit at bd26f3d returned the RFC to `/tdd`   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: 0 of 12, in that order, load-bearing first. Gate-certified and host CI green at bd26f3d (run 41505863547). `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4 and code review.
+- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: w1 to w7 certified and pushed (73 of 78; last certified sha 9584aa4), w8 to w12 remaining, in that order. `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4, host CI at the certified sha and code review.
 - **Audit verdict:** the load-bearing property holds in every build, and its proof is not wired: nothing in the repo runs the full rules sweep (w1), and no canary shows the push lines bind in the shipped build (w2). w3 is a behaviour defect: a failed open-time probe exits 3 for a copy that never started.
-- **Gate:** the repo's `dev.ps1 test tests` runs one canary per rule. The session's scratch gate script added `dev.ps1 rules`, and until w1 nothing else runs it. Its full sweep read 300.7 s at bd26f3d and 335.8 s at 0279a54, the same tree, against a bound of 345 s, and timed out twice at bd26f3d under heavier load, so a gate can fail on load alone until w1 settles the bound; warning and strict rows cost most because each adds an exe build and a unit build. One s10 agent stalled for over an hour with no edits and was stopped, cause unknown; a slice agent with no tree changes after about 25 min gets checked.
-- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w1 onward) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
+- **Gate:** `tools/certify.ps1 <sha>` (a detached worktree, `dev.ps1 test tests`, then `dev.ps1 rules`). w1 made the full sweep part of the gate, with a bound of 1000 s; it read 284 to 462 s across w1 to w7. host.yml's full-sweep step has never run on CI, so the next dispatch must check its time against the job timeout of 110 minutes.
+- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w8 onward) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
 - **Open forks:** none.
 
 ## Grind method
@@ -73,6 +73,11 @@
 - s0c: trace goldens are stored masked in tests/golden/trace/. Regenerate only through `pwsh -NoProfile -File dev.ps1 test tests/support/trace_golden_regen.nim`, and a slice that changes trace text amends the RFC-0001 Trace contract in the same commit.
 
 - Wiring audit, issue #1: a dynamic disk cannot be made on a file-backed VHD here. Windows 11 26100 refuses `convert dynamic` under Mount-DiskImage and diskpart attach, fixed and expandable, MBR and GPT; the windows-2025 runner refuses it under Mount-DiskImage (run 41510062288). `tests/host/span_e2e.ps1` is at 0b2bde5 for any machine with a physical pair, and was reverted because it kept host.yml red. Issue #1's first measurement stays unanswered. Trap: `diskpart /s` stops at the first error, so a `detach vdisk` after a failing line never runs; detach in its own step.
+- w3: for code review: a failed write probe that created a target leaves an empty file with no note, because the note prints only on a stop; the stopped-probe path relies on gate coverage.
+- w4: `openProblem(step, cause, hint)` in inventory.nim takes the hint as text. The real refusing-disk path has no fixture. Tests in `t_compile_rules`' pureTests list may not import elevation, win32 or win32own, and the poison fails only in t_compile_rules, so a change to any test's imports runs it.
+- w5: `readExtents`, `readLayout` and `readDosTarget` live in devdesc.nim over injected calls, because devdesc imports inventory. The extraction saw no red, since its vectors assert the old texts and bounds. The real two-call path stays unproven on a real span: `convert dynamic` is refused on file-backed VHDs on Windows 11 26100 and the windows-2025 runner.
+- w6: `Called[T] = Answer[Result[T, Cause]]` in devquery is the result of a question put to a device. `systemCause` and `messageFor` live in wide.nim, and win32error re-exports `systemCause`. `ntAnswers(status, mayTruncate)` in wincodes admits STATUS_BUFFER_OVERFLOW only for FileFsAttributeInfo; only its pure test proves that, because `ntQueryInfo` has no seam. The invalid-path refusal now reads `<path>: not a valid path: The filename or extension is too long (error 206)`.
+- w7: `setInfoEx[T]` in win32handle is registered for FileEndOfFileInfo only. `devicePlan` and `probePlan` are in openplan. Hand-laid structs with `sdkLayout` rows are in win32types; the SP_DEVICE structs use typed locals with `sizeof` and `offsetOf`, because those buffers are ours and `layout.read` is for untrusted replies.
 
 ## Round 3 decisions (2026-10-31, against d54d53a)
 

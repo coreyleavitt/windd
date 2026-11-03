@@ -573,7 +573,7 @@ body  = "Kind 2. nim.cfg#L13-L15 says no check is turned off outside a named ker
 [[slice]]
 id    = "w15"
 title = "Wiring re-audit: Nt wrappers return NtStatus, and every open hook carries a Cause"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_wincodes.nim"
 body  = "Kind 2. NtStatus (src/windd/wincodes.nim#L14) is lifted by hand from int32 at four sites: win32handle.nim#L83, #L88, win32inventory.nim#L224, #L234, because the wrappers at win32.nim#L209-L225 return int32; win32types imports wincodes (both pure) so the wrappers return NtStatus and a bare less-than-zero test stops compiling. OpenHooks' refuseOpen, refuseProbe and readback (src/windd/win32file.nim#L27, #L29, #L52) return uint32 with 0 as no failure, lifted at #L202, #L279, #L344-L345 with an rb != 0 sentinel at #L343, while w6 gave storage Result[void, Cause] (#L32-L33); give the three the same type, with faults.nim#L220-L238 producing Causes."
 

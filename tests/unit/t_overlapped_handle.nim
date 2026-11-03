@@ -6,9 +6,9 @@
 
 import std/[os, options, unittest]
 import vendor/results
-import windd/[admit, alignedbuf, devquery, endpoint, probe, stop, wide, win32, win32device,
+import windd/[admit, alignedbuf, devquery, endpoint, errors, probe, stop, wide, win32, win32device,
               win32file]
-import ../support/[rawoff, scratch]
+import ../support/[hookcodes, rawoff, scratch]
 
 const
   fileSynchronousIoNonalert = 0x20'u32
@@ -47,7 +47,7 @@ suite "file handles are overlapped":
     let path = scratchFile("c.bin")
     writeFile(path, newString(8192))
     var hooks = realHooks()
-    hooks.refuseOpen = proc (spelling: string): uint32 = 87'u32
+    hooks.refuseOpen = proc (spelling: string): Result[void, Cause] = refusal(87)
     let f = openSourceFile(path, path, hooks = hooks, stop = noStop()).get
     check f.facts.buffered
     check (f.facts.mode and fileSynchronousIoNonalert) == 0

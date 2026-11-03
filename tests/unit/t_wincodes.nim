@@ -3,7 +3,7 @@
 ## replace it.
 
 import std/unittest
-import windd/[errors, win32error, wincodes]
+import windd/[errors, win32, win32error, wincodes]
 
 proc setLastError(code: uint32) {.importc: "SetLastError", stdcall.}
 
@@ -68,3 +68,24 @@ suite "a fixed-size query refuses the truncation warning":
                 0xC0000022'u32, 0xC0000120'u32]:
       for truncating in [true, false]:
         check ntAnswers(NtStatus(raw), truncating) == ntOk(NtStatus(raw))
+
+suite "an Nt wrapper answers an NtStatus":
+  test "its result is read through ntFailed, and a bare sign test no longer compiles":
+    var iosb: IoStatusBlock
+    var info: array[64, byte]
+    let h = WinFileHandle(nil)
+    check compiles(ntFailed(ntQueryInformationFile(h, addr iosb, addr info[0], 64, FileNameInformationClass)))
+    check not compiles(ntQueryInformationFile(h, addr iosb, addr info[0], 64, FileNameInformationClass) < 0)
+    check compiles(ntFailed(ntQueryVolumeInformationFile(h, addr iosb, addr info[0], 64, FileFsDeviceInformationClass)))
+    check not compiles(ntQueryVolumeInformationFile(h, addr iosb, addr info[0], 64, FileFsDeviceInformationClass) < 0)
+    var lh: LinkHandle
+    var oa: ObjectAttributes
+    check not compiles(ntOpenSymbolicLinkObject(addr lh, 0'u32, addr oa) < 0)
+    check compiles(ntFailed(ntOpenSymbolicLinkObject(addr lh, 0'u32, addr oa)))
+
+  test "the lift keeps the bits: an invalid handle answers STATUS_INVALID_HANDLE":
+    var iosb: IoStatusBlock
+    var info: array[64, byte]
+    let s = ntQueryInformationFile(WinFileHandle(nil), addr iosb, addr info[0], 64, FileNameInformationClass)
+    check ntFailed(s)
+    check s == STATUS_INVALID_HANDLE

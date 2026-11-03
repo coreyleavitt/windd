@@ -2,8 +2,8 @@
 
 import std/[os, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, faults, nobuf, stop, win32file]
-import ../support/[rawoff, scratch]
+import windd/[alignedbuf, endpoint, errors, faults, nobuf, stop, win32file]
+import ../support/[hookcodes, rawoff, scratch]
 
 suite "fallback rule":
   test "open and probe fall back on 87 and 50 only":
@@ -46,7 +46,7 @@ suite "the endpoint describes its own buffered fallback (F59)":
     let path = dir / spelling
     writeFile(path, newString(4096))
     var hooks = realHooks()
-    hooks.refuseOpen = proc (s: string): uint32 = 87'u32
+    hooks.refuseOpen = proc (s: string): Result[void, Cause] = refusal(87)
     openSourceFile(path, path, hooks = hooks, stop = noStop()).get
 
   test "the facts carry the fact and the reason, and the notice is built from it":

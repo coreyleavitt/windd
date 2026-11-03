@@ -221,7 +221,7 @@ proc symbolicLinkTarget*(name: string): Result[string, ListFailure] =
                             attributes: OBJ_CASE_INSENSITIVE)
   let step = "reading the link " & name
   var h: LinkHandle
-  let opened = NtStatus(cast[uint32](ntOpenSymbolicLinkObject(addr h, SYMBOLIC_LINK_QUERY, addr oa)))
+  let opened = ntOpenSymbolicLinkObject(addr h, SYMBOLIC_LINK_QUERY, addr oa)
   if ntFailed(opened):
     if opened == STATUS_OBJECT_NAME_NOT_FOUND or opened == STATUS_OBJECT_PATH_NOT_FOUND:
       return ok("")
@@ -231,7 +231,7 @@ proc symbolicLinkTarget*(name: string): Result[string, ListFailure] =
   var target = newSeq[uint16](1024)
   var ts = UnicodeString(maximumLength: uint16(target.len * 2), buffer: addr target[0])
   var need: uint32
-  let queried = NtStatus(cast[uint32](ntQuerySymbolicLinkObject(borrow(owner.get), addr ts, addr need)))
+  let queried = ntQuerySymbolicLinkObject(borrow(owner.get), addr ts, addr need)
   if ntFailed(queried):
     return err(ListFailure(step: step, cause: ntCause("NtQuerySymbolicLinkObject", queried)))
   ok(fromWide(target.toOpenArray(0, int(ts.length div 2) - 1)))

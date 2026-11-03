@@ -11,7 +11,7 @@ include "warnings.inc"
 when defined(winddPure):
   {.error: "impure import in a pure module".}
 
-import win32types
+import win32types, wincodes
 export win32types
 
 {.push stdcall.}
@@ -206,23 +206,31 @@ proc ntQueryInformationFileRaw(h: WinFileHandle; iosb: ptr IoStatusBlock; info: 
                                length: uint32; cls: int32): int32
   {.importc: "NtQueryInformationFile".}
 
-proc ntOpenSymbolicLinkObject*(h: ptr LinkHandle; access: uint32;
-                               attrs: ptr ObjectAttributes): int32
+proc ntOpenSymbolicLinkObjectRaw(h: ptr LinkHandle; access: uint32;
+                                  attrs: ptr ObjectAttributes): int32
   {.importc: "NtOpenSymbolicLinkObject".}
 
-proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
-                                returned: ptr uint32): int32
+proc ntQuerySymbolicLinkObjectRaw(h: LinkHandle; target: ptr UnicodeString;
+                                     returned: ptr uint32): int32
   {.importc: "NtQuerySymbolicLinkObject".}
 
 {.pop.}
 
 proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
-                                   length: uint32; cls: NtFsClass): int32 =
-  ntQueryVolumeInformationFileRaw(h, iosb, info, length, int32(ord(cls)))
+                                   length: uint32; cls: NtFsClass): NtStatus =
+  NtStatus(cast[uint32](ntQueryVolumeInformationFileRaw(h, iosb, info, length, int32(ord(cls)))))
 
 proc ntQueryInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
-                             length: uint32; cls: NtFileClass): int32 =
-  ntQueryInformationFileRaw(h, iosb, info, length, int32(ord(cls)))
+                             length: uint32; cls: NtFileClass): NtStatus =
+  NtStatus(cast[uint32](ntQueryInformationFileRaw(h, iosb, info, length, int32(ord(cls)))))
+
+proc ntOpenSymbolicLinkObject*(h: ptr LinkHandle; access: uint32;
+                               attrs: ptr ObjectAttributes): NtStatus =
+  NtStatus(cast[uint32](ntOpenSymbolicLinkObjectRaw(h, access, attrs)))
+
+proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
+                                returned: ptr uint32): NtStatus =
+  NtStatus(cast[uint32](ntQuerySymbolicLinkObjectRaw(h, target, returned)))
 
 {.push dynlib: "shell32".}
 

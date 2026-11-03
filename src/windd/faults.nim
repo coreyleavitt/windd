@@ -217,13 +217,15 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
           if fileExists(spelling): moveFile(spelling, spelling & ".swapped")
           writeFile(spelling, swapContent)
         except OSError, IOError: discard,
-    refuseOpen: proc (spelling: string): uint32 =
+    refuseOpen: proc (spelling: string): Result[void, Cause] =
       let fs = parseFaults(spelling)
-      if fBlockOpen in fs: blockInSyncCall("blockopen", "pending")
-      elif fNoBuf in fs: uint32(errInvalidParameter)
+      if fBlockOpen in fs:
+        Result[void, Cause].err(systemCause(Win32Code(blockInSyncCall("blockopen", "pending"))))
+      elif fNoBuf in fs: Result[void, Cause].err(systemCause(errInvalidParameter))
       else: real.refuseOpen(spelling),
-    refuseProbe: proc (spelling: string): uint32 =
-      if {fProbeFail, fIoRef} * parseFaults(spelling) != {}: uint32(errInvalidParameter)
+    refuseProbe: proc (spelling: string): Result[void, Cause] =
+      if {fProbeFail, fIoRef} * parseFaults(spelling) != {}:
+        Result[void, Cause].err(systemCause(errInvalidParameter))
       else: real.refuseProbe(spelling),
     probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle =
       if fHangProbe in parseFaults(spelling):
@@ -233,9 +235,9 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
           return hung
       real.probeHandle(spelling, h),
     reprobe: real.reprobe,
-    readback: proc (spelling: string; info: var HandleInfo): uint32 =
+    readback: proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
       result = real.readback(spelling, info)
-      if result == 0 and fNoIdent in parseFaults(spelling): info.identity = unverifiable(),
+      if result.isOk and fNoIdent in parseFaults(spelling): info.identity = unverifiable(),
     beforeProbe: real.beforeProbe,
     storage: proc (spelling: string; h: WinFileHandle;
                    storage: var FileStorageInfo): Result[void, Cause] =

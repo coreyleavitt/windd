@@ -4,7 +4,7 @@
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
 import windd/[admit, endpoint, errors, identity, probe, setback, stop, win32, win32error, win32file, win32handle]
-import ../support/[scratch, teststop]
+import ../support/[hookcodes, scratch, teststop]
 
 proc fresh(name: string): string =
   ## A scratch directory for one test, emptied first and removed at exit with
@@ -182,7 +182,7 @@ suite "the buffered reopen keeps the pin (F54)":
   test "a fresh target whose unbuffered probe is refused falls back and is created":
     let path = fresh("fallback") / "t.bin"
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] = refusal(87)
     let r = openPinned(path, hooks)
     check r.isOk
     check r.get.facts.buffered
@@ -192,7 +192,7 @@ suite "the buffered reopen keeps the pin (F54)":
     let dir = fresh("fallbackswap")
     let path = dir / "t.bin"
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] = refusal(87)
     var opens = 0
     hooks.beforeOpen = proc (spelling: string; role: Role) =
       inc opens
@@ -228,7 +228,7 @@ suite "an open that created the target says so (R4a, F91)":
     let dir = fresh("reopencreated")
     let path = dir / "t.bin"
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] = refusal(87)
     var opens = 0
     hooks.beforeOpen = proc (spelling: string; role: Role) =
       inc opens
@@ -244,12 +244,12 @@ suite "an open that created the target says so (R4a, F91)":
     let path = fresh("reopenstop") / "t.bin"
     let ts = newTestStop()
     var hooks = realHooks()
-    hooks.refuseOpen = proc (spelling: string): uint32 = 87'u32      # the first open is refused
+    hooks.refuseOpen = proc (spelling: string): Result[void, Cause] = refusal(87)      # the first open is refused
     var opens = 0
     hooks.beforeOpen = proc (spelling: string; role: Role) = inc opens
-    hooks.readback = proc (spelling: string; info: var HandleInfo): uint32 =
+    hooks.readback = proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
       ts.trigger()                         # read once, of the reopen's handle
-      995'u32                              # the cancelled call
+      refusal(995)                              # the cancelled call
     let r = openRaw(path, hooks, ts.sig)
     check opens == 2
     check r.isErr
@@ -311,10 +311,10 @@ suite "the buffered reopen of a file whose identity was never read (F105)":
     # identity: the readback hook takes it away.
     let path = fresh("noidreopen") / "t.bin"
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
-    hooks.readback = proc (spelling: string; info: var HandleInfo): uint32 =
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] = refusal(87)
+    hooks.readback = proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
       info.identity = Identity(kind: idUnverifiable)
-      0'u32
+      proceed()
     let r = openTargetFile(path, path, pinOf(path), hooks = hooks, stop = noStop())
     check r.isErr
     check r.error.kind == sbRefused
@@ -404,7 +404,7 @@ suite "the endpoint says whether its open created the file (F106, F87)":
   test "the buffered reopen of a file the first open created still says created":
     let path = fresh("reopenmade") / "t.bin"
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 = 87'u32
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] = refusal(87)
     let r = openPinned(path, hooks)
     check r.isOk
     check r.get.facts.buffered
@@ -432,7 +432,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
   proc refusing(code: uint32; onFirstOpen: proc () {.raises: [CatchableError].} = nil): OpenHooks =
     result = realHooks()
     var opens = 0
-    result.refuseOpen = proc (s: string): uint32 = code
+    result.refuseOpen = proc (s: string): Result[void, Cause] = refusal(code)
     result.beforeOpen = proc (s: string; role: Role) =
       inc opens
       if opens == 1 and onFirstOpen != nil: raceStep: onFirstOpen()
@@ -441,9 +441,9 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     let path = fresh("refusedappeared") / "t.bin"
     var opens, refusals = 0
     var hooks = realHooks()
-    hooks.refuseOpen = proc (s: string): uint32 =
+    hooks.refuseOpen = proc (s: string): Result[void, Cause] =
       inc refusals
-      87'u32
+      refusal(87)
     hooks.beforeOpen = proc (s: string; role: Role) =
       inc opens
       if opens == 1: raceStep: writeFile(path, "KEEP")
@@ -578,9 +578,9 @@ suite "the open table, for what no other test reaches (F96)":
     let path = fresh("pinnednoid") / "t.bin"
     writeFile(path, "DATA")
     var hooks = realHooks()
-    hooks.readback = proc (s: string; info: var HandleInfo): uint32 =
+    hooks.readback = proc (s: string; info: var HandleInfo): Result[void, Cause] =
       info.identity = Identity(kind: idUnverifiable)
-      0'u32
+      proceed()
     let r = openPinned(path, hooks)
     check r.isChanged
     check readFile(path) == "DATA"
@@ -631,9 +631,9 @@ suite "a new stream asks about its file before anything else (F87, F96)":
     var hooks = raceHooks(proc () =
       let (o, c) = execCmdEx("cmd /c mklink \"" & link & "\" \"" & victim & "\"")
       doAssert c == 0, "mklink failed (privilege?): " & o)
-    hooks.refuseOpen = proc (s: string): uint32 =
+    hooks.refuseOpen = proc (s: string): Result[void, Cause] =
       inc refusals
-      0'u32
+      proceed()
     let r = openPinned(link & ":s", hooks)
     check r.isErr
     check r.error.kind == sbRefused
@@ -660,14 +660,14 @@ suite "oflag=sync reaches every open of a target (F96)":
 
   test "the reopen after the open was refused, which repeats the plan":
     var hooks = realHooks()
-    hooks.refuseOpen = proc (s: string): uint32 = 87'u32
+    hooks.refuseOpen = proc (s: string): Result[void, Cause] = refusal(87)
     let f = opened(fresh("wtopen") / "t.bin", true, hooks)
     check f.facts.buffered
     check (f.facts.mode and fileWriteThrough) != 0
 
   test "the reopen after the probe was refused, which pins a new plan":
     var hooks = realHooks()
-    hooks.refuseProbe = proc (s: string): uint32 = 87'u32
+    hooks.refuseProbe = proc (s: string): Result[void, Cause] = refusal(87)
     let f = opened(fresh("wtprobe") / "t.bin", true, hooks)
     check f.facts.buffered
     check (f.facts.mode and fileWriteThrough) != 0

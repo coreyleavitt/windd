@@ -80,12 +80,12 @@ proc ntQueryFile*(h: WinFileHandle; iosb: var IoStatusBlock; info: pointer; leng
   ## NtQueryInformationFile that is safe on an overlapped handle. The raw form, for
   ## a variable-length answer (a name) whose buffer the caller sizes and whose
   ## STATUS_BUFFER_OVERFLOW it reads.
-  settled(h, iosb, NtStatus(cast[uint32](ntQueryInformationFile(h, addr iosb, info, length, cls))), stop)
+  settled(h, iosb, ntQueryInformationFile(h, addr iosb, info, length, cls), stop)
 
 proc ntQueryVolume*(h: WinFileHandle; iosb: var IoStatusBlock; info: pointer; length: uint32;
                     cls: NtFsClass; stop: StopSignal): Answer[NtStatus] =
   ## NtQueryVolumeInformationFile that is safe on an overlapped handle.
-  settled(h, iosb, NtStatus(cast[uint32](ntQueryVolumeInformationFile(h, addr iosb, info, length, cls))), stop)
+  settled(h, iosb, ntQueryVolumeInformationFile(h, addr iosb, info, length, cls), stop)
 
 proc getInfoEx*[T](h: WinFileHandle): Result[T, Cause] =
   ## GetFileInformationByHandleEx for the structure `T`, whose class and size are

@@ -20,13 +20,13 @@ type
     ## The three places where the filesystem can answer an open in a way the
     ## real calls cannot be made to in a test (a redirector that refuses
     ## FILE_FLAG_NO_BUFFERING, one that rejects the sector-size class). Each
-    ## returns 0 to let the real call proceed, or the Win32 error code the
+    ## returns ok to let the real call proceed, or the Cause of the Win32 error the
     ## filesystem "gave". `realHooks` is the only production value; the test
     ## build's faults.nim builds the others. Faults that happen after the open
     ## are not here: they decorate the finished endpoint.
-    refuseOpen*: proc (spelling: string): uint32
+    refuseOpen*: proc (spelling: string): Result[void, Cause]
       ## Before an unbuffered CreateFileW (a buffered open is never refused).
-    refuseProbe*: proc (spelling: string): uint32
+    refuseProbe*: proc (spelling: string): Result[void, Cause]
       ## Before the unbuffered probe's I/O, which happens before the endpoint
       ## exists and so cannot be a decorated I/O.
     storage*: proc (spelling: string; h: WinFileHandle;
@@ -49,21 +49,22 @@ type
       ## The probe an open makes again to tell a dangling link from a leaf that
       ## appeared; a test makes it fail or stop. It is the probe short of its
       ## exit, so the open's own exit stays the one conversion.
-    readback*: proc (spelling: string; info: var HandleInfo): uint32
+    readback*: proc (spelling: string; info: var HandleInfo): Result[void, Cause]
       ## After the open handle's size, attributes, mode and identity are read:
       ## a test replaces what a provider could not have answered (an identity
       ## no query can establish), which no filesystem of a container does. A
-      ## nonzero code is a query of the handle that failed, or that the stop
+      ## failure is a query of the handle that failed, or that the stop
       ## aborted, once the file exists.
 
 proc realHooks*(): OpenHooks =
   OpenHooks(
-    readback: proc (spelling: string; info: var HandleInfo): uint32 = 0,
+    readback: proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
+      Result[void, Cause].ok(),
     probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle = h,
     reprobe: proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
       probeSteps(path, role, stop),
-    refuseOpen: proc (spelling: string): uint32 = 0,
-    refuseProbe: proc (spelling: string): uint32 = 0,
+    refuseOpen: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
+    refuseProbe: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
     storage: proc (spelling: string; h: WinFileHandle;
                    storage: var FileStorageInfo): Result[void, Cause] =
       let got = getInfoEx[FileStorageInfo](h)
@@ -197,9 +198,10 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
         let bw = toWide(facts.streamFile.get)
         facts.baseAttrs = some(getFileAttributesW(addr bw[0]))
       of nOpen:
-        let refused = if buffering == bfBuffered: 0'u32 else: hooks.refuseOpen(spelling)
-        if refused != 0:
-          facts.outcome = some(failed(systemCause(Win32Code(refused)), attempted = false))
+        let refused = if buffering == bfBuffered: Result[void, Cause].ok()
+                      else: hooks.refuseOpen(spelling)
+        if refused.isErr:
+          facts.outcome = some(failed(refused.error, attempted = false))
         else:
           var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
                                        openFlags(plan, buffering == bfBuffered)))
@@ -262,8 +264,8 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
   if iop.isErr: return failed(fatal(iop.error))
   let io = iop.get
   # Decided before any I/O, so a refused write probe leaves nothing behind.
-  var code = hooks.refuseProbe(spelling)
-  if code == 0:
+  let refused = hooks.refuseProbe(spelling)
+  if refused.isOk:
     let ph = if kind == ioWrite: h else: hooks.probeHandle(spelling, h)
     let op = overlappedOp(ph, io)
     var waited = Answer[void].ok()
@@ -275,8 +277,8 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
       if waited.isErr or stop.aborted(r.error.cause):
         return err(Stopped())
       return failed(atPhase(asOpenFailure(r.error), phProbe))
-  if code != 0:
-    return failed(atPhase(inContext(Win32Code(code), opOpen, role, 0, spelling), phProbe))
+  if refused.isErr:
+    return failed(atPhase(inContext(refused.error, opOpen, role, 0, spelling), phProbe))
   answered()
 
 proc probeRead(h: WinFileHandle; role: Role; spelling: string; unit: int;
@@ -340,9 +342,9 @@ proc established(owner: sink Owned[WinFileHandle]; spelling: string; plan: OpenP
   if role == rDst: through(verifyIsFile(h, role, spelling, stop))
   var hi = through(readInfo(h, role, spelling, stop))
   let rb = hooks.readback(spelling, hi)
-  if rb != 0:
-    if stop.aborted(win32Cause(Win32Code(rb))): return err(Stopped())
-    return failed(fatal(inContext(Win32Code(rb), opOpen, role, 0, spelling)))
+  if rb.isErr:
+    if stop.aborted(rb.error): return err(Stopped())
+    return failed(fatal(inContext(rb.error, opOpen, role, 0, spelling)))
   through(settle(afterInfo(plan, hi.identity), role, spelling))     # step 4
   # From here the handle is known, so a refusal carries what it was: the pin
   # for the buffered reopen of what this run opened or created.

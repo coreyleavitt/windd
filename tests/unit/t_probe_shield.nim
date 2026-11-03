@@ -11,7 +11,7 @@
 import std/[os, unittest]
 import vendor/results
 import windd/[admit, endpoint, errors, probe, probetypes, setback, stop, win32file]
-import ../support/[scratch, teststop]
+import ../support/[hookcodes, scratch, teststop]
 
 proc fresh(name: string): string =
   scratchDir("windd-s30b", name)
@@ -28,9 +28,9 @@ suite "the probe's shield (F97)":
     let ts = newTestStop()
     var seen: seq[bool]
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 =
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] =
       seen.add ts.sig.isShielded
-      0'u32
+      proceed()
     let r = openTargetFile(path, path, pinOf(path), ts.sig, hooks = hooks)
     check r.isOk
     check seen == @[true]
@@ -42,9 +42,9 @@ suite "the probe's shield (F97)":
     let ts = newTestStop()
     var seen: seq[bool]
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 =
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] =
       seen.add ts.sig.isShielded
-      0'u32
+      proceed()
     let r = openTargetFile(path, path, pinOf(path), ts.sig, hooks = hooks)
     check r.isOk
     check seen == @[true]
@@ -55,9 +55,9 @@ suite "the probe's shield (F97)":
     let ts = newTestStop()
     var seen: seq[bool]
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 =
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] =
       seen.add ts.sig.isShielded
-      0'u32
+      proceed()
     let r = openSourceFile(path, path, ts.sig, hooks = hooks)
     check r.isOk
     check seen == @[false]
@@ -68,9 +68,9 @@ suite "the probe's shield (F97)":
     let ts = newTestStop()
     var seen: seq[bool]
     var hooks = realHooks()
-    hooks.refuseProbe = proc (spelling: string): uint32 =
+    hooks.refuseProbe = proc (spelling: string): Result[void, Cause] =
       seen.add ts.sig.isShielded
-      0'u32
+      proceed()
     let r = openTargetFile(path, path, pinOf(path), ts.sig,
                            hooks = hooks)
     check r.isOk
@@ -81,7 +81,7 @@ suite "a refused probe is an open failure (RFC-0007 w3)":
   ## whichever probe fails, the failure is the open's: exit 2.
   proc refusing(code: uint32): OpenHooks =
     result = realHooks()
-    result.refuseProbe = proc (spelling: string): uint32 = code
+    result.refuseProbe = proc (spelling: string): Result[void, Cause] = refusal(code)
 
   const lockViolation = 33'u32
 

@@ -4,7 +4,7 @@
 - **Slices:** the fence is the ledger. All 78 done: s-slices 66 of 66, audit slices w1 to w12 12 of 12. Last certified sha 2215daa (full sweep 156 rows, 481 s). `wiring` stays `unproven` until the re-audit closes it.
 - **Audit verdict:** the load-bearing property holds in every build, and its proof is not wired: nothing in the repo runs the full rules sweep (w1), and no canary shows the push lines bind in the shipped build (w2). w3 is a behaviour defect: a failed open-time probe exits 3 for a copy that never started.
 - **Gate:** `tools/certify.ps1 <sha>` (a detached worktree, `dev.ps1 test tests`, then `dev.ps1 rules`). w1 made the full sweep part of the gate, with a bound of 1000 s; it read 284 to 462 s across w1 to w7. host.yml's full-sweep step has never run on CI, so the next dispatch must check its time against the job timeout of 110 minutes.
-- **Resume:** `/wiring-audit docs/rfc/0007-base-hardening.md`. Then DoD item 4 (5% bench against a 9945ae2 build via `bench/checks.ps1 -Against <worktree>in\windd.exe -OtherTree`, at least 5 rounds, at the certified sha), host CI at the certified sha (first run of host.yml's full-sweep step: check its time against the 110-minute job timeout), `/code-review` (2 to 3 rounds), close-out.
+- **Resume:** `/wiring-audit docs/rfc/0007-base-hardening.md`. Then DoD item 4 (5% bench against a 9945ae2 build via `bench/checks.ps1 -Against <worktree>\bin\windd.exe -OtherTree`, at least 5 rounds, at the certified sha), host CI at the certified sha (first run of host.yml's full-sweep step: check its time against the 110-minute job timeout), `/code-review` (2 to 3 rounds), close-out.
 - **Open forks:** none.
 
 ## Grind method

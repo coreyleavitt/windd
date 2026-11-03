@@ -5,7 +5,7 @@
 import std/[options, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, elevation, errors, inventory, spelling]
+import windd/[devdesc, errors, inventory, spelling]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -383,26 +383,15 @@ suite "refusedProblem: why a volume that refused the open stays unmapped":
       "  vol:" & guidC & "  -  opening volume: Access is denied (error 5); " &
       "run from an elevated prompt"
 
-suite "openProblem: a refused disk or interface open carries the elevation hint":
-  proc notElevated(): bool {.nimcall, raises: [].} = false
-  proc elevated(): bool {.nimcall, raises: [].} = true
-
+suite "openProblem: a refused disk or interface open carries the hint it is given":
   let denied = win32Cause(Win32Code(5), "Access is denied")
-  let missing = win32Cause(Win32Code(2), "The system cannot find the file specified")
 
-  test "access denied under a token that is not elevated gets the hint":
-    check openProblem("opening PhysicalDrive2", denied,
-                      elevationHintFor(denied, true, notElevated).get("")) ==
+  test "a hint follows the cause":
+    check openProblem("opening PhysicalDrive2", denied, elevationHint) ==
       "opening PhysicalDrive2: Access is denied (error 5); run from an elevated prompt"
 
-  test "a cause the hint does not speak to reads as it always did":
-    check openProblem("opening PhysicalDrive2", missing,
-                      elevationHintFor(missing, true, notElevated).get("")) ==
-      "opening PhysicalDrive2: The system cannot find the file specified (error 2)"
-
-  test "an elevated token adds none even to a denial":
-    check openProblem("opening", denied,
-                      elevationHintFor(denied, true, elevated).get("")) ==
+  test "no hint reads as it always did":
+    check openProblem("opening", denied, "") ==
       "opening: Access is denied (error 5)"
 
 suite "render: a corrupt driver extent":

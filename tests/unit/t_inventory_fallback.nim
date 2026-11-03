@@ -4,8 +4,9 @@
 ## machine does not have fail in the kernel, not in a stub. Only the token's
 ## answer is supplied, because the container's is elevated.
 
-import std/[strutils, unittest]
+import std/[options, strutils, unittest]
 import vendor/results
+from windd/elevation import elevationHintFor
 import windd/[errors, inventory, win32inventory]
 
 proc notElevated(): bool {.raises: [].} = false
@@ -17,6 +18,25 @@ const
 
 proc readTables(disks: seq[int]): Partitions =
   result = proc (): PartitionTable = partitionTable(disks)
+
+suite "openProblem: what a refused disk or interface open asks the token":
+  let refusal = win32Cause(Win32Code(5), "Access is denied")
+  let gone = win32Cause(Win32Code(2), "The system cannot find the file specified")
+
+  test "access denied under a token that is not elevated gets the hint":
+    check openProblem("opening PhysicalDrive2", refusal,
+                      elevationHintFor(refusal, true, notElevated).get("")) ==
+      "opening PhysicalDrive2: Access is denied (error 5); run from an elevated prompt"
+
+  test "a cause the hint does not speak to reads as it always did":
+    check openProblem("opening PhysicalDrive2", gone,
+                      elevationHintFor(gone, true, notElevated).get("")) ==
+      "opening PhysicalDrive2: The system cannot find the file specified (error 2)"
+
+  test "an elevated token adds none even to a denial":
+    check openProblem("opening", refusal,
+                      elevationHintFor(refusal, true, isElevated).get("")) ==
+      "opening: Access is denied (error 5)"
 
 suite "the fallback keeps what it could not read":
   test "a disk that cannot be opened is a failure, not a skipped disk":

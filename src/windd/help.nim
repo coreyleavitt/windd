@@ -6,7 +6,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/strutils
-import errors, operands
+import errors, operands, progress, trace
 
 {.push raises: [], tags: [].}
 
@@ -33,8 +33,8 @@ const acceptedCommands*: array[1, Doc] = [
   ("list", "list", "list disks and volumes with the disk:N / vol:X spelling to paste (no elevation needed)")]
 
 const documentedEnv*: array[2, tuple[name, text: string]] = [
-  ("WINDD_TRACE=FILE", "append one key=value line per event to FILE"),
-  ("WINDD_PROGRESS_INTERVAL_MS=N", "status=progress interval in milliseconds (default 1000)")]
+  (traceEnv & "=FILE", "append one key=value line per event to FILE"),
+  (progressIntervalEnv & "=N", "status=progress interval in milliseconds (default 1000)")]
 
 proc render(d: Doc): string =
   "  " & alignLeft(d.name, 20) & " " & d.text & "\n"

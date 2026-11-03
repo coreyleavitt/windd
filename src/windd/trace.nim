@@ -15,6 +15,8 @@ import errors, openinfo, probetypes
 
 proc hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 
+const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trace file
+
 type
   TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault
 

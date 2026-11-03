@@ -531,7 +531,7 @@ body  = "Kind 2. CopyPlan.unit and roundUp, floorTo, ceilTo take Unit (src/windd
 [[slice]]
 id    = "w9"
 title = "Wiring audit: one text for each fact"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "Kinds 1, 2 and 3. featureWords reads the topic row (src/windd/refusal.nim#L127 against #L74). --transfer-size's row stops claiming a multiple of the sector size (src/windd/operands.nim#L320 against #L473-L477, RFC-0001 rounds up). One const per environment variable, read by help and by the reader (src/windd/help.nim#L35-L37, src/windd/tracewriter.nim#L40, src/windd/cli.nim#L194, src/windd/progress.nim#L35). skipGiven's comment says what it stores (src/windd/operands.nim#L93, #L562). rfcTraceKinds covers the open lines' kind and evidence (tests/unit/t_trace.nim#L109-L125). Each text change is stated."
 

@@ -3,7 +3,7 @@
 
 import std/[options, os, sets, strutils, unittest]
 import vendor/results
-import windd/[help, operands, plan, probetypes, refusal]
+import windd/[help, operands, plan, probetypes, progress, refusal, trace]
 
 const
   KiB = 1024'i64
@@ -740,6 +740,19 @@ suite "not-yet-supported features":
     check unnamedFeatures(helpText.replace("Pipes and character", "Character")) == @[fPipe]
     check unnamedFeatures(helpText.replace("Writing to a disk", "Writing to a volume")) ==
       @[fDeviceTarget]
+
+  test "a refusal for a feature names the topic its row states":
+    for f in Feature:
+      let words = render(refusal(Why(kind: wFeature, feature: f, operand: "x")))
+      check ("planned: " & featureInfo[f].rfc & ", " & featureInfo[f].topic & ")") in words
+
+  test "the transfer size row says the size is rounded up, as RFC-0001 plans":
+    check switchRows[swTransferSize].text.contains("rounded up")
+    check not switchRows[swTransferSize].text.contains("a multiple of")
+
+  test "help documents each environment variable under the name its reader uses":
+    check documentedEnv[0].name.startsWith(traceEnv & "=")
+    check documentedEnv[1].name.startsWith(progressIntervalEnv & "=")
 
   test "a missing if= or of= reads the table":
     check missingOperand(fStdin, "if") ==

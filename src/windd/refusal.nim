@@ -124,7 +124,8 @@ func featureWords(why: Why): string =
     let info = featureInfo[why.feature]
     case why.feature
     of fStdin, fStdout:
-      "'-' (standard streams) is not supported yet (planned: " & info.rfc & ", streams)"
+      "'-' (standard streams) is not supported yet (planned: " & info.rfc & ", " &
+        info.topic & ")"
     of fDeviceTarget, fPipe:
       info.what & " (planned: " & info.rfc & ", " & info.topic & "): " & why.operand
   else: ""

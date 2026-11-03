@@ -191,7 +191,7 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
 
   # Copy.
   let started = getMonoTime()
-  var prog = initProgress(intervalFromMs(getEnv("WINDD_PROGRESS_INTERVAL_MS")))
+  var prog = initProgress(intervalFromMs(getEnv(progressIntervalEnv)))
   var seen = 0'i64
   let width = consoleWidth(sErr)
   var obs: Observer

@@ -1,1 +1,1 @@
-windd: '-' (standard streams) is not supported yet (planned: RFC-0006, streams)
+windd: '-' (standard streams) is not supported yet (planned: RFC-0006, streams and images)

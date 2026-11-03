@@ -60,7 +60,7 @@ proc appendToTrace(line: string) {.raises: [], gcsafe.} =
   ## so it stays outside the Tracer. The line's format is not decided here:
   ## `render` owns it, as for every other event.
   try:
-    let path = getEnv("WINDD_TRACE")
+    let path = getEnv(traceEnv)
     if path.len == 0 or traceTargetRefused(path): return
     var f: File
     if open(f, path, fmAppend):

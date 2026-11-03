@@ -469,7 +469,7 @@ suite "refusals":
         check fileExists(dp) == existing
         if existing: check readFile(dp) == pattern(777, 5)
     # Streams are RFC-0006's, on either side.
-    let std = "'-' (standard streams) is not supported yet (planned: RFC-0006, streams)"
+    let std = "'-' (standard streams) is not supported yet (planned: RFC-0006, streams and images)"
     for args in [@["if=-", "of=" & dp], @["if=" & sp, "of=-"]]:
       let r = run(args)
       check r.code == 1

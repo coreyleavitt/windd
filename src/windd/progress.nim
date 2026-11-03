@@ -23,6 +23,8 @@ import summary
 
 {.push raises: [], tags: [].}
 
+const progressIntervalEnv* = "WINDD_PROGRESS_INTERVAL_MS"  ## overrides the status=progress interval
+
 type Progress* {.requiresInit.} = object
   intervalNs: int64
   nextNs: int64         # elapsed at which the next line is due

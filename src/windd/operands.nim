@@ -90,7 +90,7 @@ type
     ## one is read have been applied, so none of them survives the parse.
     src*, dst*: string
     ibs*, obs*: int64              # bytes; bs= sets both
-    skipGiven*: int64              # skip= as typed: the skip warning names it
+    skipGiven*: int64              # the skip count parsed, before the unit multiply; the warning prints it
     srcOff*: Pos[spSrc]
     dstOff*: Pos[spDst]
     count*: Option[int64]          # bytes; none: to the end of the source
@@ -317,7 +317,7 @@ type SwitchRow* = object
 const switchRows*: array[Switch, SwitchRow] = [
   swTransferSize: SwitchRow(usage: "[--transfer-size=N]", name: "--transfer-size=N",
                             example: "--transfer-size=65536", valued: true,
-                            text: "I/O transfer size in bytes (a multiple of the sector size)"),
+                            text: "I/O transfer size in bytes (rounded up to the sector size)"),
   swHelp: SwitchRow(name: "--help", example: "--help", text: "show this text"),
   swVersion: SwitchRow(name: "--version", example: "--version", text: "show the version")]
 

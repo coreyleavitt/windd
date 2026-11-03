@@ -37,7 +37,7 @@ proc newTracer*(path: string): Tracer =
   ## A refused target (`traceTargetRefused`) gives a silent tracer, as no path does.
   Tracer(path: if traceTargetRefused(path): "" else: path)
 
-proc tracerFromEnv*(): Tracer = newTracer(getEnv("WINDD_TRACE"))
+proc tracerFromEnv*(): Tracer = newTracer(getEnv(traceEnv))
 
 type TraceSink* = proc (line: string) {.raises: [], gcsafe.}
   ## Where a rendered line goes.

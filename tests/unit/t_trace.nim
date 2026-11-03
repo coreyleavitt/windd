@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[endpoint, errors, nullendpoint, probetypes, trace]
+import windd/[endpoint, errors, nullendpoint, openinfo, probetypes, trace]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -114,6 +114,34 @@ proc rfcTraceKinds(): seq[string] =
     for line in readFile(f).splitLines:
       if line.startsWith("probe role="):
         return parseTraceLine(line).get("kind").split('|')
+
+proc rfcOpenWords(key: string): seq[string] =
+  ## The `|` words after `key=` across the `open` lines of RFC-0001's Trace contract.
+  let dir = currentSourcePath().parentDir.parentDir.parentDir / "docs" / "rfc"
+  for f in walkFiles(dir / "0001-*.md"):
+    if f.endsWith(".handoff.md"): continue
+    for line in readFile(f).splitLines:
+      if line.startsWith("open role="):
+        let r = parseTraceLine(line)
+        if key in r.keys:
+          for w in r.get(key).split('|'):
+            if w notin result: result.add w
+
+suite "RFC-0001 open line word lists":
+  test "kind names exactly the members of EndpointKind":
+    let doc = rfcOpenWords("kind")
+    check doc.len > 0
+    for k in EndpointKind:
+      check $k in doc
+    for w in doc:
+      check w in EndpointKind.mapIt($it)
+  test "evidence names exactly the members of Evidence":
+    let doc = rfcOpenWords("evidence")
+    check doc.len > 0
+    for e in Evidence:
+      check $e in doc
+    for w in doc:
+      check w in Evidence.mapIt($it)
 
 suite "RFC-0001 Trace kind list":
   test "it names exactly the members of ObjectKind":

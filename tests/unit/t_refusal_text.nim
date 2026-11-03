@@ -43,7 +43,7 @@ suite "admission refusals read as they always have":
 suite "spelling refusals read as they always have":
   test "each malformed spelling":
     check spellingRefusal("-") ==
-      "'-' (standard streams) is not supported yet (planned: RFC-0006, streams)"
+      "'-' (standard streams) is not supported yet (planned: RFC-0006, streams and images)"
     check spellingRefusal("disk:x") ==
       "bad disk number in 'disk:x' (expected disk:N, e.g. disk:0)"
     check spellingRefusal("DISK:12345") ==

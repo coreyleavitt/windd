@@ -31,7 +31,7 @@ Operands:
   status=progress      show progress on stderr
   status=noxfer        omit the final transfer line
   status=none          print nothing but errors
-  --transfer-size=N    I/O transfer size in bytes (a multiple of the sector size)
+  --transfer-size=N    I/O transfer size in bytes (rounded up to the sector size)
   --help               show this text
   --version            show the version
 

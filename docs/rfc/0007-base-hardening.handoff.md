@@ -1,10 +1,10 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 (audit gaps), after the stage 3.5 wiring audit at bd26f3d returned the RFC to `/tdd`   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: w1 to w7 certified and pushed (73 of 78; last certified sha 9584aa4), w8 to w12 remaining, in that order. `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4, host CI at the certified sha and code review.
+- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: w1 to w9 certified and pushed (75 of 78; last certified sha 200cf1f), w10 committed at b40f94f, w11 and w12 remaining. `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4, host CI at the certified sha and code review.
 - **Audit verdict:** the load-bearing property holds in every build, and its proof is not wired: nothing in the repo runs the full rules sweep (w1), and no canary shows the push lines bind in the shipped build (w2). w3 is a behaviour defect: a failed open-time probe exits 3 for a copy that never started.
 - **Gate:** `tools/certify.ps1 <sha>` (a detached worktree, `dev.ps1 test tests`, then `dev.ps1 rules`). w1 made the full sweep part of the gate, with a bound of 1000 s; it read 284 to 462 s across w1 to w7. host.yml's full-sweep step has never run on CI, so the next dispatch must check its time against the job timeout of 110 minutes.
-- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w8 onward) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
+- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w11 onward, after certifying w10) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
 - **Open forks:** none.
 
 ## Grind method
@@ -78,6 +78,8 @@
 - w5: `readExtents`, `readLayout` and `readDosTarget` live in devdesc.nim over injected calls, because devdesc imports inventory. The extraction saw no red, since its vectors assert the old texts and bounds. The real two-call path stays unproven on a real span: `convert dynamic` is refused on file-backed VHDs on Windows 11 26100 and the windows-2025 runner.
 - w6: `Called[T] = Answer[Result[T, Cause]]` in devquery is the result of a question put to a device. `systemCause` and `messageFor` live in wide.nim, and win32error re-exports `systemCause`. `ntAnswers(status, mayTruncate)` in wincodes admits STATUS_BUFFER_OVERFLOW only for FileFsAttributeInfo; only its pure test proves that, because `ntQueryInfo` has no seam. The invalid-path refusal now reads `<path>: not a valid path: The filename or extension is too long (error 206)`.
 - w7: `setInfoEx[T]` in win32handle is registered for FileEndOfFileInfo only. `devicePlan` and `probePlan` are in openplan. Hand-laid structs with `sdkLayout` rows are in win32types; the SP_DEVICE structs use typed locals with `sizeof` and `offsetOf`, because those buffers are ours and `layout.read` is for untrusted replies.
+- w8: `CopyPlan.unit` and DiskInfo's sector and transfer fields are typed (`Unit`, `Option[Unit]`, `Option[TransferLimit]`); build them with those, not ints.
+- w9: the env-var names are `traceEnv` (trace.nim) and `progressIntervalEnv` (progress.nim); help builds its list from them. The `-` refusal now ends `(planned: RFC-0006, streams and images)`, and the --transfer-size row says `(rounded up to the sector size)`. tests/unit/t_operands.nim is CRLF in the live tree.
 
 ## Round 3 decisions (2026-10-31, against d54d53a)
 

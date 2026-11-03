@@ -370,11 +370,16 @@ sdkLayout(DeviceNumber, partitionNumber, 8, 4)
 
 const dwordMax = 0xFFFFFFFF'i64
 
+func boundedTo(cap: int64; unit: Unit): int =
+  ## The largest multiple of the unit within cap: the one rounding every
+  ## transfer bound shares.
+  int(cap div unit * int64(unit))
+
 func dwordBound*(unit: Unit): int =
   ## ReadFile and WriteFile take the length as a DWORD, so one call moves at
   ## most 0xFFFFFFFF bytes: the largest multiple of the unit within that. The
   ## one spelling of it, for a file open and for a device with no adapter limit.
-  int(dwordMax div unit * int64(unit))
+  boundedTo(dwordMax, unit)
 
 func deviceMaxTransfer*(limits: AdapterLimits; pageSize: int; unit: Unit): int =
   ## The largest single ReadFile for a device: the adapter's
@@ -391,4 +396,4 @@ func deviceMaxTransfer*(limits: AdapterLimits; pageSize: int; unit: Unit): int =
     cap = min(cap, int64(mtl))
   if mpp != 0 and int64(mpp) != dwordMax:
     cap = min(cap, int64(mpp) * int64(pageSize))
-  int(cap div unit * int64(unit))
+  boundedTo(cap, unit)

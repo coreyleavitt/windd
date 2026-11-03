@@ -582,7 +582,7 @@ id    = "w16"
 title = "Wiring re-audit: Unit reaches the transfer bound and the probes, and the bound has one computation"
 state = "done"
 gate  = "tests/unit/t_devicecap.nim"
-body  = "Kinds 1 and 2. adapterMaxTransfer's doc says it is the one place maxTransfer is computed (src/windd/devquery.nim#L157-L165), but the file open spells the DWORD bound again at src/windd/win32file.nim#L364; it calls deviceMaxTransfer (devdesc.nim#L353) with no adapter limits, or both read one dwordBound(unit). adapterMaxTransfer (devquery.nim#L157, #L188), deviceMaxTransfer and issueProbe, probeRead, probeWrite, probeUnbuffered (win32file.nim#L255, #L282, #L288, #L303) take unit: int, erased at win32device.nim#L118, win32inventory.nim#L127 and win32file.nim#L356; they take Unit, and the allocation is the one erasure. win32inventory.nim#L45 spells FILE_DEVICE_DISK again beside devdesc's table (devdesc.nim#L2-L3, #L33); an isDiskType beside isCdromType is read at win32inventory.nim#L181."
+body  = "Kinds 1 and 2. adapterMaxTransfer's doc says it is the one place maxTransfer is computed (src/windd/devquery.nim#L157-L165), but the file open spells the DWORD bound again at src/windd/win32file.nim#L364; it calls deviceMaxTransfer (devdesc.nim#L353) with no adapter limits, or both read one dwordBound(unit). adapterMaxTransfer (devquery.nim#L157, #L188), deviceMaxTransfer and issueProbe, probeRead, probeWrite, probeUnbuffered (win32file.nim#L255, #L282, #L288, #L303) take unit: int, erased at win32device.nim#L118, win32inventory.nim#L127 and win32file.nim#L356; they take Unit, and the probe path erases it twice, for the transfer length passed to startWin32Io (win32file.nim#L273) and for the allocation (#L321). win32inventory.nim#L45 spells FILE_DEVICE_DISK again beside devdesc's table (devdesc.nim#L2-L3, #L33); an isDiskType beside isCdromType is read at win32inventory.nim#L181."
 
 [[slice]]
 id    = "w17"
@@ -615,7 +615,7 @@ body  = "Kind 7 and kind 2, on the load-bearing property. Rule table row 2 (#L74
 [[slice]]
 id    = "w21"
 title = "Wiring re-audit 2: one bound function, and help's stream line reads the planned-RFC table"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "Kind 2. w16 made dwordBound (src/windd/devdesc.nim#L372-L376) the one spelling of the DWORD bound, but deviceMaxTransfer (#L378-L390) repeats its rounding (`cap div unit * int64(unit)`) instead of calling it; the two agree only by test (tests/unit/t_devicecap.nim#L51). Give devdesc one func that bounds a cap to a multiple of the unit and have both read it. w18 made featureInfo's rfc the one spelling of a planned RFC, but help.nim#L87 still writes `(planned: RFC-0006)` by hand inside buildHelp's literal, and t_operands.nim#L733-L736 holds it with a second hand copy. Build that line from featureInfo[fStdin].rfc and build the test's expected lines from the table too. Also correct w16's body wording: the probe path erases Unit to int twice (src/windd/win32file.nim#L273 for the transfer length and #L321 for the allocation), not once."
 

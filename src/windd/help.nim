@@ -84,8 +84,8 @@ Endpoints:
   vol:{GUID}          \\?\Volume{GUID}, a source only
   \\.\PhysicalDriveN, \\.\X:, \\?\Volume{GUID}   also accepted as sources
   A bare `X:` is refused (a drive-relative path); use vol:X.
-  `-` (standard streams) is not supported yet (planned: RFC-0006).
 """
+  result.add "  `-` (standard streams) is not supported yet (planned: " & $featureInfo[fStdin].rfc & ").\n"
   result.add "\n" & notSupportedText
   result.add """
 

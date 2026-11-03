@@ -1,10 +1,10 @@
 # RFC-0007 base hardening — handoff
 
 - **Stage:** 3 (audit gaps), after the stage 3.5 wiring audit at bd26f3d returned the RFC to `/tdd`   •   **Round:** architecture closed after round 4
-- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: w1 to w9 certified and pushed (75 of 78; last certified sha 200cf1f), w10 committed at b40f94f, w11 and w12 remaining. `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4, host CI at the certified sha and code review.
+- **Slices:** the fence is the ledger. s-slices: 66 of 66 committed, through s28. Audit slices w1 to w12: w1 to w11 certified and pushed (77 of 78; last certified sha 40c3058), w12 in progress. `wiring` stays `unproven`: re-run `/wiring-audit` after w12, then DoD item 4, host CI at the certified sha and code review.
 - **Audit verdict:** the load-bearing property holds in every build, and its proof is not wired: nothing in the repo runs the full rules sweep (w1), and no canary shows the push lines bind in the shipped build (w2). w3 is a behaviour defect: a failed open-time probe exits 3 for a copy that never started.
 - **Gate:** `tools/certify.ps1 <sha>` (a detached worktree, `dev.ps1 test tests`, then `dev.ps1 rules`). w1 made the full sweep part of the gate, with a bound of 1000 s; it read 284 to 462 s across w1 to w7. host.yml's full-sweep step has never run on CI, so the next dispatch must check its time against the job timeout of 110 minutes.
-- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w11 onward, after certifying w10) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
+- **Resume:** `/loop implement the next unimplemented RFC-0007 slice (w12) with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`
 - **Open forks:** none.
 
 ## Grind method
@@ -80,6 +80,8 @@
 - w7: `setInfoEx[T]` in win32handle is registered for FileEndOfFileInfo only. `devicePlan` and `probePlan` are in openplan. Hand-laid structs with `sdkLayout` rows are in win32types; the SP_DEVICE structs use typed locals with `sizeof` and `offsetOf`, because those buffers are ours and `layout.read` is for untrusted replies.
 - w8: `CopyPlan.unit` and DiskInfo's sector and transfer fields are typed (`Unit`, `Option[Unit]`, `Option[TransferLimit]`); build them with those, not ints.
 - w9: the env-var names are `traceEnv` (trace.nim) and `progressIntervalEnv` (progress.nim); help builds its list from them. The `-` refusal now ends `(planned: RFC-0006, streams and images)`, and the --transfer-size row says `(rounded up to the sector size)`. tests/unit/t_operands.nim is CRLF in the live tree.
+- w10: `traceValue` in trace.nim quotes an `endpoint=` value holding whitespace or a quote (inner quotes doubled, backslashes untouched); tests/support/trace_parse.nim unquotes. New seam marker `.noident.` makes identity unreadable. tests/unit/t_issuer_callers.nim holds engine.nim as the only issuer caller. The NT-denial hint has no host producer, stated in the RFC. A text change must run every test asserting that text: the gate caught t_operands' spaced-endpoint check, fixed at bafcae5.
+- w11: every routine in openplan, inventory, trace, help and progress is a func except `help.buildHelp`, which reads module-level lets. Source-text lints in t_compile_rules (`globalVarProblems`, `strayConfigProblems`, `unitFlagProblems`) are proven by vectors and a mutated real source, not rules.list rows. `WINDD_UNIT_FLAGS` (no -d:release) drives unit roots. The full sweep read 309 s.
 
 ## Round 3 decisions (2026-10-31, against d54d53a)
 

@@ -605,6 +605,20 @@ state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 7. DoD item 3 (#L739-L742) and the Help and Refusals contract bullets omit s16 (help), w6 (refusal-spelling-invalid-path, error 206) and w9 (help --transfer-size, refusal-spelling-stdio), all visible in git log of tests/golden. RFC-0001 Listing's DiskInfo sketch (docs/rfc/0001-copy-engine.md#L930-L944) predates w8 (src/windd/inventory.nim#L83-L116). 0006's body (docs/rfc/0006-streams-and-images.md#L25) puts the - sentence in notSupportedText (it is help.nim#L88) and missingOperand in operands.nim (it is refusal.nim#L85-L88); 0002's fDeviceTarget retirement (docs/rfc/0002-device-writes.md#L53) omits help.nim#L83-L86, operands.nim#L293, admit.nim#L27-L32 and cli.nim#L123-L133. The Gating cell for F96 (#L626) still says partly landed; 0001-review.md#L375 still counts 6 deferred to 0007, all fixed."
 
+[[slice]]
+id    = "w20"
+title = "Wiring re-audit 2: a pure module's top-level statements are held, and every exemption names a pure module"
+state = "pending"
+gate  = "tests/unit/t_compile_rules.nim"
+body  = "Kind 7 and kind 2, on the load-bearing property. Rule table row 2 (#L742) says a pure module has no side effect, but its three holds see only routines: the push and func bind procs, routineProblems (tests/unit/t_compile_rules.nim#L716-L732) reads proc and iterator lines, and globalVarProblems (#L1168-L1176) reads var lines. A column-0 statement in a pure module (an `echo`, a bare call) runs at module init and compiles in every build; nothing refuses it. Add a lint over every poison module: each column-0 line is a declaration (import, include, export, type, const, let, proc, func, iterator, template, macro, when, a pragma line, or a continuation of one), proven by a vector and a mutated real source, applied beside routineProblems (#L2111-L2127). Row 2's cells name it. Also: the funcExempt stale-entry check (#L730-L732) runs inside the per-poison-row loop (#L2116-L2118), so an entry naming a module outside the pure set is never checked; assert every funcExempt module is a poison module. And routineProblems accepts `iterator ... {.noSideEffect.}` (#L727, used at src/windd/plan.nim#L149) on the assumption the compiler holds it; prove that with a rejected fixture (an iterator marked noSideEffect that echoes) in an existing block."
+
+[[slice]]
+id    = "w21"
+title = "Wiring re-audit 2: one bound function, and help's stream line reads the planned-RFC table"
+state = "pending"
+gate  = "tests/unit/t_devicecap.nim"
+body  = "Kind 2. w16 made dwordBound (src/windd/devdesc.nim#L372-L376) the one spelling of the DWORD bound, but deviceMaxTransfer (#L378-L390) repeats its rounding (`cap div unit * int64(unit)`) instead of calling it; the two agree only by test (tests/unit/t_devicecap.nim#L51). Give devdesc one func that bounds a cap to a multiple of the unit and have both read it. w18 made featureInfo's rfc the one spelling of a planned RFC, but help.nim#L87 still writes `(planned: RFC-0006)` by hand inside buildHelp's literal, and t_operands.nim#L733-L736 holds it with a second hand copy. Build that line from featureInfo[fStdin].rfc and build the test's expected lines from the table too. Also correct w16's body wording: the probe path erases Unit to int twice (src/windd/win32file.nim#L273 for the transfer length and #L321 for the allocation), not once."
+
 +++
 
 # RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land

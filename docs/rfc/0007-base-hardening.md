@@ -580,7 +580,7 @@ body  = "Kind 2. NtStatus (src/windd/wincodes.nim#L14) is lifted by hand from in
 [[slice]]
 id    = "w16"
 title = "Wiring re-audit: Unit reaches the transfer bound and the probes, and the bound has one computation"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "Kinds 1 and 2. adapterMaxTransfer's doc says it is the one place maxTransfer is computed (src/windd/devquery.nim#L157-L165), but the file open spells the DWORD bound again at src/windd/win32file.nim#L364; it calls deviceMaxTransfer (devdesc.nim#L353) with no adapter limits, or both read one dwordBound(unit). adapterMaxTransfer (devquery.nim#L157, #L188), deviceMaxTransfer and issueProbe, probeRead, probeWrite, probeUnbuffered (win32file.nim#L255, #L282, #L288, #L303) take unit: int, erased at win32device.nim#L118, win32inventory.nim#L127 and win32file.nim#L356; they take Unit, and the allocation is the one erasure. win32inventory.nim#L45 spells FILE_DEVICE_DISK again beside devdesc's table (devdesc.nim#L2-L3, #L33); an isDiskType beside isCdromType is read at win32inventory.nim#L181."
 

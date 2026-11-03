@@ -115,7 +115,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   let unit = unitOpt.get
 
   # The adapter's limits; where it does not answer, only the DWORD bound.
-  let maxXfer = ?adapterMaxTransfer(h, int(unit), stop)
+  let maxXfer = ?adapterMaxTransfer(h, unit, stop)
 
   let infoQuery = ?queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   # The NT form of an access denial (STATUS_ACCESS_DENIED) has no producer on a

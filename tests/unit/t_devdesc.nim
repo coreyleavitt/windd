@@ -3,7 +3,7 @@
 ## field the driver did not return is absent, never 0.
 
 import std/[options, unittest]
-import windd/[devdesc, inventory]
+import windd/[devdesc, inventory, units]
 
 proc put32(b: var seq[byte]; off: int; v: uint32) =
   for i in 0 ..< 4: b[off + i] = byte((v shr (8 * i)) and 0xFF)
@@ -120,8 +120,8 @@ suite "STORAGE_ADAPTER_DESCRIPTOR":
     check empty.maxPhysicalPages.isNone
   test "a truncated reply caps the transfer as a failed query does":
     let b = fixture()
-    check deviceMaxTransfer(parseAdapterDescriptor(b, 8), 4096, 512) ==
-          deviceMaxTransfer(AdapterLimits(), 4096, 512)
+    check deviceMaxTransfer(parseAdapterDescriptor(b, 8), 4096, Unit(512)) ==
+          deviceMaxTransfer(AdapterLimits(), 4096, Unit(512))
   test "a driver that reports 0 stays 0, which deviceMaxTransfer reads as unbounded":
     var b = fixture()
     put32(b, 8, 0)

@@ -10,7 +10,7 @@
 
 import std/[options, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, stop, wide, win32]
+import windd/[devquery, endpoint, stop, units, wide, win32]
 import ../support/scratch
 
 const
@@ -45,10 +45,10 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     defer: discard closeHandle(h)
     var buf: array[64, byte]
     check queryProperty(h, StorageAdapterProperty, buf, noStop()).get.isErr
-    let m = adapterMaxTransfer(h, 512, noStop())
+    let m = adapterMaxTransfer(h, Unit(512), noStop())
     check m.isOk
     check m.get == dwordBound
-    check adapterMaxTransfer(h, 512) == dwordBound
+    check adapterMaxTransfer(h, Unit(512)) == dwordBound
 
   test "the stop-less ioctl and property query report the refusal as themselves":
     let h = openPlain("stopless")

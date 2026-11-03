@@ -11,7 +11,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, inventory, layout, wincodes
+import errors, inventory, layout, units, wincodes
 from win32types import sdkLayout
 
 {.push raises: [], tags: [].}
@@ -23,6 +23,7 @@ type
     dtPipe, dtNull, dtCdrom, dtStorage, dtChar
 
 const
+  fileDeviceDisk = 0x07'u32
   fileDeviceCdRom = 0x02'u32
   fileDeviceCdRomFileSystem = 0x03'u32
   fileDeviceDvd = 0x33'u32
@@ -30,7 +31,7 @@ const
   fileDeviceNamedPipe = 0x11'u32
   # Disk, volume, partition, CD or DVD, or a filesystem (the research rule's
   # set: docs/research/0001-endpoint-classification.md), besides the CD types.
-  storageTypes = [0x07'u32, 0x24, 0x1F, 0x2D, 0x08, 0x09, 0x14]
+  storageTypes = [fileDeviceDisk, 0x24, 0x1F, 0x2D, 0x08, 0x09, 0x14]
 
 func deviceTypeClass*(deviceType: uint32): DeviceTypeClass =
   ## The one table: FileFsDeviceInformation's DeviceType, classified.
@@ -41,6 +42,9 @@ func deviceTypeClass*(deviceType: uint32): DeviceTypeClass =
   elif deviceType in [fileDeviceCdRom, fileDeviceCdRomFileSystem, fileDeviceDvd]: dtCdrom
   elif deviceType in storageTypes: dtStorage
   else: dtChar
+
+func isDiskType*(deviceType: uint32): bool =
+  deviceType == fileDeviceDisk
 
 func isCdromType*(deviceType: uint32): bool =
   deviceTypeClass(deviceType) == dtCdrom
@@ -350,7 +354,15 @@ sdkLayout(DeviceNumber, deviceType, 0, 4)
 sdkLayout(DeviceNumber, deviceNumber, 4, 4)
 sdkLayout(DeviceNumber, partitionNumber, 8, 4)
 
-func deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
+const dwordMax = 0xFFFFFFFF'i64
+
+func dwordBound*(unit: Unit): int =
+  ## ReadFile and WriteFile take the length as a DWORD, so one call moves at
+  ## most 0xFFFFFFFF bytes: the largest multiple of the unit within that. The
+  ## one spelling of it, for a file open and for a device with no adapter limit.
+  int(dwordMax div unit * int64(unit))
+
+func deviceMaxTransfer*(limits: AdapterLimits; pageSize: int; unit: Unit): int =
   ## The largest single ReadFile for a device: the adapter's
   ## min(MaximumTransferLength, MaximumPhysicalPages * page size), then the
   ## DWORD bound every ReadFile has, rounded down to a multiple of the unit.
@@ -358,12 +370,11 @@ func deviceMaxTransfer*(limits: AdapterLimits; pageSize, unit: int): int =
   ## unknown, and unknown means unbounded, exactly as when the whole query
   ## fails: the transfer is then limited only by the DWORD bound, and the
   ## device driver splits what the adapter cannot take.
-  const dwordBound = 0xFFFFFFFF'u32
-  var cap = int64(dwordBound)
+  var cap = dwordMax
   let mtl = limits.maxTransferLength.get(0)
   let mpp = limits.maxPhysicalPages.get(0)
-  if mtl != 0 and mtl != dwordBound:
+  if mtl != 0 and int64(mtl) != dwordMax:
     cap = min(cap, int64(mtl))
-  if mpp != 0 and mpp != dwordBound:
+  if mpp != 0 and int64(mpp) != dwordMax:
     cap = min(cap, int64(mpp) * int64(pageSize))
-  int(cap div int64(unit) * int64(unit))
+  int(cap div unit * int64(unit))

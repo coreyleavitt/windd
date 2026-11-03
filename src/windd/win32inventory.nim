@@ -41,9 +41,6 @@ import devdesc, devquery, elevation, errors, inventory, openinfo, units, wide, w
 
 {.push raises: [].}
 
-const
-  fileDeviceDisk = 7'u32
-
 proc openZero*(path: string): Result[Owned[WinFileHandle], Cause] =
   ## No access requested: enough for the IOCTLs that are FILE_ANY_ACCESS. The
   ## error code is taken before this proc returns: the wide name is freed on
@@ -124,7 +121,7 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
     if p.isSome:
       let u = toUnit(p.get)
       if u.isSome: d.physicalSector = u
-  d.maxTransfer = some(boundedBytes(adapterMaxTransfer(h, int(d.logicalSector.get(Unit(512))))))
+  d.maxTransfer = some(boundedBytes(adapterMaxTransfer(h, d.logicalSector.get(Unit(512)))))
   d
 
 proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =
@@ -178,7 +175,7 @@ proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], u
                          problem: problemText("reading the device number", sdnQuery.error))
       continue
     let dn = sdnQuery.get
-    if dn.deviceType == fileDeviceDisk:
+    if isDiskType(dn.deviceType):
       let num = int(dn.deviceNumber)
       if num notin numbers: numbers.add num
   ok((numbers: numbers, unreadable: bad))

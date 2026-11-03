@@ -3,12 +3,12 @@
 ## unit. Pure arithmetic, so it runs in the container (RFC-0001 s8).
 
 import std/[options, unittest]
-import windd/[devdesc, spelling, win32device, win32types]
+import windd/[devdesc, spelling, units, win32device, win32types]
 import ../support/[bigfile, teststop]
 
 proc cap(mtl, mpp: uint32; pageSize, unit: int): int =
   deviceMaxTransfer(AdapterLimits(maxTransferLength: some(mtl),
-                                  maxPhysicalPages: some(mpp)), pageSize, unit)
+                                  maxPhysicalPages: some(mpp)), pageSize, Unit(unit))
 
 const unbounded = 0xFFFFFFFF'u32
 
@@ -28,16 +28,29 @@ suite "deviceMaxTransfer":
     check cap(65535, 0, 4096, 512) == 65024
     check cap(0, 3, 4096, 4096) == 12288
   test "an absent term is unknown, the same as a failed query":
-    check deviceMaxTransfer(AdapterLimits(), 4096, 512) == 4294966784
+    check deviceMaxTransfer(AdapterLimits(), 4096, Unit(512)) == 4294966784
     check deviceMaxTransfer(AdapterLimits(maxTransferLength: some(65536'u32)),
-                            4096, 512) == 65536
+                            4096, Unit(512)) == 65536
     check deviceMaxTransfer(AdapterLimits(maxPhysicalPages: some(17'u32)),
-                            4096, 512) == 17 * 4096
+                            4096, Unit(512)) == 17 * 4096
   test "CD-ROM style device types":
     check isCdromType(0x02)
     check isCdromType(0x03)
     check isCdromType(0x33)
     check not isCdromType(0x07)
+  test "disk device type":
+    check isDiskType(0x07)
+    check not isDiskType(0x02)
+    check not isDiskType(0x08)
+    check not isDiskType(0x24)
+
+suite "dwordBound":
+  test "a file's transfer bound is the device bound with no adapter limit":
+    check dwordBound(Unit(512)) == 4294966784
+    for u in [512, 1024, 4096, 65536]:
+      check dwordBound(Unit(u)) == deviceMaxTransfer(AdapterLimits(), 4096, Unit(u))
+      check dwordBound(Unit(u)) mod u == 0
+      check dwordBound(Unit(u)) <= 0xFFFFFFFF
 
 suite "deviceTypeClass":
   test "the one table":

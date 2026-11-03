@@ -154,7 +154,7 @@ proc pageSize*(): int =
   if not present(info.len, SystemInfoRaw, pageSize): return 0
   int(read(info, SystemInfoRaw, pageSize))
 
-proc adapterMaxTransfer*(h: WinFileHandle; unit: int; stop: StopSignal): Answer[int] =
+proc adapterMaxTransfer*(h: WinFileHandle; unit: Unit; stop: StopSignal): Answer[int] =
   ## The adapter's limits through StorageAdapterProperty; where it does not
   ## answer, or answers too short to hold a limit, that limit is unknown (the
   ## DWORD bound). The one place maxTransfer is computed: the copy path and
@@ -185,5 +185,5 @@ proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Ca
 proc sectorSize*(h: WinFileHandle): Option[Unit] =
   unstoppable(sectorSize(h, noStop()))
 
-proc adapterMaxTransfer*(h: WinFileHandle; unit: int): int =
+proc adapterMaxTransfer*(h: WinFileHandle; unit: Unit): int =
   unstoppable(adapterMaxTransfer(h, unit, noStop()))

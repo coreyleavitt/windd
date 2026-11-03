@@ -4,7 +4,7 @@
 include "warnings.inc"
 
 import std/options
-import alignedbuf, endpoint, nobuf, openplan, probe, refusal, setback, stop, stopwait, units, wide, win32,
+import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, refusal, setback, stop, stopwait, units, wide, win32,
        win32error, win32handle, win32io, win32own
 
 {.push raises: [].}
@@ -254,7 +254,7 @@ proc asOpenFailure(e: WinddError): WinddError =
   result.op = opOpen
   result.at = 0
 
-proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; unit: int;
+proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; unit: Unit;
                 buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                 stop: StopSignal): OpenStep[void] =
   ## The probe's one transfer, waited for on `stop`: a transfer the stop cancelled
@@ -270,7 +270,7 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
     let op = overlappedOp(ph, io)
     var waited = Answer[void].ok()
     settling(op, kind == ioRead,
-             startWin32Io(ph, role, spelling, io, kind, fileStart, unit, buf) == stPending):
+             startWin32Io(ph, role, spelling, io, kind, fileStart, int(unit), buf) == stPending):
       waited = awaitOrStop(op, stop)
     let r = finishWin32Io(ph, role, spelling, io)
     if r.isErr:
@@ -281,13 +281,13 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
     return failed(atPhase(inContext(refused.error, opOpen, role, 0, spelling), phProbe))
   answered()
 
-proc probeRead(h: WinFileHandle; role: Role; spelling: string; unit: int;
+proc probeRead(h: WinFileHandle; role: Role; spelling: string; unit: Unit;
                buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                stop: StopSignal): OpenStep[void] =
   ## Read the unit back. Reading writes nothing, so a stop may end it.
   issueProbe(h, ioRead, role, spelling, unit, buf, hooks, stop)
 
-proc probeWrite(h: WinFileHandle; role: Role; spelling: string; unit: int;
+proc probeWrite(h: WinFileHandle; role: Role; spelling: string; unit: Unit;
                 buf: ptr UncheckedArray[byte]; hooks: OpenHooks;
                 stop: StopSignal): OpenStep[void] =
   ## Write the unit of zeros, then setEof(0) on the same handle. The two are one
@@ -302,7 +302,7 @@ proc probeWrite(h: WinFileHandle; role: Role; spelling: string; unit: int;
     return answered()
 
 proc probeUnbuffered(h: WinFileHandle; role: Role; spelling: string; size: int64;
-                     unit: int; hooks: OpenHooks; stop: StopSignal): OpenStep[void] =
+                     unit: Unit; hooks: OpenHooks; stop: StopSignal): OpenStep[void] =
   ## Step 6: one unit, aligned, at offset 0. Alignment is right by construction
   ## here, so a failure is the filesystem's refusal and not a windd bug.
   ##  - size > 0 (a source, or a target with data): read the unit back. A
@@ -318,7 +318,7 @@ proc probeUnbuffered(h: WinFileHandle; role: Role; spelling: string; size: int64
   ##    plan asks for, so nothing the user wanted is lost (its modification
   ##    time may change). If setEof(0) fails the target may be left non-empty,
   ##    which is an open failure (exit 2) and never a silent success.
-  let pbr = newAlignedBuf(unit)    # VirtualAlloc: zeroed
+  let pbr = newAlignedBuf(int(unit))    # VirtualAlloc: zeroed
   if pbr.isErr:
     return failed(fatal(inContext(pbr.error, opOpen, role, 0, spelling,
                                   "allocating the probe buffer")))
@@ -355,15 +355,13 @@ proc established(owner: sink Owned[WinFileHandle]; spelling: string; plan: OpenP
   if uq.isErr: return failed(uq.error.carrying(opened))
   let unit = uq.get
   if not buffered and (size > 0 or role == rDst):
-    let pr = ?probeUnbuffered(h, role, spelling, size, int(unit), hooks, stop)
+    let pr = ?probeUnbuffered(h, role, spelling, size, unit, hooks, stop)
     if pr.isErr: return failed(pr.error.carrying(opened))
-  # ReadFile and WriteFile take the length as a DWORD, so one call can move
-  # at most 0xFFFFFFFF bytes; the largest multiple of the unit within that.
   let f = Win32File(fh: move owner)
   f.init(OpenInfo(
     role: role, spelling: spelling, kind: ekFile,
     geo: Geometry(length: knownExtent(size), unit: unit,
-                  maxTransfer: boundedBytes(int(0xFFFFFFFF'u32 div uint32(int(unit))) * int(unit))),
+                  maxTransfer: boundedBytes(dwordBound(unit))),
     caps: if role == rSrc: {cRead} else: {cRead, cWrite, cResize},
     identity: hi.identity, mode: hi.mode, attrs: hi.attrs,
     buffered: buffered, bufferedWhy: bufferedWhy,

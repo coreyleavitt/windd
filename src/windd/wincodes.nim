@@ -56,3 +56,9 @@ func ntFailed*(s: NtStatus): bool =
 func ntOk*(s: NtStatus): bool =
   ## Success, or the warning that a long name was truncated into the buffer.
   not ntFailed(s) or s == STATUS_BUFFER_OVERFLOW
+
+func ntAnswers*(s: NtStatus; mayTruncate: bool): bool =
+  ## Whether a query's status is an answer. A structure that ends in a name may be
+  ## cut to its buffer (STATUS_BUFFER_OVERFLOW); in a fixed-size one the same
+  ## status means the reply did not fit, and its bytes are not the structure.
+  if s == STATUS_BUFFER_OVERFLOW: mayTruncate else: ntOk(s)

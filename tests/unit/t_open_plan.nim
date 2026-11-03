@@ -145,6 +145,7 @@ type
     stream: bool                 ## the path names a stream of a file
     base: uint32
     outcome: OpenOutcome
+    code: Win32Code              ## the code `outcome` failed with, for the oracle
     leaf: uint32
     reprobed: ObjectKind
 
@@ -173,14 +174,16 @@ proc run(plan: OpenPlan; s: Script): Trace =
 
 proc failedScript(code: Win32Code; attempted: bool; leaf = noAttrs;
                   reprobed = obFile): Script =
-  Script(leaf: leaf, reprobed: reprobed, outcome: failed(code, attempted))
+  Script(leaf: leaf, reprobed: reprobed, code: code,
+         outcome: failed(win32Cause(code, "words of " & $code), attempted))
 
 proc accept(): string = $Verdict(kind: vAccept)
 proc changed(): string = $Verdict(kind: vChanged)
 proc dangling(): string = $Verdict(kind: vDangling)
 proc onLink(): string = $Verdict(kind: vStreamOnLink)
-proc readOnly(code: Win32Code): string = $Verdict(kind: vReadOnly, code: code)
-proc plain(code: Win32Code): string = $Verdict(kind: vFailed, code: code)
+proc readOnly(): string = $Verdict(kind: vReadOnly)
+proc plain(code: Win32Code): string =
+  $Verdict(kind: vFailed, cause: win32Cause(code, "words of " & $code))
 
 proc planOf(k: ExpectKind): OpenPlan =
   ## A target plan expecting `k`.
@@ -197,7 +200,7 @@ proc formerBranches(plan: OpenPlan; s: Script): Trace =
   ## as the oracle for the sweep below. `asked` is what those branches asked,
   ## with one difference: the leaf is asked about once and the answer kept (they
   ## asked again when a create was denied and the first answer found no leaf).
-  let code = s.outcome.code
+  let code = s.code
   result.asked = @[nOpen]
   var askedLeaf = false
   proc leaf(asked: var seq[Need]): uint32 =
@@ -222,7 +225,7 @@ proc formerBranches(plan: OpenPlan; s: Script): Trace =
   if plan.role == rDst and code == errAccessDenied:
     let attrs = leaf(result.asked)
     if attrs != noAttrs and (attrs and FILE_ATTRIBUTE_READONLY) != 0:
-      result.verdict = readOnly(code)
+      result.verdict = readOnly()
       return
   result.verdict = plain(code)
 
@@ -306,7 +309,7 @@ suite "the steps of an open (F96)":
     for k in [exNothing, exPinned, exLeafAppeared]:   # exNoLeaf: only a refused open gets this far
       let t = run(planOf(k), failedScript(errAccessDenied, true, readOnlyAttrs))
       check t.asked == @[nOpen, nLeafAttrs]
-      check t.verdict == readOnly(errAccessDenied)
+      check t.verdict == readOnly()
       let w = run(planOf(k), failedScript(errAccessDenied, true, plainAttrs))
       check w.verdict == plain(errAccessDenied)
 
@@ -331,7 +334,7 @@ suite "an open a hook refused was not attempted":
     for k in ExpectKind:
       let t = run(planOf(k), failedScript(errAccessDenied, false, readOnlyLinkAttrs))
       check t.asked == @[nOpen, nLeafAttrs]
-      check t.verdict == readOnly(errAccessDenied)
+      check t.verdict == readOnly()
 
 suite "a new stream on a link (F87)":
   test "the file that holds it is asked about first, and a link refuses before the open":

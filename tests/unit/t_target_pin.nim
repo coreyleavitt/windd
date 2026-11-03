@@ -215,9 +215,9 @@ suite "an open that created the target says so (R4a, F91)":
     let path = fresh("stopcreated") / "t.bin"
     let ts = newTestStop()
     var hooks = realHooks()
-    hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
+    hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): Result[void, Cause] =
       ts.trigger()
-      995'u32                       # the cancelled call
+      Result[void, Cause].err(win32Cause(errOperationAborted))   # the cancelled call
     let r = openRaw(path, hooks, ts.sig)
     check r.isErr
     check r.error.kind == sbStopped
@@ -262,9 +262,9 @@ suite "an open that created the target says so (R4a, F91)":
     writeFile(path, "OLD")
     let ts = newTestStop()
     var hooks = realHooks()
-    hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
+    hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): Result[void, Cause] =
       ts.trigger()
-      995'u32
+      Result[void, Cause].err(win32Cause(errOperationAborted))
     let r = openRaw(path, hooks, ts.sig)
     check r.isErr
     check r.error.kind == sbStopped

@@ -64,7 +64,7 @@ proc volumeExtentsAnswered(h: WinFileHandle; stop: StopSignal): Answer[bool] =
   ## stopped query is the stop.
   var buf: array[8 + 24, byte]
   let r = ?callBytes(h, ioctlVolumeDiskExtents, buf, stop)
-  ok(r.isOk or r.error.cause.isWin32(errMoreData))
+  ok(r.isOk or r.error.isWin32(errMoreData))
 
 proc queryFailure(c: Cause; spelling, context: string): WinddError =
   ## A device query that failed during the open, as the open's error: the

@@ -17,17 +17,20 @@ import win32io
 
 {.push raises: [].}
 
-proc ioctlFailure(stop: StopSignal; cause: Cause): Asked[int] =
+type
+  Called*[T] = Answer[Result[T, Cause]]
+    ## A question put to a device: the answer, the stop, or the Cause of the
+    ## failure, read at the call and never later. Nothing is stamped on it
+    ## (no operation, no role): the caller says what it was doing.
+
+proc ioctlFailure(stop: StopSignal; cause: Cause): Called[int] =
   ## One failed call, classified where it failed: cancelled while the stop is
-  ## set is the stop's doing; anything else, 995 included, is the device's. The
-  ## failure is open-class, carrying the Cause read at the call and never
-  ## later; endpoint is the caller's to stamp (the queries are the device
-  ## source's).
+  ## set is the stop's doing; anything else, 995 included, is the device's.
   if stop.aborted(cause): err(Stopped())
-  else: failed(inContext(cause, opOpen, rSrc, 0))
+  else: ok(Result[int, Cause].err(cause))
 
 proc awaitOverlapped*(h: WinFileHandle; ov: ptr Overlapped; stop: StopSignal;
-                      returned: ptr DWORD): Asked[int] =
+                      returned: ptr DWORD): Called[int] =
   ## Wait for a pending overlapped operation on `h`, or for the stop to wake
   ## the wait. It has settled when the wait returns, so the OVERLAPPED and the
   ## buffers stay live until the kernel lets go and a caller may free them on
@@ -36,13 +39,13 @@ proc awaitOverlapped*(h: WinFileHandle; ov: ptr Overlapped; stop: StopSignal;
   ## asked only of one that did not complete.
   let waited = awaitOrStop((h, ov), stop)
   if getOverlappedResult(h, ov, returned, 1) != 0:
-    return answered(int(returned[]))
+    return ok(Result[int, Cause].ok(int(returned[])))
   let code = lastError()
   if waited.isErr: return err(Stopped())
   ioctlFailure(stop, systemCause(code))
 
 proc ioctl(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
-           outBuf: pointer; outSize: int; stop: StopSignal): Asked[int] =
+           outBuf: pointer; outSize: int; stop: StopSignal): Called[int] =
   ## DeviceIoControl: the bytes the driver returned, the stop, or why it failed.
   ## Private: the typed `call` and `callBytes` are the only ways in, so a code
   ## always arrives with its input and reply types.
@@ -68,7 +71,7 @@ proc ioctl(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
       if not done: failure = lastError()
       failure == errIoPending)):
     return awaitOverlapped(h, addr ov, stop, addr returned)
-  if done: answered(int(returned))
+  if done: ok(Result[int, Cause].ok(int(returned)))
   else: ioctlFailure(stop, systemCause(failure))
 
 proc callWith[O](h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
@@ -79,12 +82,12 @@ proc callWith[O](h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
   ## the stop is converted to an error, if ever, by the caller's boundary.
   when O is void:
     let r = ?ioctl(h, code, inBuf, inSize, nil, 0, stop)
-    if r.isErr: ok(Result[void, Cause].err(r.error.cause))
+    if r.isErr: ok(Result[void, Cause].err(r.error))
     else: ok(Result[void, Cause].ok())
   else:
     var reply: O
     let r = ?ioctl(h, code, inBuf, inSize, addr reply, sizeof O, stop)
-    if r.isErr: ok(Result[O, Cause].err(r.error.cause))
+    if r.isErr: ok(Result[O, Cause].err(r.error))
     elif r.get < sizeof O: ok(Result[O, Cause].err(truncatedReply()))
     else: ok(Result[O, Cause].ok(reply))
 
@@ -100,18 +103,18 @@ proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O];
 # `call`; `I = void` is a code that takes none.
 
 proc callBytes*(h: WinFileHandle; c: Ioctl[void, ReplyBytes]; buf: var openArray[byte];
-                stop: StopSignal): Asked[int] =
+                stop: StopSignal): Called[int] =
   ioctl(h, uint32(c), nil, 0, addr buf[0], buf.len, stop)
 
 proc callBytes*[I: not void](h: WinFileHandle; c: Ioctl[I, ReplyBytes]; input: I;
-                             buf: var openArray[byte]; stop: StopSignal): Asked[int] =
+                             buf: var openArray[byte]; stop: StopSignal): Called[int] =
   var arg = input
   ioctl(h, uint32(c), addr arg, sizeof I, addr buf[0], buf.len, stop)
 
 const ioctlQueryProperty = Ioctl[StoragePropertyQuery, ReplyBytes](IOCTL_STORAGE_QUERY_PROPERTY)
 
 proc queryProperty*(h: WinFileHandle; propertyId: uint32; buf: var openArray[byte];
-                    stop: StopSignal): Asked[int] =
+                    stop: StopSignal): Called[int] =
   ## IOCTL_STORAGE_QUERY_PROPERTY, standard query; the bytes returned.
   callBytes(h, ioctlQueryProperty,
             StoragePropertyQuery(propertyId: propertyId, queryType: PropertyStandardQuery),
@@ -166,11 +169,11 @@ proc unstoppable[T](a: Answer[T]): T =
   a.get
 
 proc callBytes*(h: WinFileHandle; c: Ioctl[void, ReplyBytes];
-                buf: var openArray[byte]): Result[int, WinddError] =
+                buf: var openArray[byte]): Result[int, Cause] =
   unstoppable(callBytes(h, c, buf, noStop()))
 
 proc queryProperty*(h: WinFileHandle; propertyId: uint32;
-                    buf: var openArray[byte]): Result[int, WinddError] =
+                    buf: var openArray[byte]): Result[int, Cause] =
   unstoppable(queryProperty(h, propertyId, buf, noStop()))
 
 proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O]): Result[O, Cause] =

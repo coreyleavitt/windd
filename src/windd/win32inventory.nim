@@ -88,7 +88,7 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
   var geo: array[256, byte]
   let geoQuery = callBytes(h, ioctlDriveGeometryEx, geo)
   if geoQuery.isErr:
-    d.problem = problemText("reading disk geometry", geoQuery.error.cause)
+    d.problem = problemText("reading disk geometry", geoQuery.error)
     return d
   let size = parseGeometryEx(geo, geoQuery.get).diskSize
   if size.isNone:
@@ -113,7 +113,7 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
     # legitimately lack them; the descriptor is the one every disk answers.
-    d.problem = problemText("reading device properties", descQuery.error.cause)
+    d.problem = problemText("reading device properties", descQuery.error)
 
   let logical = sectorSize(h)
   d.logicalSector = if logical.isSome: int(logical.get) else: 0
@@ -187,8 +187,7 @@ proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], u
 
 proc diskExtents(h: WinFileHandle): tuple[extents: Extents, problem: string] =
   readExtents(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
-    let q = callBytes(h, ioctlVolumeDiskExtents, b)
-    if q.isOk: ok(q.get) else: err(q.error.cause))
+    callBytes(h, ioctlVolumeDiskExtents, b))
 
 
 proc mountPoints(volumeName: string): tuple[points: seq[string], problem: string] =
@@ -272,8 +271,7 @@ proc partitionTable*(disks: openArray[int]): PartitionTable =
       result.failures.add ListFailure(step: "opening " & name, cause: z.error)
       continue
     let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
-      let q = callBytes(borrow(z.get), ioctlDriveLayoutEx, b)
-      if q.isOk: ok(q.get) else: err(q.error.cause))
+      callBytes(borrow(z.get), ioctlDriveLayoutEx, b))
     if layout.isErr:
       result.failures.add ListFailure(step: "reading the partition table of " & name,
                                       cause: layout.error)

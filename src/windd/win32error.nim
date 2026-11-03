@@ -9,10 +9,8 @@ import errors, wide, win32
 
 {.push raises: [].}
 
-proc systemCause*(code: Win32Code): Cause =
-  ## A Win32 code with the system's text, resolved here and read from the Cause
-  ## from then on.
-  win32Cause(code, messageFor(code))
+export wide.systemCause
+# The one that resolves the system's text lives beside FormatMessageW.
 
 proc lastError*(): Win32Code =
   ## The calling thread's last error. Call it first after the failed call: every

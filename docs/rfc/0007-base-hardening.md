@@ -510,7 +510,7 @@ body  = "Replaces issue #1's two-VHD host vector, which cannot exist: `convert d
 [[slice]]
 id    = "w6"
 title = "Wiring audit: a Cause is resolved once, and Win32 results carry it"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "Kinds 5 and 7, against the RFC's 'resolved once, at the funnel'. OpenOutcome and Verdict carry Cause instead of failedCode then a second FormatMessage (src/windd/win32file.nim#L208, #L168). fullPath returns a Cause and wInvalidPath renders its text, a stated golden change (src/windd/wide.nim#L67-L77, src/windd/refusal.nim#L135). ioctl and callBytes return Answer[Result[int, Cause]], dropping the opOpen and rSrc stamp list never reads (src/windd/devquery.nim#L27). The storage hook takes a Cause. Fixed-struct queries refuse STATUS_BUFFER_OVERFLOW."
 

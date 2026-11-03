@@ -64,17 +64,34 @@ proc commandLineArgs*(): Result[seq[string], int] =
   discard localFree(argv)
   if bad > 0: err(bad) else: ok(args)
 
-proc fullPath*(path: string): Result[string, Win32Code] =
+const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
+
+proc messageFor*(code: Win32Code): string =
+  ## FormatMessageW (the wide API, converted to UTF-8) in the neutral
+  ## language, tidied: no trailing CRLF, no final period. Empty when the
+  ## system has no text for the code; the rendered error still carries
+  ## "(error N)".
+  var buf: array[2048, uint16]
+  let n = formatMessageW(FORMAT_MESSAGE_FROM_SYSTEM or FORMAT_MESSAGE_IGNORE_INSERTS,
+                         nil, DWORD(code), langNeutralDefault, addr buf[0], DWORD(buf.len), nil)
+  tidyMessage(fromWide(buf.toOpenArray(0, int(n) - 1)))
+
+proc systemCause*(code: Win32Code): Cause =
+  ## A Win32 code with the system's text, resolved here and read from the Cause
+  ## from then on.
+  win32Cause(code, messageFor(code))
+
+proc fullPath*(path: string): Result[string, Cause] =
   ## GetFullPathNameW: a pure string function, no handle is opened. The error
-  ## is the Win32 code.
+  ## is the Cause, read where the call failed.
   let w = toWide(path)
   let need = getFullPathNameW(addr w[0], 0, nil, nil)
   if need == 0:
-    return err(Win32Code(getLastErrorRaw()))
+    return err(systemCause(Win32Code(getLastErrorRaw())))
   var buf = newSeq[uint16](int(need) + 1)
   let n = getFullPathNameW(addr w[0], DWORD(buf.len), addr buf[0], nil)
   if n == 0 or int(n) >= buf.len:
-    return err(Win32Code(getLastErrorRaw()))
+    return err(systemCause(Win32Code(getLastErrorRaw())))
   ok(fromWide(buf.toOpenArray(0, int(n) - 1)))
 
 proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
@@ -103,9 +120,9 @@ proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
       full = d
     else:
       let sep = if d.get.endsWith("\\") or d.get.endsWith("/"): "" else: "\\"
-      full = Result[string, Win32Code].ok(d.get & sep & leaf)
+      full = Result[string, Cause].ok(d.get & sep & leaf)
   if full.isErr:
-    return err(refusal(Why(kind: wInvalidPath, badPath: spelling, code: full.error)))
+    return err(refusal(Why(kind: wInvalidPath, badPath: spelling, cause: full.error)))
   ok(qualify(spec, full.get))
 
 proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =
@@ -113,15 +130,3 @@ proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =
   let spec = classify(spelling)
   if spec.isErr: return err(spec.error)
   resolve(spec.get)
-
-const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
-
-proc messageFor*(code: Win32Code): string =
-  ## FormatMessageW (the wide API, converted to UTF-8) in the neutral
-  ## language, tidied: no trailing CRLF, no final period. Empty when the
-  ## system has no text for the code; the rendered error still carries
-  ## "(error N)".
-  var buf: array[2048, uint16]
-  let n = formatMessageW(FORMAT_MESSAGE_FROM_SYSTEM or FORMAT_MESSAGE_IGNORE_INSERTS,
-                         nil, DWORD(code), langNeutralDefault, addr buf[0], DWORD(buf.len), nil)
-  tidyMessage(fromWide(buf.toOpenArray(0, int(n) - 1)))

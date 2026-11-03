@@ -234,13 +234,16 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
     reprobe: real.reprobe,
     readback: real.readback,
     beforeProbe: real.beforeProbe,
-    storage: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
+    storage: proc (spelling: string; h: WinFileHandle;
+                   storage: var FileStorageInfo): Result[void, Cause] =
       let fs = parseFaults(spelling)
-      if fBlockUnit in fs: return blockInSyncCall("blockunit", "pending")
-      if fUnitFail in fs: return uint32(errInvalidParameter)
+      if fBlockUnit in fs:
+        return Result[void, Cause].err(
+          systemCause(Win32Code(blockInSyncCall("blockunit", "pending"))))
+      if fUnitFail in fs: return Result[void, Cause].err(systemCause(errInvalidParameter))
       if fAssertDefect in fs: doAssert spelling.len == 0, "fault assertdefect"
       result = real.storage(spelling, h, storage)
-      if result == 0 and fUnitZero in fs: storage.logicalBytesPerSector = 0)
+      if result.isOk and fUnitZero in fs: storage.logicalBytesPerSector = 0)
 
 proc faultAlloc*(dst: string): BufAlloc =
   ## The engine's buffer allocator, failing as VirtualAlloc does under a commit

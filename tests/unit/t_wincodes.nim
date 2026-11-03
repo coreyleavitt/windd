@@ -57,3 +57,14 @@ suite "the last error":
     let c = lastCause()
     check c.code == Win32Code(99999)
     check c.text == ""
+
+suite "a fixed-size query refuses the truncation warning":
+  test "only a structure that ends in a name may be cut to its buffer":
+    check ntAnswers(STATUS_BUFFER_OVERFLOW, mayTruncate = true)
+    check not ntAnswers(STATUS_BUFFER_OVERFLOW, mayTruncate = false)
+
+  test "every other status is read as ntOk reads it, whichever the structure":
+    for raw in [0'u32, 0x7FFFFFFF'u32, 0x103'u32, 0x80000000'u32, 0xFFFFFFFF'u32,
+                0xC0000022'u32, 0xC0000120'u32]:
+      for truncating in [true, false]:
+        check ntAnswers(NtStatus(raw), truncating) == ntOk(NtStatus(raw))

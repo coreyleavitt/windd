@@ -66,7 +66,7 @@ suite "awaitOverlapped":
     check r.isOk
     check r.get.isErr
     if r.isOk and r.get.isErr:
-      check r.get.error.cause.code == cancelled
+      check r.get.error.isWin32(cancelled)
     p.close()
 
   test "a completion beats a stop that is also signalled":
@@ -242,7 +242,7 @@ suite "a shielded step issues its ioctls after the stop":
     ts.trigger()
     check callBytes(h, fsctlRequestOplock, input, output, ts.sig).isErr
       # the stop refuses it
-    var answer: Asked[int]
+    var answer: Called[int]
     ts.sig.shielded(quiet):
       check ts.sig.isShielded
       createThread(b.thread, breakOplock, addr b)

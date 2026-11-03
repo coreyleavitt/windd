@@ -29,7 +29,8 @@ type
     refuseProbe*: proc (spelling: string): uint32
       ## Before the unbuffered probe's I/O, which happens before the endpoint
       ## exists and so cannot be a decorated I/O.
-    storage*: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32
+    storage*: proc (spelling: string; h: WinFileHandle;
+                    storage: var FileStorageInfo): Result[void, Cause]
       ## The FileStorageInfo query and the size it reports.
     beforeOpen*: proc (spelling: string; role: Role)
       ## Called immediately before each CreateFileW of a data handle: the
@@ -63,13 +64,14 @@ proc realHooks*(): OpenHooks =
       probeSteps(path, role, stop),
     refuseOpen: proc (spelling: string): uint32 = 0,
     refuseProbe: proc (spelling: string): uint32 = 0,
-    storage: proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
+    storage: proc (spelling: string; h: WinFileHandle;
+                   storage: var FileStorageInfo): Result[void, Cause] =
       let got = getInfoEx[FileStorageInfo](h)
       if got.isErr:
-        uint32(failedCode(got.error))
+        Result[void, Cause].err(got.error)
       else:
         storage = got.get
-        0'u32,
+        Result[void, Cause].ok(),
     beforeOpen: proc (spelling: string; role: Role) = discard,
     beforeProbe: proc (spelling: string; h: WinFileHandle) = discard)
 
@@ -100,9 +102,9 @@ proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
   ## no usable unit; the error carries a code `fallsBack` accepts, since that
   ## is a refusal of the unbuffered path and not a windd bug.
   var storage: FileStorageInfo
-  let code = hooks.storage(spelling, h, storage)
-  if code != 0:
-    return err(inContext(Win32Code(code), opOpen, role, 0, spelling,
+  let asked = hooks.storage(spelling, h, storage)
+  if asked.isErr:
+    return err(inContext(asked.error, opOpen, role, 0, spelling,
                          "querying the sector size"))
   let unit = toUnit(storage.logicalBytesPerSector)
   if unit.isNone:
@@ -163,9 +165,9 @@ proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
     failed(refused(Why(kind: wStreamOnLink, spelling: spelling)))
   of vReadOnly:
     failed(atPhase(WinddError(op: opOpen, role: role, endpoint: spelling,
-                              cause: win32Cause(v.code, "the file is read-only")), phOpen))
+                              cause: win32Cause(errAccessDenied, "the file is read-only")), phOpen))
   of vFailed:
-    failed(atPhase(inContext(v.code, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
+    failed(atPhase(inContext(v.cause, opOpen, role, 0, spelling), phOpen))   # a file open never carries the elevation hint
 
 proc carrying(f: OpenFailure; opened: Option[FileIdentity]): OpenFailure =
   ## A failure, with what its handle was. A refusal needs no pin: it never reopens.
@@ -197,7 +199,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
       of nOpen:
         let refused = if buffering == bfBuffered: 0'u32 else: hooks.refuseOpen(spelling)
         if refused != 0:
-          facts.outcome = some(failed(Win32Code(refused), attempted = false))
+          facts.outcome = some(failed(systemCause(Win32Code(refused)), attempted = false))
         else:
           var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
                                        openFlags(plan, buffering == bfBuffered)))
@@ -205,7 +207,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
             owner = move(made.get)
             facts.outcome = some(opened())
           else:
-            facts.outcome = some(failed(failedCode(made.error), attempted = true))
+            facts.outcome = some(failed(made.error, attempted = true))
       of nLeafAttrs:
         facts.leafAttrs = some(getFileAttributesW(addr w[0]))
       of nReprobe:

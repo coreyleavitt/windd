@@ -1,13 +1,13 @@
 ## A pure layer's "no" as data: why it refused, and render, the one place a
 ## reason becomes the words the user reads. A leaf: it imports only errors (for
-## Role and the line an open failure prints) and wincodes, and reaches nothing
+## Role, Cause and the line an open failure prints), and reaches nothing
 ## of the OS.
 
 include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import errors, wincodes
+import errors
 
 {.push raises: [], tags: [].}
 
@@ -54,7 +54,7 @@ type
       spelling*: string
     of wInvalidPath:
       badPath*: string
-      code*: Win32Code
+      cause*: Cause
     of wFeature:
       feature*: Feature
       operand*: string    ## the spelling the user gave, empty for `-`
@@ -132,7 +132,7 @@ func featureWords(why: Why): string =
 func invalidPathWords(why: Why): string =
   case why.kind
   of wInvalidPath:
-    why.badPath & ": not a valid path (error " & $why.code & ")"
+    why.badPath & ": not a valid path: " & $why.cause
   else: ""
 
 func render*(rf: Refusal; src = ""; dst = ""; targetCreated = false): string =

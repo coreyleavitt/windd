@@ -241,9 +241,9 @@ proc codedVectors(): seq[Vector] =
   ## The texts that carry a Win32 code beside windd's own words, with no system
   ## text: from the real producers, whose wording sits inline in them.
   var hooks = realHooks()
-  hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): uint32 =
+  hooks.storage = proc (spelling: string; h: WinFileHandle; storage: var FileStorageInfo): Result[void, Cause] =
     storage.logicalBytesPerSector = 0
-    0'u32
+    Result[void, Cause].ok()
   let unit = fileUnit(WinFileHandle(nil), rDst, "out.bin", hooks)
   doAssert unit.isErr
   result.add ("error-open-unusable-sector-size", complained(unit.error, "out.bin"))

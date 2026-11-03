@@ -102,10 +102,11 @@ proc getInfoEx*[T](h: WinFileHandle): Result[T, Cause] =
 
 proc ntQueryInfo*[T](h: WinFileHandle; stop: StopSignal): Answer[Result[T, Cause]] =
   ## The Nt query for the fixed-size structure `T`, in the buffer `sizeof T`. An
-  ## answer is any status `ntOk` admits, STATUS_BUFFER_OVERFLOW (a name cut to
-  ## the buffer) included; anything else is the Cause of the Nt function that
-  ## was asked, which the class's family decides, with the status. A stop is
-  ## the stop, as in `settled`.
+  ## answer is any status `ntOk` admits; STATUS_BUFFER_OVERFLOW is one only for
+  ## the structure whose trailing name the buffer may cut, and a refusal for the
+  ## rest. Anything else is the Cause of the Nt function that was asked, which
+  ## the class's family decides, with the status. A stop is the stop, as in
+  ## `settled`.
   when not compiles(cls(T)):
     {.error: "no info class registered for this type".}
   else:
@@ -118,7 +119,7 @@ proc ntQueryInfo*[T](h: WinFileHandle; stop: StopSignal): Answer[Result[T, Cause
     else:
       const what = "NtQueryVolumeInformationFile"
       let s = ?ntQueryVolume(h, iosb, addr info, uint32(sizeof T), cls(T), stop)
-    if ntOk(s): answered(info)
+    if ntAnswers(s, T is FileFsAttributeInfo): answered(info)
     else: failed(ntCause(what, s))
 
 proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdentity]] =

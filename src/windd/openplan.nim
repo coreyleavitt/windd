@@ -53,7 +53,9 @@ type
     case succeeded*: bool
     of true: discard
     of false:
-      code*: Win32Code
+      cause*: Cause
+        ## Read once where the call failed, with the system's text; the verdict
+        ## and the error it becomes carry this one, not a code to look up again.
       attempted*: bool
         ## CreateFileW really ran. False for a `refuseOpen` hook, whose code says
         ## nothing about the leaf: the seam's `.swap.` and `.nobuf.` path relies
@@ -72,14 +74,14 @@ type
     vChanged        ## not what the probe saw
     vDangling       ## the leaf the probe saw absent is a link to nothing
     vStreamOnLink   ## a new stream named through a link
-    vReadOnly       ## a refusal in phOpen with the open's code, not a target refusal
+    vReadOnly       ## access denied on a read-only target: a phOpen failure, not a target refusal
     vFailed         ## the open's own failure
 
   Verdict* = object
     case kind*: VerdictKind
-    of vAccept, vChanged, vDangling, vStreamOnLink: discard
-    of vReadOnly, vFailed:
-      code*: Win32Code
+    of vAccept, vChanged, vDangling, vStreamOnLink, vReadOnly: discard
+    of vFailed:
+      cause*: Cause
 
   StepKind* = enum sNeed, sVerdict
 
@@ -155,8 +157,8 @@ proc openFlags*(plan: OpenPlan; buffered: bool): OpenFlags =
 
 proc opened*(): OpenOutcome = OpenOutcome(succeeded: true)
 
-proc failed*(code: Win32Code; attempted: bool): OpenOutcome =
-  OpenOutcome(succeeded: false, code: code, attempted: attempted)
+proc failed*(cause: Cause; attempted: bool): OpenOutcome =
+  OpenOutcome(succeeded: false, cause: cause, attempted: attempted)
 
 const noAttributes = 0xFFFFFFFF'u32   ## GetFileAttributesW: nothing answers at that name
 
@@ -184,7 +186,7 @@ proc next*(plan: OpenPlan; f: OpenFacts): Step =
   case outcome.succeeded
   of true: return says(vAccept)
   of false:
-    let code = outcome.code
+    let cause = outcome.cause
     if outcome.attempted:
       case plan.expect.kind
       of exNoLeaf:
@@ -193,21 +195,22 @@ proc next*(plan: OpenPlan; f: OpenFacts): Step =
         # a symlink with "exists"), its being there is the answer.
         if f.leafAttrs.isNone: return asks(nLeafAttrs)
         let attrs = f.leafAttrs.get
-        if code in [errFileExists, errAlreadyExists] or attrs != noAttributes:
+        if cause.isWin32(errFileExists) or cause.isWin32(errAlreadyExists) or attrs != noAttributes:
           # A link the probe followed to nothing is not a leaf that appeared.
           if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
             if f.reprobed.isNone: return asks(nReprobe)
             if f.reprobed.get == obAbsent: return says(vDangling)
           return says(vChanged)
       of exPinned:
-        if code in [errFileNotFound, errPathNotFound]: return says(vChanged)
+        if cause.isWin32(errFileNotFound) or cause.isWin32(errPathNotFound):
+          return says(vChanged)
       of exNothing, exLeafAppeared: discard
-    if plan.role == rDst and code == errAccessDenied:
+    if plan.role == rDst and cause.isWin32(errAccessDenied):
       # Say what is wrong rather than "access denied", which suggests elevation.
       if f.leafAttrs.isNone: return asks(nLeafAttrs)
       if f.leafAttrs.get.has(FILE_ATTRIBUTE_READONLY):
-        return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly, code: code))
-    Step(kind: sVerdict, verdict: Verdict(kind: vFailed, code: code))
+        return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly))
+    Step(kind: sVerdict, verdict: Verdict(kind: vFailed, cause: cause))
 
 proc afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
   ## The checks on a handle, once it is known to be a file and its information

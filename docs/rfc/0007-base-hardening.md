@@ -601,7 +601,7 @@ body  = "Kinds 1 and 3. RFC-0006's topic is 'streams' for fPipe (src/windd/refus
 [[slice]]
 id    = "w19"
 title = "Wiring re-audit: the documents record what changed and where hooks live"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 7. DoD item 3 (#L739-L742) and the Help and Refusals contract bullets omit s16 (help), w6 (refusal-spelling-invalid-path, error 206) and w9 (help --transfer-size, refusal-spelling-stdio), all visible in git log of tests/golden. RFC-0001 Listing's DiskInfo sketch (docs/rfc/0001-copy-engine.md#L930-L944) predates w8 (src/windd/inventory.nim#L83-L116). 0006's body (docs/rfc/0006-streams-and-images.md#L25) puts the - sentence in notSupportedText (it is help.nim#L88) and missingOperand in operands.nim (it is refusal.nim#L85-L88); 0002's fDeviceTarget retirement (docs/rfc/0002-device-writes.md#L53) omits help.nim#L83-L86, operands.nim#L293, admit.nim#L27-L32 and cli.nim#L123-L133. The Gating cell for F96 (#L626) still says partly landed; 0001-review.md#L375 still counts 6 deferred to 0007, all fixed."
 
@@ -672,7 +672,7 @@ table corrects it:
 | F85 (`Waitable` out of endpoint; stop's import) | s12a, s29a |
 | F86 (`bufferedWhy` text) | none: the text is pinned by the goldens and stays |
 | F95 (one stop-aware wait, one stop-to-error conversion) | s29a, s29b |
-| F96 (the open decision table out of `openHandle`) | s31 (partly landed: `targetPlan` in openplan.nim; the remainder is the post-failure table at win32file.nim:180-203) |
+| F96 (the open decision table out of `openHandle`) | s31 (landed: closed in docs/rfc/0001-review.md) |
 | F97 (cancellable region and shield not process globals; shield pinned) | s30a, s30b |
 | F98 (`Endpoint.facts` private; decorator contract typed) | s32 |
 | F99 (`targetPin`'s `raiseAssert`) | s31 |
@@ -789,8 +789,11 @@ certified sha (gates never run in the live checkout):
 3. The help, refusal, trace and summary goldens from s0a and s0c are
    byte-identical (trace by decoded fields with the masked fields named in
    s0c), except the deliberate changes the slices state: the exit-6 help line,
-   s11c2's unmapped row, s11a1's NTSTATUS text and hint, and w18's pipe
-   refusal topic and exit-table bs= remedy.
+   s11c2's unmapped row, s11a1's NTSTATUS text and hint, s16's help sentence
+   for pipes and character devices, w6's invalid-path refusal text (error 206),
+   w9's `--transfer-size` help row and `-` refusal topic, and w18's pipe
+   refusal topic and exit-table bs= remedy. Two goldens are additions and not
+   changes: s11a1's `error-*` vectors and w5's `list-unmapped-not-ready`.
 4. The bench (`bench/checks.ps1`) re-run at the certified sha is within the s2b
    bound of the s0b baseline (baseline and bound recorded here).
    Baseline (s0b): median 1,707 Mcycles of process CPU (QueryProcessCycleTime,
@@ -1686,7 +1689,9 @@ Output stays byte-identical except where a slice says so. Per contract:
 - **Exit codes** (`0001` exit table). Adds exit 6 (s2b) and nothing else;
   0-4 keep their meanings. `copyClass` keeps its truth table (3 beats 4;
   flush failure is 3) through s27a's Outcome change.
-- **Help.** Gains one exit line (s2b). s18a-b and s21 generate the flag and
+- **Help.** Gains one exit line (s2b); w9 rewords the `--transfer-size` row
+  to `(rounded up to the sector size)`, and w18 words the exit table's open
+  class with the one `bs=` remedy. s18a-b and s21 generate the flag and
   exit sections from tables; the generated text must equal the current text
   byte for byte, pinned by s0a's goldens. s16 adds a sentence to the
   hand-written not-supported prose (pipes and character devices are planned
@@ -1705,7 +1710,14 @@ Output stays byte-identical except where a slice says so. Per contract:
   device refusal now ends `(planned: RFC-0006, streams and images)`, where it
   said `streams`, so RFC-0006 has one topic everywhere; and the exit-table line
   for the open class now says `(use a smaller bs= or --transfer-size=)`, the
-  text the allocation error's hint already carried, now one const.
+  text the allocation error's hint already carried, now one const. w6: an
+  invalid path now reads
+  `<path>: not a valid path: <FormatMessage text> (error 206)`, where it read
+  `<path>: not a valid path (error 206)`. w9: the `-` refusal's topic is read
+  from the featureInfo row, so it ends `(planned: RFC-0006, streams and
+  images)` too (the same change w18 states for pipes). s11c2: the unmapped
+  volume row of `list` ends with each fallback failure and, for an access
+  denial under an unelevated token, the elevation hint.
 - **Summary and progress.** Unchanged (s8 proves the `snprintf` change
   bit-exact or keeps the call).
 

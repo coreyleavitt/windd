@@ -372,7 +372,7 @@ Two sonnet reviewers, read-only: product code, then tooling, host scripts and te
 | F115 | fixed (1c19fd0; t_report_region, red 20 of 20 under the mutation) | reviewer, Low | Removing the settle sleep weakened `t_report_region`: the drain can beat the cancel, so the test may pass with reports cancellable again. |
 | F116 | fixed (1c19fd0; t_scratch) | reviewer, Low | `tests/support/scratch.nim` `wide` decodes UTF-8 as Latin-1, so a non-ASCII temp path leaks scratch trees; `scratchDir("", n)` would register the whole temp directory for removal. |
 
-Final gate: container suite 53/53 at 1c19fd0 (gate worktree); host.yml run 41232301636 at 1c19fd0 success, all 10 host gates; host.yml run 41231159364 at affa441 success. No finding is open: 105 fixed, 6 deferred (F31 and F95-F98 to RFC-0007, F49 to RFC-0005), 3 refuted, 2 wontfix (F37, F84).
+Final gate: container suite 53/53 at 1c19fd0 (gate worktree); host.yml run 41232301636 at 1c19fd0 success, all 10 host gates; host.yml run 41231159364 at affa441 success. No finding is open: 105 fixed, 6 deferred (F31 and F95-F98 to RFC-0007, F49 to RFC-0005), 3 refuted, 2 wontfix (F37, F84). Recounted from the rows after RFC-0007 fixed F31 and F95-F98 (F84 is fixed too, by s29a): 111 fixed, 1 deferred (F49, to RFC-0005), 3 refuted, 1 wontfix (F37).
 
 ## Amendments
 

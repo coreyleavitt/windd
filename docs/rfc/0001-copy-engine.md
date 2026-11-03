@@ -933,14 +933,24 @@ type
     guidPath: string
     mountPoints: seq[string]
     extents: seq[tuple[disk: int, off, len: int64]]
+    problem: string              # the failing step, rendered ("" when none)
+  Unreadable = object            # a disk interface with no number to list under
+    name: string                 # the interface path
+    problem: string
   DiskInfo = object
     number: int
     vendor, product, serial: string
     size: int64
     bus: BusType
     removable: bool
-    logicalSector, physicalSector, maxTransfer: int
+    logicalSector, physicalSector: Option[Unit]   # none when the device did not say
+    maxTransfer: Option[TransferLimit]            # none when not read
     volumes: seq[VolumeInfo]
+    problem: string              # the failing step, rendered ("" when none)
+  Inventory = object
+    disks: seq[DiskInfo]
+    unmapped: seq[VolumeInfo]    # volumes with no known disk (failed or not on a disk)
+    unreadable: seq[Unreadable]
 ```
 
 RFC-0002's guards and self-destruct check reuse this inventory.

@@ -143,10 +143,14 @@ suite "exit classes":
     check exitCode(ecCopy) == 3
     check exitCode(ecStopped) == 4
 
+  test "the pre-copy truncate says what was asked, at the offset":
+    check $WinddError(op: opTruncate, role: rDst, endpoint: "o", at: 10,
+                      cause: win32Cause(Win32Code(87), "x")) == "truncating target o at offset 10: x (error 87)"
+
   test "an error value's class follows its operation":
     check failureClass(WinddError(op: opOpen)) == ecOpen
     check failureClass(WinddError(op: opAlloc)) == ecOpen
-    check failureClass(WinddError(op: opSetEof, beforeCopy: true)) == ecOpen
+    check failureClass(WinddError(op: opTruncate)) == ecOpen
     for op in [opRead, opWrite, opSetEof, opFlush]:
       check failureClass(WinddError(op: op)) == ecCopy
 

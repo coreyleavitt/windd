@@ -362,12 +362,12 @@ suite "endpoint interface is total (F14)":
   test "a copy onto an endpoint with no overrides reports the failure":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let geo = Geometry(length: knownExtent(0), unit: Unit(512), maxTransfer: unlimited)
-    # Resizable: the engine's first call, setEof, reports it.
+    # Resizable: the engine's first call, truncate, reports it.
     let resizable = newBareDst(OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, resizable.info).get
     let o = copy(p, src.asEnd(rSrc), resizable.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
-    check o.ending.error.op == opSetEof
+    check o.ending.error.op == opTruncate
     check o.ending.error.role == rDst
     check o.bytesOut == 0
     # Not resizable: the first write reports it.
@@ -402,7 +402,7 @@ suite "a failed set-end is classified by whether a byte had moved":
   test "the truncate before the first transfer is exit 2: nothing has moved":
     let r = run(1)
     check r.o.ending.kind == ekFailed
-    check r.o.ending.error.op == opSetEof
+    check r.o.ending.error.op == opTruncate
     check r.o.bytesOut == 0
     check r.mem.contents.len == 0
     check exitCode(copyClass(r.o.ending, none(WinddError))) == 2

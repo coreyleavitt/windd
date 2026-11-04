@@ -110,12 +110,10 @@ proc copy*(p: CopyPlan; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; obs: Observer;
     return
 
   if resizable and p.eof == eofTruncate:
-    let r = dstEnd.issueEof(p.dstOff)
+    let r = dstEnd.issueTruncate(p.dstOff)
     if r.isErr:
       # No byte has moved and a failed set-end leaves the length as it was.
-      var e = r.error
-      e.beforeCopy = true
-      result.ending = failedEnd(e)
+      result.ending = failedEnd(r.error)
       return
 
   # The one exit (see the header): everything between here and the finally.

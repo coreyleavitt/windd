@@ -220,4 +220,16 @@ proc issueWrite*(dst: Ended[rDst]; io: Io; off: Pos[rDst]; len: int;
   dst.endpoint.start(io, xfer(ioWrite, int64(off), len, buf))
 
 proc issueEof*(dst: Ended[rDst]; at: Pos[rDst]): VoidResult {.inline.} =
+  ## The final set-end, after the loop: the bytes have moved, so a failure is
+  ## `opSetEof`, exit 3.
   dst.endpoint.setEof(int64(at))
+
+proc issueTruncate*(dst: Ended[rDst]; at: Pos[rDst]): VoidResult =
+  ## The cut of the target at `seek=` before the first transfer (dd's truncating
+  ## `of=`). Its failure is `opTruncate`, whatever the endpoint reported: no byte has
+  ## moved, so it is a set-up failure, exit 2. The only place that op is made.
+  result = dst.endpoint.setEof(int64(at))
+  if result.isErr:
+    var e = result.error
+    e.op = opTruncate
+    result = VoidResult.err(e)

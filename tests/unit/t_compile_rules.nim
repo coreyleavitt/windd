@@ -367,13 +367,14 @@ const
   endEdits = [("srcEnd.issueRead(", "dstEnd.issueRead("),
               ("dstEnd.issueMergeRead(", "srcEnd.issueMergeRead("),
               ("dstEnd.issueWrite(", "srcEnd.issueWrite(")]
-  endEofLet = "let r = dstEnd.issueEof("
-  endEofSwapped = "srcEnd.issueEof("
+  endEofLets = [("let r = dstEnd.issueEof(", "srcEnd.issueEof("),
+                ("let r = dstEnd.issueTruncate(", "srcEnd.issueTruncate(")]
   endSwapLines = 6   # the source read is issued at two places, the end set at two (the let r lines), the others at one
   endIssuerTags = [("proc issueRead*(src: Ended[rSrc];", "proc issueRead*(src: Ended[rDst];"),
                    ("proc issueMergeRead*(dst: Ended[rDst];", "proc issueMergeRead*(dst: Ended[rSrc];"),
                    ("proc issueWrite*(dst: Ended[rDst];", "proc issueWrite*(dst: Ended[rSrc];"),
-                   ("proc issueEof*(dst: Ended[rDst];", "proc issueEof*(dst: Ended[rSrc];")]
+                   ("proc issueEof*(dst: Ended[rDst];", "proc issueEof*(dst: Ended[rSrc];"),
+                   ("proc issueTruncate*(dst: Ended[rDst];", "proc issueTruncate*(dst: Ended[rSrc];")]
   posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
   posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
   posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[rDst](int64(r.srcOff)), len: len,"
@@ -1275,15 +1276,17 @@ proc endEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[i
         lines.add l.replace(old, to)
         result.lines.add lines.len
         swapped = true
-    if not swapped and endEofLet in l:
-      if erased:
-        lines.add l.replace(endEofLet, "let r = " & endEofSwapped)
-      else:
-        lines.add l.replace(endEofLet, "discard " & endEofSwapped)
-        result.lines.add lines.len
-        lines.add l
-      if erased: result.lines.add lines.len
-    elif not swapped:
+    for (old, to) in endEofLets:
+      if not swapped and old in l:
+        if erased:
+          lines.add l.replace(old, "let r = " & to)
+        else:
+          lines.add l.replace(old, "discard " & to)
+          result.lines.add lines.len
+          lines.add l
+        if erased: result.lines.add lines.len
+        swapped = true
+    if not swapped:
       lines.add l
   doAssert result.lines.len == endSwapLines, "an issue was added or removed in the engine"
   writeFile(path, lines.join("\n"))

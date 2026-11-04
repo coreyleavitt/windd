@@ -971,7 +971,7 @@ only by `cli`. An access-denied device open under a non-elevated token adds
 |---|---|
 | 0 | success (including GNU's skip-past-EOF case) |
 | 1 | usage error or planner refusal (unverifiable identity, same file, overlap, a missing capability, an unusable geometry); nothing was written |
-| 2 | open, permission, sharing, `excl` or `nocreat` failure, a failed truncate of the target before the first transfer, or the transfer buffers cannot be allocated (`bs=4G` on a commit-limited machine): a failure to set up, before any byte moves (an error value the engine marks `beforeCopy` is class 2; the final set-end after the loop is class 3) |
+| 2 | open, permission, sharing, `excl` or `nocreat` failure, a failed truncate of the target before the first transfer, or the transfer buffers cannot be allocated (`bs=4G` on a commit-limited machine): a failure to set up, before any byte moves (the truncate is `opTruncate`, in `setupOps`, so class 2; the final set-end after the loop is `opSetEof`, class 3) |
 | 3 | I/O failure mid-copy; target is exactly the confirmed prefix |
 | 4 | interrupted; target is exactly the confirmed prefix |
 

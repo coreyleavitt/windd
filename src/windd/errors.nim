@@ -10,11 +10,11 @@ export role, wincodes
 {.push raises: [], tags: [], noSideEffect.}
 
 type
-  IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc
+  IoOp* = enum opOpen, opRead, opWrite, opSetEof, opTruncate, opFlush, opAlloc
 
 const
-  setupOps* = {opOpen, opAlloc}             ## before the first byte moves: exit 2, not 3
-  offsetOps* = {opRead, opWrite, opSetEof}  ## the operations that happen at an offset
+  setupOps* = {opOpen, opAlloc, opTruncate}  ## before the first byte moves: exit 2, not 3
+  offsetOps* = {opRead, opWrite, opSetEof, opTruncate}  ## the operations that happen at an offset
 
 type
   Origin* = enum
@@ -39,7 +39,6 @@ type
     context*: string  # the caller's words over the cause: what was being done
     cause*: Cause
     hint*: string   # advice appended after the code; empty for most errors
-    beforeCopy*: bool  # the engine hit it before the first transfer: no byte had moved
 
 type
   ExitClass* = enum
@@ -152,11 +151,10 @@ func internalErrorMessage*(msg: string; phase: Phase): string =
 
 func failureClass*(e: WinddError): ExitClass =
   ## The class of an error value, a function of the value alone. An error before
-  ## the first byte moved (an open, the transfer buffers, or any failure the
-  ## engine marked `beforeCopy`, as the truncate ahead of the first transfer) is a
-  ## set-up failure; any other is an I/O failure mid-copy. A refusal is not an
+  ## the first byte moved (an open, the transfer buffers, or the truncate of
+  ## the target ahead of the first transfer, `opTruncate`) is a set-up failure; any other is an I/O failure mid-copy. A refusal is not an
   ## error value, so it has no class here: see `setback.classOf`.
-  if e.op in setupOps or e.beforeCopy: ecOpen
+  if e.op in setupOps: ecOpen
   else: ecCopy
 
 func copyClass*(ending: Ending; flushErr: Option[WinddError]): ExitClass =
@@ -242,6 +240,7 @@ func `$`*(e: WinddError): string =
     of opRead: "reading"
     of opWrite: "writing"
     of opSetEof: "setting the end of"
+    of opTruncate: "truncating"
     of opFlush: "flushing"
     of opAlloc: "allocating the transfer buffers"
   if e.op != opAlloc:

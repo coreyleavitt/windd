@@ -13,9 +13,9 @@
 ## it (the plan ran out, an error, a stop, a Defect unwinding) every pending
 ## record is drained before the buffers and records are released. A pending
 ## read is cancelled and then finished; a pending write is only finished,
-## because a write is never cancelled. No `break` or `return` may leave the
-## loop's try block by another path, and nothing is freed before the finally
-## has run.
+## because a write is never cancelled. The loop body is `step`, which returns
+## the ending that stops the loop and never leaves the try block itself; the
+## loop has the one `break`, and nothing is freed before the finally has run.
 ##
 ## Stopping. After a stop (the flag, or the stop event waking a wait) the
 ## engine starts nothing more: an issued write completes, an in-flight read is
@@ -60,6 +60,63 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   if io.state != ioPending: return
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
+
+proc step(t: Transfer; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; srcIo, dstIo: Io;
+          w, stageData: ptr UncheckedArray[byte]; obs: Observer; stop: StopSignal;
+          moved: var Outcome): Ending {.raises: [], gcsafe.} =
+  ## One transfer of the plan: the stop check, the target reads, the source
+  ## window, compose, the write, the observer. It returns why the loop must stop
+  ## (a stop or a failure), or ekEnded to go on. It owns no cleanup: the slots
+  ## are drained by `copy`'s finally whichever way it returns.
+  let src = srcEnd.endpoint
+  let dst = dstEnd.endpoint
+  if stop.stopped: return stoppedEnd()
+
+  let staged = t.staging == sStaged
+  let into = if staged: stageData else: w
+
+  # 1. A staged source read goes out first: it lands in the stage, which
+  # the target reads below never touch, so the two overlap.
+  if staged:
+    discard srcEnd.issueRead(srcIo, t.srcOff, t.srcLen, into)
+
+  # 2. The target sectors that keep existing bytes (a direct transfer keeps none).
+  if staged:
+    for r in t.targetReads:
+      discard dstEnd.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
+      if awaitOrStop((dst, dstIo), stop).isErr:
+        return stoppedEnd()      # the stop won the wait and the engine cancelled the read
+      let got = dst.finish(dstIo)
+      if got.isErr: return failedEnd(got.error)
+      if got.get < r.need:
+        return failedEnd(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
+                                    cause: ownCause(targetShorterMsg)))
+
+  # 3. The source window.
+  if not staged:
+    discard srcEnd.issueRead(srcIo, t.srcOff, t.srcLen, into)
+  if awaitOrStop((src, srcIo), stop).isErr:
+    return stoppedEnd()        # the engine cancelled this read: whatever it settled as
+  let read = src.finish(srcIo)
+  if read.isErr: return failedEnd(read.error)
+  if read.get < t.srcSkip + t.payload:
+    return failedEnd(WinddError(op: opRead, role: rSrc, at: int64(t.srcOff),
+                                cause: ownCause(sourceShorterMsg)))
+  moved.bytesIn += t.payload
+
+  # 4. Compose the window.
+  compose(t, w, stageData)
+
+  # 5. Write it whole. A write is never cancelled: finish waits for it.
+  discard dstEnd.issueWrite(dstIo, t.dstOff, t.len, w)
+  let put = dst.finish(dstIo)
+  if put.isErr: return failedEnd(put.error)
+  if put.get != t.len:
+    return failedEnd(WinddError(op: opWrite, role: rDst, at: int64(t.dstOff),
+                                cause: ownCause("short write")))
+  moved.bytesOut += t.payload
+  if obs != nil:
+    obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
 
 proc copy*(p: CopyPlan; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; obs: Observer; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
@@ -119,73 +176,10 @@ proc copy*(p: CopyPlan; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; obs: Observer;
   # The one exit (see the header): everything between here and the finally.
   try:
     for t in transfers(p):
-      if stop.stopped:
-        result.ending = stoppedEnd()
+      let ended = step(t, srcEnd, dstEnd, srcIo, dstIo, win.data, stageData, obs, stop, result)
+      if ended.kind != ekEnded:
+        result.ending = ended
         break
-
-      let w = win.data
-      let staged = t.staging == sStaged
-      let into = if staged: stageData else: w
-
-      # 1. A staged source read goes out first: it lands in the stage, which
-      # the target reads below never touch, so the two overlap.
-      if staged:
-        discard srcEnd.issueRead(srcIo, t.srcOff, t.srcLen, into)
-
-      # 2. The target sectors that keep existing bytes.
-      var leave = false
-      case t.staging
-      of sDirect: discard            # nothing is kept, so nothing is read
-      of sStaged:
-        for r in t.targetReads:
-          discard dstEnd.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
-          if awaitOrStop((dst, dstIo), stop).isErr:
-            result.ending = stoppedEnd()      # the stop won the wait and the engine cancelled the read
-            leave = true
-          else:
-            let got = dst.finish(dstIo)
-            if got.isErr:
-              result.ending = failedEnd(got.error)
-              leave = true
-            elif got.get < r.need:
-              result.ending = failedEnd(WinddError(op: opRead, role: rDst, at: int64(t.dstOff + r.at),
-                                                   cause: ownCause(targetShorterMsg)))
-              leave = true
-          if leave: break
-      if leave: break
-
-      # 3. The source window.
-      if not staged:
-        discard srcEnd.issueRead(srcIo, t.srcOff, t.srcLen, into)
-      if awaitOrStop((src, srcIo), stop).isErr:
-        result.ending = stoppedEnd()        # the engine cancelled this read: whatever it settled as
-        break
-      let read = src.finish(srcIo)
-      if read.isErr:
-        result.ending = failedEnd(read.error)
-        break
-      if read.get < t.srcSkip + t.payload:
-        result.ending = failedEnd(WinddError(op: opRead, role: rSrc, at: int64(t.srcOff),
-                                             cause: ownCause(sourceShorterMsg)))
-        break
-      result.bytesIn += t.payload
-
-      # 4. Compose the window.
-      compose(t, w, stageData)
-
-      # 5. Write it whole. A write is never cancelled: finish waits for it.
-      discard dstEnd.issueWrite(dstIo, t.dstOff, t.len, w)
-      let put = dst.finish(dstIo)
-      if put.isErr:
-        result.ending = failedEnd(put.error)
-        break
-      if put.get != t.len:
-        result.ending = failedEnd(WinddError(op: opWrite, role: rDst, at: int64(t.dstOff),
-                                             cause: ownCause("short write")))
-        break
-      result.bytesOut += t.payload
-      if obs != nil:
-        obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))
   finally:
     # Each slot is drained on its own: drain is total, and the loop has no
     # exit but its end, so one slot can never skip the other.

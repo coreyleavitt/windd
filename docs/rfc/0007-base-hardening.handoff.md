@@ -15,7 +15,8 @@
 - **Review loop (2026-11-04):** four rounds, ledger docs/rfc/0007-review.md. Trend of in-scope C/H/M: 14 M; 1 H + 4 M; 2 M (plus two gate failures); 0. Every finding after round 1 was induced by the previous round's fixes. Lows from every round stay open in the ledger.
 - **DoD item 4 (2026-11-04):** `bench/checks.ps1 -Against <9945ae2 worktree>\bin\windd.exe -OtherTree -Rounds 6` at 641dc08 (code = 6120360): shipped 1,583 vs 1,521 Mcycles, delta 4.09%, PASS within 5%. Invocation medians spanned 9.96% and 11.53% in that session, so the margin is inside the noise.
 - **Host CI (2026-11-04):** run 41889277045 at 641dc08 green in 28.6 min; container gates 18.6 min, full rules sweep 7.5 min (first CI run), host gates 2.3 min, well inside the 110-minute job timeout.
-- **Resume:** none. RFC-0007 is complete (b5bec27). Open Lows stay in docs/rfc/0007-review.md.
+- **Low-fix pass (2026-11-04):** every open Low of rounds 1 to 4 closed in six batches (fixed, narrowed, or wontfix citing a decision: L6, L7), plus the 8 Lows its regression review found (R5-L1, L4, L7 wontfix; the rest fixed or narrowed). Certified 0f2a5ee: 69 + 1 files, full sweep 192 of 192 rows in 368 s on 2 workers, longest check 6.4 s. The engine copy loop was restructured (05c3649), so the DoD item 4 bench and host CI figures above are from 641dc08, before it.
+- **Resume:** none. RFC-0007 is complete. Optional: rerun bench/checks.ps1 -OtherTree and host.yml at 0f2a5ee to re-certify the bench and CI after the low-fix pass.
 - **Open forks:** none.
 
 ## Grind method

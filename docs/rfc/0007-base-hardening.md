@@ -786,7 +786,7 @@ with a control that compiles), a named test, or review where no machine check ex
 | Rule | Slice | Enforced by | Red when removed |
 |---|---|---|---|
 | A raising proc in a `raises: []` module is rejected | s1, s5, s6 | Every build: release exe, seam exe and unit builds, because the push is in the source | rules.list |
-| A pure module has no side effect | s1, s7, s8, w22 | Every build: `{.push raises: [], tags: [], noSideEffect.}` on the module, so every routine of it (proc, func, iterator, method, nested, closure, template-expanded) calls no effectful routine and reads or writes no global; `strictFuncs` (strict.inc) adds refusal of mutation through a ref or ptr a parameter reaches. Not seen: importc bodies (the compiler exempts them, fact o; the win32 wall is the next row's), and module top-level statements, which no Nim feature checks: the only one left is win32types' `let`, and review holds the rest | rules.list (the `effect`, `global` and `strict` rows) |
+| A pure module has no side effect | s1, s7, s8, w22 | Every build: `{.push raises: [], tags: [], noSideEffect.}` on the module (the push is held to the module's end by the appended mutant the push must refuse, exactly one push line, no `{.pop.}` closing it, and no routine above it: no review residue), so every routine of it (proc, func, iterator, method, nested, closure, template-expanded) calls no effectful routine and reads or writes no global; `strictFuncs` (strict.inc) adds refusal of mutation through a ref or ptr a parameter reaches. Not seen: importc bodies (the compiler exempts them, fact o; the win32 wall is the next row's), and module top-level statements, which no Nim feature checks: the only one left is win32types' `let`, and review holds the rest | rules.list (the `effect`, `global` and `strict` rows) |
 | A pure module does not reach win32 | s4 | Second layer, `nim check -d:winddPure` from `t_compile_rules` (test/CI only); the first layer is the row above | rules.list |
 | A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
 | `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |
@@ -872,7 +872,7 @@ certified sha (gates never run in the live checkout):
 5. The full container gate (`dev.ps1 test`, every test file, from a
    worktree at the certified sha) is green, and `host.yml` is dispatched
    green at that sha, after the interim dispatches named in Testing.
-6. s1's canary holds: the shipped-build block of `t_compile_rules` (w2, 2026-11-02; it replaces a `dev.ps1 build` on a canary worktree, which no script ran) refuses a raise, a tag and a side effect in a pure module the exe calls, rooted at `src/windd.nim` with the release flags, and compiles the unmutated tree.
+6. s1's canary holds: the shipped-build block of `t_compile_rules` (w2, 2026-11-02; it replaces a `dev.ps1 build` on a canary worktree, which no script ran) refuses a raise, a tag and a side effect in a pure module the exe calls, rooted at `src/windd.nim` with the release flags, compiles the unmutated tree, and compiles the same three mutants once `errors.nim`'s pushes are stripped (the rule-removed control).
 7. Every finding in the Gating table is closed in `docs/rfc/0001-review.md`
    by the slice that owns it.
 8. `/wiring-audit` then flips `wiring`.
@@ -1165,10 +1165,14 @@ mutations there, and runs `nim check` with the command line
 `nim.cfg` resolve as they do in the gate. A positive control per module: the
 unmutated copy must pass. Each mutation asserts the expected message text and
 that the message's line falls inside the mutant's line range (fact t).
-Mutations bind to real code: the lint requires the push line before the
-first non-import declaration and no `{.pop.}` (w22: only that the push is present; the effect mutation proves placement where a module has a non-func body, and elsewhere the single push line at the module head is review's); the raises mutation inserts a
-raise into the body of the first existing real proc with a body, as well as
-appending one; the tags mutation is a stdlib effect, `getEnv` (`echo` carries
+Mutations bind to real code: every mutant is a routine appended at the end of
+the module, which the push must refuse (so the push is in force at the module's
+end), and the lint holds the rest of the placement by exact tokens, with no
+parser (review M5): exactly one push line carries the pragma, no `{.pop.}`
+closes it (a stack over the push and pop lines, so the pop of another push is
+no matter), and no line starts with `proc `, `func `, `iterator `, `method `,
+`converter `, `template ` or `macro ` above it, so the push, once in force,
+covers every routine of the module and none is left to review; the tags mutation is a stdlib effect, `getEnv` (`echo` carries
 no tag, fact o), never an importc; the effect and global rows put a call to a `.sideEffect` helper and a
 global read in a pure module, which noSideEffect refuses (w22).
 
@@ -1773,7 +1777,7 @@ Output stays byte-identical except where a slice says so. Per contract:
 - **Compile-failure tests.** `tests/unit/t_compile_rules.nim` (s1) reads
   `src/windd/rules.list`, lints each listed module for its pragma lines, and
   mutates a copy of the whole `src/` tree in a unique temp directory (a
-  raising proc, or a raise inserted into a real proc, for `raises`; an
+  raising proc appended to the module, for `raises`; an
   effectful call for `func`/`tags`; an `import windd/win32` for the pure set),
   runs `nim check` with explicit project flags and a timeout, and asserts
   failure with the expected message, after a positive control on the unmutated

@@ -21,9 +21,10 @@
 ##             line turns on strictDefs, strictCaseObjects or strictFuncs here.
 ##   module   a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
-##   lint      `push`: a `{.push ...}` line carrying the rule's pragma (`raises: []`,
-##             `tags: []` or `noSideEffect`) in the file. Where it sits is not read:
-##             mutant accepted.
+##   lint      `push`: exactly one `{.push ...}` line carrying the rule's pragma
+##             (`raises: []`, `tags: []` or `noSideEffect`), no `{.pop.}` closing it, and
+##             no routine declared above it; with the appended mutant, which the push
+##             must refuse, that is the push in force from its line to the module's end.
 ##             `pure`: the module also has a `tags` row, so the poison rows and the
 ##             tags rows are one list (poisonProblems holds the other direction).
 ##             row never claims a module avoids win32.
@@ -32,15 +33,14 @@
 ##             `warn:X`: the module has the `include "warnings.inc"` line and that file
 ##             has X's line. `strict:X`: likewise for strict.inc (X = strictDefs,
 ##             strictCaseObjects or strictFuncs).
-##   mutation  `raise`: a raise inserted into the first non-generic proc with a
-##             block body (when there is one), and one in an appended proc.
+##   mutation  `raise`: a raise in a proc appended to the module.
 ##             `getenv`: an appended
 ##             proc calling a helper that carries a stdlib effect tag (ReadEnvEffect).
 ##             `construct`: an appended proc returning a default-constructed `T`, and
 ##             beside it a proc returning `expr`. The rule's removal strips the
 ##             pragma, and both are then accepted, so a typo in either cannot pass.
-##             `effect`: a call to a `.sideEffect` proc inserted into the body of
-##             the first `proc` or `iterator` (not `func`) with a block body, and one in an appended proc. The
+##             `effect`: an appended proc calling a `.sideEffect` helper (a plain proc,
+##             never a `func`). The
 ##             rule's removal strips `noSideEffect` from the push, and the same calls
 ##             are then accepted. `global`: an appended global var and a routine
 ##             reading it, accepted the same way. An importc stays exempt from
@@ -606,15 +606,35 @@ proc pushPragma(rule: string): string =
   ## both held by the one `noSideEffect`.
   if rule in ["effect", "global"]: "noSideEffect" else: rule
 
+const routineKeywords = ["proc ", "func ", "iterator ", "method ", "converter ", "template ", "macro "]
+
 proc pushProblem(source, pragma: string): string =
-  ## Why `source` has no push line carrying `pragma`, or "". Presence only: where the
-  ## push sits and whether a pop closes it is the mutations' to prove (a push after
-  ## the first body leaves the mutant accepted).
+  ## Why `source` does not hold `pragma` from its push line to the end of the module, or
+  ## "". Three exact-token facts place the push, and the mutants' appended routine (which
+  ## the push must refuse) shows it is in force at the module's end: exactly one push
+  ## line carries the pragma; no `{.pop.}` closes it (a stack over the push and pop
+  ## lines, so the pop of another push is no matter); and no routine starts a line above it.
   let token = if pragma == "noSideEffect": pragma else: pragma & ": []"
-  for raw in source.splitLines:
-    let line = raw.code
-    if line.startsWith("{.push ") and token in line: return ""
-  "no {.push " & token & ".} in the file"
+  let lines = source.splitLines
+  var holders: seq[int]
+  var open: seq[int]
+  for n, raw in lines:
+    let line = raw.code.strip
+    if raw.code.startsWith("{.push ") and token in raw.code: holders.add n
+    if line.startsWith("{.push "):
+      open.add n
+    elif line == "{.pop.}" and open.len > 0:
+      let closed = open.pop
+      if closed in holders:
+        return "the {.push " & token & ".} on line " & $(closed + 1) &
+               " is closed by the {.pop.} on line " & $(n + 1)
+  if holders.len == 0: return "no {.push " & token & ".} in the file"
+  if holders.len > 1:
+    return "more than one {.push " & token & ".}: lines " & holders.mapIt($(it + 1)).join(", ")
+  for n in 0 ..< holders[0]:
+    if routineKeywords.anyIt(lines[n].startsWith(it)):
+      return "line " & $(n + 1) & " declares a routine above the {.push " & token & ".}"
+  ""
 
 proc withoutRule(source, pragma: string): string =
   ## `source` with `pragma`'s clause gone from its push line (the line itself when
@@ -662,11 +682,6 @@ proc unlistedPureTests(tests: seq[(string, string)]; pureModules: HashSet[string
     let imports = windddImports(source)
     if imports.len > 0 and imports.allIt(it & ".nim" in pureModules) and name notin pureTests:
       result.add name & " imports only pure modules: add it to pureTests"
-
-proc declaresRoutine(line, kind, name: string): bool =
-  ## Whether `line` starts a top-level `kind` declaration of `name`, exported or not.
-  if not line.startsWith(kind & " " & name): return false
-  line.len == kind.len + 1 + name.len or line[kind.len + 1 + name.len] in {'*', '(', '[', ' ', '{'}
 
 proc initDeclaration(line, typ: string): bool =
   ## Whether `line` starts the top-level declaration of `typ`, exported or not.
@@ -770,86 +785,6 @@ proc includeProblems(rows: seq[Row]; modules: seq[(string, string)]; warnings, s
 
 # ---- The mutations ------------------------------------------------------------
 
-proc blockBody(lines: seq[string]; i: int; last: var int): int =
-  ## The index of the first body line of the routine whose signature starts at
-  ## `i`, or -1 when its body shares the signature line. `last` is where the scan
-  ## stopped.
-  var j = i
-  while j < lines.len:
-    let c = lines[j].code.strip(leading = false)
-    if c.endsWith("="):
-      last = j
-      return j + 1
-    if j + 1 >= lines.len: break
-    let next = lines[j + 1]
-    if next.strip.len == 0 or next[0] notin {' ', '\t'}: break
-    inc j
-  last = j
-  -1
-
-proc firstProc(lines: seq[string]; keywords: openArray[string] = ["proc ", "func "]):
-    tuple[sig, body: int] =
-  ## The signature line and the first body line of the first proc the compiler
-  ## effect-checks on its own, or (-1, -1). A generic is checked per instantiation, so
-  ## a raise in one nothing instantiates would be accepted, and a forward declaration
-  ## or a body on the signature line has no place to insert a line.
-  var i = 0
-  while i < lines.len:
-    let line = lines[i]
-    # A routine the mutations appended is no real proc, and none of the real ones follow.
-    if mutantMark in line and keywords.anyIt(line.startsWith(it)): break
-    if keywords.anyIt(line.startsWith(it)):
-      let open = line.find({'(', '[', ':', '='}, 5)
-      # A hook (`=destroy`) is only warned about when it raises, never refused.
-      if (open < 0 or line[open] != '[') and not line.startsWith("proc `="):
-        var last: int
-        let body = blockBody(lines, i, last)
-        if body >= 0: return (i, body)
-        i = last
-    inc i
-  (-1, -1)
-
-proc shiftMutants(mutants: var seq[Mutant]; after, by: int) =
-  ## Lines were inserted at 0-based index `after`: the mutants below it move down.
-  for m in mutants.mitems:
-    if m.first > after:
-      m.first += by
-      m.last += by
-
-proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
-  let at = firstProc(lines).body
-  # A data-only module (probetypes) has no proc to enter; its appended proc still
-  # proves the rule.
-  if at < 0: return
-  var body = at
-  while body < lines.len and lines[body].strip.len == 0: inc body
-  let indent = lines[body].len - lines[body].strip(trailing = false).len
-  # `if true`: a bare raise would make the real body unreachable, itself an error.
-  lines.insert(repeat(' ', indent) & "if true: raise newException(IOError, \"" & id & "\")", at)
-  shiftMutants(mutants, at, 1)
-  mutants.add Mutant(id: id, expected: expected, first: at + 1, last: at + 1)
-
-proc insertEffect(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
-  ## A `.sideEffect` call in the first `proc` or `iterator` (a `func` is noSideEffect on its own, so the
-  ## removed rule would not accept it) with a block body, its helper declared on
-  ## the line before the signature. The compiler reports the routine at its
-  ## signature, so the mutant spans helper to call.
-  let (i, body) = firstProc(lines, ["proc ", "iterator "])
-  if i < 0: return
-  var at = body
-  while at < lines.len and lines[at].strip.len == 0: inc at
-  let indent = lines[at].len - lines[at].strip(trailing = false).len
-  lines.insert(repeat(' ', indent) & id & "Helper()", body)
-  shiftMutants(mutants, body, 1)
-  lines.insert("proc " & id & "Helper() {.sideEffect.} = discard", i)
-  shiftMutants(mutants, i, 1)
-  # The compiler names the routine it refuses, not the helper the mutant adds, and
-  # without the backticks of an operator.
-  let sig = lines[i + 1].code
-  let from0 = sig.find(' ') + 1
-  let stop = sig.find({'*', '(', '[', ' ', '{', ':', '='}, from0 + 1)
-  let name = sig[from0 ..< (if stop < 0: sig.len else: stop)].replace("`", "")
-  mutants.add Mutant(id: id, expected: expected, named: name, first: i + 1, last: body + 2)
 proc bindPoison(mutants: var seq[Mutant]; carriers: array[2, string]; lines: array[2, int]) =
   ## The poison mutants' messages come from the carriers, not from the mutated
   ## module: the direct import reaches win32.nim, the bridge reaches wide.nim.
@@ -930,20 +865,15 @@ proc trigger(name, id: string): Trigger =
     doAssert false, "no trigger for " & name
     Trigger()
 
-proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
-            inserted = true): string =
-  ## `source` with every row's mutants in it. The ids make one nim check able to
-  ## prove them all: each message names its own mutant.
-  ## `inserted` off leaves out the raise placed inside the first proc: with the rule
-  ## gone that raise reaches a method override whose base states `raises: []` (an
-  ## explicit contract the module's own push no longer covers), so only the
-  ## appended proc, which nothing calls, can show the rule alone was the reason.
+proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant]): string =
+  ## `source` with every row's mutants in it, each a routine appended at the module's
+  ## end (nothing calls it, so only the rule can show it was the reason). The ids make
+  ## one nim check able to prove them all: each message names its own mutant.
   var lines = source.splitLines
   for r in rows:
     let stem = mutantMark & capitalizeAscii(r.rule)
     case r.mutation
     of "raise":
-      if inserted: insertRaise(lines, stem & "Inserted", mutants, r.expected)
       let id = stem & "Appended"
       appendLines(lines, ["proc " & id & "*() =", "  raise newException(IOError, \"" & id & "\")"],
                   id, mutants, r.expected)
@@ -973,7 +903,6 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
       mutants[^1].viaLib = t.viaLib
       mutants[^1].followOn = t.followOn
     of "effect":
-      insertEffect(lines, stem & "Inserted", mutants, r.expected)
       let id = stem & "Appended"
       appendLines(lines, ["proc " & id & "Helper() {.sideEffect.} = discard",
                           "proc " & id & "*() =", "  " & id & "Helper()"], id, mutants, r.expected)
@@ -1513,6 +1442,23 @@ suite "the push lint":
     check pushProblem(withoutRule(good, "noSideEffect"), "raises") == ""
     check "{.push" notin withoutRule("{.push raises: [].}\nproc f() = discard\n", "raises")
 
+  test "a pop that closes the push is reported, a pop of another push is not":
+    check pushProblem(good & "{.pop.}\n", "raises") != ""
+    check pushProblem(good & "{.pop.}\n", "noSideEffect") != ""
+    const nested = "{.push raises: [].}\n{.push stdcall.}\nproc f() = discard\n{.pop.}\nproc g() = discard\n"
+    check pushProblem(nested, "raises") == ""
+    check pushProblem("{.push stdcall.}\n{.push raises: [].}\nproc f() = discard\n{.pop.}\n{.pop.}\n", "raises") != ""
+
+  test "a routine above the push is reported, whatever its kind":
+    for kind in routineKeywords:
+      check pushProblem(kind & "f() = discard\n" & good, "raises") != ""
+    check pushProblem("type T = object\nconst c = 1\n" & good, "raises") == ""
+    check pushProblem("  proc nested() = discard\n" & good, "raises") == ""
+
+  test "two push lines carrying the pragma are reported":
+    check pushProblem(good & "{.push raises: [].}\n", "raises") != ""
+    check pushProblem(good & "{.push stdcall.}\n", "raises") == ""
+
 suite "the include files":
   let warnRow = Row(rule: "warning", module: "nobuf.nim", pragma: "UnsafeSetLen")
   let strictRow = Row(rule: "strict", module: "help.nim", pragma: "strictDefs")
@@ -1565,27 +1511,6 @@ suite "the include files":
       let t = trigger(name, "cfMutantX" & name)
       check t.lines.len > 0 and t.named.len > 0
 
-suite "the raise's target":
-  proc target(s: string): int = firstProc(s.splitLines).body
-
-  test "a block body":
-    check target("proc f(): int =\n  1\n") == 1
-
-  test "a signature over two lines":
-    check target("proc f(a: int;\n       b: int): int =\n  1\n") == 2
-
-  test "a trailing comment on the signature":
-    check target("func f() = # why\n  discard\n") == 1
-
-  test "a generic, a forward declaration and a one-line body are passed over":
-    check target("proc g[T](a: T) =\n  discard\nproc h()\nproc i() = discard\nproc j() =\n  discard\n") == 5
-
-  test "a default value in the signature is not its end":
-    check target("proc f(a = 1;\n       b = 2) =\n  discard\n") == 2
-
-  test "no proc with a block body":
-    check target("template t() =\n  discard\nproc i() = discard\n") == -1
-
 suite "the effect rows":
   const src = "{.push raises: [].}\nproc keep(): int = 1\nproc gen[T](x: T): T =\n  x\nfunc a(x: int): int =\n  x\nproc b(x: int): int =\n  x + 1\n"
 
@@ -1602,23 +1527,18 @@ suite "the effect rows":
     check pushPragma("global") == "noSideEffect"
     check pushPragma("raises") == "raises"
 
-  test "the effect lands in the first proc (not func) with a block body, and an appended proc carries one too":
+  test "the effect and the raise are appended routines, the effect's helper a plain proc":
     var mutants: seq[Mutant]
-    let out1 = mutate(src, @[Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "x")], mutants)
-    let lines = out1.splitLines
+    let lines = mutate(src, @[Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "x"),
+                              Row(rule: "raises", module: "m.nim", mutation: "raise", expected: "y")],
+                       mutants).splitLines
     check mutants.len == 2
-    check lines[mutants[0].first - 1].startsWith("proc cfMutantEffectInsertedHelper()")
-    check lines[mutants[0].last - 1] == "  cfMutantEffectInsertedHelper()"
-    check lines[mutants[0].last - 2].startsWith("proc b(")
-    check mutants[0].named == "b"
-    check mutants[1].id == "cfMutantEffectAppended"
-    check "  cfMutantEffectAppendedHelper()" in lines[mutants[1].first - 1 .. mutants[1].last - 1]
-
-  test "an operator is named without its backticks":
-    var mutants: seq[Mutant]
-    discard mutate("proc `or`*(a, b: int): int =\n  a\n",
-                   @[Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "x")], mutants)
-    check mutants[0].named == "or"
+    check mutants[0].id == "cfMutantEffectAppended"
+    check lines[mutants[0].first - 1].startsWith("proc cfMutantEffectAppendedHelper() {.sideEffect.}")
+    check lines[mutants[0].last - 1] == "  cfMutantEffectAppendedHelper()"
+    check mutants[1].id == "cfMutantRaisesAppended"
+    check mutants[1].first > mutants[0].last
+    check lines[mutants[1].first].contains("raise newException")
 
   test "the global mutant appends a global and a routine reading it":
     var mutants: seq[Mutant]
@@ -1627,15 +1547,6 @@ suite "the effect rows":
     check mutants.len == 1
     check lines[mutants[0].first - 1].startsWith("var cfMutantGlobalAppendedV")
     check lines[mutants[0].last - 1] == "  cfMutantGlobalAppendedV"
-
-  test "a raise inserted in an earlier proc keeps its own line":
-    var mutants: seq[Mutant]
-    let both = @[Row(rule: "raises", module: "m.nim", mutation: "raise", expected: "x"),
-                 Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "y")]
-    let lines = mutate("proc f() =\n  discard\nfunc g() =\n  discard\nproc b(x: int): int =\n  x\n",
-                       both, mutants).splitLines
-    check lines[mutants[0].first - 1].contains("raise newException")
-    check lines[mutants[2].first - 1].startsWith("proc cfMutantEffectInsertedHelper()")
 
 suite "the init rows":
   const src = "{.push raises: [].}\ntype Box* {.requiresInit.} = object\n  n: int\ntype Boxes = int\n"
@@ -2119,7 +2030,7 @@ suite "the rules hold on the real sources":
         of "init": withoutInit(source, r.initType)
         of "warning", "strict": source   # the rule lives in the include file
         else: withoutRule(source, pushPragma(r.rule))
-      writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants, inserted = false))
+      writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants))
       if r.rule == "poison":
         addBridge(tree)
         stripPoison(tree)
@@ -2433,9 +2344,10 @@ suite "the rules hold on the real sources":
 
   # The push lines bind in the shipped build (RFC-0007 w2): the exe's own root, through
   # code generation with the release flags, on a tree carrying one fault of each rule
-  # kind in errors.nim, each in a routine windd.nim calls so that no pruning of the
+  # kind in errors.nim, each an appended routine that windd.nim calls so that no pruning of the
   # unused can hide it. Each is refused for its rule's own message; the unmutated copy
-  # compiles under the same job, so a copy broken some other way cannot pass.
+  # compiles under the same job, and so do the mutants once the pushes are stripped, so a
+  # copy broken some other way cannot pass.
   block shipped:
     let exeRoot = proc(label, tree: string): Job =
       result = generateJob(label, tree, "errors.nim")
@@ -2444,37 +2356,37 @@ suite "the rules hold on the real sources":
     mustPass.incl jobs.len
     jobs.add exeRoot("the shipped build of the unmutated tree compiles", control)
 
-    let tree = copyTree("shipped")
-    let path = tree / "src" / "windd" / "errors.nim"
-    var lines = readFile(path).splitLines
-    # Each fault goes on the line after the signature of a routine the exe calls. The
-    # func's helper carries the side effect and sits before the signature, because the
-    # compiler reports the func and not the helper.
-    proc declaredAt(name: string): int =
-      lines.findIt(it.code.declaresRoutine("func", name) or it.code.declaresRoutine("proc", name))
-    for (routine, fault) in [
-        ("internalErrorMessage", "  cfShippedFuncHelper()"),
-        ("badArgumentMsg", "  cfShippedTagsHelper()"),
-        ("exitCode", "  if true: raise newException(IOError, \"cfShippedRaises\")")]:
-      let at = declaredAt(routine)
-      doAssert at >= 0 and lines[at].code.strip.endsWith("="), routine
-      lines.insert(fault, at + 1)
-    let sig = declaredAt("internalErrorMessage")
-    lines.insert("proc cfShippedFuncHelper() {.sideEffect.} = discard", sig)
-    lines.insert("proc cfShippedTagsHelper() {.tags: [ReadEnvEffect].} = discard", sig)
-    lines.insert("import std/envvars", lines.findIt(it.startsWith("{.push")))
-    writeFile(path, lines.join("\n"))
-    # Where each fault is is read back from the written file.
-    let at = lines.findIt(it.startsWith("proc cfShippedFuncHelper()")) + 1
-    let found = @[
-      Mutant(id: "cfShippedFunc", expected: "can have side effects", named: "internalErrorMessage",
-             first: at, last: at + 2),
-      Mutant(id: "cfShippedTags", expected: "can have an unlisted effect: ReadEnvEffect",
-             first: lines.find("  cfShippedTagsHelper()") + 1, last: lines.find("  cfShippedTagsHelper()") + 1),
-      Mutant(id: "cfShippedRaises", expected: "can raise an unlisted exception: ref IOError",
-             first: lines.findIt("cfShippedRaises" in it) + 1, last: lines.findIt("cfShippedRaises" in it) + 1)]
-    expected[jobs.len] = ("errors.nim", found)
+    # Each fault is a routine appended to errors.nim (exported) and called from the exe's
+    # own root, windd.nim, so the exe reaches it. The same tree with errors.nim's push
+    # stripped must compile, so a mutant refused for another reason cannot pass.
+    var shippedMutants: seq[Mutant]
+    proc shippedTree(name: string; stripped: bool): string =
+      result = copyTree(name)
+      let path = result / "src" / "windd" / "errors.nim"
+      var text = readFile(path)
+      if stripped:
+        for pragma in ["raises", "tags", "noSideEffect"]: text = withoutRule(text, pragma)
+      var lines = text.splitLines
+      shippedMutants.setLen(0)
+      appendLines(lines, ["proc cfShippedFuncHelper() {.sideEffect.} = discard",
+                          "proc cfShippedFunc*() =", "  cfShippedFuncHelper()"],
+                  "cfShippedFunc", shippedMutants, "can have side effects")
+      appendLines(lines, ["import std/envvars",
+                          "proc cfShippedTagsHelper() {.tags: [ReadEnvEffect].} = discard",
+                          "proc cfShippedTags*() =", "  cfShippedTagsHelper()"],
+                  "cfShippedTags", shippedMutants, "can have an unlisted effect: ReadEnvEffect")
+      appendLines(lines, ["proc cfShippedRaises*() =",
+                          "  raise newException(IOError, \"cfShippedRaises\")"],
+                  "cfShippedRaises", shippedMutants, "can raise an unlisted exception: ref IOError")
+      writeFile(path, lines.join("\n"))
+      let root = result / "src" / "windd.nim"
+      writeFile(root, readFile(root) & "\ncfShippedFunc()\ncfShippedTags()\ncfShippedRaises()\n")
+    let tree = shippedTree("shipped", false)
+    expected[jobs.len] = ("errors.nim", shippedMutants)
     jobs.add exeRoot("the shipped build refuses a raise, a tag and a side effect in a pure module", tree)
+    mustPass.incl jobs.len
+    jobs.add exeRoot("the shipped mutants compile once errors.nim's pushes are stripped",
+                     shippedTree("shippedRemoved", true))
 
   let runs = runAll(jobs)
 

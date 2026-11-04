@@ -32,10 +32,30 @@ func `div`*(a: int; b: Unit): int {.borrow.}
 func `mod`*(a: int; b: Unit): int {.borrow.}
 func `div`*(a: int64; b: Unit): int64 {.borrow.}
 func `mod`*(a: int64; b: Unit): int64 {.borrow.}
+# Every rounding to a unit lives here. The core is over non-negative int64
+# (positions and lengths; a negative value is outside the contract): `div` and
+# `mod` truncate, so these agree with floor and ceiling only from zero up.
+func floorTo*(n: int64; unit: Unit): int64 =
+  ## The largest multiple of the unit not above n.
+  n - n mod unit
+
+func ceilTo*(n: int64; unit: Unit): int64 =
+  ## The smallest multiple of the unit not below n. The sum is formed only
+  ## when n is off a boundary, so it overflows (an OverflowDefect, never a
+  ## wrap) only within one unit of high(int64). The callers' bounds clear that:
+  ## operands caps offsets at 2^62 (L18), and a length is an OS file or device
+  ## size.
+  let r = n mod unit
+  if r == 0: n else: n + (int64(unit) - r)
+
 func roundedDown*(cap: int64; unit: Unit): int =
-  ## The largest multiple of the unit within cap: the one rounding every
-  ## transfer bound shares.
-  int(cap div unit * int64(unit))
+  ## floorTo of a transfer bound, as the int an I/O length is: the one
+  ## rounding every transfer bound shares.
+  int(floorTo(cap, unit))
+
+func roundedUp*(n: int64; unit: Unit): int =
+  ## ceilTo of a byte count, as the int an I/O length is.
+  int(ceilTo(n, unit))
 
 func min*(a, b: Unit): Unit {.borrow.}
 func max*(a, b: Unit): Unit {.borrow.}
@@ -51,6 +71,8 @@ func `<=`*[R: static Role](a, b: Pos[R]): bool {.inline.} = int64(a) <= int64(b)
 func min*[R: static Role](a, b: Pos[R]): Pos[R] {.inline.} = (if a <= b: a else: b)
 func max*[R: static Role](a, b: Pos[R]): Pos[R] {.inline.} = (if b <= a: a else: b)
 func `$`*[R: static Role](p: Pos[R]): string = $int64(p)
+func floorTo*[R: static Role](p: Pos[R]; unit: Unit): Pos[R] = Pos[R](floorTo(int64(p), unit))
+func ceilTo*[R: static Role](p: Pos[R]; unit: Unit): Pos[R] = Pos[R](ceilTo(int64(p), unit))
 
 func toUnit*(n: uint32): Option[Unit] =
   ## The only way to make a Unit from a driver's number: a power of two from 512

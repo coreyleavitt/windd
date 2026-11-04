@@ -69,10 +69,6 @@ type
     transfer*: int            # multiple of unit, <= both maxTransfers
     eof*: EofPolicy           # eofTruncate cuts the target at dstOff before the first write
 
-func roundUp(n: int; unit: Unit): int = (n + int(unit) - 1) div unit * int(unit)
-func floorTo[R: static Role](p: Pos[R]; unit: Unit): Pos[R] = p + -(p mod int(unit))
-func ceilTo[R: static Role](p: Pos[R]; unit: Unit): Pos[R] = floorTo(p + (int64(unit) - 1), unit)
-
 # The only places in the plan where the two sides meet.
 
 func skew*(a: Pos[rSrc]; b: Pos[rDst]): int64 =
@@ -126,7 +122,7 @@ func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
   # head and tail share the sector is read once.
   let tailAt = dstSkip + payload      # window offset of the payload end
   # Rounded to the larger unit, but never past the source's own end.
-  let srcLen = int(p.srcEnd.clampedTo(so + roundUp(srcSkip + payload, p.unit)) - so)
+  let srcLen = int(p.srcEnd.clampedTo(so + roundedUp(srcSkip + payload, p.unit)) - so)
   # Staged exactly when the source read does not land in the window as it is.
   # A target read needs a head or tail merge, so it implies staged.
   if srcSkip != 0 or dstSkip != 0 or head > 0 or tail > 0:
@@ -219,15 +215,15 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   let cap = smaller(srcCap, dst.geo.maxTransfer)
   if not cap.admits(unit):
     return err(Refusal(why: Why(kind: wTransferTooSmall)))
-  let transfer = cap.clampedTo(roundUp(requested, unit), unit)
+  let transfer = cap.clampedTo(roundedUp(requested, unit), unit)
 
   # GNU: a count past the source's end copies what is there.
   var len: int64
   case src.geo.length.kind
-  of exKnown:
+  of bkBytes:
     len = max(0'i64, Pos[rSrc](src.geo.length.bytes) - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
-  of exUnbounded:
+  of bkOpen:
     if r.count.isNone: return err(Refusal(why: Why(kind: wNoLength)))
     len = r.count.get
 

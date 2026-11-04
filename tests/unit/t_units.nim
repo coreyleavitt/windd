@@ -72,6 +72,40 @@ suite "roundedDown":
     check roundedDown(511, Unit(512)) == 0
     check roundedDown(0xFFFFFFFF'i64, Unit(4096)) == 4294963200
 
+suite "rounding to a unit":
+  test "floorTo and ceilTo, on a boundary and off it":
+    check floorTo(4607'i64, Unit(512)) == 4096
+    check ceilTo(4607'i64, Unit(512)) == 4608
+    check floorTo(4096'i64, Unit(512)) == 4096
+    check ceilTo(4096'i64, Unit(512)) == 4096
+    check ceilTo(0'i64, Unit(512)) == 0
+    check floorTo(Pos[rSrc](1000), Unit(512)) == Pos[rSrc](512)
+    check ceilTo(Pos[rDst](1000), Unit(512)) == Pos[rDst](1024)
+  test "roundedUp is ceilTo as an int":
+    check roundedUp(1, Unit(512)) == 512
+    check roundedUp(1024, Unit(512)) == 1024
+  test "ceilTo does not wrap near the top: a boundary at the largest multiple is exact":
+    let top = floorTo(high(int64), Unit(4096))
+    check ceilTo(top, Unit(4096)) == top
+    check ceilTo(top - 1, Unit(4096)) == top
+
+suite "Bound":
+  test "an extent rounds up, a limit clamps down, one algebra":
+    check knownExtent(1000).roundedUp(Unit(512)).heldBytes == 1024
+    check unboundedExtent.roundedUp(Unit(512)).kind == bkOpen
+    check smaller(boundedBytes(512), unlimited).heldBytes == 512
+    check smaller(boundedBytes(1024), boundedBytes(512)).heldBytes == 512
+    check smaller(unlimited, unlimited).kind == bkOpen
+    check boundedBytes(1000).clampedTo(5000, Unit(512)) == 512
+    check unlimited.clampedTo(5000, Unit(512)) == 5000
+    check boundedBytes(512).admits(Unit(512))
+    check not boundedBytes(511).admits(Unit(512))
+    check boundedBytes(1024).lessUnit(Unit(512)).heldBytes == 512
+    check unlimited.lessUnit(Unit(512)).kind == bkOpen
+  test "a length cannot stand where a transfer limit is wanted":
+    check not compiles(Geometry(length: unlimited))
+    check not compiles(Geometry(maxTransfer: knownExtent(1)))
+
 suite "Unit in the inventory":
   proc row(d: DiskInfo): seq[string] =
     for l in render(@[d], 200).splitLines:

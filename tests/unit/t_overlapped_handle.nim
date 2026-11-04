@@ -99,7 +99,7 @@ suite "queries on an overlapped handle":
       let e = d.get
       check (e.facts.mode and fileSynchronousIoNonalert) == 0
       check (e.facts.mode and fileNoIntermediateBuffering) != 0
-      check e.geo.length.kind == exKnown and e.geo.length.heldBytes > 0
+      check e.geo.length.kind == bkBytes and e.geo.length.heldBytes > 0
       check not (e.geo.unit < 512)
       check e.geo.maxTransfer.admits(Unit(1))
 

@@ -53,7 +53,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | M11 | design | src/windd/errors.nim:20; units.nim:23 | Role (rSrc, rDst) and Space (spSrc, spDst) are parallel enums with no link; Endpoint.role is a runtime value. | fixed (one Role enum is the Pos parameter; each issuer asserts e.role == R, tests/unit/t_issue_end.nim) |
 | M12 | design | src/windd/win32file.nim:25-77 | OpenHooks is eight closure fields, a test seam the production open path calls on every open. | fixed (OpenHooks is empty unless -d:winddUnitHooks or -d:winddNobufSeam; cf_release_hooks refused under release flags in t_compile_rules) |
 | M13 | design | src/windd/openplan.nim:60-69, :193-231 | OpenFacts is a bag of Options whose legal combinations are implicit; the driver loop re-asks. | fixed (OpenFacts is gone: start and afterBase/afterOpen/afterLeaf/afterReprobe take typed answers and Need carries its own context; t_open_plan) |
-| M14 | design | src/windd/openinfo.nim:20-35, :95-140; plan.nim:72 | Extent and TransferLimit are bespoke two-arm variants with their own algebra (lessUnit, smaller, admits, clampedTo); roundUp and roundedUp live in plan and openinfo beside units.roundedDown. | open |
+| M14 | design | src/windd/openinfo.nim:20-35, :95-140; plan.nim:72 | Extent and TransferLimit are bespoke two-arm variants with their own algebra (lessUnit, smaller, admits, clampedTo); roundUp and roundedUp live in plan and openinfo beside units.roundedDown. | fixed (units.nim owns floorTo, ceilTo, roundedDown, roundedUp, tested in t_units; Extent and TransferLimit are Bound[tag], one algebra, held by t_plan_edges and t_engine_aligned) |
 
 ### Low
 

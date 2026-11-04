@@ -183,7 +183,7 @@ id    = "s7"
 title = "func on the pure planning core: plan, admit, operands, devdesc"
 state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
-body  = "plan roundUp/floorTo/ceilTo/finalEof/windowBytes/windowAt/staged/scheduleNeeds/plan/skipWarning (plan.nim:50-52, :57, :64, :70, :114, :119, :155, :222), admit, devdesc parsers, operands.parse/parseGnuSize become `func`. `compose` (plan.nim:138) stays a proc (it mutates through ptr). The `transfers` iterator (plan.nim:105) is marked noSideEffect. rules.list rows name the pure functions in the lint column, and the lint rejects any of them declared as `proc`; mutation row: a func calling an effectful proc is rejected. Probe: fact n, a func calling the vendored results constructors. Modules: plan.nim, admit.nim, operands.nim, devdesc.nim, rules.list. Behaviour unchanged. Needs: s5b, s1. Gate: tests/unit/t_compile_rules.nim."
+body  = "plan finalEof/windowBytes/windowAt/staged/scheduleNeeds/plan/skipWarning (plan.nim:50-52, :57, :64, :70, :114, :119, :155, :222), admit, devdesc parsers, operands.parse/parseGnuSize become `func`. `compose` (plan.nim:138) stays a proc (it mutates through ptr). The `transfers` iterator (plan.nim:105) is marked noSideEffect. rules.list rows name the pure functions in the lint column, and the lint rejects any of them declared as `proc`; mutation row: a func calling an effectful proc is rejected. Probe: fact n, a func calling the vendored results constructors. Modules: plan.nim, admit.nim, operands.nim, devdesc.nim, rules.list. Behaviour unchanged. Needs: s5b, s1. Gate: tests/unit/t_compile_rules.nim."
 
 [[slice]]
 id    = "s8"
@@ -414,7 +414,7 @@ id    = "s22b"
 title = "Geometry in one atomic sweep: Unit, Extent, a derived srcEnd, and TransferLimit"
 state = "done"
 gate  = "tests/unit/t_plan_edges.nim"
-body  = "A declared atomic, mechanical sweep (it folds the old s25). `Geometry.unit: Unit` (endpoint.nim:42); `Geometry.length` becomes `Extent = exKnown(int64) | exUnbounded` (files and devices are known; nul is unbounded) replacing `Option[int64]` (endpoint.nim:41), the `length.isSome` test (plan.nim:208) and the `srcEnd` fallback (plan.nim:210-212), which is DELETED: srcEnd is derived from the Extent. `TransferLimit` replaces `maxTransfer = int.high` (endpoint.nim:43; the name avoids a clash with Cap) as a named unlimited-or-bytes type. exUnknown, AccessPattern, plan() refusing skip/seek on a sequential endpoint, and optional progress totals MOVE to RFC-0006 s1 (named in its body). Every Geometry construction: nullendpoint.nim:17, win32device.nim:135, win32file.nim:347-348, tests/support/memendpoint.nim:29, tests/support/manualendpoint.nim:30, and the test literals. Every reader: cli.nim:110 and :200, plan.nim (many), engine.nim, endpoint.nim:116 and :120-121, nullendpoint.nim:27, trace.nim:74 (the open line's unit and maxxfer), win32file.nim:348, devdesc.nim:211-227, devquery.nim:105-114 (faults.nim reads no geometry), and the test files t_engine_aligned, t_engine_slots, t_overlapped_handle, t_devicecap, t_trace, t_plan_edges, t_identity, t_plan_needs, t_target_pin, t_stop_device, t_low2_win32 (re-grep at the start of the slice). Trace output byte-identical. Modules: endpoint.nim, plan.nim, cli.nim, engine.nim, nullendpoint.nim, win32device.nim, win32file.nim, devdesc.nim, devquery.nim, trace.nim, tests/support/memendpoint.nim, tests/support/manualendpoint.nim and the unit tests above. Lands before RFC-0006. Needs: s22a, s11c3, s19a. Gate: tests/unit/t_plan_edges.nim."
+body  = "A declared atomic, mechanical sweep (it folds the old s25). `Geometry.unit: Unit` (endpoint.nim:42); `Geometry.length` becomes `Extent = bkBytes(int64) | bkOpen` (files and devices are known; nul is unbounded) replacing `Option[int64]` (endpoint.nim:41), the `length.isSome` test (plan.nim:208) and the `srcEnd` fallback (plan.nim:210-212), which is DELETED: srcEnd is derived from the Extent. `TransferLimit` replaces `maxTransfer = int.high` (endpoint.nim:43; the name avoids a clash with Cap) as a named unlimited-or-bytes type. exUnknown, AccessPattern, plan() refusing skip/seek on a sequential endpoint, and optional progress totals MOVE to RFC-0006 s1 (named in its body). Every Geometry construction: nullendpoint.nim:17, win32device.nim:135, win32file.nim:347-348, tests/support/memendpoint.nim:29, tests/support/manualendpoint.nim:30, and the test literals. Every reader: cli.nim:110 and :200, plan.nim (many), engine.nim, endpoint.nim:116 and :120-121, nullendpoint.nim:27, trace.nim:74 (the open line's unit and maxxfer), win32file.nim:348, devdesc.nim:211-227, devquery.nim:105-114 (faults.nim reads no geometry), and the test files t_engine_aligned, t_engine_slots, t_overlapped_handle, t_devicecap, t_trace, t_plan_edges, t_identity, t_plan_needs, t_target_pin, t_stop_device, t_low2_win32 (re-grep at the start of the slice). Trace output byte-identical. Modules: endpoint.nim, plan.nim, cli.nim, engine.nim, nullendpoint.nim, win32device.nim, win32file.nim, devdesc.nim, devquery.nim, trace.nim, tests/support/memendpoint.nim, tests/support/manualendpoint.nim and the unit tests above. Lands before RFC-0006. Needs: s22a, s11c3, s19a. Gate: tests/unit/t_plan_edges.nim."
 
 [[slice]]
 id    = "s22c"
@@ -1508,9 +1508,14 @@ concurrent `Io`) and 0005 (run arithmetic).
 
 The re-cut by axis, each declared a mechanical or atomic sweep:
 
-- s22a `units.nim`, `toUnit`.
+- s22a `units.nim`, `toUnit`. units.nim also owns every rounding to a Unit:
+  `floorTo`, `ceilTo` (int64 and `Pos`), `roundedDown` (a transfer cap, as an
+  int) and `roundedUp`; plan and openinfo call them (review M14).
+  Extent and TransferLimit are `Bound[btLength]` and `Bound[btTransfer]`, one
+  `bkBytes | bkOpen` representation with `smaller`, `admits`, `lessUnit`,
+  `clampedTo`, `roundedUp`, `heldBytes` and `pastEnd` defined once over it.
 - s22b one atomic Geometry sweep: `Geometry.unit: Unit`, `length` as `Extent =
-  exKnown(int64) | exUnbounded` (files and devices are known; nul is
+  bkBytes(int64) | bkOpen` (files and devices are known; nul is
   unbounded), the derived `srcEnd` (the `length.isSome` test and the fallback
   at `plan.nim:208` and `:210-212` are DELETED), and `TransferLimit` replacing
   `maxTransfer = int.high` (`endpoint.nim:43`; the name avoids the `Cap`

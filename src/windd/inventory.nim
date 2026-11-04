@@ -194,8 +194,8 @@ func limitText(t: Option[TransferLimit]): string =
   if t.isNone: return "-"
   let l = t.get
   case l.kind
-  of tlBytes: sizeText(l.bytes)
-  of tlUnlimited: "unlimited"
+  of bkBytes: sizeText(l.bytes)
+  of bkOpen: "unlimited"
 
 const
   flexFirst = 8      # VENDOR, PRODUCT, SERIAL are columns 8..10

@@ -45,10 +45,10 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
   if cast[int](io.buf) mod unit != 0:
     return badParam(e, io, "buffer address not a multiple of the sector size")
   case e.geo.maxTransfer.kind
-  of tlBytes:
+  of bkBytes:
     if io.len > e.geo.maxTransfer.bytes:
       return badParam(e, io, "length exceeds the maximum transfer")
-  of tlUnlimited: discard
+  of bkOpen: discard
   ok(io.len)
 
 proc transfer(e: MemEndpoint; io: Io): IoResult =

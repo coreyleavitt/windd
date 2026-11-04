@@ -64,7 +64,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L3 | design | src/windd/units.nim:25-40 | Unit takes a dozen borrows; a zero Unit is a runtime Defect. | open |
 | L4 | design | src/windd/endpoint.nim | The forward-to-inner decorator is written by hand in every base method. | open |
 | L5 | design | src/windd/engine.nim (copy) | 150 lines, a leave flag and 14 `ending = ...; break` exits; the single exit is held by prose. | open |
-| L6 | design | src/windd/refusal.nim | Rendering and wording tables live in the module the planner imports. | open |
+| L6 | design | src/windd/refusal.nim | Rendering and wording tables live in the module the planner imports. | wontfix (RFC-0007 C1 locks Why, Refusal and render in one leaf, "one refusal leaf" in 0007-base-hardening.md; a split contradicts it) |
 | L7 | liveness | plan.nim:230-231; openinfo.nim:81 | wNoLength and the unbounded source arm have no product producer (stdin is RFC-0006). | open |
 | L8 | liveness | t_compile_rules.nim:1068-1085 | DoD item 2's build-flag equivalence is a text match on container.ps1, not the flags nim ran with. | open |
 | L9 | liveness | src/windd/interrupt.nim:73 | cancelRounds* is exported for tests only. | open |

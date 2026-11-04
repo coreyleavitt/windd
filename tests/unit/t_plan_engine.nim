@@ -44,7 +44,7 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   if stopAfter > 0:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
       if writes == stopAfter: stop[].store(true)
-  Run(outcome: copy(p, src, dst, nil, (if stop != nil: initStop(stop) else: noStop())),
+  Run(outcome: copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, (if stop != nil: initStop(stop) else: noStop())),
       src: src, dst: dst, p: p)
 
 proc caseOk(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
@@ -321,7 +321,7 @@ suite "interrupt at an unaligned edge (F26)":
       if reads == readNo: flag.store(true)
     (if raiseOn == rSrc: srcEp else: dstEp).onRead = trip
     result.ts = all(p)
-    result.r = Run(outcome: copy(p, srcEp, dstEp, nil, initStop(addr flag)), src: srcEp, dst: dstEp, p: p)
+    result.r = Run(outcome: copy(p, srcEp.asEnd(rSrc), dstEp.asEnd(rDst), nil, initStop(addr flag)), src: srcEp, dst: dstEp, p: p)
 
   test "a stop during the head merge read: the head transfer is written whole, then the copy stops":
     for (su, du) in combos:
@@ -377,7 +377,7 @@ suite "short reads at the edges":
       while int(ts[k].srcOff) + ts[k].srcSkip + ts[k].payload <= src.len: inc k
       let short = newMemEndpoint(src, su, role = rSrc)
       let dst = newMemEndpoint(@[], du, role = rDst)
-      let o = copy(probe.p, short, dst, nil, noStop())
+      let o = copy(probe.p, short.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
       check o.ending.kind == ekFailed
       let e = o.ending.error
       check (e.op, e.role, e.cause.origin, e.cause.text) == (opRead, rSrc, oOwn, sourceShorterMsg)
@@ -392,7 +392,7 @@ suite "short reads at the edges":
       let p = plan(PlanRequest(dstOff: Pos[rDst](int64(2 * u + 5)), count: some(100'i64),
                                eof: eofKeep, transferSize: anyTransfer), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
-      let o = copy(p, src, dst, nil, noStop())
+      let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
       check o.ending.kind == ekFailed
       let e = o.ending.error
       check (e.op, e.role, e.at) == (opRead, rDst, int64(2 * u))
@@ -407,7 +407,7 @@ suite "short reads at the edges":
       let p = plan(PlanRequest(dstOff: Pos[rDst](5), count: some(100'i64), eof: eofKeep, transferSize: anyTransfer),
                    src.info, dst.info).get
       check dst.setEof(50).isOk
-      let o = copy(p, src, dst, nil, noStop())
+      let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
       check o.ending.kind == ekFailed
       check (o.ending.error.op, o.ending.error.role) == (opRead, rDst)
       check o.ending.error.cause.text == "target shorter than planned (changed during the copy?)"
@@ -454,7 +454,7 @@ suite "the source read stays inside the source":
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: none(int64), transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src, dst, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == int64(n)
     check dst.contents == srcData
@@ -465,6 +465,6 @@ suite "the source read stays inside the source":
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: some(int64(n)), transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src, dst, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check dst.contents.len == n

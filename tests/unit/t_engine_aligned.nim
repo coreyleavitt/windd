@@ -128,7 +128,7 @@ proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
   let src = newMemEndpoint(srcData, srcUnit, srcMax, rSrc)
   let dst = newMemEndpoint(dstData, dstUnit, dstMax, rDst)
   let p = plan(req, src.info, dst.info).get
-  (copy(p, src, dst, nil, noStop()), src, dst)
+  (copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop()), src, dst)
 
 suite "engine":
   test "a 4 KiB-unit source copies byte for byte":
@@ -187,7 +187,7 @@ suite "engine":
     let src = newMemEndpoint(data, 4096, role = rSrc, length = some(int64(128 * 1024)))
     let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
     let p = plan(PlanRequest(dstOff: Pos[rDst](8192), transferSize: 32768), src.info, dst.info).get
-    let o = copy(p, src, dst, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opRead
     check o.ending.error.role == rSrc
@@ -204,7 +204,7 @@ suite "engine":
     let src = newMemEndpoint(data, 512, role = rSrc)
     let dst = newNullEndpoint()
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src, dst, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == data.len
     check o.bytesIn == data.len
@@ -230,7 +230,7 @@ suite "engine write count":
     let dst = ShortWriter()
     dst.init(base.facts)
     let p = plan(PlanRequest(dstOff: Pos[rDst](4096), transferSize: 8192), src.info, dst.info).get
-    let o = copy(p, src, dst, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opWrite
     check o.ending.error.role == rDst
@@ -276,7 +276,7 @@ suite "planner capability refusals (F7)":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newNullEndpoint(Unit(512))
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src, dst, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == 4096
 
@@ -299,7 +299,7 @@ suite "engine allocation (F1)":
     let p = plan(PlanRequest(srcOff: Pos[rSrc](srcOff), transferSize: 32768), src.info, dst.info).get
     var sizes: ref seq[int]
     new sizes
-    (copy(p, src, dst, nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)
+    (copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)
 
   test "a window that cannot be allocated is an opAlloc error, nothing written":
     let r = attempt(1, Win32Code(8))
@@ -365,14 +365,14 @@ suite "endpoint interface is total (F14)":
     # Resizable: the engine's first call, setEof, reports it.
     let resizable = newBareDst(OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, resizable.info).get
-    let o = copy(p, src, resizable, nil, noStop())
+    let o = copy(p, src.asEnd(rSrc), resizable.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opSetEof
     check o.ending.error.role == rDst
     check o.bytesOut == 0
     # Not resizable: the first write reports it.
     let fixed = newBareDst(OpenInfo(role: rDst, caps: {cWrite}, geo: geo))
-    let o2 = copy(p, src, fixed, nil, noStop())
+    let o2 = copy(p, src.asEnd(rSrc), fixed.asEnd(rDst), nil, noStop())
     check o2.ending.kind == ekFailed
     check o2.ending.error.op == opWrite
     check o2.bytesOut == 0
@@ -397,7 +397,7 @@ suite "a failed set-end is classified by whether a byte had moved":
     let dst = EofFailer(failOn: failOn)
     dst.decorate(mem)
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
-    (copy(p, src, dst, nil, noStop()), mem)
+    (copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop()), mem)
 
   test "the truncate before the first transfer is exit 2: nothing has moved":
     let r = run(1)

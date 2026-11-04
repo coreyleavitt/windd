@@ -34,7 +34,7 @@ suite "the engine's single exit":
     let r = rig()
     r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead: e.completeErr(io, lockViolation)
-    let o = copy(r.p, r.src, r.dst, nil, noStop())
+    let o = copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.cause.code == Win32Code(lockViolation)
     check r.src.log == @["start", "cancel", "finish"]
@@ -46,7 +46,7 @@ suite "the engine's single exit":
       if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
     var raised = false
     try:
-      discard copy(r.p, r.src, r.dst, nil, noStop())
+      discard copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, noStop())
     except AssertionDefect:
       raised = true
     check raised
@@ -60,7 +60,7 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()                 # the operator presses Ctrl+C mid-read
-    let o = copy(p, src, dst, nil, ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind != ekFailed
     check o.ending.kind == ekStopped
     check o.bytesOut == 0
@@ -75,7 +75,7 @@ suite "the engine's single exit":
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       e.completeErr(io, cancelled)                    # an independent abort of the read
     let ts = newTestStop()                            # a stop exists, never set
-    let o = copy(p, src, dst, nil, ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind == ekFailed
     check o.ending.error.cause.code == Win32Code(cancelled)
     check o.ending.kind != ekStopped
@@ -93,7 +93,7 @@ suite "the engine's single exit":
       if onSource:
         r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
           if io.kind == ioRead: complete(io, io.len)
-      let o = copy(r.p, r.src, r.dst, nil, ts.sig)
+      let o = copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, ts.sig)
       check o.ending.kind == ekFailed
       if o.ending.kind == ekFailed:
         check o.ending.error.cause.code == Win32Code(lockViolation)
@@ -107,7 +107,7 @@ suite "the engine's single exit":
       if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
     var raised = false
     try:
-      discard copy(r.p, r.src, r.dst, nil, noStop())
+      discard copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, noStop())
     except AssertionDefect:
       raised = true
     check raised
@@ -123,7 +123,7 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()
-    let o = copy(p, src, dst, nil, ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind != ekFailed
     check o.ending.kind == ekStopped
     check src.log == @["start", "poll", "cancel", "finish"]
@@ -144,7 +144,7 @@ suite "the engine's single exit":
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioWrite: complete(io, io.len)
     let ts = newTestStop()
-    let o = copy(p, src, dst, nil, ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind != ekFailed
     check o.ending.kind != ekStopped
     check o.bytesOut == 1024
@@ -161,7 +161,7 @@ suite "the engine's single exit":
       {.cast(gcsafe).}: ts.trigger()                 # a stop is pending too: the finished read still counts
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
-    let o = copy(p, src, dst, nil, ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind != ekFailed
     check o.ending.kind != ekStopped
     check o.bytesOut == 1024
@@ -182,7 +182,7 @@ suite "the observer's payload view":
       {.cast(gcsafe).}:      # test-level vars are globals; the test is single-threaded
         offs.add int64(dstOff)
         for b in payload: seen.add b
-    let o = copy(p, src, dst, obs, noStop())
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), obs, noStop())
     check o.ending.kind != ekFailed
     check seen == data[100 ..< 8100]
     check offs[0] == 512
@@ -196,7 +196,7 @@ suite "a stop before the copy begins (R3a, F75)":
     check p.eof == eofTruncate                    # without the stop this copy truncates
     let ts = newTestStop()
     ts.trigger()
-    let o = copy(p, src, dst, nil, ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind == ekStopped
     check o.ending.kind != ekFailed
     check o.bytesOut == 0

@@ -191,26 +191,33 @@ proc probeXfer*(kind: IoKind; len: int; buf: ptr UncheckedArray[byte]): Xfer {.i
   ## and so at no position. No other offset has a name.
   xfer(kind, 0, len, buf)
 
-template holdEnd(e: Endpoint; R: static Role) =
-  ## The one place a runtime end meets a static one: an endpoint is issued only
-  ## positions of its own end. A mismatch is a programming error, a Defect (exit 6).
-  doAssert e.role == R, "a " & $R & " position was issued to the " & $e.role & " endpoint"
+type
+  Ended*[R: static Role] = distinct Endpoint
+    ## An endpoint known to be the `R` end of the copy. Minted once, by `asEnd`,
+    ## where the open hands the endpoint over; the issuers below take it with the
+    ## position of the same end, so a position of the other end, or an endpoint of
+    ## the other end, is a compile error.
 
-proc issueRead*(src: Endpoint; io: Io; off: Pos[rSrc]; len: int;
+proc asEnd*(e: Endpoint; R: static Role): Ended[R] =
+  ## The one place a runtime role meets a static one: the endpoint's own role
+  ## must be `R`. A mismatch is a programming error, a Defect (exit 6).
+  doAssert e.role == R, "the " & $e.role & " endpoint was made the " & $R & " end"
+  Ended[R](e)
+
+func endpoint*[R: static Role](e: Ended[R]): Endpoint = Endpoint(e)
+  ## The plain endpoint, for the methods every end shares.
+
+proc issueRead*(src: Ended[rSrc]; io: Io; off: Pos[rSrc]; len: int;
                 buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  holdEnd(src, rSrc)
-  src.start(io, xfer(ioRead, int64(off), len, buf))
+  src.endpoint.start(io, xfer(ioRead, int64(off), len, buf))
 
-proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[rDst]; len: int;
+proc issueMergeRead*(dst: Ended[rDst]; io: Io; off: Pos[rDst]; len: int;
                      buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  holdEnd(dst, rDst)
-  dst.start(io, xfer(ioRead, int64(off), len, buf))
+  dst.endpoint.start(io, xfer(ioRead, int64(off), len, buf))
 
-proc issueWrite*(dst: Endpoint; io: Io; off: Pos[rDst]; len: int;
+proc issueWrite*(dst: Ended[rDst]; io: Io; off: Pos[rDst]; len: int;
                  buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  holdEnd(dst, rDst)
-  dst.start(io, xfer(ioWrite, int64(off), len, buf))
+  dst.endpoint.start(io, xfer(ioWrite, int64(off), len, buf))
 
-proc issueEof*(dst: Endpoint; at: Pos[rDst]): VoidResult {.inline.} =
-  holdEnd(dst, rDst)
-  dst.setEof(int64(at))
+proc issueEof*(dst: Ended[rDst]; at: Pos[rDst]): VoidResult {.inline.} =
+  dst.endpoint.setEof(int64(at))

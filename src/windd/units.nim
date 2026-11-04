@@ -13,7 +13,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/options
-import errors
+import role
 export Role
 
 {.push raises: [], tags: [], noSideEffect.}

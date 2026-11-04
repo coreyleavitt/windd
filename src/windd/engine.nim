@@ -61,12 +61,14 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
 
-proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
+proc copy*(p: CopyPlan; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; obs: Observer; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
   ## `alloc` makes the window and the stage buffer; a test passes one that
   ## fails where a real machine would have to be out of commit. `stop` is the
   ## interrupt: its flag is polled before every transfer and the read wait
   ## also wakes on its event.
+  let src = srcEnd.endpoint
+  let dst = dstEnd.endpoint
   # The plan is trusted: plan() has already refused every capability the
   # copy needs, so none is checked here.
   let unit = int(p.unit)
@@ -108,7 +110,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
     return
 
   if resizable and p.eof == eofTruncate:
-    let r = dst.issueEof(p.dstOff)
+    let r = dstEnd.issueEof(p.dstOff)
     if r.isErr:
       # No byte has moved and a failed set-end leaves the length as it was.
       var e = r.error
@@ -130,7 +132,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       # 1. A staged source read goes out first: it lands in the stage, which
       # the target reads below never touch, so the two overlap.
       if staged:
-        discard src.issueRead(srcIo, t.srcOff, t.srcLen, into)
+        discard srcEnd.issueRead(srcIo, t.srcOff, t.srcLen, into)
 
       # 2. The target sectors that keep existing bytes.
       var leave = false
@@ -138,7 +140,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       of sDirect: discard            # nothing is kept, so nothing is read
       of sStaged:
         for r in t.targetReads:
-          discard dst.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
+          discard dstEnd.issueMergeRead(dstIo, t.dstOff + r.at, r.len, w.at(r.at))
           if awaitOrStop((dst, dstIo), stop).isErr:
             result.ending = stoppedEnd()      # the stop won the wait and the engine cancelled the read
             leave = true
@@ -156,7 +158,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
 
       # 3. The source window.
       if not staged:
-        discard src.issueRead(srcIo, t.srcOff, t.srcLen, into)
+        discard srcEnd.issueRead(srcIo, t.srcOff, t.srcLen, into)
       if awaitOrStop((src, srcIo), stop).isErr:
         result.ending = stoppedEnd()        # the engine cancelled this read: whatever it settled as
         break
@@ -174,7 +176,7 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       compose(t, w, stageData)
 
       # 5. Write it whole. A write is never cancelled: finish waits for it.
-      discard dst.issueWrite(dstIo, t.dstOff, t.len, w)
+      discard dstEnd.issueWrite(dstIo, t.dstOff, t.len, w)
       let put = dst.finish(dstIo)
       if put.isErr:
         result.ending = failedEnd(put.error)
@@ -193,6 +195,6 @@ proc copy*(p: CopyPlan; src, dst: Endpoint; obs: Observer; stop: StopSignal;
       drain(e, io)
 
   if resizable:
-    let r = dst.issueEof(finalEof(p, result.bytesOut))
+    let r = dstEnd.issueEof(finalEof(p, result.bytesOut))
     if r.isErr and result.ending.kind != ekFailed:
       result.ending = failedEnd(r.error)

@@ -76,28 +76,28 @@ proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, Setback]
   r
 
 proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
-                pol: CopyPolicy; stop: StopSignal): Result[Endpoint, Setback] =
+                pol: CopyPolicy; stop: StopSignal): Result[Ended[rSrc], Setback] =
   ## The blocking call only; the caller reports.
   case route
   of srDevice:
     let d = openDevice(spec.path, spec.spelling, stop = stop, spec = spec.spec.kind,
                        deviceType = probed.deviceType)
     if d.isErr: return err(d.error)
-    ok(Endpoint(d.get))
+    ok(Endpoint(d.get).asEnd(rSrc))
   of srFile:
     let f = openSourceFile(spec.path, spec.spelling, stop = stop,
                            opts = FileOptions(direct: pol.srcDirect),
                            hooks = fileHooks(stop))
     if f.isErr: return err(f.error)
-    ok(decorate(f.get))
+    ok(decorate(f.get).asEnd(rSrc))
 
 proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
-                src: Endpoint; stop: StopSignal): Result[Endpoint, Setback] =
+                src: Ended[rSrc]; stop: StopSignal): Result[Ended[rDst], Setback] =
   ## The blocking call only; the caller reports.
   case route.kind
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
-    ok(Endpoint(newNullEndpoint(max(src.geo.unit, Unit(512)), spec.spelling)))
+    ok(Endpoint(newNullEndpoint(max(src.endpoint.geo.unit, Unit(512)), spec.spelling)).asEnd(rDst))
   of dsFile:
     # A probed file with no identity is refused by the open, before any handle,
     # unless conv=excl (which never adopts it).
@@ -107,10 +107,11 @@ proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
                            opts = FileOptions(direct: pol.dstDirect),
                            hooks = fileHooks(stop))
     if f.isErr: return err(f.error)
-    ok(decorate(f.get))
+    ok(decorate(f.get).asEnd(rDst))
 
 type Opened = object
-  src, dst: Endpoint
+  src: Ended[rSrc]
+  dst: Ended[rDst]
   created: bool    ## the open created the target (the endpoint's own fact, not the probe's guess)
 
 proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
@@ -147,15 +148,15 @@ proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
   let so = blockingStep(stop, a.dst, openSource(srcRoute.get, ss, sp.get, pol, stop))
   if so.isErr: return err(halt(report(so.error, ss.spelling)))
   let src = so.get
-  tr.emit TraceEvent(kind: teOpen, info: src.facts)
+  tr.emit TraceEvent(kind: teOpen, info: src.endpoint.facts)
   let to = blockingStep(stop, a.dst,
                         openTarget(dstRoute.get, ds, pol, src, stop))
   if to.isErr: return err(halt(reportTargetOpen(to.error, ds.spelling)))
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
   let dst = to.get
-  tr.emit TraceEvent(kind: teOpen, info: dst.facts)
-  ok(Opened(src: src, dst: dst, created: dst.facts.created))
+  tr.emit TraceEvent(kind: teOpen, info: dst.endpoint.facts)
+  ok(Opened(src: src, dst: dst, created: dst.endpoint.facts.created))
 
 proc runCopy(a: CopyOperands; phase: var Phase): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
@@ -175,8 +176,10 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   let opened = openOperands(a, ss.get, ds.get, pol, tr, stop)
   if opened.isErr: return int(opened.error)
   if stop.stopped: return stoppedBeforeCopy(a.dst, opened.get.created)
-  let src = opened.get.src
-  let dst = opened.get.dst
+  let srcEnd = opened.get.src
+  let dstEnd = opened.get.dst
+  let src = srcEnd.endpoint
+  let dst = dstEnd.endpoint
   let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
@@ -200,7 +203,7 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
       seen += payload.len
       emit(sErr, prog.tick(seen, getMonoTime() - started, width))
   phase = phDuringCopy
-  let outcome = copy(p.get, src, dst, obs, stop, allocatorFor(a.dst))
+  let outcome = copy(p.get, srcEnd, dstEnd, obs, stop, allocatorFor(a.dst))
   phase = phAfterCopy
   emit(sErr, prog.finish())
 

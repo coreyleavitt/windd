@@ -63,7 +63,9 @@ tags | win32types.nim | - | push | getenv | can have an unlisted effect: ReadEnv
 raises | wincodes.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | wincodes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | units.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | role.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | units.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | role.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | elevation.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -94,6 +96,7 @@ effect | openplan.nim | - | push | effect | can have side effects
 effect | win32types.nim | - | push | effect | can have side effects
 effect | wincodes.nim | - | push | effect | can have side effects
 effect | units.nim | - | push | effect | can have side effects
+effect | role.nim | - | push | effect | can have side effects
 global | plan.nim | - | push | global | accesses global state
 # A pure module (a tags row) reaches no Win32: nim check -d:winddPure, with win32.nim and
 # wide.nim refusing that define. The rows are exactly the tags rows' modules (t_compile_rules).
@@ -118,6 +121,7 @@ poison | openplan.nim | winddPure | pure | import | impure import in a pure modu
 poison | win32types.nim | winddPure | pure | import | impure import in a pure module
 poison | wincodes.nim | winddPure | pure | import | impure import in a pure module
 poison | units.nim | winddPure | pure | import | impure import in a pure module
+poison | role.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
@@ -202,3 +206,6 @@ strict | wincodes.nim | - | strict:strictFuncs | strict | can have side effects
 strict | units.nim | - | strict:strictDefs | strict | [Uninit]
 strict | units.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | units.nim | - | strict:strictFuncs | strict | can have side effects
+strict | role.nim | - | strict:strictDefs | strict | [Uninit]
+strict | role.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | role.nim | - | strict:strictFuncs | strict | can have side effects

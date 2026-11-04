@@ -327,18 +327,18 @@ const
   # compile: the tag alone is what refuses them.
   posEngine = "engine.nim"
   posPlan = "plan.nim"
-  posEdits = [("discard src.issueRead(srcIo, t.srcOff,", "discard src.issueRead(srcIo, t.dstOff,"),
-              ("discard dst.issueMergeRead(dstIo, t.dstOff + r.at,",
-               "discard dst.issueMergeRead(dstIo, t.srcOff + r.at,"),
-              ("discard dst.issueWrite(dstIo, t.dstOff,", "discard dst.issueWrite(dstIo, t.srcOff,")]
+  posEdits = [("discard srcEnd.issueRead(srcIo, t.srcOff,", "discard srcEnd.issueRead(srcIo, t.dstOff,"),
+              ("discard dstEnd.issueMergeRead(dstIo, t.dstOff + r.at,",
+               "discard dstEnd.issueMergeRead(dstIo, t.srcOff + r.at,"),
+              ("discard dstEnd.issueWrite(dstIo, t.dstOff,", "discard dstEnd.issueWrite(dstIo, t.srcOff,")]
   posText = "type mismatch"
   posIssuers = "endpoint.nim"
-  posIssuerTags = [("proc issueRead*(src: Endpoint; io: Io; off: Pos[rSrc];",
-                    "proc issueRead*(src: Endpoint; io: Io; off: Pos[rDst];"),
-                   ("proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[rDst];",
-                    "proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[rSrc];"),
-                   ("proc issueWrite*(dst: Endpoint; io: Io; off: Pos[rDst];",
-                    "proc issueWrite*(dst: Endpoint; io: Io; off: Pos[rSrc];")]
+  posIssuerTags = [("proc issueRead*(src: Ended[rSrc]; io: Io; off: Pos[rSrc];",
+                    "proc issueRead*(src: Ended[rSrc]; io: Io; off: Pos[rDst];"),
+                   ("proc issueMergeRead*(dst: Ended[rDst]; io: Io; off: Pos[rDst];",
+                    "proc issueMergeRead*(dst: Ended[rDst]; io: Io; off: Pos[rSrc];"),
+                   ("proc issueWrite*(dst: Ended[rDst]; io: Io; off: Pos[rDst];",
+                    "proc issueWrite*(dst: Ended[rDst]; io: Io; off: Pos[rSrc];")]
   # RFC-0007 s23: a transfer is started only through an issuer, which takes a typed
   # position. A copy of engine.nim names an `Xfer` every way it could, with what the
   # compiler says on its line (the name the messages share, the one that must appear,
@@ -347,7 +347,7 @@ const
   # constructor the issuers use. The control opens the type (exported fields, no
   # requiresInit, the constructor exported) and the lines that name it compile:
   # the closed type alone is what refuses them.
-  xferAnchor = "discard src.issueRead(srcIo, t.srcOff,"
+  xferAnchor = "discard srcEnd.issueRead(srcIo, t.srcOff,"
   xferDirects = [
     ("discard src.start(srcIo, int64(t.dstOff))", posText, posText, "has no type", false),
     ("discard src.start(srcIo, 4096)", posText, posText, "has no type", false),
@@ -360,6 +360,20 @@ const
   xferFieldsOpen = "    kind*: IoKind\n    off*: int64\n    len*: int\n    buf*: ptr UncheckedArray[byte]\n"
   xferRequiresInit = "Xfer* {.requiresInit.} = object"
   xferCtor = "func xfer(kind: IoKind;"
+  # RFC-0007 review R2-M2: an endpoint of one end where the other is wanted. A copy of
+  # engine.nim issues each transfer to the other end's endpoint, one line per issue, and
+  # each is refused on its own line. The control keeps the same swaps and moves the end
+  # in the issuers' own types, and compiles: the `Ended` tag alone is what refuses them.
+  endEdits = [("srcEnd.issueRead(", "dstEnd.issueRead("),
+              ("dstEnd.issueMergeRead(", "srcEnd.issueMergeRead("),
+              ("dstEnd.issueWrite(", "srcEnd.issueWrite(")]
+  endEofLet = "let r = dstEnd.issueEof("
+  endEofSwapped = "srcEnd.issueEof("
+  endSwapLines = 6   # the source read is issued at two places, the end set at two (the let r lines), the others at one
+  endIssuerTags = [("proc issueRead*(src: Ended[rSrc];", "proc issueRead*(src: Ended[rDst];"),
+                   ("proc issueMergeRead*(dst: Ended[rDst];", "proc issueMergeRead*(dst: Ended[rSrc];"),
+                   ("proc issueWrite*(dst: Ended[rDst];", "proc issueWrite*(dst: Ended[rSrc];"),
+                   ("proc issueEof*(dst: Ended[rDst];", "proc issueEof*(dst: Ended[rSrc];")]
   posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
   posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
   posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[rDst](int64(r.srcOff)), len: len,"
@@ -1235,6 +1249,43 @@ proc posEngineTree(name: string; erased: bool):
         result.lines.add at + 1
         inc swaps
   doAssert swaps == posEdits.len + 1, "the source's read is issued at two places, the others at one"
+  writeFile(path, lines.join("\n"))
+
+proc endEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[int]] =
+  ## A copy of the tree whose engine issues each transfer to the other end's endpoint;
+  ## with `erased` the issuers take the swapped ends too. `lines` are the swapped lines.
+  ## A refused `let r = ...` would abort the proc's analysis (a cascade the check
+  ## cannot attribute to one line), so the refused tree puts a `discard` of each swapped
+  ## end set before the real line, and the control swaps the real line itself.
+  result.tree = copyTree(name)
+  if erased:
+    let issuers = result.tree / "src" / "windd" / posIssuers
+    var text = readFile(issuers)
+    for (old, tag) in endIssuerTags:
+      doAssert old in text, old
+      text = text.replace(old, tag)
+    writeFile(issuers, text)
+  let path = result.tree / "src" / "windd" / posEngine
+  let source = readFile(path).splitLines
+  var lines: seq[string]
+  for l in source:
+    var swapped = false
+    for (old, to) in endEdits:
+      if old in l:
+        lines.add l.replace(old, to)
+        result.lines.add lines.len
+        swapped = true
+    if not swapped and endEofLet in l:
+      if erased:
+        lines.add l.replace(endEofLet, "let r = " & endEofSwapped)
+      else:
+        lines.add l.replace(endEofLet, "discard " & endEofSwapped)
+        result.lines.add lines.len
+        lines.add l
+      if erased: result.lines.add lines.len
+    elif not swapped:
+      lines.add l
+  doAssert result.lines.len == endSwapLines, "an issue was added or removed in the engine"
   writeFile(path, lines.join("\n"))
 
 proc xferTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[line, which: int]]] =
@@ -2325,6 +2376,18 @@ suite "the rules hold on the real sources":
     let erased = posPlanTree("posPlanErased", posFieldErased)
     mustPass.incl jobs.len
     jobs.add checkJob("the same field with the tag erased compiles", erased.tree, posPlan, @[])
+  # An endpoint of one end is refused where the other is wanted (RFC-0007 review R2-M2).
+  block endSpaces:
+    let refused = endEngineTree("endEngineSwapped", false)
+    var found: seq[Mutant]
+    for line in refused.lines:
+      found.add Mutant(id: "endEngine" & $line, named: posText, expected: posText, followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (posEngine, found)
+    jobs.add checkJob("an endpoint of the wrong end at an issuer refused", refused.tree, posEngine, @[])
+    let control = endEngineTree("endEngineErased", true)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same swaps with the issuers' ends moved compile", control.tree, posEngine, @[])
   # A transfer cannot be started but through an issuer (RFC-0007 s23): an `Xfer` is
   # not constructible, declarable or nameable outside endpoint.nim.
   block xferSeam:

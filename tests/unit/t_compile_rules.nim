@@ -375,6 +375,21 @@ const
                    ("proc issueWrite*(dst: Ended[rDst];", "proc issueWrite*(dst: Ended[rSrc];"),
                    ("proc issueEof*(dst: Ended[rDst];", "proc issueEof*(dst: Ended[rSrc];"),
                    ("proc issueTruncate*(dst: Ended[rDst];", "proc issueTruncate*(dst: Ended[rSrc];")]
+  # RFC-0007 review R3-M1: an `Ended` is made only by `asEnd`. A copy of cli.nim names one
+  # every way outside endpoint.nim could (the field constructor, a default one, a
+  # conversion of an endpoint), after the lines that open the source file, each refused on
+  # its own line. The control opens the type (exported field, no requiresInit); the lines
+  # that need only that compile, and the conversion, which no opening admits, is dropped.
+  mintModule = "cli.nim"
+  mintAnchor = "    ok(decorate(f.get).asEnd(rSrc))"
+  mintDirects = [
+    ("discard Ended[rSrc](e: Endpoint(f.get))", "is not accessible", "is not accessible", "undeclared field", true),
+    ("block: (var x: Ended[rSrc]; discard x.endpoint)", "Ended", "doesn't have a default value", "is initialized", true),
+    ("discard Ended[rSrc](Endpoint(f.get))", "Ended", "Ended", "has no type", false)]
+  mintRequiresInit = "Ended*[R: static Role] {.requiresInit.} = object"
+  mintOpenInit = "Ended*[R: static Role] = object"
+  mintField = "    e: Endpoint\n"
+  mintFieldOpen = "    e*: Endpoint\n"
   posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
   posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
   posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[rDst](int64(r.srcOff)), len: len,"
@@ -1322,6 +1337,34 @@ proc xferTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[l
     inc n
     lines.insert(repeat(' ', indent) & d[0], n)
     result.direct.add (line: n + 1, which: which)
+  writeFile(path, lines.join("\n"))
+
+proc mintTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[line, which: int]]] =
+  ## A copy of the tree whose cli names an `Ended` in each of `mintDirects` (the ones
+  ## the control keeps, when `open`) before the source file's `asEnd`. With `open` the
+  ## type's field is exported and its requiresInit is gone.
+  result.tree = copyTree(name)
+  if open:
+    let path = result.tree / "src" / "windd" / posIssuers
+    var text = readFile(path).replace("\r\n", "\n")
+    for (old, opened) in [(mintRequiresInit, mintOpenInit), (mintField, mintFieldOpen)]:
+      doAssert old in text, old
+      text = text.replace(old, opened)
+    writeFile(path, text)
+  let path = result.tree / "src" / "windd" / mintModule
+  var lines = readFile(path).splitLines
+  var at = -1
+  for i, l in lines:
+    if l.strip(leading = false) == mintAnchor:
+      at = i
+      break
+  doAssert at >= 0, mintAnchor
+  var n = at
+  for which, d in mintDirects:
+    if open and not d[4]: continue
+    lines.insert("    " & d[0], n)
+    inc n
+    result.direct.add (line: n, which: which)
   writeFile(path, lines.join("\n"))
 
 proc posPlanTree(name, field: string): tuple[tree: string; line: int] =
@@ -2391,6 +2434,23 @@ suite "the rules hold on the real sources":
     let control = endEngineTree("endEngineErased", true)
     mustPass.incl jobs.len
     jobs.add checkJob("the same swaps with the issuers' ends moved compile", control.tree, posEngine, @[])
+  # An `Ended` is minted only by `asEnd` (RFC-0007 review R3-M1).
+  block mintSeam:
+    let refused = mintTree("mintClosed", false)
+    var found: seq[Mutant]
+    for (line, which) in refused.direct:
+      let d = mintDirects[which]
+      found.add Mutant(id: "mint" & $line, named: d[1], expected: d[2], followOn: d[3],
+                       first: line, last: line)
+      if which == 0:   # the field constructor is also an expression with no type
+        found.add Mutant(id: "mintNoType" & $line, named: "has no type", expected: "has no type",
+                         first: line, last: line)
+    expected[jobs.len] = (mintModule, found)
+    jobs.add checkJob("an Ended made, declared or converted to outside endpoint.nim refused",
+                      refused.tree, mintModule, @[])
+    let control = mintTree("mintOpen", true)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same lines compile once the type is opened", control.tree, mintModule, @[])
   # A transfer cannot be started but through an issuer (RFC-0007 s23): an `Xfer` is
   # not constructible, declarable or nameable outside endpoint.nim.
   block xferSeam:

@@ -192,19 +192,23 @@ proc probeXfer*(kind: IoKind; len: int; buf: ptr UncheckedArray[byte]): Xfer {.i
   xfer(kind, 0, len, buf)
 
 type
-  Ended*[R: static Role] = distinct Endpoint
+  Ended*[R: static Role] {.requiresInit.} = object
     ## An endpoint known to be the `R` end of the copy. Minted once, by `asEnd`,
     ## where the open hands the endpoint over; the issuers below take it with the
     ## position of the same end, so a position of the other end, or an endpoint of
-    ## the other end, is a compile error.
+    ## the other end, is a compile error. The field is private and `requiresInit`
+    ## refuses a default one, so outside this module there is no way to make one
+    ## but `asEnd` (`Ended[rDst](e)`, `Ended[rDst](e: x)` and `var x: Ended[rDst]`
+    ## do not compile there); read the endpoint through `endpoint`.
+    e: Endpoint
 
 proc asEnd*(e: Endpoint; R: static Role): Ended[R] =
   ## The one place a runtime role meets a static one: the endpoint's own role
   ## must be `R`. A mismatch is a programming error, a Defect (exit 6).
   doAssert e.role == R, "the " & $e.role & " endpoint was made the " & $R & " end"
-  Ended[R](e)
+  Ended[R](e: e)
 
-func endpoint*[R: static Role](e: Ended[R]): Endpoint = Endpoint(e)
+func endpoint*[R: static Role](e: Ended[R]): Endpoint = e.e
   ## The plain endpoint, for the methods every end shares.
 
 proc issueRead*(src: Ended[rSrc]; io: Io; off: Pos[rSrc]; len: int;

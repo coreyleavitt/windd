@@ -154,7 +154,7 @@ the mark casts off its side effect, and `$` on a Setback or Refusal is an
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
 | R3-L1 | design | src/windd/endpoint.nim:227-236 | issueTruncate relabels setEof's opSetEof after the fact; issueEof and issueTruncate differ only by that relabel. | open |
-| R3-L2 | design | src/windd/cli.nim (report, reportTargetOpen, reportProbe) | Each takes both `spelling` and `ops: Spellings`; the spelling is ops[role]. | open |
+| R3-L2 | design | src/windd/cli.nim (report, reportTargetOpen, reportProbe) | Each takes both `spelling` and `ops: Spellings`; the spelling is ops[role]. | fixed (report, reportTargetOpen and reportProbe take the role and read the spelling from ops; t_errors and t_golden pass) |
 | R3-L3 | tests | src/windd/cli.nim:86,100 | No unit test mints each product endpoint kind (file, null, decorated) through asEnd. | open |
 | R3-L4 | tests | src/windd/stopwait.nim (mkPlainSettle) | The mark fires for both "no wake" and "not pending"; t_stop_wait's comment overstates what it distinguishes. | open |
 | R3-L5 | correctness | src/windd/refusal.nim, setback.nim | A defaulted Refusal or a Setback(kind: sbRefused) with no refusal renders an unsided default; no product path builds one. | fixed (Refusal is requiresInit, so a defaulted Refusal and a Setback(kind: sbRefused) without one are refused by the compiler; t_stop_class and t_refusal_text compile and pass) |

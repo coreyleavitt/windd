@@ -796,7 +796,7 @@ with a control that compiles), a named test, or review where no machine check ex
 | Rule | Slice | Enforced by | Red when removed |
 |---|---|---|---|
 | A raising proc in a `raises: []` module is rejected | s1, s5, s6 | Every build: release exe, seam exe and unit builds, because the push is in the source | rules.list |
-| A pure module has no side effect | s1, s7, s8, w22 | Every build: `{.push raises: [], tags: [], noSideEffect.}` on the module (the push is held to the module's end by the appended mutant the push must refuse, exactly one push line, no `{.pop.}` closing it, and no routine above it: no review residue), so every routine of it (proc, func, iterator, method, nested, closure, template-expanded) calls no effectful routine and reads or writes no global; `strictFuncs` (strict.inc) adds refusal of mutation through a ref or ptr a parameter reaches. Not seen: importc bodies (the compiler exempts them, fact o; the win32 wall is the next row's), and module top-level statements, which no Nim feature checks: the only one left is win32types' `let`, and review holds the rest | rules.list (the `effect`, `global` and `strict` rows) |
+| A pure module has no side effect | s1, s7, s8, w22 | Every build: `{.push raises: [], tags: [], noSideEffect.}` on the module (the push is held to the module's end by the appended mutant the push must refuse, exactly one push line, no `{.pop.}` closing it; a routine above the push is outside it, and review holds that), so every routine of it below the push (proc, func, iterator, method, nested, closure, template-expanded) calls no effectful routine and reads or writes no global; `strictFuncs` (strict.inc) adds refusal of mutation through a ref or ptr a parameter reaches. Not seen: importc bodies (the compiler exempts them, fact o; the win32 wall is the next row's), and module top-level statements, which no Nim feature checks: the only one left is win32types' `let`, and review holds the rest | rules.list (the `effect` and `strict` rows on every pure module; one `global` row, plan.nim, proves the compiler refuses a global read under the same push, which the push check applies to each) |
 | A pure module does not reach win32 | s4 | Second layer, `nim check -d:winddPure` from `t_compile_rules` (test/CI only); the first layer is the row above | rules.list |
 | A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
 | `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |
@@ -843,8 +843,12 @@ certified sha (gates never run in the live checkout):
 2. The seam exe proves exit 6 on a real `IndexDefect` deep in the engine
    (through at least two `raises: []` frames), and a build-flag equivalence
    lint proves the release and seam exes differ only by `-d:winddNobufSeam`
-   and that nothing in `tools/container.ps1`, `dev.ps1` or `nim.cfg` sets
-   `-d:danger`, `--checks:off` or `--panics:on`.
+   (a text match on `tools/container.ps1`: one `Build` function, called with
+   no extra flag and with that one) and that nothing in `tools/container.ps1`,
+   `dev.ps1` or `nim.cfg` sets `-d:danger`, `--checks:off` or `--panics:on`.
+   What nim ran with is shown by the compiler: `t_compile_rules` compiles a
+   canary under the exported `WINDD_BUILD_FLAGS` and `nim.cfg`, whose `static`
+   block asserts every runtime check on, no `panics`, no `danger`, `release`.
 3. The help, refusal, trace and summary goldens from s0a and s0c are
    byte-identical (trace by decoded fields with the masked fields named in
    s0c), except the deliberate changes the slices state: the exit-6 help line,

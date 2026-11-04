@@ -22,9 +22,9 @@
 ##   module   a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
 ##   lint      `push`: exactly one `{.push ...}` line carrying the rule's pragma
-##             (`raises: []`, `tags: []` or `noSideEffect`), no `{.pop.}` closing it, and
-##             no routine declared above it; with the appended mutant, which the push
-##             must refuse, that is the push in force from its line to the module's end.
+##             (`raises: []`, `tags: []` or `noSideEffect`), and no `{.pop.}` closing it; with
+##             the appended mutant, which the push must refuse, that is the push in force
+##             from its line to the module's end. A routine above the push is not held.
 ##             `pure`: the module also has a `tags` row, so the poison rows and the
 ##             tags rows are one list (poisonProblems holds the other direction).
 ##             row never claims a module avoids win32.
@@ -42,7 +42,8 @@
 ##             `effect`: an appended proc calling a `.sideEffect` helper (a plain proc,
 ##             never a `func`). The
 ##             rule's removal strips `noSideEffect` from the push, and the same calls
-##             are then accepted. `global`: an appended global var and a routine
+##             are then accepted. `global` (one row, not one per pure module: the same push
+##             holds it on all): an appended global var and a routine
 ##             reading it, accepted the same way. An importc stays exempt from
 ##             noSideEffect, so these rows never claim a module avoids win32.
 ##             `warn`: an appended routine that triggers the lint's warning. The
@@ -319,10 +320,11 @@ const
   whyCase = "  result = case rf.why.kind"
   # RFC-0007 review R3-M2: the unsided kinds are a named set, and the span `UnsidedKind` is
   # held equal to it. A member inserted inside the span (and given its branch and arm, so
-  # that nothing else is short) is refused by the static assert; the control is the
-  # unmutated tree, which `whyArm`'s control and the shipped build already compile.
+  # that nothing else is short) is refused by the static assert; the control inserts the
+  # same member (branch and arm too) after wOverlap, outside the span, and compiles.
   whySpanAfter = "    wNoLength             ## "
   whySpanAssert = "when {UnsidedKind.low .. UnsidedKind.high} != unsidedKinds:"
+  whyOverlapAfter = "    wOverlap              ## "
   whySpanText = "WhyKind has a member"
   whyArmBefore = "  if targetCreated: result.add emptyTargetNote(spellings[rDst])"
 
@@ -392,7 +394,7 @@ const
   mintDirects = [
     ("discard Ended[rSrc](e: Endpoint(f.get))", "is not accessible", "is not accessible", "undeclared field", true),
     ("block: (var x: Ended[rSrc]; discard x.endpoint)", "Ended", "doesn't have a default value", "is initialized", true),
-    ("discard Ended[rSrc](Endpoint(f.get))", "Ended", "Ended", "has no type", false)]
+    ("discard Ended[rSrc](Endpoint(f.get))", "but expected 'Ended[rSrc]'", "but expected 'Ended[rSrc]'", "has no type", false)]
   mintRequiresInit = "Ended*[R: static Role] {.requiresInit.} = object"
   mintOpenInit = "Ended*[R: static Role] = object"
   mintField = "    e: Endpoint\n"
@@ -591,10 +593,28 @@ proc runsRulesSweep(text: string): bool =
         l.split({' ', '\'', '"', ')', '('}).anyIt(it == "rules"):
       return true
 
+proc workflowSweepRuns(yml: string): bool =
+  ## True when a workflow step's `run:` is exactly `pwsh dev.ps1 rules` and the step has
+  ## no `if:` or `continue-on-error:` key: an exact-config check of the step, so a step
+  ## that is skipped, or whose failure is ignored, does not run the sweep.
+  let lines = yml.splitLines
+  for n, raw in lines:
+    if raw.strip != "run: pwsh dev.ps1 rules": continue
+    var first = n
+    while first > 0 and not lines[first].strip.startsWith("- "): dec first
+    var last = n
+    while last + 1 < lines.len and not lines[last + 1].strip.startsWith("- "): inc last
+    var gated = false
+    for k in first .. last:
+      var l = lines[k].strip
+      if l.startsWith("- "): l = l[2 .. ^1].strip
+      if l.startsWith("if:") or l.startsWith("continue-on-error:"): gated = true
+    if not gated: return true
+
 proc sweepRunnerProblems(hostYml, certify: string): seq[string] =
   ## RFC-0007 w1: WINDD_RULES_FULL=1 is set only by `dev.ps1 rules`, so the CI
   ## workflow and the certifying script must both run it.
-  if not runsRulesSweep(hostYml): result.add ".github/workflows/host.yml has no `dev.ps1 rules` step"
+  if not workflowSweepRuns(hostYml): result.add ".github/workflows/host.yml has no ungated `dev.ps1 rules` step"
   if not runsRulesSweep(certify): result.add "tools/certify.ps1 does not run `dev.ps1 rules`"
 
 proc poisonProblems(rows: seq[Row]): seq[string] =
@@ -652,14 +672,13 @@ proc pushPragma(rule: string): string =
   ## both held by the one `noSideEffect`.
   if rule in ["effect", "global"]: "noSideEffect" else: rule
 
-const routineKeywords = ["proc ", "func ", "iterator ", "method ", "converter ", "template ", "macro "]
-
 proc pushProblem(source, pragma: string): string =
   ## Why `source` does not hold `pragma` from its push line to the end of the module, or
-  ## "". Three exact-token facts place the push, and the mutants' appended routine (which
+  ## "". Two exact-token facts place the push, and the mutants' appended routine (which
   ## the push must refuse) shows it is in force at the module's end: exactly one push
-  ## line carries the pragma; no `{.pop.}` closes it (a stack over the push and pop
-  ## lines, so the pop of another push is no matter); and no routine starts a line above it.
+  ## line carries the pragma, and no `{.pop.}` closes it (a stack over the push and pop
+  ## lines, so the pop of another push is no matter). A routine written above the push is
+  ## outside the claim: no Nim feature holds it, and review does.
   let token = if pragma == "noSideEffect": pragma else: pragma & ": []"
   let lines = source.splitLines
   var holders: seq[int]
@@ -677,9 +696,6 @@ proc pushProblem(source, pragma: string): string =
   if holders.len == 0: return "no {.push " & token & ".} in the file"
   if holders.len > 1:
     return "more than one {.push " & token & ".}: lines " & holders.mapIt($(it + 1)).join(", ")
-  for n in 0 ..< holders[0]:
-    if routineKeywords.anyIt(lines[n].startsWith(it)):
-      return "line " & $(n + 1) & " declares a routine above the {.push " & token & ".}"
   ""
 
 proc withoutRule(source, pragma: string): string =
@@ -1250,17 +1266,18 @@ proc whyTree(name: string; arm: bool): tuple[tree: string; caseLine: int] =
   doAssert result.caseLine > 0
   writeFile(path, lines.join("\n"))
 
-proc whySpanTree(name: string): tuple[tree: string; assertLine: int] =
-  ## A copy of the tree whose WhyKind has one more member inside the unsided span
-  ## (between wNoLength and wSameFile), with its payload-less branch and its `render`
-  ## arm, so that only the named set of `unsidedKinds` is short of it.
+proc whySpanTree(name: string; inSpan: bool): tuple[tree: string; assertLine: int] =
+  ## A copy of the tree whose WhyKind has one more member, inside the unsided span
+  ## (between wNoLength and wSameFile) or, when not `inSpan`, after wOverlap; with its
+  ## payload-less branch and its `render` arm, so that only the named set of
+  ## `unsidedKinds` is short of it.
   result.tree = copyTree(name)
   let path = result.tree / "src" / "windd" / whyModule
   var lines = readFile(path).splitLines
   var at = 0
   while at < lines.len:
     let line = lines[at]
-    if line.startsWith(whySpanAfter): lines.insert("    " & whyMember, at + 1)
+    if line.startsWith(if inSpan: whySpanAfter else: whyOverlapAfter): lines.insert("    " & whyMember, at + 1)
     elif line in whyBranchEnds:
       lines[at] = line[0 ..< line.high] & ", " & whyMember & ":"
     elif line == whyArmBefore:
@@ -1376,7 +1393,7 @@ proc mintTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[l
     let path = result.tree / "src" / "windd" / posIssuers
     var text = readFile(path).replace("\r\n", "\n")
     for (old, opened) in [(mintRequiresInit, mintOpenInit), (mintField, mintFieldOpen)]:
-      doAssert old in text, old
+      doAssert text.count(old) == 1, old & " must occur exactly once"
       text = text.replace(old, opened)
     writeFile(path, text)
   let path = result.tree / "src" / "windd" / mintModule
@@ -1571,6 +1588,12 @@ suite "the sweep-runner lint":
   test "a commented-out step does not count":
     check sweepRunnerProblems("        # run: pwsh dev.ps1 rules\n", ps1).len == 1
 
+  test "a step with an if: or continue-on-error: key does not count":
+    check sweepRunnerProblems("      - name: s\n        if: false\n        run: pwsh dev.ps1 rules\n", ps1).len == 1
+    check sweepRunnerProblems("      - if: false\n        run: pwsh dev.ps1 rules\n", ps1).len == 1
+    check sweepRunnerProblems("      - name: s\n        run: pwsh dev.ps1 rules\n        continue-on-error: true\n", ps1).len == 1
+    check sweepRunnerProblems("      - name: a\n        if: false\n        run: x\n      - name: s\n        run: pwsh dev.ps1 rules\n", ps1).len == 0
+
   test "a certify.ps1 without the sweep fails":
     check sweepRunnerProblems(yml, "& pwsh -NoProfile -File (Join-Path $wt 'dev.ps1') test tests\n").len == 1
 
@@ -1606,11 +1629,8 @@ suite "the push lint":
     check pushProblem(nested, "raises") == ""
     check pushProblem("{.push stdcall.}\n{.push raises: [].}\nproc f() = discard\n{.pop.}\n{.pop.}\n", "raises") != ""
 
-  test "a routine above the push is reported, whatever its kind":
-    for kind in routineKeywords:
-      check pushProblem(kind & "f() = discard\n" & good, "raises") != ""
-    check pushProblem("type T = object\nconst c = 1\n" & good, "raises") == ""
-    check pushProblem("  proc nested() = discard\n" & good, "raises") == ""
+  test "a routine above the push is outside the claim":
+    check pushProblem("proc f() = discard\n" & good, "raises") == ""
 
   test "two push lines carrying the pragma are reported":
     check pushProblem(good & "{.push raises: [].}\n", "raises") != ""
@@ -1997,6 +2017,27 @@ suite "the check policy holds on the real tree":
     let problems = seamBuildProblems(readFile(repo / "tools" / "container.ps1"))
     for p in problems: echo p
     check problems.len == 0
+
+  test "the flags nim ran with, and nim.cfg, keep the checks on and the release defaults":
+    # Evidence from the compiler, not from container.ps1's text: the flags the container
+    # exported (WINDD_BUILD_FLAGS, the list Build passes to nim) and nim.cfg are given to a
+    # compile of a module that asserts, in a `static` block, the options it was compiled with.
+    check buildFlags.len > 0
+    check forbiddenFlagProblems("WINDD_BUILD_FLAGS", buildFlags.join("\n")).len == 0
+    check forbiddenFlagProblems("WINDD_UNIT_FLAGS", unitFlags.join("\n")).len == 0
+    let tree = copyTree("flagCanary")
+    writeFile(tree / "src" / "windd" / "cfFlagCanary.nim", """
+static:
+  doAssert compileOption("overflowChecks") and compileOption("boundChecks") and
+    compileOption("rangeChecks") and compileOption("objChecks") and
+    compileOption("fieldChecks"), "a runtime check is off"
+  doAssert not compileOption("panics"), "--panics:on"
+when defined(danger): {.error: "-d:danger".}
+when not defined(release): {.error: "not -d:release".}
+""")
+    let r = runAll(@[checkJob("flag canary", tree, "cfFlagCanary.nim", @[])])
+    if r[0].code != 0: echo r[0].outp & r[0].err
+    check r[0].code == 0 and not r[0].timedOut
 
   test "nothing sets -d:danger, --checks:off or --panics:on":
     for name in ["tools/container.ps1", "dev.ps1", "nim.cfg"]:
@@ -2432,10 +2473,13 @@ suite "the rules hold on the real sources":
   # A kind inserted into the unsided span is refused (RFC-0007 review R3-M2). The control
   # puts the same member after the span, with the same branch and arm: it compiles.
   block whySpan:
-    let refused = whySpanTree("whySpanInserted")
+    let refused = whySpanTree("whySpanInserted", true)
     expected[jobs.len] = (whyModule, @[Mutant(id: "whySpan", named: whySpanText, expected: whySpanText,
                                               first: refused.assertLine, last: refused.assertLine + 1)])
     jobs.add checkJob("a reason inserted into the unsided span refused", refused.tree, whyModule, @[])
+    let control = whySpanTree("whySpanAfterSpan", false)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same reason after the span compiles", control.tree, whyModule, @[])
   # A position of one space is refused where the other is wanted (RFC-0007 s22c).
   block posSpaces:
     let refused = posEngineTree("posEngineSwapped", false)

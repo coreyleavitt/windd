@@ -66,7 +66,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L5 | design | src/windd/engine.nim (copy) | 150 lines, a leave flag and 14 `ending = ...; break` exits; the single exit is held by prose. | open |
 | L6 | design | src/windd/refusal.nim | Rendering and wording tables live in the module the planner imports. | wontfix (RFC-0007 C1 locks Why, Refusal and render in one leaf, "one refusal leaf" in 0007-base-hardening.md; a split contradicts it) |
 | L7 | liveness | plan.nim:230-231; openinfo.nim:81 | wNoLength and the unbounded source arm have no product producer (stdin is RFC-0006). | open |
-| L8 | liveness | t_compile_rules.nim:1068-1085 | DoD item 2's build-flag equivalence is a text match on container.ps1, not the flags nim ran with. | open |
+| L8 | liveness | t_compile_rules.nim:1068-1085 | DoD item 2's build-flag equivalence is a text match on container.ps1, not the flags nim ran with. | fixed (narrowed: the container-exported WINDD_BUILD_FLAGS and nim.cfg are compiled against a static canary in t_compile_rules; the release-vs-seam difference stays a text match, stated in DoD 2) |
 | L9 | liveness | src/windd/interrupt.nim:73 | cancelRounds* is exported for tests only. | open |
 | L10 | win32 | src/windd/wide.nim:54 | CommandLineToArgvW returning nil reads as no arguments. | open |
 | L11 | win32, security | src/windd/win32handle.nim:157-160 | queryIdentity sizes its retry from FileNameLength with no cap (a hostile redirector can ask for 4 GiB). | open |
@@ -83,8 +83,8 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L22 | harness | t_interrupt_handler.nim:183-193, :265-275 | Absence asserted over fixed windows with no readiness handshake. | fixed (t_interrupt_handler: absence watched only after awaitInCall, over absenceWindowMs = 10 x interrupt.cancelPeriodMs) |
 | L23 | harness | tests/unit/t_operands.nim:734-737 | The RFC digits in the expected help line come from the same table as help. | open |
 | L24 | harness | tests/unit/t_issuer_callers.nim:12-24 | Token grep for "only the engine calls the issuers"; weak comment strip. Goes with M6. | fixed (t_issuer_callers deleted with M6: `start` needs an `Xfer` only the issuers make, so the call sites are the compiler's; that the engine alone calls the issuers is narrowed out of the RFC row) |
-| L25 | harness | src/windd/rules.list | One global row (plan.nim) stands for all 21 pure modules. | open |
-| L26 | harness | t_compile_rules.nim:539-546 | runsRulesSweep is a line match; a disabled step passes. | open |
+| L25 | harness | src/windd/rules.list | One global row (plan.nim) stands for all 21 pure modules. | fixed (narrowed: the one global row proves the compiler holds the rule under the noSideEffect push, which the effect rows and pushProblem apply on every pure module; stated in rules.list and the RFC) |
+| L26 | harness | t_compile_rules.nim:539-546 | runsRulesSweep is a line match; a disabled step passes. | fixed (host.yml step is checked as an exact config: run line exact and no if: or continue-on-error: key; unit-tested) |
 | L27 | harness | dev.ps1 | An ambient WINDD_RULES_FULL=1 turns `dev.ps1 test tests` into a full sweep that times out. | fixed (dev.ps1 sets WINDD_RULES_FULL from the command alone, Get-RulesFullFor; tests/host/Tools_selftest.ps1) |
 
 ### Refuted / downgraded
@@ -124,7 +124,7 @@ exploitable. Every finding below was induced by a round-1 fix.
 | R2-L2 | security, correctness | src/windd/tracewriter.nim (openTrace) | The trace file is opened with append access, OPEN_ALWAYS, before it is classified: a link to a device gets a write-access open (closed unwritten), and a missing file is created. | open |
 | R2-L3 | correctness | src/windd/tracewriter.nim (write) | One failed open silences the tracer for the run; the CRT version retried each line. | open |
 | R2-L4 | design | src/windd/endpoint.nim | Io duplicates Xfer's fields with a bare int64 offset; probeXfer takes any kind. | open |
-| R2-L5 | design | t_compile_rules.nim:620-646 | The routineKeywords line check is a lexical guess the appended mutant already covers. | open |
+| R2-L5 | design | t_compile_rules.nim:620-646 | The routineKeywords line check is a lexical guess the appended mutant already covers. | fixed (narrowed: the routine-above-the-push line check is removed; the push claim is the single push line, the push/pop stack and the appended mutant, and a routine above the push is stated as outside it) |
 | R2-L6 | design | src/windd/openplan.nim | Need does not tie an ask to its one answer function; afterLeaf takes state back from the driver. | open |
 | R2-L7 | design | src/windd/openinfo.nim | Bound's generic algebra has one user per tag; TransferLimit.bytes is int64 against an int I/O length. | open |
 | R2-L8 | tests | t_interrupt_handler.nim | absenceWindowMs = 10 cancel periods traces to no contract. | fixed (narrowed: no contract states a cancel-latency bound; the window is stated in t_interrupt_handler as several handler periods, a heuristic) |
@@ -178,9 +178,9 @@ The round gate certified 6120360 (69 + 1 files, full sweep 192 of 192 rows in
 | R4-L1 | correctness | src/windd/stopwait.nim:70-73 | The mark's cast hides only noSideEffect; a gcsafe callback reaching it would still see the global. | fixed (the mark casts gcsafe as well as noSideEffect; the global is an atomic array; t_stop_wait, t_stop_device pass) |
 | R4-L2 | correctness | src/windd/refusal.nim:128-131 | aboutSide's doAssert is a runtime backstop; no producer passes an unsided kind, which the call sites in wide.nim and openplan do not state. | fixed (narrowed: the unsided-kind assumption is stated at the producer sites in wide.nim and win32file.nim; the doAssert stays the backstop, since a Why is a runtime-kinded value) |
 | R4-L3 | design | refusal.nim:170, setback.nim:41 | The two `$` {.error.} overloads differ in form (func vs proc) and their comments say "the fields" loosely. | fixed (both $ overloads are func, comments say the generic object $; t_compile_rules and t_refusal_text pass) |
-| R4-L4 | tests | t_compile_rules.nim:320-323 | whySpan has no in-block control inserting after wOverlap; its comment calls the unmutated tree the control. | open |
-| R4-L5 | tests | t_compile_rules.nim:1378-1381 | mintTree replaces every `e: Endpoint` field while asserting only that one exists. | open |
-| R4-L6 | tests | t_compile_rules.nim:390 | The conversion mutant matches only "Ended" in the error text. | open |
+| R4-L4 | tests | t_compile_rules.nim:320-323 | whySpan has no in-block control inserting after wOverlap; its comment calls the unmutated tree the control. | fixed (whySpan control: the same member after wOverlap compiles, mustPass job) |
+| R4-L5 | tests | t_compile_rules.nim:1378-1381 | mintTree replaces every `e: Endpoint` field while asserting only that one exists. | fixed (mintTree asserts the field occurs exactly once) |
+| R4-L6 | tests | t_compile_rules.nim:390 | The conversion mutant matches only "Ended" in the error text. | fixed (the conversion mutant matches the conversion error text, "but expected 'Ended[rSrc]'") |
 
 ## Close
 

@@ -76,9 +76,15 @@ const
   knownRules = ["raises", "tags", "effect", "global", "poison", "init", "warning", "strict"]
   # CLAUDE.md is the summary a new contributor reads; it names the file that holds the rules.
   rulesFile = "src/windd/rules.list"
-  # One nim check of one module takes about a second; this bound only has to tell
-  # a hung compiler from a slow one, under four at a time in an 8 GB container.
-  checkTimeoutMs = 120_000
+  # A hang detector, not a speed bound: it only has to tell a hung compiler from
+  # a slow one, so it is the longest single check's reading times a generous
+  # factor. Reading: 4262 ms, the longest check of a gate run on 2 workers (the
+  # run prints "longest check N ms"). Factor: 30. Workers are at most the cores
+  # (workerCount), so no check shares a core with another and the reading is not
+  # scaled by the core count; the sweep's total is bounded by dev.ps1 instead.
+  longestCheckReadingMs = 4_262
+  hangFactor = 30
+  checkTimeoutMs = longestCheckReadingMs * hangFactor
   mutantMark = "cfMutant"
   initLint = "init:"
   warnLint = "warn:"
@@ -1115,11 +1121,20 @@ proc rejectionProblems(run: ChildRun; file: string; mutants: seq[Mutant]): seq[s
 
 # ---- Running ------------------------------------------------------------------
 
+const maxWorkers = 4   # the container has 8 GB
+
+proc workerCount(): int =
+  ## The nim checks run at once: the cores, at most maxWorkers. dev.ps1 scales its
+  ## sweep bound by the same number (tools/gate.ps1, Get-RulesSweepBoundSec).
+  min(countProcessors(), maxWorkers)
+
+var longestCheckMs = 0   ## the longest single check of any runAll so far
+
 proc runAll(jobs: seq[Job]; timeoutMs = checkTimeoutMs): seq[ChildRun] =
-  ## Every job, at most four at a time (the container has 8 GB). The deadline is
+  ## Every job, at most workerCount() at a time. The deadline is
   ## kept here and not by waitForExit(timeout): on Windows that kills the child at
   ## the timeout and returns 0, a hang that reads as a pass (fact k).
-  let limit = min(countProcessors(), 4)
+  let limit = workerCount()
   result.setLen(jobs.len)
   var active: seq[(int, Child)]
   var next = 0
@@ -1131,6 +1146,7 @@ proc runAll(jobs: seq[Job]; timeoutMs = checkTimeoutMs): seq[ChildRun] =
     while i < active.len:
       let (index, child) = active[i]
       if not child.running or child.elapsedMs >= timeoutMs:
+        longestCheckMs = max(longestCheckMs, child.elapsedMs)
         result[index] = child.finish(0)
         active.del(i)
       else:
@@ -2456,4 +2472,5 @@ suite "the rules hold on the real sources":
         fail()
 
   echo "rules: ", (if full: "full" else: "gate"), " run, ", chosen.len, " of ", rows.len,
-       " rows, ", jobs.len, " nim checks in ", (getMonoTime() - started).inMilliseconds, " ms"
+       " rows, ", jobs.len, " nim checks in ", (getMonoTime() - started).inMilliseconds, " ms on ",
+       workerCount(), " workers, longest check ", longestCheckMs, " ms"

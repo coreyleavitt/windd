@@ -37,7 +37,10 @@ jobs:
       # The full mutation sweep (WINDD_RULES_FULL=1 is set only by this
       # target); gate mode above runs a canary subset. tools/certify.ps1 runs
       # the same pair at one sha. Inside the step limit the target has its own
-      # bound (dev.ps1).
+      # bound (dev.ps1): 924 worker-s over the workers the container has, times
+      # 2. A runner has 2 to 4 cores, so 2 to 4 workers: 924 s on 2 (15.4 min),
+      # 462 s on 4. The 25-minute step holds the worst case, 924 s, and the
+      # image build and container start before it.
       - name: Full rules sweep
         timeout-minutes: 25
         run: pwsh dev.ps1 rules

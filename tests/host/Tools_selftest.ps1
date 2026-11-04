@@ -130,5 +130,25 @@ try {
   Check 'an unopenable lock: it is not the raw .NET exception text' ($msg -match 'Access to the path') False
 } finally { $denyHolder.Dispose() }
 
+# ---- The rules sweep bound (M7) and the ambient full-sweep flag (L27) --------
+Check 'workers: 8 cores run 4 (the cap)' (Get-RulesWorkers 8) 4
+Check 'workers: 2 cores run 2' (Get-RulesWorkers 2) 2
+Check 'workers: 0 cores run 1' (Get-RulesWorkers 0) 1
+Check 'bound: 924 worker-s on 2 workers, factor 2' (Get-RulesSweepBoundSec 924 2 2) 924
+Check 'bound: 924 worker-s on 4 workers, factor 2' (Get-RulesSweepBoundSec 924 4 2) 462
+Check 'bound: halving the workers doubles it' ((Get-RulesSweepBoundSec 924 1 2) -eq 2 * (Get-RulesSweepBoundSec 924 2 2)) True
+Check 'bound: a partial second rounds up' (Get-RulesSweepBoundSec 100 3 1) 34
+Check 'bound: no workers is refused' (Outcome { Get-RulesSweepBoundSec 924 0 2 }) 'threw'
+Check 'the worker cap is the harness cap' (Select-String -Path (Join-Path $repo 'tests\unit\t_compile_rules.nim') -SimpleMatch 'maxWorkers = 4' -Quiet) True
+Check 'full flag: rules sets it' (Get-RulesFullFor 'rules') 1
+Check 'full flag: test does not' (Get-RulesFullFor 'test') ''
+Check 'full flag: build does not' (Get-RulesFullFor 'build') ''
+# An ambient flag does not reach a test run: dev.ps1's own assignment, evaluated
+# with the ambient set, is empty for `test`.
+$env:WINDD_RULES_FULL = '1'
+$env:WINDD_RULES_FULL = Get-RulesFullFor 'test'
+Check 'an ambient WINDD_RULES_FULL does not survive for test' ([bool]$env:WINDD_RULES_FULL) False
+Check 'dev.ps1 assigns the flag from the command alone' (Select-String -Path (Join-Path $repo 'dev.ps1') -SimpleMatch '$env:WINDD_RULES_FULL = Get-RulesFullFor $Command' -Quiet) True
+
 if ($failures -gt 0) { Write-Host "TOOLS-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'TOOLS-SELFTEST: PASS'

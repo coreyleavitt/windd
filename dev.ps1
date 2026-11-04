@@ -31,18 +31,32 @@ if ($Command -notin @('build', 'test', 'rules')) {
   Fail "usage: dev.ps1 build | dev.ps1 test <path>... | dev.ps1 rules"
 }
 if ($Command -eq 'test' -and $Paths.Count -eq 0) { Fail 'test needs at least one path' }
+. (Join-Path $PSScriptRoot 'tools\gate.ps1')
+# Only `dev.ps1 rules` runs the full sweep. An ambient WINDD_RULES_FULL (or the
+# sweep's cost variables) must not turn `dev.ps1 test tests` into a full sweep
+# under the per-file bound (L27): both are set from the command alone.
+$env:WINDD_RULES_FULL = Get-RulesFullFor $Command
+$env:WINDD_RULES_COST_WORKER_SEC = ''
+$env:WINDD_RULES_FACTOR = ''
 if ($Command -eq 'rules') {
   if ($Paths.Count -gt 0) { Fail 'rules takes no path' }
   $Command = 'test'
   $Paths = @(Join-Path $repo 'tests\unit\t_compile_rules.nim')
-  $env:WINDD_RULES_FULL = '1'
-  # A hang is caught by the per-check deadline in t_compile_rules (runAll,
-  # checkTimeoutMs); this outer bound only guards a sweep that has grown out of
-  # hand. About three times the worst reading on a loaded machine (the same tree
-  # read 300.7 s and 335.8 s; a bound near the quiet time timed out under load).
-  $env:WINDD_TEST_TIMEOUT_SEC = '1000'
+  # The outer bound of the sweep, traced to its source: the full sweep's
+  # measured cost in worker-seconds, over the workers the container has
+  # (container.ps1 divides, Get-RulesSweepBoundSec), times the safety factor.
+  # Reading: 462 s, the worst of w1 to w7 (docs/rfc/0007-base-hardening.handoff.md),
+  # on 2 workers, the count this machine's container reports (the harness prints
+  # "on N workers"): 924 worker-s. Factor 2, the RFC-0007 s1 rule (twice the
+  # measured full-sweep time). On 2 workers that is 924 s; on 4, 462 s. A hang
+  # is caught by the per-check deadline in t_compile_rules (checkTimeoutMs); this
+  # bound only guards a sweep that has grown out of hand. A slice whose rows
+  # outgrow it re-measures the reading and raises the cost.
+  $env:WINDD_RULES_COST_WORKER_SEC = '924'
+  $env:WINDD_RULES_FACTOR = '2'
+  # The sweep's own bound replaces any ambient per-file bound.
+  $env:WINDD_TEST_TIMEOUT_SEC = ''
 }
-
 if (-not (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {
   Fail 'docker is not on PATH; install Docker Desktop and switch it to Windows containers'
 }
@@ -96,12 +110,13 @@ try { $limitMin = Get-GateTimeoutMinutes $env:WINDD_GATE_TIMEOUT_MIN } catch { F
 $name = "windd-run-$PID"
 $psi = [Diagnostics.ProcessStartInfo]::new('docker')
 $psi.UseShellExecute = $false
+$sweepCost = @(if ($env:WINDD_RULES_COST_WORKER_SEC) { '-e'; "WINDD_RULES_COST_WORKER_SEC=$($env:WINDD_RULES_COST_WORKER_SEC)"; '-e'; "WINDD_RULES_FACTOR=$($env:WINDD_RULES_FACTOR)" })
 $testLimit = @(if ($env:WINDD_TEST_TIMEOUT_SEC) { '-e'; "WINDD_TEST_TIMEOUT_SEC=$($env:WINDD_TEST_TIMEOUT_SEC)" })
 $rulesMode = @(if ($env:WINDD_RULES_FULL) { '-e'; "WINDD_RULES_FULL=$($env:WINDD_RULES_FULL)" })
 foreach ($a in @('-H', $engine, 'run', '--rm', '--name', $name, '-m', '8g',
                  '-e', "WINDD_VERSION_STR=$($version.Str)",
                  '-e', "WINDD_VERSION_QUAD=$($version.Quad)",
-                 '-e', "WINDD_RULES_ADDED=$(Get-AddedRuleRows $repo)") + $testLimit + $rulesMode +
+                 '-e', "WINDD_RULES_ADDED=$(Get-AddedRuleRows $repo)") + $testLimit + $rulesMode + $sweepCost +
                @('-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
                  $image, 'powershell', '-NoProfile', '-File', 'C:\app\tools\container.ps1',
                  $Command) + $rel) { $psi.ArgumentList.Add($a) }

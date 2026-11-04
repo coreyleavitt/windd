@@ -94,6 +94,15 @@ $env:TMP = "$scratch\tmp"
 # is killed (taskkill /T /F: the test exe and everything it spawned, such as the
 # windd.exe children and conpty hosts) and the file is reported as FAILED with
 # the timeout named. Bound: WINDD_TEST_TIMEOUT_SEC, default 300.
+# `dev.ps1 rules` passes the full sweep's measured cost instead of a bound: the
+# bound is that cost over the workers this container has, which only the
+# container knows (WINDD_RULES_COST_WORKER_SEC, WINDD_RULES_FACTOR).
+. 'C:\app\tools\gate.ps1'
+if ($env:WINDD_RULES_COST_WORKER_SEC) {
+  $workers = Get-RulesWorkers ([Environment]::ProcessorCount)
+  $env:WINDD_TEST_TIMEOUT_SEC = "$(Get-RulesSweepBoundSec ([double]$env:WINDD_RULES_COST_WORKER_SEC) $workers ([double]$env:WINDD_RULES_FACTOR))"
+  Write-Host "rules sweep bound: $($env:WINDD_TEST_TIMEOUT_SEC) s ($($env:WINDD_RULES_COST_WORKER_SEC) worker-s on $workers workers, x$($env:WINDD_RULES_FACTOR))"
+}
 $testLimitSec = 300
 if ($env:WINDD_TEST_TIMEOUT_SEC) {
   if (-not [int]::TryParse($env:WINDD_TEST_TIMEOUT_SEC, [ref] $testLimitSec) -or $testLimitSec -lt 1) {

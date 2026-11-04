@@ -69,3 +69,24 @@ function Wait-GateProcess([Diagnostics.Process] $Process, [int] $LimitMs, [scrip
   try { $Process.Kill($true) } catch { }
   $false
 }
+
+# The workers t_compile_rules runs its nim checks on: the cores, at most four
+# (maxWorkers in tests/unit/t_compile_rules.nim, workerCount). The container,
+# not the host, counts them: a Hyper-V container has its own vCPU count.
+$script:RulesMaxWorkers = 4
+
+function Get-RulesWorkers([int] $Cores) { [Math]::Max(1, [Math]::Min($Cores, $script:RulesMaxWorkers)) }
+
+# The outer bound of the full sweep, in seconds: a measured cost in worker-seconds
+# (a reading times the workers it ran on) divided by the workers this run has,
+# times the safety factor. A reading taken on N workers bounds a run on M workers
+# only through this scaling: the sweep is checks spread over the workers.
+function Get-RulesSweepBoundSec([double] $CostWorkerSec, [int] $Workers, [double] $Factor) {
+  if ($Workers -lt 1) { throw "workers must be at least 1, not $Workers" }
+  [int][Math]::Ceiling($CostWorkerSec / $Workers * $Factor)
+}
+
+# Only `dev.ps1 rules` runs the full sweep, and the sweep's bound is not the
+# per-file bound a test run carries, so an ambient WINDD_RULES_FULL must not reach
+# any other command (L27). The value the container gets for $Command.
+function Get-RulesFullFor([string] $Command) { if ($Command -eq 'rules') { '1' } else { '' } }

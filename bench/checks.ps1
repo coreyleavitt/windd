@@ -25,7 +25,11 @@
 # Mcycles an hour apart.
 #
 # Exits non-zero if any run fails (non-zero exit, or a byte count that is not
-# the file's size). Needs no elevation. Requires bin\windd.exe (dev.ps1 build),
+# the file's size), and with -Against if bin\windd.exe's median of medians is
+# more than -Bound above the other's (default 0.05: Definition of done item 4's
+# bound, which exceeds the widest span of invocation medians seen in one
+# session). -OtherTree is the Definition of done's run, so it takes at least 5
+# rounds, the number that item names. Needs no elevation. Requires bin\windd.exe (dev.ps1 build),
 # which must name HEAD. The scratch file lives under the system temp directory
 # and is removed on every exit path.
 #
@@ -35,6 +39,7 @@
 param(
   [string] $Against = '',
   [int] $Rounds = 6,
+  [double] $Bound = 0.05,
   [switch] $OtherTree
 )
 $ErrorActionPreference = 'Stop'
@@ -69,6 +74,9 @@ function Get-Quantile([double[]] $sorted, [double] $q) {
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-bench-' + [guid]::NewGuid().ToString('N'))
 $failed = $false
 try {
+  if ($Rounds -lt 1) { throw "-Rounds must be at least 1: $Rounds" }
+  if ($OtherTree -and $Rounds -lt 5) { throw "-OtherTree is the Definition of done's run, which takes at least 5 rounds: $Rounds" }
+  if ($Bound -le 0) { throw "-Bound must be positive: $Bound" }
   $version = Assert-WinddBuild -Exe $exe -Repo $repo
   if ($Against) {
     $other = (Resolve-Path -LiteralPath $Against).Path
@@ -141,7 +149,14 @@ try {
     Write-Host ("CHECKS-BENCH: shipped {0:N0} Mcycles, against {1:N0} Mcycles (medians of {2} invocation medians)" -f ($a / 1e6), ($b / 1e6), $Rounds)
     $spanA = (($shipped | Measure-Object -Maximum).Maximum - ($shipped | Measure-Object -Minimum).Minimum) / $a
     $spanB = (($unshipped | Measure-Object -Maximum).Maximum - ($unshipped | Measure-Object -Minimum).Minimum) / $b
-    Write-Host ("CHECKS-BENCH: delta {0:P2}; invocation medians span {1:P2} shipped, {2:P2} against" -f (($a - $b) / $b), $spanA, $spanB)
+    $delta = ($a - $b) / $b
+    Write-Host ("CHECKS-BENCH: delta {0:P2}; invocation medians span {1:P2} shipped, {2:P2} against" -f $delta, $spanA, $spanB)
+    if ($delta -gt $Bound) {
+      Write-Host ("CHECKS-BENCH: FAIL delta {0:P2} is above the bound {1:P2}" -f $delta, $Bound)
+      $failed = $true
+    } else {
+      Write-Host ("CHECKS-BENCH: PASS delta {0:P2} is within the bound {1:P2}" -f $delta, $Bound)
+    }
   } else {
     Measure-Invocation $exe '' | Out-Null
   }

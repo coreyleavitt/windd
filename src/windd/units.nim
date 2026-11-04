@@ -27,6 +27,8 @@ type
   Pos*[R: static Role] = distinct int64
 
 func `==`*(a: Unit; b: int): bool = int(a) == b
+func `==`*(a, b: Unit): bool = int(a) == int(b)
+  ## Two units: what an Option[Unit] compares by.
 func `div`*(a: int; b: Unit): int = a div int(b)
 func `mod`*(a: int; b: Unit): int = a mod int(b)
 func `div`*(a: int64; b: Unit): int64 = a div int64(b)

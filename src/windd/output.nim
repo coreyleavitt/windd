@@ -38,13 +38,11 @@ proc writeAllConsole(h: StdHandle; w: openArray[uint16]; len: int) =
   ## ends between the halves of a surrogate pair.
   var done = 0
   while done < len:
-    var chunk = min(len - done, consoleChunk)
-    if chunk > 1 and w[done + chunk - 1] in 0xD800'u16 .. 0xDBFF'u16:
-      dec chunk
+    let chunk = chunkLen(w, done, len, consoleChunk)
     var n: DWORD
     if writeConsoleW(h, unsafeAddr w[done], DWORD(chunk), addr n, nil) == 0 or n == 0:
       return
-    done += int(n)
+    done = resumeAt(w, done, int(n))
 
 proc emit*(s: Stream; text: string) =
   ## Writes text exactly as given, as one call.

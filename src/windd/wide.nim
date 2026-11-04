@@ -19,6 +19,25 @@ proc toWide*(s: string): seq[uint16] =
   if n > 0:
     discard multiByteToWideChar(CP_UTF8, 0, cstring(s), int32(s.len), addr result[0], n)
 
+func isHighSurrogate(u: uint16): bool = u in 0xD800'u16 .. 0xDBFF'u16
+func isLowSurrogate(u: uint16): bool = u in 0xDC00'u16 .. 0xDFFF'u16
+
+func chunkLen*(w: openArray[uint16]; at, len, maxChunk: int): int =
+  ## The units of the next console write from `at` in the first `len` of `w`: at most
+  ## `maxChunk`, and never ending between the halves of a surrogate pair.
+  result = min(len - at, maxChunk)
+  if result > 1 and isHighSurrogate(w[at + result - 1]): dec result
+
+func resumeAt*(w: openArray[uint16]; at, wrote: int): int =
+  ## Where the write after a partial one starts: `wrote` units from `at` were taken, and
+  ## when that ended between a high and a low surrogate the next write starts at the
+  ## high half, so the low half is never the first unit of a call (a write of one unit
+  ## goes on: backing up would never advance).
+  result = at + wrote
+  if wrote > 1 and result < w.len and isLowSurrogate(w[result]) and
+     isHighSurrogate(w[result - 1]):
+    dec result
+
 proc fromWide*(w: openArray[uint16]): string =
   if w.len == 0: return ""
   let n = wideCharToMultiByte(CP_UTF8, 0, unsafeAddr w[0], int32(w.len), nil, 0, nil, nil)

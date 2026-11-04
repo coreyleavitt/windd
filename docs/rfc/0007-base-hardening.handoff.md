@@ -1,6 +1,6 @@
 # RFC-0007 base hardening — handoff
 
-- **Stage:** 4 closed (code review at the floor, round 4, 6120360); DoD item 4 bench passed; host CI dispatched; next is 5 (close-out)   •   **Round:** review closed after round 4
+- **Stage:** 4 closed (code review at the floor, round 4, 6120360); DoD item 4 bench passed; host CI dispatched; close-out done: complete   •   **Round:** review closed after round 4
 - **Slices:** the fence is the ledger. All 89 done (s 66 of 66, w1 to w23). Last certified sha 6120360 (round 4 gate: 69 + 1 files, full sweep 192 of 192 rows, 291 s on 2 workers). `wiring` proven at 619272a. `review` floor at 6120360 (audit row review-2); 0007-review state floor.
 - **Direction (2026-11-03):** use Nim features, rip out hand-rolled lints. w22 is rewritten: a `{.push noSideEffect.}` on every pure module replaces the func rows and the routine, exempt, global and top-level lints (probed; only buildHelp failed, fixed by consts).
 - **Third re-audit verdict (2026-11-03, ca74169):** two lenses, one on w20, one on w21. Both are live in gate and full mode and on the exe path. Gaps: topLevelProblems accepts a `when` without reading its body, counts `"""` on the raw line, and accepts `sdkLayout(` anywhere; `let helpText = buildHelp()` runs an exempt proc at module init (all w22, on row 2). boundedTo's "one rounding" claim misses openinfo's clampedTo, and help's planned lines read two tables (w23).
@@ -14,7 +14,8 @@
 - **Gate:** `tools/certify.ps1 <sha>` (a detached worktree, `dev.ps1 test tests`, then `dev.ps1 rules`). w1 made the full sweep part of the gate, with a bound of 1000 s; it read 284 to 462 s across w1 to w7. host.yml's full-sweep step has never run on CI, so the next dispatch must check its time against the job timeout of 110 minutes.
 - **Review loop (2026-11-04):** four rounds, ledger docs/rfc/0007-review.md. Trend of in-scope C/H/M: 14 M; 1 H + 4 M; 2 M (plus two gate failures); 0. Every finding after round 1 was induced by the previous round's fixes. Lows from every round stay open in the ledger.
 - **DoD item 4 (2026-11-04):** `bench/checks.ps1 -Against <9945ae2 worktree>\bin\windd.exe -OtherTree -Rounds 6` at 641dc08 (code = 6120360): shipped 1,583 vs 1,521 Mcycles, delta 4.09%, PASS within 5%. Invocation medians spanned 9.96% and 11.53% in that session, so the margin is inside the noise.
-- **Resume:** check host CI run 41889277045 (dispatched at 641dc08; first full-sweep step on CI, check its time against the 110-minute job timeout). Then close-out: `quipu set 0007/state implemented` then `complete`, sweep the item and task rows, `quipu check`, `quipu brief --json --since <session sha>`.
+- **Host CI (2026-11-04):** run 41889277045 at 641dc08 green in 28.6 min; container gates 18.6 min, full rules sweep 7.5 min (first CI run), host gates 2.3 min, well inside the 110-minute job timeout.
+- **Resume:** none. RFC-0007 is complete (b5bec27). Open Lows stay in docs/rfc/0007-review.md.
 - **Open forks:** none.
 
 ## Grind method

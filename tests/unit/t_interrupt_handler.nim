@@ -30,7 +30,9 @@ const
   absenceWindowMs = absentPeriods * cancelPeriodMs
     ## How long an absence is watched: `absentPeriods` periods of the handler's
     ## repeated cancel (interrupt.cancelPeriodMs), so a cancel that was going
-    ## to reach the call has been tried that many times. Used only after
+    ## to reach the call has been tried that many times. The number is a
+    ## heuristic, several handler periods: no contract states a cancel-latency
+    ## bound, and an absence cannot be proved, only watched. Used only after
     ## `awaitInCall` has shown the call is in flight.
 
 type

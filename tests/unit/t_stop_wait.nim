@@ -21,13 +21,6 @@ const
     ## The longest a thread here waits for a state another thread must reach. A
     ## liveness bound only: a state that arrives does so at once, and one that
     ## does not fails the test red instead of hanging it.
-  entryGraceMs = 100
-    ## What a test that can only signal "about to wait" leaves for the few
-    ## instructions between its signal and the blocking call to run. This is an
-    ## allowance, not a contract: where it is used the test cannot observe the
-    ## wait's entry (the product exposes no hook there), so a thread preempted
-    ## for longer than this lands the completion before the wait starts, and the
-    ## test then covers the already-complete path instead of the one it names.
 
 proc reached(c: ptr Atomic[int]; atLeast: int): bool =
   ## Poll `c` until it holds `atLeast` or the liveness bound passes.
@@ -65,13 +58,27 @@ proc close(p: Pending) =
   for h in [p.server, p.client]: discard closeHandle(h)
   discard closeHandle(p.ev)
 
+type Awaited = object
+  ## A mark of `awaitOrStop` (stopwait.marks) that a helper thread waits for, from
+  ## the count read before the call: the mark rising is the wait having taken
+  ## that path, so what the helper does next is ordered after it, not after a
+  ## guess. `seen` says whether it rose within the liveness bound.
+  at: Mark
+  base: int
+  seen: Atomic[int]
+
+proc awaiting(m: Mark): Awaited =
+  Awaited(at: m, base: marks[m].load())
+
+proc awaitMark(a: ptr Awaited) =
+  if reached(addr marks[a.at], a.base + 1): a.seen.store(1)
+
 type Poker = object
   pending: ptr Pending
-  entering: Atomic[int]    # 1 once the test is about to call the wait
+  waited: Awaited          # the wait has taken the plain-settle path
 
 proc pokeAfterEntry(k: ptr Poker) {.thread.} =
-  discard reached(addr k.entering, 1)
-  sleep(entryGraceMs)
+  awaitMark(addr k.waited)
   k.pending[].poke()
 
 suite "awaitOverlapped":
@@ -127,11 +134,11 @@ suite "awaitOverlapped":
     let ts = newTestStop(withWake = false)
     ts.trigger()
     var poker: Thread[ptr Poker]
-    var k = Poker(pending: addr p)
+    var k = Poker(pending: addr p, waited: awaiting(mkPlainSettle))
     createThread(poker, pokeAfterEntry, addr k)
-    k.entering.store(1)      # a flag with no wake is not observable inside the wait: see entryGraceMs
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
     joinThread(poker)
+    check k.waited.seen.load() == 1      # the pending operation was settled plainly, then completed
     check r.isOk
     if r.isOk: check r.get.get == 1
     p.close()
@@ -154,14 +161,12 @@ type LateCompletion = object
   ev: EventHandle
   ov: Overlapped
   iosb: IoStatusBlock
-  entering: Atomic[int]    # 1 once the test is about to call the wait
+  waited: Awaited          # the wait has taken the stop and asked for the cancel
   thread: Thread[ptr LateCompletion]
 
 proc completeLate(l: ptr LateCompletion) {.thread.} =
-  # Completes after the wait has taken the stop's wake and cancelled, as far as
-  # the test can tell: see entryGraceMs.
-  discard reached(addr l.entering, 1)
-  sleep(entryGraceMs)
+  # Completes only once the wait has taken the stop's wake and cancelled (mkCancel).
+  awaitMark(addr l.waited)
   l.ov.internal = 0
   l.ov.internalHigh = 1
   l.iosb.status = nil
@@ -169,6 +174,7 @@ proc completeLate(l: ptr LateCompletion) {.thread.} =
 
 proc startLate(l: var LateCompletion) =
   l.ev = createEventW(nil, 1, 0, nil)
+  l.waited = awaiting(mkCancel)
   l.ov = Overlapped(hEvent: l.ev, internal: uint(uint32(STATUS_PENDING)))
   l.iosb = IoStatusBlock(status: cast[pointer](uint(uint32(STATUS_PENDING))))
   createThread(l.thread, completeLate, addr l)
@@ -180,9 +186,9 @@ suite "an operation that completes despite the cancel stays a success":
     let ts = newTestStop()
     ts.trigger()
     var got: DWORD
-    l.entering.store(1)
     let r = awaitOverlapped(WinFileHandle(l.ev), addr l.ov, ts.sig, addr got)
     joinThread(l.thread)
+    check l.waited.seen.load() == 1      # the completion came after the stop's cancel
     discard closeHandle(l.ev)
     check r.isOk
     if r.isOk: check r.get.get == 1
@@ -192,9 +198,9 @@ suite "an operation that completes despite the cancel stays a success":
     l.startLate()
     let ts = newTestStop()
     ts.trigger()
-    l.entering.store(1)
     let r = settled(WinFileHandle(l.ev), l.iosb, STATUS_PENDING, ts.sig)
     joinThread(l.thread)
+    check l.waited.seen.load() == 1      # the completion came after the stop's cancel
     discard closeHandle(l.ev)
     check r.isOk
     if r.isOk: check r.get == NtStatus(0)
@@ -215,13 +221,11 @@ type Scripted = ref object
   wakeOn: Waitable
   answers: Settled
   log: seq[string]
-  polls: Atomic[int]       # calls to `pending`, readable from another thread
 
 proc scripted(answers = sdOk; isPending = true; wakeOn = Waitable(nil); pollsLeft = -1): Scripted =
   Scripted(isPending: isPending, wakeOn: wakeOn, answers: answers, pollsLeft: pollsLeft)
 
 proc pending(s: Scripted): bool =
-  discard s.polls.fetchAdd(1)
   if s.pollsLeft == 0: s.isPending = false
   if s.pollsLeft > 0: dec s.pollsLeft
   s.isPending
@@ -306,16 +310,12 @@ suite "awaitOrStop guarantee 1: never a wait on what already polls complete":
 
 type Presser = object
   stop: ptr TestStop
-  polls: ptr Atomic[int]   # the operation's poll count
-  base: int                # its value before the wait began
-  proved: Atomic[int]      # 1 when the wait was seen polling before the stop was set
+  looked: Awaited          # the wait has looked at the stop and found it down
 
 proc pressInRefusedWait(pr: ptr Presser) {.thread.} =
-  ## Sets the stop once the wait is inside its refused-wait loop. `pending` is
-  ## called once before the wait, once on entering the loop and once more per
-  ## 10 ms look at the stop (refusedWaitPollMs): a third call is a look that has
-  ## ended with the stop still down, so the wait is in the loop and polling.
-  if reached(pr.polls, pr.base + 3): pr.proved.store(1)
+  ## Sets the stop once the refused wait has looked at it and found it down
+  ## (mkLook): the wait is in its loop and polling, whatever the cadence.
+  awaitMark(addr pr.looked)
   pr.stop[].trigger()
 
 suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays stop-aware":
@@ -330,11 +330,11 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
     let s = scripted(sdCancelled)
     var ts = newTestStop()
     var presser: Thread[ptr Presser]
-    var pr = Presser(stop: addr ts, polls: addr s.polls)
+    var pr = Presser(stop: addr ts, looked: awaiting(mkLook))
     createThread(presser, pressInRefusedWait, addr pr)
     let r = awaitOrStop(s, ts.sig)
     joinThread(presser)
-    check pr.proved.load() == 1
+    check pr.looked.seen.load() == 1
     check r.isErr
     check s.log == @["cancel", "settle"]
     check not s.isPending
@@ -346,11 +346,11 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
     io.setWake(Waitable(nil))
     var ts = newTestStop()
     var presser: Thread[ptr Presser]
-    var pr = Presser(stop: addr ts, polls: addr e.polls, base: e.polls.load())
+    var pr = Presser(stop: addr ts, looked: awaiting(mkLook))
     createThread(presser, pressInRefusedWait, addr pr)
     let r = awaitOrStop((Endpoint(e), io), ts.sig)
     joinThread(presser)
-    check pr.proved.load() == 1
+    check pr.looked.seen.load() == 1
     check r.isErr
     check e.log[^2 .. ^1] == @["cancel", "finish"]
     check io.state == ioSettled

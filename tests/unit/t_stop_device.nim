@@ -16,7 +16,7 @@
 
 import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, setback, stop, wide, win32, win32device, win32error, win32handle,
+import windd/[devquery, endpoint, setback, stop, stopwait, wide, win32, win32device, win32error, win32handle,
                wincodes]
 import ../support/[scratch, teststop]
 
@@ -87,9 +87,8 @@ proc openForOplock(path: seq[uint16]): WinFileHandle =
 
 proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool =
   ## True when the call came back within the bound on its own (the stop ended
-  ## it). The stop is triggered once the request is pending (settled), or
-  ## after a short wait (ioctl, whose request is internal to the call: a stop
-  ## that lands first is still honoured, the pending path is the common one).
+  ## it). The stop is triggered once the call is blocked in its wait on the
+  ## pending request (stopwait.mkWait).
   var r: Run
   let path = scratchFile(name)
   r.file = openForOplock(path)
@@ -97,10 +96,16 @@ proc runBounded(what: What; name: string; ts: TestStop; outcome: var int): bool 
   r.what = what
   r.stop = ts.sig
   r.done = createEventW(nil, 1, 0, nil)
+  let entered = marks[mkWait].load()
   r.ready = createEventW(nil, 1, 0, nil)
   createThread(r.thread, runMain, addr r)
   doAssert waitForSingleObject(waitable(r.ready), boundMs) == WAIT_OBJECT_0
-  if what == wIoctl: sleep(300)                 # let the thread reach the wait
+  # Triggered only once the thread is in `awaitOrStop`'s blocking wait on the
+  # request (mkWait), so the stop ends a wait that was pending, not one it beat.
+  let t0 = getTickCount64()
+  while marks[mkWait].load() <= entered and waitForSingleObject(waitable(r.done), 0) != WAIT_OBJECT_0:
+    doAssert getTickCount64() - t0 < uint64(boundMs), "the thread never reached its wait"
+    sleep(1)
   ts.trigger()
   result = waitForSingleObject(waitable(r.done), boundMs) == WAIT_OBJECT_0
   if not result:

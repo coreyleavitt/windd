@@ -11,7 +11,7 @@
 ## of the record's buffer, which is read at that moment so a buffer freed too
 ## early faults instead of passing silently.
 
-import std/[atomics, options]
+import std/options
 import windd/[endpoint, win32, win32own, wincodes]
 
 type
@@ -26,7 +26,6 @@ type
     cancelCode*: uint32     # the error a cancel settles the record with; 0 is errOperationAborted
     blindPoll*: bool        # the next poll reports false even if the record has completed; one shot
     log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
-    polls*: Atomic[int]     # the count of "poll" entries, readable from another thread
 
 proc newManualEndpoint*(unit = 512; role = rSrc;
                         length = none(int64);
@@ -80,7 +79,6 @@ method start*(e: ManualEndpoint; io: Io; rq: Xfer): Started =
 
 method poll*(e: ManualEndpoint; io: Io): bool =
   e.log.add "poll"
-  discard e.polls.fetchAdd(1)
   if e.blindPoll:
     e.blindPoll = false
     return false

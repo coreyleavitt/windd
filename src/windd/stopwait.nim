@@ -36,6 +36,9 @@ include "warnings.inc"
 
 import endpoint, stop, win32
 
+when defined(winddUnitHooks):
+  import std/atomics
+
 {.push raises: [].}
 
 type
@@ -48,6 +51,23 @@ const
   waitFailed* = -2   ## waitAny's value for a wait the OS refused (bad handle)
   refusedWaitPollMs = 10'u32
     ## How often a refused wait looks at the operation between looks at the stop.
+
+when defined(winddUnitHooks):
+  type Mark* = enum
+    ## Where `awaitOrStop` is, for a test that must act only once the wait has
+    ## taken a given path. Each is counted when the path is taken; a test reads
+    ## the count before its call and waits for it to rise.
+    mkWait         ## about to block on the operation's wake and the stop's
+    mkCancel       ## the stop won and the operation has been asked to cancel
+    mkLook         ## a refused wait looked at the stop and found it down
+    mkPlainSettle  ## about to settle with no wait taken (no wake, or already done)
+
+  var marks*: array[Mark, Atomic[int]]
+    ## Exists only with -d:winddUnitHooks: the release build has no counter and
+    ## `mark` is nothing there.
+
+template mark(m: untyped) =
+  when defined(winddUnitHooks): discard marks[m].fetchAdd(1)
 
 proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   ## Block until one of the records' events is signalled or `ms` elapses
@@ -69,6 +89,7 @@ proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
 proc stopWon[P](p: P): Answer[void] =
   mixin cancel, settle
   cancel(p)
+  mark(mkCancel)
   if settle(p) == sdFailed: Answer[void].ok()
   else: Answer[void].err(Stopped())
 
@@ -78,6 +99,7 @@ proc awaitOrStop*[P](p: P; stop: StopSignal): Answer[void] =
   mixin pending, wake, settle
   if stop.hasWake and pending(p):
     let wakes = [wake(p), stop.waitable]
+    mark(mkWait)
     case waitAny(wakes, INFINITE)
     of 1:
       return stopWon(p)
@@ -86,8 +108,10 @@ proc awaitOrStop*[P](p: P; stop: StopSignal): Answer[void] =
         let looked = waitAny([stop.waitable], refusedWaitPollMs)
         if looked == 0: return stopWon(p)
         if looked == waitFailed: break      # the stop's own wake is no wake at all
+        mark(mkLook)
     else:
       discard
+  mark(mkPlainSettle)
   discard settle(p)
   Answer[void].ok()
 

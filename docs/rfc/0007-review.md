@@ -62,12 +62,12 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L1 | design (D1, verified) | src/windd/plan.nim:91-92, :181-194 | compose writes through raw pointers in a pure module; safety is by construction from Transfer; the RFC (line ~1217) says compose "stays a proc", it is a func. | open |
 | L2 | design (D2, verified) | plan.nim:158-198; tests/unit/t_plan_needs.nim:18-44 | scheduleNeeds re-derives the iterator's answer; holds, grid-tested; the grid lacks unit 1024 and a bounded srcEnd. | open |
 | L3 | design | src/windd/units.nim:25-40 | Unit takes a dozen borrows; a zero Unit is a runtime Defect. | open |
-| L4 | design | src/windd/endpoint.nim | The forward-to-inner decorator is written by hand in every base method. | open |
+| L4 | design | src/windd/endpoint.nim | The forward-to-inner decorator is written by hand in every base method. | fixed (narrowed: the base methods already forward to `inner` when set, so a decorator overrides only what it changes; Nim has no macro-free way to remove the one forwarding line per method, and the pattern is stated once in the comment above the methods) |
 | L5 | design | src/windd/engine.nim (copy) | 150 lines, a leave flag and 14 `ending = ...; break` exits; the single exit is held by prose. | open |
 | L6 | design | src/windd/refusal.nim | Rendering and wording tables live in the module the planner imports. | wontfix (RFC-0007 C1 locks Why, Refusal and render in one leaf, "one refusal leaf" in 0007-base-hardening.md; a split contradicts it) |
 | L7 | liveness | plan.nim:230-231; openinfo.nim:81 | wNoLength and the unbounded source arm have no product producer (stdin is RFC-0006). | open |
 | L8 | liveness | t_compile_rules.nim:1068-1085 | DoD item 2's build-flag equivalence is a text match on container.ps1, not the flags nim ran with. | fixed (narrowed: the container-exported WINDD_BUILD_FLAGS and nim.cfg are compiled against a static canary in t_compile_rules; the release-vs-seam difference stays a text match, stated in DoD 2) |
-| L9 | liveness | src/windd/interrupt.nim:73 | cancelRounds* is exported for tests only. | open |
+| L9 | liveness | src/windd/interrupt.nim:73 | cancelRounds* is exported for tests only. | fixed (cancelRounds exists only with -d:winddUnitHooks, as stopwait's marks do; t_report_region builds with it) |
 | L10 | win32 | src/windd/wide.nim:54 | CommandLineToArgvW returning nil reads as no arguments. | fixed (t_wide: argsFromArgv(nil) is afNoCommandLine with the code; main exits 6 with the message) |
 | L11 | win32, security | src/windd/win32handle.nim:157-160 | queryIdentity sizes its retry from FileNameLength with no cap (a hostile redirector can ask for 4 GiB). | fixed (t_low2_win32: retryNameBuffer is none above 65534 bytes; the identity is then unverifiable) |
 | L12 | win32 | src/windd/win32io.nim:47-50 | DWORD(len) rests on the caller's dwordBound invariant. | fixed (t_overlapped: dwordLen is a named Defect outside a DWORD) |
@@ -123,7 +123,7 @@ exploitable. Every finding below was induced by a round-1 fix.
 | R2-L1 | design | src/windd/win32file.nim:95-107 | The release flavour restates seven hook wrappers beside the injectable record; nothing checks the two agree. (The liveness half, "the release open path never runs in the container", is refuted: the e2e copy tests run WINDD_EXE, the release exe, on real files.) | open |
 | R2-L2 | security, correctness | src/windd/tracewriter.nim (openTrace) | The trace file is opened with append access, OPEN_ALWAYS, before it is classified: a link to a device gets a write-access open (closed unwritten), and a missing file is created. | open |
 | R2-L3 | correctness | src/windd/tracewriter.nim (write) | One failed open silences the tracer for the run; the CRT version retried each line. | open |
-| R2-L4 | design | src/windd/endpoint.nim | Io duplicates Xfer's fields with a bare int64 offset; probeXfer takes any kind. | open |
+| R2-L4 | design | src/windd/endpoint.nim | Io duplicates Xfer's fields with a bare int64 offset; probeXfer takes any kind. | fixed (narrowed: Io cannot hold an Xfer, which is requiresInit and so refuses the Win32Io and ManualIo constructors; Io's bare offset is the same tag-erased type Xfer holds. probeXfer keeps both kinds: the open probes a read and a write) |
 | R2-L5 | design | t_compile_rules.nim:620-646 | The routineKeywords line check is a lexical guess the appended mutant already covers. | fixed (narrowed: the routine-above-the-push line check is removed; the push claim is the single push line, the push/pop stack and the appended mutant, and a routine above the push is stated as outside it) |
 | R2-L6 | design | src/windd/openplan.nim | Need does not tie an ask to its one answer function; afterLeaf takes state back from the driver. | open |
 | R2-L7 | design | src/windd/openinfo.nim | Bound's generic algebra has one user per tag; TransferLimit.bytes is int64 against an int I/O length. | open |
@@ -153,9 +153,9 @@ the mark casts off its side effect, and `$` on a Setback or Refusal is an
 
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
-| R3-L1 | design | src/windd/endpoint.nim:227-236 | issueTruncate relabels setEof's opSetEof after the fact; issueEof and issueTruncate differ only by that relabel. | open |
+| R3-L1 | design | src/windd/endpoint.nim:227-236 | issueTruncate relabels setEof's opSetEof after the fact; issueEof and issueTruncate differ only by that relabel. | fixed (issueEof and issueTruncate are thin names over one private setEnd taking a SetEndOp range; t_issue_end, t_engine_aligned, t_compile_rules endIssuerTags) |
 | R3-L2 | design | src/windd/cli.nim (report, reportTargetOpen, reportProbe) | Each takes both `spelling` and `ops: Spellings`; the spelling is ops[role]. | fixed (report, reportTargetOpen and reportProbe take the role and read the spelling from ops; t_errors and t_golden pass) |
-| R3-L3 | tests | src/windd/cli.nim:86,100 | No unit test mints each product endpoint kind (file, null, decorated) through asEnd. | open |
+| R3-L3 | tests | src/windd/cli.nim:86,100 | No unit test mints each product endpoint kind (file, null, decorated) through asEnd. | fixed (t_issue_end mints a source file, a target file, the null and a decorated endpoint through asEnd) |
 | R3-L4 | tests | src/windd/stopwait.nim (mkPlainSettle) | The mark fires for both "no wake" and "not pending"; t_stop_wait's comment overstates what it distinguishes. | fixed (mkPlainSettle split into mkNoWake and mkSettled; t_stop_wait asserts mkNoWake) |
 | R3-L5 | correctness | src/windd/refusal.nim, setback.nim | A defaulted Refusal or a Setback(kind: sbRefused) with no refusal renders an unsided default; no product path builds one. | fixed (Refusal is requiresInit, so a defaulted Refusal and a Setback(kind: sbRefused) without one are refused by the compiler; t_stop_class and t_refusal_text compile and pass) |
 

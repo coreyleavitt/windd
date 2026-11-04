@@ -383,7 +383,8 @@ const
                    ("proc issueMergeRead*(dst: Ended[rDst];", "proc issueMergeRead*(dst: Ended[rSrc];"),
                    ("proc issueWrite*(dst: Ended[rDst];", "proc issueWrite*(dst: Ended[rSrc];"),
                    ("proc issueEof*(dst: Ended[rDst];", "proc issueEof*(dst: Ended[rSrc];"),
-                   ("proc issueTruncate*(dst: Ended[rDst];", "proc issueTruncate*(dst: Ended[rSrc];")]
+                   ("proc issueTruncate*(dst: Ended[rDst];", "proc issueTruncate*(dst: Ended[rSrc];"),
+                   ("proc setEnd(dst: Ended[rDst];", "proc setEnd(dst: Ended[rSrc];")]
   # RFC-0007 review R3-M1: an `Ended` is made only by `asEnd`. A copy of cli.nim names one
   # every way outside endpoint.nim could (the field constructor, a default one, a
   # conversion of an endpoint), after the lines that open the source file, each refused on

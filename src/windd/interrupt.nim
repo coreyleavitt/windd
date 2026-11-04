@@ -73,13 +73,15 @@ proc stopSignal*(): StopSignal =
   doAssert held(state.stopEvent), "stopSignal: initInterrupt has not made the stop event"
   initStop(addr state.flag, waitable(borrow(state.stopEvent)), addr state.region)
 
-proc cancelRounds*(): int =
-  ## How many times the handler has decided whether to cancel (and cancelled,
-  ## when the main thread was in the region) since `initInterrupt`. A test that
-  ## must act only after the cancel has been issued, or ruled out, waits for
-  ## this to reach 1 instead of sleeping: the flag and the event are up well
-  ## before the first round, so they say nothing about the cancel.
-  state.rounds.load()
+when defined(winddUnitHooks):
+  proc cancelRounds*(): int =
+    ## Exists only with -d:winddUnitHooks. How many times the handler has decided
+    ## whether to cancel (and cancelled, when the main thread was in the region)
+    ## since `initInterrupt`. A test that must act only after the cancel has been
+    ## issued, or ruled out, waits for this to reach 1 instead of sleeping: the
+    ## flag and the event are up well before the first round, so they say nothing
+    ## about the cancel.
+    state.rounds.load()
 
 proc handleCtrl*(ctrlType: DWORD): bool =
   ## What the console handler does, callable without a console: true when the

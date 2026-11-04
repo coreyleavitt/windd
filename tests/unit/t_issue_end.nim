@@ -4,10 +4,10 @@
 ## block `endSpaces`). What remains at run time is the mint: an endpoint whose
 ## own role is not the one asked for is a Defect (exit 6), not an `Ended`.
 
-import std/[options, unittest]
+import std/[options, os, unittest]
 import vendor/results
-import windd/[endpoint, errors, units]
-import ../support/manualendpoint
+import windd/[admit, endpoint, errors, nullendpoint, probe, seam, stop, units, win32file]
+import ../support/[manualendpoint, scratch]
 
 suite "an endpoint is minted as its own end":
   test "an issuer of the endpoint's own end starts the transfer":
@@ -31,3 +31,39 @@ suite "an endpoint is minted as its own end":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     expect AssertionDefect:
       discard src.asEnd(rDst)
+
+
+type Wrap = ref object of Endpoint
+
+proc wrapped(e: Endpoint): Endpoint =
+  let w = Wrap()
+  w.decorate(e)
+  w
+
+suite "the product endpoint kinds are minted as cli mints them":
+  let dir = scratchDir("windd-mint", "kinds")
+  let path = dir / "f.bin"
+  writeFile(path, "x")
+
+  test "a source file endpoint, decorated, is the source end":
+    let f = openSourceFile(path, path, noStop())
+    check f.isOk
+    let e = seam.decorate(f.get).asEnd(rSrc)
+    check e.endpoint.role == rSrc
+
+  test "a target file endpoint, decorated, is the target end":
+    let p = probe(path, rDst, noStop())
+    check p.isOk
+    let f = openTargetFile(path, path, admitTarget(p.get).get.pin, noStop())
+    check f.isOk
+    let e = seam.decorate(f.get).asEnd(rDst)
+    check e.endpoint.role == rDst
+
+  test "the null endpoint is the target end":
+    check Endpoint(newNullEndpoint()).asEnd(rDst).endpoint.role == rDst
+
+  test "a decorator over an endpoint takes that endpoint's end":
+    let w = wrapped(newNullEndpoint())
+    check w.asEnd(rDst).endpoint.role == rDst
+    expect AssertionDefect:
+      discard w.asEnd(rSrc)

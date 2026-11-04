@@ -1147,7 +1147,7 @@ mutations there, and runs `nim check` with the command line
 unmutated copy must pass. Each mutation asserts the expected message text and
 that the message's line falls inside the mutant's line range (fact t).
 Mutations bind to real code: the lint requires the push line before the
-first non-import declaration and no `{.pop.}` (w22: only that the push is present; the mutations prove placement); the raises mutation inserts a
+first non-import declaration and no `{.pop.}` (w22: only that the push is present; the effect mutation proves placement where a module has a non-func body, and elsewhere the single push line at the module head is review's); the raises mutation inserts a
 raise into the body of the first existing real proc with a body, as well as
 appending one; the tags mutation is a stdlib effect, `getEnv` (`echo` carries
 no tag, fact o), never an importc; the effect and global rows put a call to a `.sideEffect` helper and a

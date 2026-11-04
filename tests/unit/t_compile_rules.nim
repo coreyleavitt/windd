@@ -30,8 +30,8 @@
 ##             `init:T=expr`: the type `T` is declared `{.requiresInit.}`; `expr` is
 ##             the module's own constructor call, the positive control.
 ##             `warn:X`: the module has the `include "warnings.inc"` line and that file
-##             has X's line. `strict:X`: likewise for strict.inc (X = strictDefs or
-##             strictCaseObjects).
+##             has X's line. `strict:X`: likewise for strict.inc (X = strictDefs,
+##             strictCaseObjects or strictFuncs).
 ##   mutation  `raise`: a raise inserted into the first non-generic proc with a
 ##             block body (when there is one), and one in an appended proc.
 ##             `getenv`: an appended

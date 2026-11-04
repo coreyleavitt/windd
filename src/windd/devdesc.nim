@@ -372,8 +372,9 @@ const dwordMax = 0xFFFFFFFF'i64
 
 func dwordBound*(unit: Unit): int =
   ## ReadFile and WriteFile take the length as a DWORD, so one call moves at
-  ## most 0xFFFFFFFF bytes: the largest multiple of the unit within that. The
-  ## one spelling of it, for a file open and for a device with no adapter limit.
+  ## most 0xFFFFFFFF bytes: the largest multiple of the unit within that. A file
+  ## open reads it; deviceMaxTransfer reaches the same value through roundedDown
+  ## when no adapter limit applies, and t_devicecap holds the two equal.
   roundedDown(dwordMax, unit)
 
 func deviceMaxTransfer*(limits: AdapterLimits; pageSize: int; unit: Unit): int =

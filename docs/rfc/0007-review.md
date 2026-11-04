@@ -201,9 +201,9 @@ next commit.
 |---|---|---|---|---|
 | R5-L1 | tests | t_compile_rules.nim pushProblem | R2-L5's narrowing leaves a routine above the push held by no rule. | wontfix (owner direction: no lexical lint of Nim source; the narrowed claim is in the harness header and RFC row 799) |
 | R5-L2 | tests | t_compile_rules.nim workflowSweepRuns | `- run: pwsh dev.ps1 rules` is not recognised; a nested `- ` list under `with:` mis-bounds a step. | fixed (t_compile_rules sweep-runner lint cases: `- run:` first key, nested list under with:) |
-| R5-L3 | correctness | src/windd/plan.nim:232-247 | count= above 2^61 is clamped to maxCopyBytes with no message. | open |
+| R5-L3 | correctness | src/windd/plan.nim:232-247 | count= above 2^61 is clamped to maxCopyBytes with no message. | fixed (narrowed: the clamp is unreachable for a known-length source and a huge count is deliberate GNU behaviour, RFC-0007 operands row; plan comment says so) |
 | R5-L4 | correctness | src/windd/plan.nim compose | The new doAsserts are reachable only from a hand-built Transfer. | wontfix (a caller-contract assertion; plan and windowAt construct every product Transfer) |
-| R5-L5 | correctness | src/windd/engine.nim step | A direct transfer passes `stageData.toOpenArray(0, srcLen-1)` with stageData nil. | open |
-| R5-L6 | correctness | src/windd/output.nim writeAllConsole | A partial WriteConsoleW write can start the next chunk inside a surrogate pair. | open |
+| R5-L5 | correctness | src/windd/engine.nim step | A direct transfer passes `stageData.toOpenArray(0, srcLen-1)` with stageData nil. | fixed (a direct transfer passes an empty view, not a slice of nil; t_engine_aligned) |
+| R5-L6 | correctness | src/windd/output.nim writeAllConsole | A partial WriteConsoleW write can start the next chunk inside a surrogate pair. | fixed (wide.chunkLen and resumeAt, t_wide) |
 | R5-L7 | correctness | src/windd/win32handle.nim queryIdentity | An over-long name discards the already-read file id; the refusal is safe, only conservative. | wontfix (refusing an identity it cannot fully read is the conservative side; the name length is a hostile or broken redirector) |
-| R5-L8 | tooling | tools/certify.ps1 | Random-suffixed logs accumulate in temp; a failed worktree add can leave a directory. | open |
+| R5-L8 | tooling | tools/certify.ps1 | Random-suffixed logs accumulate in temp; a failed worktree add can leave a directory. | fixed (certify prunes to 20 logs and removes a partial worktree directory; negative check only) |

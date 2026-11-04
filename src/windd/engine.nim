@@ -109,7 +109,11 @@ proc step(t: Transfer; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; srcIo, dstIo: I
   moved.bytesIn += t.payload
 
   # 4. Compose the window.
-  compose(t, w.toOpenArray(0, t.len - 1), stageData.toOpenArray(0, t.srcLen - 1))
+  # A direct transfer has no stage (stageData may be nil): it passes an empty view.
+  if staged:
+    compose(t, w.toOpenArray(0, t.len - 1), stageData.toOpenArray(0, t.srcLen - 1))
+  else:
+    compose(t, w.toOpenArray(0, t.len - 1), w.toOpenArray(0, -1))
 
   # 5. Write it whole. A write is never cancelled: finish waits for it.
   discard dstEnd.issueWrite(dstIo, t.dstOff, t.len, w)

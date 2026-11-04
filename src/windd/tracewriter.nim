@@ -8,7 +8,7 @@ include "warnings.inc"
 
 import std/[os, strutils]
 import vendor/results
-import errors, probe, spelling, stop, trace, wide, win32, win32own
+import errors, probe, spelling, stop, trace, wide, win32, win32own, wincodes
 
 {.push raises: [].}
 
@@ -18,7 +18,8 @@ type
     ## is opened on the first event and kept open, each line written as it is
     ## made so a run that ends abruptly keeps what it traced. No path means a
     ## silent tracer, and so does a path that opened nothing a trace may be
-    ## appended to: that is decided once, on the first event.
+    ## appended to: that is decided once, on the first event, and holds for the
+    ## run (RFC-0001 Trace: the file is opened once; a later line does not retry).
     path: string
     file: Owned[WinFileHandle]
 
@@ -37,18 +38,29 @@ proc traceTargetRefused*(path: string): bool =
 
 proc openTrace*(path: string): Owned[WinFileHandle] =
   ## WINDD_TRACE names a file the user chose, and windd may run elevated: what
-  ## the path opens is classified from the opened handle, as the copy's target
-  ## is (probe.reclassify), and anything but a regular file is closed unwritten.
-  ## The handle appends (FILE_APPEND_DATA, with FILE_READ_ATTRIBUTES for the
-  ## classification) and shares read and write, as the C runtime's append did,
-  ## so a reader or a second appender of the same file is not refused. Empty
-  ## when the path is empty, refused by spelling, cannot be opened, or is not a
-  ## file; check `held`.
+  ## the path opens is classified before any data access is asked for, as the
+  ## copy's target is (probe.reclassify). An existing path is first opened with
+  ## FILE_READ_ATTRIBUTES alone (OPEN_EXISTING), so a link to a device is
+  ## classified without a write-access open of it, and anything but a regular
+  ## file is left unwritten. Only a path that is a regular file or does not
+  ## exist is then opened to append (FILE_APPEND_DATA, OPEN_ALWAYS, which creates
+  ## the missing file), sharing read and write as the C runtime's append did, so
+  ## a reader or a second appender of the same file is not refused; that handle
+  ## is classified again, since the path may have changed between the two opens.
+  ## Empty when the path is empty, refused by spelling, cannot be opened, or is
+  ## not a file; check `held`.
   if path.len == 0 or traceTargetRefused(path): return
   let w = toWide(path)
+  let share = FILE_SHARE_READ or FILE_SHARE_WRITE
+  var look = adopt(createFile(addr w[0], FILE_READ_ATTRIBUTES, share,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL))
+  if look.isOk:
+    let seen = reclassify(borrow(look.get), rDst, noStop())
+    if seen.isErr or seen.get.isErr or seen.get.get.kind != obFile: return
+  elif not (look.error.isWin32(errFileNotFound) or look.error.isWin32(errPathNotFound)):
+    return
   var made = adopt(createFile(addr w[0], FILE_APPEND_DATA or FILE_READ_ATTRIBUTES,
-                              FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL))
+                              share, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL))
   if made.isErr: return
   let kind = reclassify(borrow(made.get), rDst, noStop())
   if kind.isErr or kind.get.isErr or kind.get.get.kind != obFile: return

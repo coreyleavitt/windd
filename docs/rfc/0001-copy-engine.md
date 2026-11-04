@@ -1034,7 +1034,7 @@ verify mismatch.
 
 `WINDD_TRACE=<path>` appends one `key=value` line per event to that file, so
 progress redraws cannot interleave with it. The variable is read once per run
-and the file opened once; the CLI writes every line, `flush` included, and an
+and the file opened once (a path that opens nothing a trace may be appended to,\nsuch as a device, a directory or an unwritable location, silences the trace for\nthe run: the open is not retried on a later line); the CLI writes every line, `flush` included, and an
 `open` line is formatted from the endpoint's own description of itself. Tests
 parse it, so its keys are a contract:
 

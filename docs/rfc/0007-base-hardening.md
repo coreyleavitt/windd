@@ -885,6 +885,9 @@ certified sha (gates never run in the live checkout):
    at most 5% above 9945ae2's. That exceeds the spread above (a single invocation's
    IQR/median to 4.2%) and the widest span of invocation medians seen in one
    session (4.98%); the readings it is checked against were -0.06% and -0.86%.
+   No gate holds this item: `tools/certify.ps1` and `dev.ps1` do not run the
+   bench (it needs the host and a quiet machine), so it is run by hand at close-out.
+   It was run on 2026-11-04 at 641dc08: delta 4.09%, PASS.
 5. The full container gate (`dev.ps1 test`, every test file, from a
    worktree at the certified sha) is green, and `host.yml` is dispatched
    green at that sha, after the interim dispatches named in Testing.

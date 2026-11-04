@@ -100,6 +100,7 @@ $env:TMP = "$scratch\tmp"
 . 'C:\app\tools\gate.ps1'
 if ($env:WINDD_RULES_COST_WORKER_SEC) {
   $workers = Get-RulesWorkers ([Environment]::ProcessorCount)
+  $env:WINDD_RULES_WORKERS = "$workers"
   $env:WINDD_TEST_TIMEOUT_SEC = "$(Get-RulesSweepBoundSec ([double]$env:WINDD_RULES_COST_WORKER_SEC) $workers ([double]$env:WINDD_RULES_FACTOR))"
   Write-Host "rules sweep bound: $($env:WINDD_TEST_TIMEOUT_SEC) s ($($env:WINDD_RULES_COST_WORKER_SEC) worker-s on $workers workers, x$($env:WINDD_RULES_FACTOR))"
 }

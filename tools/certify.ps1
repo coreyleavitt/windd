@@ -6,14 +6,18 @@
 param([Parameter(Mandatory)][string] $Sha)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$full = (& git -C $repo rev-parse --verify "$Sha^{commit}" 2>$null)
+if ($Sha -notmatch '^[0-9A-Za-z][0-9A-Za-z._/~^-]*$') { Write-Host "certify: $Sha is not a revision"; exit 2 }
+$full = (& git -C $repo rev-parse --verify --end-of-options "$Sha^{commit}" 2>$null)
 if ($LASTEXITCODE -ne 0) { Write-Host "certify: $Sha is not a commit"; exit 2 }
-$full = $full.Trim()
+$full = "$full".Trim()
+if ($full -notmatch '^[0-9a-f]{40}$') { Write-Host "certify: $Sha did not resolve to a commit id"; exit 2 }
 $short = $full.Substring(0, 9)
+# A worktree path no one can predict: a fresh random directory name per run.
 $tmp = [IO.Path]::GetTempPath()
-$wt = Join-Path $tmp "windd-certify-$short"
-$log = Join-Path $tmp "windd-certify-$short.log"
-& git -C $repo worktree add --detach $wt $full 2>&1 | Out-Null
+$run = [IO.Path]::GetRandomFileName().Replace('.', '')
+$wt = Join-Path $tmp "windd-certify-$short-$run"
+$log = Join-Path $tmp "windd-certify-$short-$run.log"
+& git -C $repo worktree add --detach -- $wt $full 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host "certify: worktree add failed at $wt"; exit 2 }
 $sw = [Diagnostics.Stopwatch]::StartNew()
 Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue

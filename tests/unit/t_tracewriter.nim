@@ -2,7 +2,7 @@
 ## pure formatters make (t_trace.nim) to the file it was given, and never to a
 ## target spelled in the device namespace.
 
-import std/[os, strutils, unittest]
+import std/[os, sequtils, strutils, unittest]
 import windd/[endpoint, trace, tracewriter, win32own]
 
 suite "tracer":
@@ -57,10 +57,41 @@ suite "tracer":
     # device. The handle classifies as a null device, so it is closed unwritten.
     check not traceTargetRefused("NUL")
     check not openTrace("NUL").held
+    # The tracer for it is silent: it writes nothing and creates no file named
+    # NUL in the working directory.
+    let before = toSeq(walkDir(getCurrentDir())).len
     let t = newTracer("NUL")
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
     t.emit TraceEvent(kind: teXfer, size: 1)
     t.close()
+    check toSeq(walkDir(getCurrentDir())).len == before
+
+  test "a missing file is created, an existing plain file is appended to (R2-L2)":
+    let p = getTempDir() / ("windd_trace_new_" & $getCurrentProcessId() & ".txt")
+    removeFile(p)
+    block:
+      let h = openTrace(p)
+      check h.held
+      check appendLine(borrow(h), "made")
+    check readFile(p) == "made\n"
+    removeFile(p)
+
+  test "a directory is not opened for a trace (R2-L2)":
+    check not openTrace(getTempDir()).held
+
+  test "an open that failed silences the tracer for the run (R2-L3)":
+    # RFC-0001 Trace: the file is opened once. The parent directory appearing
+    # after the first event does not start the trace.
+    let d = getTempDir() / ("windd_trace_later_" & $getCurrentProcessId())
+    removeDir(d)
+    let p = d / "trace.txt"
+    let t = newTracer(p)
+    t.emit TraceEvent(kind: teFlush, flushRole: rDst)
+    createDir(d)
+    t.emit TraceEvent(kind: teXfer, size: 1)
+    t.close()
+    check not fileExists(p)
+    removeDir(d)
 
   test "a regular file opened through the handle receives the trace":
     let p = getTempDir() / ("windd_trace_handle_" & $getCurrentProcessId() & ".txt")

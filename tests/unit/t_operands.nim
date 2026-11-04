@@ -732,11 +732,12 @@ suite "help's Not-supported paragraph, RFC numbers":
 
 const helpLine: array[Feature, string] = [
   # Each feature's words in help's hand-written prose, keyed so a new member needs one;
-  # the RFC in each is read from the table, so the table is the one spelling.
-  fStdin: "`-` (standard streams) is not supported yet (planned: " & $featureInfo[fStdin].rfc & ")",
-  fStdout: "`-` (standard streams) is not supported yet (planned: " & $featureInfo[fStdout].rfc & ")",
-  fDeviceTarget: "Writing to a disk or volume is planned for " & $featureInfo[fDeviceTarget].rfc,
-  fPipe: "Pipes and character devices are planned for " & $featureInfo[fPipe].rfc]
+  # the RFC in each is a literal here (RFC-0006 owns streams and pipes, RFC-0002 device writes),
+  # so a change to featureInfo that help follows is still seen.
+  fStdin: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
+  fStdout: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
+  fDeviceTarget: "Writing to a disk or volume is planned for RFC-0002",
+  fPipe: "Pipes and character devices are planned for RFC-0006"]
 
 func unnamedFeatures(text: string): seq[Feature] =
   ## The features whose line a help text does not carry, read across its wrapping.

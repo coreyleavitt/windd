@@ -45,11 +45,16 @@ if ($Command -eq 'rules') {
   # The outer bound of the sweep, traced to its source: the full sweep's
   # measured cost in worker-seconds, over the workers the container has
   # (container.ps1 divides, Get-RulesSweepBoundSec), times the safety factor.
-  # Reading: 462 s, the worst of w1 to w7 (docs/rfc/0007-base-hardening.handoff.md),
-  # on 2 workers, the count this machine's container reports (the harness prints
-  # "on N workers"): 924 worker-s. Factor 2, the RFC-0007 s1 rule (twice the
-  # measured full-sweep time). On 2 workers that is 924 s; on 4, 462 s. A hang
-  # is caught by the per-check deadline in t_compile_rules (checkTimeoutMs); this
+  # Reading: 462 s, the worst of w1 to w7 (docs/rfc/0007-base-hardening.handoff.md,
+  # 2026-11-03/04), taken on the author's workstation (Docker Desktop, Windows
+  # containers) on 2 workers, the count that container reports (the harness prints
+  # "on N workers"): 924 worker-s. To re-measure: run `dev.ps1 rules` and take the
+  # sweep's wall seconds times its printed worker count; a slice whose rows outgrow
+  # the reading, or a machine that reads slower, raises the constant. The workers
+  # container.ps1 divides by are cross-checked against the ones the sweep runs on
+  # (WINDD_RULES_WORKERS, t_compile_rules): a disagreement fails the sweep.
+  # Factor 2, the RFC-0007 s1 rule (twice the measured full-sweep time).
+  # On 2 workers that is 924 s; on 4, 462 s. A hang is caught by the per-check deadline in t_compile_rules (checkTimeoutMs); this
   # bound only guards a sweep that has grown out of hand. A slice whose rows
   # outgrow it re-measures the reading and raises the cost.
   $env:WINDD_RULES_COST_WORKER_SEC = '924'

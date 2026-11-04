@@ -31,6 +31,14 @@ proc realStorage(spelling: string; h: WinFileHandle;
     storage = got.get
     Result[void, Cause].ok()
 
+proc realRefuse(spelling: string): Result[void, Cause] = Result[void, Cause].ok()
+proc realBeforeOpen(spelling: string; role: Role) = discard
+proc realBeforeProbe(spelling: string; h: WinFileHandle) = discard
+proc realProbeHandle(spelling: string; h: WinFileHandle): WinFileHandle = h
+proc realReprobe(path: string; role: Role; stop: StopSignal): Asked[Probed] =
+  probeSteps(path, role, stop)
+proc realReadback(spelling: string; info: var HandleInfo): Result[void, Cause] =
+  Result[void, Cause].ok()
 when injectable:
   type
     OpenHooks* = object
@@ -76,37 +84,35 @@ when injectable:
 
   proc realHooks*(): OpenHooks =
     OpenHooks(
-      readback: proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
-        Result[void, Cause].ok(),
-      probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle = h,
-      reprobe: proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
-        probeSteps(path, role, stop),
-      refuseOpen: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
-      refuseProbe: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
-      storage: realStorage,
-      beforeOpen: proc (spelling: string; role: Role) = discard,
-      beforeProbe: proc (spelling: string; h: WinFileHandle) = discard)
+      readback: realReadback, probeHandle: realProbeHandle, reprobe: realReprobe,
+      refuseOpen: realRefuse, refuseProbe: realRefuse, storage: realStorage,
+      beforeOpen: realBeforeOpen, beforeProbe: realBeforeProbe)
 else:
   type
     OpenHooks* = object
       ## Empty: the release open has no injection point.
 
   proc realHooks*(): OpenHooks = OpenHooks()
+  # Each wrapper is the shared real operation above, so a signature that drifts
+  # from the record's field type fails to compile in one of the two flavours
+  # (the record's field assignment above, or the call below).
   proc refuseOpen(hooks: OpenHooks; spelling: string): Result[void, Cause] {.inline.} =
-    Result[void, Cause].ok()
+    realRefuse(spelling)
   proc refuseProbe(hooks: OpenHooks; spelling: string): Result[void, Cause] {.inline.} =
-    Result[void, Cause].ok()
+    realRefuse(spelling)
   proc storage(hooks: OpenHooks; spelling: string; h: WinFileHandle;
                storage: var FileStorageInfo): Result[void, Cause] {.inline.} =
     realStorage(spelling, h, storage)
-  proc beforeOpen(hooks: OpenHooks; spelling: string; role: Role) {.inline.} = discard
-  proc beforeProbe(hooks: OpenHooks; spelling: string; h: WinFileHandle) {.inline.} = discard
-  proc probeHandle(hooks: OpenHooks; spelling: string; h: WinFileHandle): WinFileHandle {.inline.} = h
+  proc beforeOpen(hooks: OpenHooks; spelling: string; role: Role) {.inline.} =
+    realBeforeOpen(spelling, role)
+  proc beforeProbe(hooks: OpenHooks; spelling: string; h: WinFileHandle) {.inline.} =
+    realBeforeProbe(spelling, h)
+  proc probeHandle(hooks: OpenHooks; spelling: string; h: WinFileHandle): WinFileHandle {.inline.} =
+    realProbeHandle(spelling, h)
   proc reprobe(hooks: OpenHooks; path: string; role: Role; stop: StopSignal): Asked[Probed] {.inline.} =
-    probeSteps(path, role, stop)
+    realReprobe(path, role, stop)
   proc readback(hooks: OpenHooks; spelling: string; info: var HandleInfo): Result[void, Cause] {.inline.} =
-    Result[void, Cause].ok()
-
+    realReadback(spelling, info)
 type
   FileOptions* = object
     ## How an open takes a refusal of unbuffered I/O.

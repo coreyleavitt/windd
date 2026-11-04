@@ -2086,6 +2086,14 @@ suite "the rules hold on the real sources":
   test "the build flags came from the container script":
     check buildFlags.len > 0
 
+  test "the workers the sweep bound divides by are the workers the sweep runs on":
+    # container.ps1 counts the cores with [Environment]::ProcessorCount and scales
+    # the bound by that; the nim checks run on countProcessors(). dev.ps1 rules
+    # exports the first count, and a disagreement is a bound for the wrong sweep.
+    let announced = getEnv("WINDD_RULES_WORKERS")
+    if announced.len > 0:
+      check announced == $workerCount()
+
   let rows = loadRows()
   let full = getEnv("WINDD_RULES_FULL") == "1"
   let chosen = selectRows(rows, full, addedRows())

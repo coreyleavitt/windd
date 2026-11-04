@@ -3,7 +3,7 @@
 
 import std/[options, os, sets, strutils, unittest]
 import vendor/results
-import windd/[help, operands, plan, probetypes, progress, refusal, trace]
+import windd/[errors, help, operands, plan, probetypes, progress, refusal, trace]
 
 const
   KiB = 1024'i64
@@ -769,7 +769,7 @@ suite "not-yet-supported features":
 
   test "a refusal for a feature names the topic its row states":
     for f in Feature:
-      let words = render(refusal(Why(kind: wFeature, feature: f, operand: "x")))
+      let words = render(aboutSide(Why(kind: wFeature, feature: f), rDst), dst = "x")
       check ("planned: " & $featureInfo[f].rfc & ", " & plannedTopic[featureInfo[f].rfc] & ")") in words
 
   test "every planned RFC of the one table has a file, and operands' planned rows use it":
@@ -781,7 +781,7 @@ suite "not-yet-supported features":
       check repoRfc($p.rfc).len > 0
 
   test "the pipe refusal names the topic RFC-0006 has everywhere else":
-    check render(refusal(Why(kind: wFeature, feature: fPipe, operand: "x"))).contains(
+    check render(aboutSide(Why(kind: wFeature, feature: fPipe), rDst), dst = "x").contains(
       "(planned: RFC-0006, streams and images)")
 
   test "the transfer size row says the size is rounded up, as RFC-0001 plans":

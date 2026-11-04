@@ -3,11 +3,11 @@
 
 import std/[strutils, unittest]
 import vendor/results
-import windd/[refusal, spelling, wide]
+import windd/[errors, refusal, spelling, wide]
 
 proc path(s: string): string =
-  let r = resolveOperand(s)
-  doAssert r.isOk, s & ": " & (if r.isErr: render(r.error) else: "")
+  let r = resolveOperand(s, rDst)
+  doAssert r.isOk, s & ": " & (if r.isErr: render(r.error, dst = s) else: "")
   r.get.path
 
 suite "resolve":
@@ -15,7 +15,7 @@ suite "resolve":
     for s in ["\\\\.\\C:", "\\\\.\\PhysicalDrive0", "\\\\?\\Volume{abc}",
               "\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1"]:
       check path(s) == s
-      check resolveOperand(s).get.spec.kind == esPath
+      check resolveOperand(s, rDst).get.spec.kind == esPath
 
   test "forward-slash device paths are normalised by GetFullPathNameW":
     check path("//./PhysicalDrive0") == "\\\\.\\PhysicalDrive0"
@@ -41,7 +41,7 @@ suite "resolve":
       let p = path(s)
       check p.startsWith("\\\\?\\")
       check p.toLowerAscii.endsWith("\\" & s.toLowerAscii)
-      check not isDeviceEndpoint(resolveOperand(s).get)
+      check not isDeviceEndpoint(resolveOperand(s, rDst).get)
     # An explicit device spelling is still the device.
     check path("\\\\.\\com1").toLowerAscii == "\\\\.\\com1"
 
@@ -54,13 +54,13 @@ suite "resolve":
       check path(s).toLowerAscii == "\\\\.\\nul"
 
   test "a path GetFullPathNameW refuses is refused with its code":
-    let r = resolveOperand(repeat('x', 33000))
+    let r = resolveOperand(repeat('x', 33000), rDst)
     check r.isErr
-    check render(r.error) == repeat('x', 33000) & ": not a valid path: " &
+    check render(r.error, dst = repeat('x', 33000)) == repeat('x', 33000) & ": not a valid path: " &
       "The filename or extension is too long (error 206)"
 
   test "a malformed disk spelling is refused without a path call":
-    check resolveOperand("disk:abc").isErr
+    check resolveOperand("disk:abc", rDst).isErr
 
   test "device spellings resolve to their device paths":
     check path("disk:3") == "\\\\.\\PhysicalDrive3"

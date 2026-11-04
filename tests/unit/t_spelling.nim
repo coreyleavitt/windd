@@ -4,17 +4,17 @@
 
 import std/[strutils, unittest]
 import vendor/results
-import windd/[refusal, spelling]
+import windd/[errors, refusal, spelling]
 
 proc spec(s: string): EndpointSpec =
   let r = classify(s)
-  doAssert r.isOk, s & ": " & (if r.isErr: render(r.error) else: "")
+  doAssert r.isOk, s & ": " & (if r.isErr: render(aboutSide(r.error, rSrc), src = s) else: "")
   r.get
 
 proc refusal(s: string): string =
   let r = classify(s)
   doAssert r.isErr, s & " was accepted"
-  render(r.error)
+  render(aboutSide(r.error, rSrc), src = s)
 
 suite "device spellings":
   test "disk:N is a disk spec and opens PhysicalDriveN":

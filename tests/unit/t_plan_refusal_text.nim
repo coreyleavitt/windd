@@ -60,8 +60,8 @@ suite "every plan refusal reads as it always has":
 
 suite "a plan refusal names the empty target it left":
   let sameFile = Refusal(why: Why(kind: wSameFile))
-  let aboutSrc = aboutSide(wCannotRead, rSrc)
-  let aboutDst = aboutSide(wCannotWrite, rDst)
+  let aboutSrc = aboutSide(Why(kind: wCannotRead), rSrc)
+  let aboutDst = aboutSide(Why(kind: wCannotWrite), rDst)
 
   test "a refusal after the open created the target says so":
     check render(sameFile, "in.bin", "out.bin", true) ==

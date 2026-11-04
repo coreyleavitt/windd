@@ -7,7 +7,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import vendor/results
-import probetypes, refusal, spelling
+import errors, probetypes, refusal, spelling
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -31,25 +31,25 @@ func refusedBySpelling*(kind: SpecKind): bool =
   ## `deviceTargetRefusal`). A path spelling is decided by its probe.
   kind != esPath
 
-func deviceTargetRefusal*(spelling: string): Refusal =
+func deviceTargetRefusal*(): Refusal =
   ## The refusal of a target a disk: or vol: spelling names, whatever a probe
   ## found: no probe result is needed or consulted.
-  refusal(Why(kind: wFeature, feature: fDeviceTarget, operand: spelling))
+  aboutSide(Why(kind: wFeature, feature: fDeviceTarget), rDst)
 
-func streamsRefusal(spelling: string): Refusal =
-  refusal(Why(kind: wFeature, feature: fPipe, operand: spelling))
+func streamsRefusal(role: Role): Refusal =
+  aboutSide(Why(kind: wFeature, feature: fPipe), role)
 
-func admitSource*(spelling: string; probed: ObjectKind): Result[SrcRoute, Refusal] =
-  ## `spelling` is what the user typed; refusals name it. The spelling does not
-  ## matter to a source: the probe decides.
+func admitSource*(probed: ObjectKind): Result[SrcRoute, Refusal] =
+  ## A refusal is about the source, which `render` names by the spelling the user
+  ## typed. The spelling does not matter to a source: the probe decides.
   case probed
   of obFile, obAbsent: ok(srFile)   # an absent source fails to open, exit 2
   of obStorageDevice: ok(srDevice)
-  of obNull: err(refusal(Why(kind: wNulSource, spelling: spelling)))
-  of obDirectory: err(refusal(Why(kind: wSourceDirectory, spelling: spelling)))
-  of obPipe, obCharDevice: err(streamsRefusal(spelling))
+  of obNull: err(aboutSide(Why(kind: wNulSource), rSrc))
+  of obDirectory: err(aboutSide(Why(kind: wSourceDirectory), rSrc))
+  of obPipe, obCharDevice: err(streamsRefusal(rSrc))
 
-func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
+func admitTarget*(probed: Probed): Result[DstRoute, Refusal] =
   ## The decision on a path-spelled target, by what its probe found (a
   ## spelling `refusedBySpelling` never reaches here: it has
   ## `deviceTargetRefusal`). A device behind a path spelling is refused with
@@ -58,6 +58,6 @@ func admitTarget*(spelling: string; probed: Probed): Result[DstRoute, Refusal] =
   of obFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
   of obAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
   of obNull: ok(DstRoute(kind: dsNull))
-  of obStorageDevice: err(deviceTargetRefusal(spelling))
-  of obDirectory: err(refusal(Why(kind: wTargetDirectory, spelling: spelling)))
-  of obPipe, obCharDevice: err(streamsRefusal(spelling))
+  of obStorageDevice: err(deviceTargetRefusal())
+  of obDirectory: err(aboutSide(Why(kind: wTargetDirectory), rDst))
+  of obPipe, obCharDevice: err(streamsRefusal(rDst))

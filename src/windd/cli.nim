@@ -130,17 +130,17 @@ proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
     # always exit 1, never 4. The probe is only the trace's.
     if not stop.stopped:
       discard tracedProbe(tr, rDst, cancellable(stop, probe(ds.path, rDst, stop)))
-    return err(halt(usageFail(render(deviceTargetRefusal(a.dst)))))
+    return err(halt(usageFail(render(deviceTargetRefusal(), dst = a.dst))))
 
   # Probe and admit each side, before anything is opened for I/O.
   let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop)))
   if sp.isErr: return err(halt(reportProbe(sp.error, ss)))
-  let srcRoute = admitSource(a.src, sp.get.kind)
-  if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error))))
+  let srcRoute = admitSource(sp.get.kind)
+  if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error, src = a.src))))
   let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
   if dp.isErr: return err(halt(reportProbe(dp.error, ds)))
-  let dstRoute = admitTarget(a.dst, dp.get)
-  if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error))))
+  let dstRoute = admitTarget(dp.get)
+  if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error, dst = a.dst))))
 
   # Open. The source line is traced as soon as the source is open, so a target
   # that fails to open keeps it.
@@ -164,10 +164,10 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   let req = toPlanRequest(a)
 
   # Resolve spellings.
-  let ss = resolveOperand(a.src)
-  if ss.isErr: return usageFail(render(ss.error))
-  let ds = resolveOperand(a.dst)
-  if ds.isErr: return usageFail(render(ds.error))
+  let ss = resolveOperand(a.src, rSrc)
+  if ss.isErr: return usageFail(render(ss.error, src = a.src))
+  let ds = resolveOperand(a.dst, rDst)
+  if ds.isErr: return usageFail(render(ds.error, dst = a.dst))
   # The pre-copy phase is the one place a Ctrl+C aborts a blocked call, one
   # call at a time (see blockingStep). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.

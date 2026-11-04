@@ -27,8 +27,8 @@ suite "a stop that became a setback":
     check classOf(Setback(kind: sbFailed, err: io(opWrite))) == ecCopy
 
   test "a refusal is class 1, by its kind and not by its words":
-    check classOf(Setback(kind: sbRefused, refusal: refusal(Why(kind: wTargetChanged, spelling: "x")))) == ecUsage
-    check exitCode(classOf(Setback(kind: sbRefused, refusal: refusal(Why(kind: wTargetChanged, spelling: "x")), created: true))) == 1
+    check classOf(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), endpoint: "x")) == ecUsage
+    check exitCode(classOf(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), endpoint: "x", created: true))) == 1
     let sameWords = WinddError(op: opOpen, cause: ownCause("target changed while opening"))
     check classOf(Setback(kind: sbFailed, err: sameWords)) == ecOpen
 
@@ -36,7 +36,7 @@ suite "a stop that became a setback":
     check $Setback(kind: sbStopped) == interruptedWhileOpening
     check $Setback(kind: sbStopped, created: true) == "interrupted while opening"
     check $Setback(kind: sbFailed, err: io(opWrite)) == $io(opWrite)
-    check $Setback(kind: sbRefused, refusal: refusal(Why(kind: wTargetChanged, spelling: "x"))) ==
+    check $Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), endpoint: "x") ==
       "target changed while opening: x"
 
 suite "an independent 995 is an ordinary error":

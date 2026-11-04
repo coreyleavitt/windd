@@ -2,27 +2,27 @@
 ## user reads is the contract, and the reasons behind them are data that
 ## `render` turns into these words. Plan refusals are t_plan_refusal_text's.
 
-import std/unittest
+import std/[strutils, unittest]
 import vendor/results
-import windd/[admit, probetypes, refusal, spelling]
+import windd/[admit, errors, probetypes, refusal, spelling]
 
 const
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
 
 proc sourceRefusal(k: ObjectKind): string =
-  let r = admitSource("X", k)
+  let r = admitSource(k)
   doAssert r.isErr
-  render(r.error)
+  render(r.error, "X", "X")
 
 proc targetRefusal(k: ObjectKind): string =
-  let r = admitTarget("X", Probed(kind: k))
+  let r = admitTarget(Probed(kind: k))
   doAssert r.isErr
-  render(r.error)
+  render(r.error, "X", "X")
 
 proc spellingRefusal(s: string): string =
   let r = classify(s)
   doAssert r.isErr
-  render(r.error)
+  render(aboutSide(r.error, rSrc), src = s)
 
 suite "admission refusals read as they always have":
   test "a source":
@@ -34,7 +34,7 @@ suite "admission refusals read as they always have":
   test "a target":
     check targetRefusal(obStorageDevice) ==
       "device targets are not supported (planned: RFC-0002, safe device writes): X"
-    check render(deviceTargetRefusal("disk:1")) ==
+    check render(deviceTargetRefusal(), dst = "disk:1") ==
       "device targets are not supported (planned: RFC-0002, safe device writes): disk:1"
     check targetRefusal(obDirectory) == "target is a directory: X"
     check targetRefusal(obPipe) == streams
@@ -52,3 +52,11 @@ suite "spelling refusals read as they always have":
       "bad volume in 'vol:CD' (expected vol:X, vol:X: or vol:{GUID})"
     check spellingRefusal("c:") ==
       "'c:' is a drive-relative path on Windows, not the volume; use vol:C for the volume"
+
+suite "a refusal names its operand by its role, and only so":
+  test "the spelling is the role's side, inline or appended":
+    for why in [Why(kind: wBadDisk), Why(kind: wTargetChanged), Why(kind: wSourceDirectory)]:
+      let onSrc = render(aboutSide(why, rSrc), src = "S", dst = "D")
+      let onDst = render(aboutSide(why, rDst), src = "S", dst = "D")
+      check "S" in onSrc and "D" notin onSrc
+      check "D" in onDst and "S" notin onDst

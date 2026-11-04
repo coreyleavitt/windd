@@ -149,23 +149,23 @@ proc fatal(e: WinddError): OpenFailure =
 proc refused(why: Why): OpenFailure =
   ## windd refuses the target, for the reason given: nothing was written. Every
   ## refusal is of a target.
-  OpenFailure(kind: ofRefused, refusal: refusal(why))
+  OpenFailure(kind: ofRefused, refusal: aboutSide(why, rDst))
 
-proc changed(spelling: string): OpenFailure =
+proc changed(): OpenFailure =
   ## The target is not what the probe saw: a refusal, nothing was written.
-  refused(Why(kind: wTargetChanged, spelling: spelling))
+  refused(Why(kind: wTargetChanged))
 
 proc settle(v: Verdict; role: Role; spelling: string): OpenStep[void] =
   ## A verdict, in the failure it reports.
   case v.kind
   of vAccept: answered()
-  of vChanged: failed(changed(spelling))
+  of vChanged: failed(changed())
   of vDangling:
     # The leaf the probe saw absent is a link to nothing: not a race, and not
     # something to create through (that would create the link's target).
-    failed(refused(Why(kind: wDanglingLink, spelling: spelling)))
+    failed(refused(Why(kind: wDanglingLink)))
   of vStreamOnLink:
-    failed(refused(Why(kind: wStreamOnLink, spelling: spelling)))
+    failed(refused(Why(kind: wStreamOnLink)))
   of vReadOnly:
     failed(atPhase(WinddError(op: opOpen, role: role, endpoint: spelling,
                               cause: win32Cause(errAccessDenied, "the file is read-only")), phOpen))
@@ -225,7 +225,7 @@ proc verifyIsFile(h: WinFileHandle; role: Role; spelling: string; stop: StopSign
   let now = ?reclassify(h, role, stop)
   if now.isErr: return failed(fatal(now.error))
   if now.get.kind != obFile:
-    return failed(changed(spelling))
+    return failed(changed())
   answered()
 
 proc readInfo(h: WinFileHandle; role: Role; spelling: string;
@@ -414,7 +414,7 @@ proc openSteps(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   var again = plan
   if failure.phase == phProbe and role == rDst:
     if failure.opened.isNone:
-      return failed(refused(Why(kind: wReopenUnpinned, spelling: spelling)))
+      return failed(refused(Why(kind: wReopenUnpinned)))
     again = reopenPinned(plan, failure.opened.get)
   var remade = false
   result = openOnce(path, spelling, again, bfBuffered, reason(failure.err),
@@ -431,7 +431,8 @@ proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   if r.get.isOk: return ok(r.get.get)
   let failure = r.get.error
   case failure.kind
-  of ofRefused: err(Setback(created: made, kind: sbRefused, refusal: failure.refusal))
+  of ofRefused:
+    err(Setback(created: made, kind: sbRefused, refusal: failure.refusal, endpoint: spelling))
   of ofFailed: err(setbackOf(failure.err, stop, created = made))
 
 proc openSourceFile*(path, spelling: string; stop: StopSignal;
@@ -445,10 +446,11 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
   ## `pin` is what the probe saw (admission's route); it has no default, so a
   ## target is never opened as if nothing were known of it. A file the probe
   ## could not identify is refused here (sbRefused) unless conv=excl.
-  let plan = targetPlan(disposition, pin, spelling, writeThrough)
+  let plan = targetPlan(disposition, pin, writeThrough)
   if plan.isErr:
     # Refused before any handle exists.
-    return err(Setback(kind: sbRefused, refusal: refusal(plan.error)))
+    return err(Setback(kind: sbRefused, refusal: aboutSide(plan.error, rDst),
+                       endpoint: spelling))
   openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =

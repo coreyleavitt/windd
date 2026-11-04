@@ -200,14 +200,14 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ## runs what this returns and checks none of it again.
   # An unverifiable same-file check must not silently pass.
   if src.identity.kind == idUnverifiable:
-    return err(aboutSide(wSourceIdentityUnverifiable, rSrc))
+    return err(aboutSide(Why(kind: wSourceIdentityUnverifiable), rSrc))
   if dst.identity.kind == idUnverifiable:
-    return err(aboutSide(wTargetIdentityUnverifiable, rDst))
+    return err(aboutSide(Why(kind: wTargetIdentityUnverifiable), rDst))
   # RFC "Endpoints": the source must read and the target must write.
   if cRead notin src.caps:
-    return err(aboutSide(wCannotRead, rSrc))
+    return err(aboutSide(Why(kind: wCannotRead), rSrc))
   if cWrite notin dst.caps:
-    return err(aboutSide(wCannotWrite, rDst))
+    return err(aboutSide(Why(kind: wCannotWrite), rDst))
 
   let unit = max(src.geo.unit, dst.geo.unit)
   let requested = int(r.transferSize)
@@ -247,7 +247,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   p.needsTargetRead = needs.targetRead
   p.needsStage = needs.stage
   if cRead notin dst.caps and p.needsTargetRead:
-    return err(aboutSide(wNoTargetRead, rDst))
+    return err(aboutSide(Why(kind: wNoTargetRead), rDst))
   ok(p)
 
 func skipWarning*(skipOperand, srcSpelling: string; srcOff: Pos[rSrc];

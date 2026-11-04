@@ -19,7 +19,7 @@ proc fresh(name: string): string =
 proc pinOf(path: string): TargetPin =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  admitTarget(path, p.get).get.pin
+  admitTarget(p.get).get.pin
 
 
 suite "the probe's shield (F97)":

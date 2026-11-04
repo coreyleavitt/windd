@@ -130,10 +130,9 @@ func writePlan(create: bool; expect: Expect; writeThrough: bool): OpenPlan =
            flags: baseFlags or (if create: FILE_FLAG_OPEN_REPARSE_POINT else: NO_FLAGS),
            writeThrough: writeThrough, expect: expect)
 
-func targetPlan*(disposition: TargetDisposition; pin: TargetPin; spelling: string;
+func targetPlan*(disposition: TargetDisposition; pin: TargetPin;
                  writeThrough: bool): Result[OpenPlan, Why] =
-  ## The plan, or the reason windd refuses this target, naming the spelling the
-  ## caller gives (the adapter renders it). Nothing changed, so
+  ## The plan, or the reason windd refuses this target. Nothing changed, so
   ## the refusal of an unidentified file is not "target changed".
   ## A target is never truncated and is opened as the probe saw it: absent
   ## means created (CREATE_NEW, so anything that has appeared since is
@@ -145,7 +144,7 @@ func targetPlan*(disposition: TargetDisposition; pin: TargetPin; spelling: strin
   ## (CREATE_NEW collides with the file, which is the RFC's exit 2), so it
   ## needs no identity.
   if pin.seen == pkUnidentified and disposition != tdCreateNew:
-    return err(Why(kind: wIdentityUnreadable, spelling: spelling))
+    return err(Why(kind: wIdentityUnreadable))
   let create = case disposition
     of tdAlways: pin.seen == pkAbsent
     of tdCreateNew: true

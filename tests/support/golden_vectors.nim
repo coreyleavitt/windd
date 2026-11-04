@@ -82,15 +82,15 @@ proc spellingVectors(): seq[Vector] =
                     ("drive-relative", "C:"),
                     # GetFullPathNameW refuses a path over 32767 characters.
                     ("invalid-path", repeat('x', 33000))]:
-    let r = resolveOperand(s)
+    let r = resolveOperand(s, rDst)
     doAssert r.isErr, name
-    result.add ("refusal-spelling-" & name, usageLine(render(r.error)))
+    result.add ("refusal-spelling-" & name, usageLine(render(r.error, dst = s)))
 
 proc admitVectors(): seq[Vector] =
   template src(name, spelling: string; kind: ObjectKind) =
-    result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(spelling, kind).error)))
+    result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(kind).error, src = spelling)))
   template dst(name, spelling: string; found: ObjectKind) =
-    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(spelling, Probed(kind: found)).error)))
+    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found)).error, dst = spelling)))
   src("null", "nul", obNull)
   src("directory", "C:\\data", obDirectory)
   src("pipe", "\\\\.\\pipe\\p", obPipe)
@@ -100,7 +100,7 @@ proc admitVectors(): seq[Vector] =
   dst("pipe", "\\\\.\\pipe\\p", obPipe)
   dst("char-device", "\\\\.\\COM1", obCharDevice)
   result.add ("refusal-admit-target-spelling",
-              usageLine(render(deviceTargetRefusal("disk:1"))))
+              usageLine(render(deviceTargetRefusal(), dst = "disk:1")))
 
 proc fileId(n: uint8; source = idFileId): Identity =
   var f = FileIdentity(volume: 7, source: source)
@@ -202,20 +202,20 @@ proc openVectors(): seq[Vector] =
   # A file the probe could not identify.
   let unread = dir / "unread.bin"
   writeFile(unread, "x")
-  let u = openAs(resolveOperand(unread).get.path, TargetPin(seen: pkUnidentified))
+  let u = openAs(resolveOperand(unread, rDst).get.path, TargetPin(seen: pkUnidentified))
   doAssert u.isErr
   result.add ("error-identity-unreadable", reported(u.error, "out.bin"))
   # A file where the probe saw nothing, under conv=nocreat.
   let appeared = dir / "appeared.bin"
   writeFile(appeared, "x")
-  let ap = openAs(resolveOperand(appeared).get.path, TargetPin(seen: pkAbsent), tdExisting)
+  let ap = openAs(resolveOperand(appeared, rDst).get.path, TargetPin(seen: pkAbsent), tdExisting)
   doAssert ap.isErr
   result.add ("error-target-changed", reported(ap.error, "out.bin"))
   # A symbolic link to nothing.
   let dangling = dir / "dangling.bin"
   let (o, c) = execCmdEx("cmd /c mklink \"" & dangling & "\" \"" & dir / "gone.bin" & "\"")
   doAssert c == 0, "mklink failed (privilege?): " & o
-  let a = openAs(resolveOperand(dangling).get.path, TargetPin(seen: pkAbsent))
+  let a = openAs(resolveOperand(dangling, rDst).get.path, TargetPin(seen: pkAbsent))
   doAssert a.isErr
   result.add ("error-open-dangling-link", reported(a.error, "out.bin"))
   # A new stream named through a junction.
@@ -223,15 +223,15 @@ proc openVectors(): seq[Vector] =
   let (o2, c2) = execCmdEx("cmd /c mklink /J \"" & dir / "junction" & "\" \"" &
                            dir / "victim" & "\"")
   doAssert c2 == 0, "mklink /J failed: " & o2
-  let s = openAs(resolveOperand(dir / "junction:s").get.path, TargetPin(seen: pkAbsent))
+  let s = openAs(resolveOperand(dir / "junction:s", rDst).get.path, TargetPin(seen: pkAbsent))
   doAssert s.isErr
   result.add ("error-open-stream-on-link", reported(s.error, "out.bin"))
   # A read-only file.
   let ro = dir / "readonly.bin"
   writeFile(ro, "x")
   setFilePermissions(ro, {fpUserRead})
-  let spec = resolveOperand(ro).get
-  let pin = admitTarget(spec.path, probe(spec.path, rDst, noStop()).get).get.pin
+  let spec = resolveOperand(ro, rDst).get
+  let pin = admitTarget(probe(spec.path, rDst, noStop()).get).get.pin
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr

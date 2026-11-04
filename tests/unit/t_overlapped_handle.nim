@@ -21,7 +21,7 @@ proc scratchFile(name: string): string =
 
 proc openDst(path, spelling: string): Result[Win32File, WinddError] =
   ## A target is opened as its probe saw it.
-  let r = openTargetFile(path, spelling, admitTarget(spelling, probe(path, rDst, noStop()).get).get.pin,
+  let r = openTargetFile(path, spelling, admitTarget(probe(path, rDst, noStop()).get).get.pin,
                          stop = noStop())
   if r.isOk: ok(r.get) else: err(r.error.err)
 

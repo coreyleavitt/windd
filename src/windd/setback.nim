@@ -28,7 +28,12 @@ type
     case kind*: SetbackKind
     of sbStopped: discard
     of sbFailed: err*: WinddError
-    of sbRefused: refusal*: Refusal
+    of sbRefused:
+      refusal*: Refusal
+      endpoint*: string
+        ## What the user typed for the side that was refused, which the line names
+        ## as `WinddError.endpoint` does: the adapter that refused knows it.
+        ## A refusal is of a target, so it is the target's spelling.
 
 proc classOf*(s: Setback): ExitClass =
   ## The class of a setback, a function of the value alone.
@@ -41,7 +46,7 @@ proc `$`*(s: Setback): string =
   case s.kind
   of sbStopped: interruptedWhileOpening
   of sbFailed: $s.err
-  of sbRefused: render(s.refusal)
+  of sbRefused: render(s.refusal, src = s.endpoint, dst = s.endpoint)
 
 proc setbackOf*(e: WinddError; stop: StopSignal; created = false): Setback =
   ## A failed call, at an adapter's exit. A failure of an open-class call that

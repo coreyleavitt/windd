@@ -2,34 +2,34 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, identity, probetypes, refusal, spelling]
+import windd/[admit, endpoint, errors, identity, probetypes, refusal, spelling]
 
 const
   devTarget = "device targets are not supported (planned: RFC-0002, safe device writes): X"
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
 
 proc admitted(k: ObjectKind): Result[DstRoute, Refusal] =
-  admitTarget("X", Probed(kind: k))
+  admitTarget(Probed(kind: k))
 
 proc srcRouteOf(k: ObjectKind): SrcRoute =
-  let r = admitSource("X", k)
-  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error) else: "")
+  let r = admitSource(k)
+  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error, "X", "X") else: "")
   r.get
 
 proc dstRouteOf(k: ObjectKind): DstKind =
   let r = admitted(k)
-  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error) else: "")
+  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error, "X", "X") else: "")
   r.get.kind
 
 proc srcRefusalOf(k: ObjectKind): string =
-  let r = admitSource("X", k)
+  let r = admitSource(k)
   doAssert r.isErr, "admitted as " & $r.get
-  render(r.error)
+  render(r.error, "X", "X")
 
 proc dstRefusalOf(k: ObjectKind): string =
   let r = admitted(k)
   doAssert r.isErr, "admitted as " & $r.get.kind
-  render(r.error)
+  render(r.error, "X", "X")
 
 suite "source admission":
   test "the probe decides a source's route":
@@ -55,7 +55,7 @@ suite "target admission":
     check admitted(obAbsent).get.pin.seen == pkAbsent
     check admitted(obFile).get.pin.seen == pkUnidentified
     let id = FileIdentity(volume: 7, source: idFileId)
-    let pin = admitTarget("X", Probed(kind: obFile, id: some(id))).get.pin
+    let pin = admitTarget(Probed(kind: obFile, id: some(id))).get.pin
     check pin.seen == pkIdentified
     check pin.id.volume == 7
 
@@ -64,11 +64,11 @@ suite "target admission":
     check not refusedBySpelling(esPath)
     # The refusal takes no probe result: it is the same whatever the probe of
     # the trace found, or whether it failed.
-    check render(deviceTargetRefusal("X")) == devTarget
+    check render(deviceTargetRefusal(), dst = "X") == devTarget
 
   test "one decision: a probed device behind a path spelling gets the same text":
     check dstRefusalOf(obStorageDevice) == devTarget
 
   test "refusals name the spelling the caller gave":
-    let r = admitTarget("C:\\some dir", Probed(kind: obDirectory))
-    check render(r.error).endsWith(": C:\\some dir")
+    let r = admitTarget(Probed(kind: obDirectory))
+    check render(r.error, dst = "C:\\some dir").endsWith(": C:\\some dir")

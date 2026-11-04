@@ -94,7 +94,7 @@ proc fullPath*(path: string): Result[string, Cause] =
     return err(systemCause(Win32Code(getLastErrorRaw())))
   ok(fromWide(buf.toOpenArray(0, int(n) - 1)))
 
-proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
+proc resolve*(spec: EndpointSpec): Result[OpenSpec, Why] =
   ## The path to open. Only an esPath operand calls GetFullPathNameW: a
   ## device spelling needs no path call, and a malformed one was already
   ## refused by `classify`.
@@ -122,11 +122,14 @@ proc resolve*(spec: EndpointSpec): Result[OpenSpec, Refusal] =
       let sep = if d.get.endsWith("\\") or d.get.endsWith("/"): "" else: "\\"
       full = Result[string, Cause].ok(d.get & sep & leaf)
   if full.isErr:
-    return err(refusal(Why(kind: wInvalidPath, badPath: spelling, cause: full.error)))
+    return err(Why(kind: wInvalidPath, cause: full.error))
   ok(qualify(spec, full.get))
 
-proc resolveOperand*(spelling: string): Result[OpenSpec, Refusal] =
-  ## classify, then resolve: the one call for a caller that wants the path.
+proc resolveOperand*(spelling: string; role: Role): Result[OpenSpec, Refusal] =
+  ## classify, then resolve: the one call for a caller that wants the path. A
+  ## refusal is about the side `role` names, whose spelling `render` supplies.
   let spec = classify(spelling)
-  if spec.isErr: return err(spec.error)
-  resolve(spec.get)
+  if spec.isErr: return err(aboutSide(spec.error, role))
+  let open = resolve(spec.get)
+  if open.isErr: return err(aboutSide(open.error, role))
+  ok(open.get)

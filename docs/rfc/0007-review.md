@@ -28,3 +28,67 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 1: full surface at 619272a. Six sonnet reviewers: copy engine and
   pure logic correctness, Win32 boundary, security, design and ergonomics,
   liveness, rules harness and tests.
+- Round 1 verification: three adversarial verifiers. D1 (compose's pointer
+  writes in a pure module) and D2 (scheduleNeeds' three-window lemma), both
+  rated High, came back Low and refuted; the lemma holds and t_plan_needs
+  pins it over a 10,000-case grid. S1 (trace guard) holds in part: the `\??\`
+  gap is real, and the followed link is a recorded decision (F38).
+
+## Round 1 findings (surface at 619272a)
+
+### Medium
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| M1 | security, win32 | src/windd/tracewriter.nim:23-34, :53 | WINDD_TRACE is guarded by spelling only: `\??\PhysicalDrive0` passes isDeviceEndpoint and the CRT append open reaches the device; the copy target is classified from its handle (probe.classifyHandle), the trace file is not. Verifier: Low (an env var the operator sets; links are a recorded decision). | open |
+| M2 | liveness | bench/checks.ps1:130-139, :155 | DoD item 4's 5% bound is printed, never enforced: the script exits 0 at any regression, and -Rounds 1 passes against "at least 5". | open |
+| M3 | engine | src/windd/operands.nim:430-439, :563-566 | The comment says a count past any source is clamped; parseNumber refuses one past int64 first (exit 1), so only the block-size multiply is clamped. | open |
+| M4 | engine | src/windd/engine.nim:376-380; errors.nim:16, :122-130 | A failed pre-copy truncate (opSetEof before any byte moves) exits 3, whose text says "mid-copy; the target is exactly the confirmed prefix"; class 2 is "before any byte moves". | open |
+| M5 | harness | tests/unit/t_compile_rules.nim:773-851 | firstProc, blockBody and insertEffect parse Nim signatures by hand to place the in-place mutant; insertRaise returns silently when none is found, leaving only the appended mutant, and nothing flags the loss. | open |
+| M6 | harness, design | t_compile_rules.nim:1053-1096; src/windd/endpoint.nim:35, :135-152 | FileOff is held by a token lint (fileOffEscapes) and Io.start is public, so any holder of an Endpoint can start an untyped I/O at any offset; checksOffProblems misses `{.push boundChecks=off.}`. A typed seam (private start, opaque FileOff) holds it with the compiler. | open |
+| M7 | harness | t_compile_rules.nim:1192-1200; .github/workflows/host.yml | Sweep parallelism is min(cores, 4) and its bounds come from the dev machine; a 2-core runner roughly doubles 435 s toward the 1000 s bound and the 120 s per-check wall-clock deadline. | open |
+| M8 | harness | t_compile_rules.nim:2439-2478 | The shipped block has no rule-removed control: its three mutants are never shown to compile with the pushes stripped. | open |
+| M9 | harness | tests/unit/t_stop_wait.nim:102,131,221,279,295; t_interrupt_handler.nim:146,265 | Ordering by fixed sleeps ("the wait has taken the stop's wake by now"); a loaded runner takes another path or fails. | open |
+| M10 | design | src/windd/errors.nim, refusal.nim, openplan.nim, engine.nim:46-52 | Four error vocabularies (WinddError, Refusal/Why, OpenFailure, Verdict) overlap; engine.allocFailure rebuilds a Cause by hand (a missing Cause.withText); Why carries a spelling in some arms while rendering adds one by role. | open |
+| M11 | design | src/windd/errors.nim:20; units.nim:23 | Role (rSrc, rDst) and Space (spSrc, spDst) are parallel enums with no link; Endpoint.role is a runtime value. | open |
+| M12 | design | src/windd/win32file.nim:25-77 | OpenHooks is eight closure fields, a test seam the production open path calls on every open. | open |
+| M13 | design | src/windd/openplan.nim:60-69, :193-231 | OpenFacts is a bag of Options whose legal combinations are implicit; the driver loop re-asks. | open |
+| M14 | design | src/windd/openinfo.nim:20-35, :95-140; plan.nim:72 | Extent and TransferLimit are bespoke two-arm variants with their own algebra (lessUnit, smaller, admits, clampedTo); roundUp and roundedUp live in plan and openinfo beside units.roundedDown. | open |
+
+### Low
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| L1 | design (D1, verified) | src/windd/plan.nim:91-92, :181-194 | compose writes through raw pointers in a pure module; safety is by construction from Transfer; the RFC (line ~1217) says compose "stays a proc", it is a func. | open |
+| L2 | design (D2, verified) | plan.nim:158-198; tests/unit/t_plan_needs.nim:18-44 | scheduleNeeds re-derives the iterator's answer; holds, grid-tested; the grid lacks unit 1024 and a bounded srcEnd. | open |
+| L3 | design | src/windd/units.nim:25-40 | Unit takes a dozen borrows; a zero Unit is a runtime Defect. | open |
+| L4 | design | src/windd/endpoint.nim | The forward-to-inner decorator is written by hand in every base method. | open |
+| L5 | design | src/windd/engine.nim (copy) | 150 lines, a leave flag and 14 `ending = ...; break` exits; the single exit is held by prose. | open |
+| L6 | design | src/windd/refusal.nim | Rendering and wording tables live in the module the planner imports. | open |
+| L7 | liveness | plan.nim:230-231; openinfo.nim:81 | wNoLength and the unbounded source arm have no product producer (stdin is RFC-0006). | open |
+| L8 | liveness | t_compile_rules.nim:1068-1085 | DoD item 2's build-flag equivalence is a text match on container.ps1, not the flags nim ran with. | open |
+| L9 | liveness | src/windd/interrupt.nim:73 | cancelRounds* is exported for tests only. | open |
+| L10 | win32 | src/windd/wide.nim:54 | CommandLineToArgvW returning nil reads as no arguments. | open |
+| L11 | win32, security | src/windd/win32handle.nim:157-160 | queryIdentity sizes its retry from FileNameLength with no cap (a hostile redirector can ask for 4 GiB). | open |
+| L12 | win32 | src/windd/win32io.nim:47-50 | DWORD(len) rests on the caller's dwordBound invariant. | open |
+| L13 | win32 | win32io.nim:58, :76-77 | ERROR_HANDLE_EOF maps to a 0-byte success for writes too. | open |
+| L14 | win32 | src/windd/devquery.nim:107,112 | addr buf[0] on an empty openArray. | open |
+| L15 | win32 | src/windd/win32handle.nim:40 | cancelIoEx(h, nil) cancels every I/O on the handle; settled's precondition is unstated. | open |
+| L16 | win32 | src/windd/output.nim:40 | One WriteConsoleW call, result ignored; long text can be cut. | open |
+| L17 | win32 | src/windd/interrupt.nim:117-119 | CTRL_CLOSE_EVENT: returning TRUE lets the system end the process before main's flush. | open |
+| L18 | engine | operands.nim:112; plan.nim:74, :104-111 | Overflow safety at maxByteOffset 2^62 rests on the endpoint set (no unbounded readable source). | open |
+| L19 | engine | src/windd/progress.nim:51 | The interval clamp leaves little int64 headroom. | open |
+| L20 | security | tools/certify.ps1:12-18 | Predictable worktree path; $Sha not validated (a leading `-` is an option). | open |
+| L21 | security | src/windd/win32file.nim (established) | File-versus-device rests on name and standard info failing on raw devices; no second check on the write handle. | open |
+| L22 | harness | t_interrupt_handler.nim:183-193, :265-275 | Absence asserted over fixed windows with no readiness handshake. | open |
+| L23 | harness | tests/unit/t_operands.nim:734-737 | The RFC digits in the expected help line come from the same table as help. | open |
+| L24 | harness | tests/unit/t_issuer_callers.nim:12-24 | Token grep for "only the engine calls the issuers"; weak comment strip. Goes with M6. | open |
+| L25 | harness | src/windd/rules.list | One global row (plan.nim) stands for all 21 pure modules. | open |
+| L26 | harness | t_compile_rules.nim:539-546 | runsRulesSweep is a line match; a disabled step passes. | open |
+| L27 | harness | dev.ps1 | An ambient WINDD_RULES_FULL=1 turns `dev.ps1 test tests` into a full sweep that times out. | open |
+
+### Refuted / downgraded
+
+- D1 (High to L1): compose's writes are bounded by Transfer's construction and the engine's read check (engine.nim:169); a design preference.
+- D2 (High to L2): the three-window lemma holds for every input; t_plan_needs compares scheduleNeeds with the full iterator walk over a 10,000-case grid.
+- S1 link half: following a link at a file path is the recorded decision (tracewriter.nim:27-28, 0001-review F38); only the `\??\` and handle-classification half stands (M1).

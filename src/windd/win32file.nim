@@ -245,7 +245,7 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
           else:
             step = afterOpen(plan, failed(made.error, attempted = true))
       of nLeafAttrs:
-        step = afterLeaf(plan, ask.cause, ask.attempted, getFileAttributesW(addr w[0]))
+        step = afterLeaf(plan, ask.leaf, getFileAttributesW(addr w[0]))
       of nReprobe:
         let again = ?hooks.reprobe(path, plan.role, stop)
         if again.isErr: return failed(fatal(again.error))

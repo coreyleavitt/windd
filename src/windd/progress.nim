@@ -25,6 +25,7 @@ import summary
 
 const defaultProgressIntervalMs* = 1000  ## the status=progress interval when nothing overrides it
 const progressIntervalEnv* = "WINDD_PROGRESS_INTERVAL_MS"  ## overrides the status=progress interval
+const maxProgressIntervalMs* = 365 * 24 * 60 * 60 * 1000  ## the longest interval honoured, one year: an interval that long never fires, and `due`'s next boundary stays far from int64's top
 
 type Progress* {.requiresInit.} = object
   intervalNs: int64
@@ -33,13 +34,13 @@ type Progress* {.requiresInit.} = object
 
 func intervalFromMs*(text: string): Duration =
   ## The WINDD_PROGRESS_INTERVAL_MS override: one second unless `text` is a
-  ## positive integer, and clamped so the Duration itself cannot overflow
+  ## positive integer, and clamped to `maxProgressIntervalMs` so neither the Duration nor the next boundary in `due` can overflow
   ## (an interval that long never fires, which is what was asked for).
   var ms = defaultProgressIntervalMs.int64
   try: ms = parseBiggestInt(text)
   except ValueError: discard
   if ms <= 0: ms = defaultProgressIntervalMs
-  initDuration(milliseconds = min(ms, high(int64) div 1_000_000))
+  initDuration(milliseconds = min(ms, maxProgressIntervalMs.int64))
 
 func initProgress*(interval: Duration): Progress =
   let ns = max(interval.inNanoseconds, 1'i64)

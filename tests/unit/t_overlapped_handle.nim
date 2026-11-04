@@ -100,8 +100,7 @@ suite "queries on an overlapped handle":
       check (e.facts.mode and fileSynchronousIoNonalert) == 0
       check (e.facts.mode and fileNoIntermediateBuffering) != 0
       check e.geo.length.kind == bkBytes and e.geo.length.heldBytes > 0
-      check not (e.geo.unit < 512)
-      check e.geo.maxTransfer.admits(Unit(1))
+      check e.geo.maxTransfer.admits(e.geo.unit)
 
 # The scratch directory does not outlive the run.
 removeTree(getTempDir() / "windd-r1h1")

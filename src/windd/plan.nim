@@ -11,6 +11,7 @@ export units
 {.push raises: [], tags: [], noSideEffect.}
 
 const maxTransferSize* = 1 shl 40   ## the largest window a caller may ask for
+const maxCopyBytes* = 1'i64 shl 61  ## the most a plan copies: the bound its offset arithmetic rests on (see `plan`)
 
 type
   TransferSize* = range[1 .. maxTransferSize]
@@ -83,9 +84,6 @@ func overlapsAhead*(src: Pos[rSrc]; dst: Pos[rDst]; len: int64): bool =
   ## Same-file overlap: the target starts inside the `len` source bytes still to
   ## be read, so the copy would overwrite its own input.
   int64(dst) > int64(src) and int64(dst) < int64(src) + len
-
-func at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
-  cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
 func finalEof*(p: CopyPlan; confirmed: int64): Pos[rDst] =
   ## The target's length once `confirmed` payload bytes are on disk.
@@ -174,20 +172,32 @@ func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
       result.stage = true
       if t.targetReads.len > 0: result.targetRead = true
 
-func compose*(t: Transfer; window, stage: ptr UncheckedArray[byte]) =
+func zeroed(window: var openArray[byte]; at, n: int) =
+  ## `n` zero bytes at `at`. A range outside the window is a Defect (exit 6),
+  ## never a write past it.
+  doAssert at >= 0 and n >= 0 and at <= window.len - n
+  if n > 0: zeroMem(addr window[at], n)
+
+func compose*(t: Transfer; window: var openArray[byte]; stage: openArray[byte]) =
   ## Builds the write window once the reads are in. `window` holds the
   ## target merge reads at their offsets (or, for an unstaged transfer, the
   ## source read itself); `stage` holds the source read. Kept bytes stay,
   ## the payload lands at dstSkip, every other byte is zero, so nothing in
   ## the window is stale and bytes the source read did not return are zero.
+  ## `windowAt` makes every offset below fit a window of `t.len` bytes and a
+  ## stage of `t.srcLen`; the checks hold that at the write, so a Transfer
+  ## built by hand that broke it stops the process instead of corrupting memory.
   case t.staging
   of sDirect:
-    zeroMem(window.at(t.payload), t.len - t.payload)
+    window.zeroed(t.payload, t.len - t.payload)
   of sStaged:
-    zeroMem(window.at(t.headMerge), t.dstSkip - t.headMerge)
-    copyMem(window.at(t.dstSkip), stage.at(t.srcSkip), t.payload)
+    window.zeroed(t.headMerge, t.dstSkip - t.headMerge)
+    doAssert t.payload >= 0 and t.dstSkip <= window.len - t.payload and
+             t.srcSkip <= stage.len - t.payload
+    if t.payload > 0:
+      copyMem(addr window[t.dstSkip], unsafeAddr stage[t.srcSkip], t.payload)
     let after = t.dstSkip + t.payload
-    zeroMem(window.at(after + t.tailMerge), t.len - after - t.tailMerge)
+    window.zeroed(after + t.tailMerge, t.len - after - t.tailMerge)
 
 func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ## The single decision point for every refusal (exit 1, nothing written):
@@ -219,13 +229,22 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
 
   # GNU: a count past the source's end copies what is there.
   var len: int64
-  case src.geo.length.kind
+  let srcLength = src.geo.length.cappedAt(maxCopyBytes)
+  case srcLength.kind
   of bkBytes:
-    len = max(0'i64, Pos[rSrc](src.geo.length.bytes) - r.srcOff)
+    len = max(0'i64, Pos[rSrc](srcLength.bytes) - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
   of bkOpen:
+    # No endpoint opens with an open source length yet: stdin is RFC-0006's.
     if r.count.isNone: return err(refusal(wNoLength))
     len = r.count.get
+  # Overflow safety rests on this bound and on the cap on the source length above.
+  # Operands holds both offsets to
+  # maxByteOffset (2^62) and a count to the same; no real source holds
+  # maxCopyBytes (2^61, 2 EiB) bytes, so the clamp changes no copy; with it
+  # `dstOff + len`, `srcOff + len` and the unit round-ups above them stay far
+  # from int64's top whatever the endpoint reports.
+  len = min(len, maxCopyBytes)
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
@@ -238,7 +257,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,
                    eof: r.eof,
-                   srcEnd: src.geo.length.roundedUp(src.geo.unit))
+                   srcEnd: srcLength.roundedUp(src.geo.unit))
   let needs = scheduleNeeds(p)
   p.needsTargetRead = needs.targetRead
   p.needsStage = needs.stage

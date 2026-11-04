@@ -1,7 +1,7 @@
 import std/[options, strutils, unittest]
 import windd/[inventory, openinfo, plan, summary, units]
 
-proc zero(): Unit = Unit(0)
+proc below(n: int): Unit = Unit(n)   # a runtime value, so the range check is the only guard
 
 suite "toUnit":
   test "the boundary values":
@@ -12,16 +12,16 @@ suite "toUnit":
   test "mixing with int":
     let u = Unit(512)
     check u == 512
-    check u < 1024
-    check 100 < u
     check 1025 div u == 2
     check 1025 mod u == 1
     check int64(1025) mod u == 1'i64
-    check min(u, Unit(1024)) == u
-    check max(u, Unit(1024)) == Unit(1024)
-  test "a zero unit divides loudly":
-    expect DivByZeroDefect: discard 1024 div zero()
-    expect DivByZeroDefect: discard 1024 mod zero()
+    check int(min(u, Unit(1024))) == 512
+    check int(max(u, Unit(1024))) == 1024
+  test "a Unit outside 512..65536 cannot be made":
+    for n in [0, 1, 511, 65537]:
+      expect RangeDefect: discard below(n)
+    check int(below(512)) == 512
+    check not compiles(Unit(0))
 
 suite "Pos":
   let a = Pos[rSrc](4096)
@@ -89,18 +89,18 @@ suite "rounding to a unit":
     check ceilTo(top, Unit(4096)) == top
     check ceilTo(top - 1, Unit(4096)) == top
 
-suite "Bound":
-  test "an extent rounds up, a limit clamps down, one algebra":
+suite "Extent and TransferLimit":
+  test "an extent rounds up, a limit clamps down":
     check knownExtent(1000).roundedUp(Unit(512)).heldBytes == 1024
     check unboundedExtent.roundedUp(Unit(512)).kind == bkOpen
-    check smaller(boundedBytes(512), unlimited).heldBytes == 512
-    check smaller(boundedBytes(1024), boundedBytes(512)).heldBytes == 512
+    check smaller(boundedBytes(512), unlimited).bytes == 512
+    check smaller(boundedBytes(1024), boundedBytes(512)).bytes == 512
     check smaller(unlimited, unlimited).kind == bkOpen
     check boundedBytes(1000).clampedTo(5000, Unit(512)) == 512
     check unlimited.clampedTo(5000, Unit(512)) == 5000
     check boundedBytes(512).admits(Unit(512))
     check not boundedBytes(511).admits(Unit(512))
-    check boundedBytes(1024).lessUnit(Unit(512)).heldBytes == 512
+    check boundedBytes(1024).lessUnit(Unit(512)).bytes == 512
     check unlimited.lessUnit(Unit(512)).kind == bkOpen
   test "a length cannot stand where a transfer limit is wanted":
     check not compiles(Geometry(length: unlimited))

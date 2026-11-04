@@ -61,6 +61,10 @@ proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   if io.kind == ioRead: e.cancel(io)
   discard e.finish(io)
 
+func at(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
+  ## The buffer `i` bytes in, for a kernel-facing read that lands there.
+  cast[ptr UncheckedArray[byte]](cast[int](b) + i)
+
 proc step(t: Transfer; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; srcIo, dstIo: Io;
           w, stageData: ptr UncheckedArray[byte]; obs: Observer; stop: StopSignal;
           moved: var Outcome): Ending {.raises: [], gcsafe.} =
@@ -105,7 +109,7 @@ proc step(t: Transfer; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; srcIo, dstIo: I
   moved.bytesIn += t.payload
 
   # 4. Compose the window.
-  compose(t, w, stageData)
+  compose(t, w.toOpenArray(0, t.len - 1), stageData.toOpenArray(0, t.srcLen - 1))
 
   # 5. Write it whole. A write is never cancelled: finish waits for it.
   discard dstEnd.issueWrite(dstIo, t.dstOff, t.len, w)

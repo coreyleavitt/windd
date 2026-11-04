@@ -15,27 +15,24 @@ export errors, identity, units
 type
   Cap* = enum cRead, cWrite, cResize
 
-  BoundTag* = enum
-    btLength     ## how much an endpoint holds
-    btTransfer   ## the most one transfer may move
-
   BoundKind* = enum bkBytes, bkOpen
 
-  Bound*[T: static BoundTag] = object
-    ## A byte count or no bound at all. The tag says what the count measures,
-    ## so a length cannot stand where a transfer cap is wanted; the algebra
-    ## below is written once over every tag. Open is explicit, never a large
+  Extent* = object
+    ## How much an endpoint holds: a file or device has a length; nul, which
+    ## keeps nothing, has none to give. Open is explicit, never a large
     ## sentinel that arithmetic would overflow.
     case kind*: BoundKind
     of bkBytes: bytes*: int64
     of bkOpen: discard
 
-  Extent* = Bound[btLength]
-    ## How much an endpoint holds: a file or device has a length; nul, which
-    ## keeps nothing, has none to give.
-
-  TransferLimit* = Bound[btTransfer]
+  TransferLimit* = object
     ## The most one transfer may move: a byte count, or no limit at all (nul).
+    ## A different type from Extent, so a length cannot stand where a transfer
+    ## cap is wanted. The count is an int, the type of an I/O length, so it
+    ## compares with one and converts nowhere.
+    case kind*: BoundKind
+    of bkBytes: bytes*: int
+    of bkOpen: discard
 
   Geometry* = object
     length*: Extent
@@ -85,60 +82,66 @@ type
 func knownExtent*(n: int64): Extent = Extent(kind: bkBytes, bytes: n)
 const unboundedExtent* = Extent(kind: bkOpen)
 
-func boundedBytes*(n: int): TransferLimit = TransferLimit(kind: bkBytes, bytes: int64(n))
+func boundedBytes*(n: int): TransferLimit = TransferLimit(kind: bkBytes, bytes: n)
 const unlimited* = TransferLimit(kind: bkOpen)
 
-# One algebra for every bound, whatever it measures: defined once over Bound.
+# The two bounds each have the few operations their one kind of user needs.
 
-func heldBytes*[T: static BoundTag](b: Bound[T]): int64 =
-  ## What the bound counts now; an open bound holds nothing.
+func heldBytes*(b: Extent): int64 =
+  ## What the extent counts now; an open extent holds nothing.
   case b.kind
   of bkBytes: b.bytes
   of bkOpen: 0
 
-func pastEnd*[T: static BoundTag; R: static Role](b: Bound[T]; off: Pos[R]): bool =
-  ## `off` lies beyond a counted end. An open bound has none to pass.
+func pastEnd*[R: static Role](b: Extent; off: Pos[R]): bool =
+  ## `off` lies beyond a counted end. An open extent has none to pass.
   case b.kind
   of bkBytes: off > Pos[R](b.bytes)
   of bkOpen: false
 
-func roundedUp*[T: static BoundTag](b: Bound[T]; u: Unit): Bound[T] =
-  ## The bound rounded up to a whole number of units.
+func cappedAt*(b: Extent; n: int64): Extent =
+  ## The extent, or n bytes when it counts more.
   case b.kind
-  of bkBytes: Bound[T](kind: bkBytes, bytes: ceilTo(b.bytes, u))
+  of bkBytes: Extent(kind: bkBytes, bytes: min(b.bytes, n))
   of bkOpen: b
 
-func clampedTo*[T: static BoundTag; R: static Role](b: Bound[T]; p: Pos[R]): Pos[R] =
-  ## `p`, or the bound's end when that is nearer.
+func roundedUp*(b: Extent; u: Unit): Extent =
+  ## The extent rounded up to a whole number of units.
+  case b.kind
+  of bkBytes: Extent(kind: bkBytes, bytes: ceilTo(b.bytes, u))
+  of bkOpen: b
+
+func clampedTo*[R: static Role](b: Extent; p: Pos[R]): Pos[R] =
+  ## `p`, or the extent's end when that is nearer.
   case b.kind
   of bkBytes: min(p, Pos[R](b.bytes))
   of bkOpen: p
 
-func smaller*[T: static BoundTag](a, b: Bound[T]): Bound[T] =
-  ## The tighter of two bounds; an open one yields to any count.
+func smaller*(a, b: TransferLimit): TransferLimit =
+  ## The tighter of two limits; an open one yields to any count.
   case a.kind
   of bkOpen: b
   of bkBytes:
     case b.kind
     of bkOpen: a
-    of bkBytes: Bound[T](kind: bkBytes, bytes: min(a.bytes, b.bytes))
+    of bkBytes: TransferLimit(kind: bkBytes, bytes: min(a.bytes, b.bytes))
 
-func admits*[T: static BoundTag](b: Bound[T]; u: Unit): bool =
-  ## The bound leaves room for at least one unit.
+func admits*(b: TransferLimit; u: Unit): bool =
+  ## The limit leaves room for at least one unit.
   case b.kind
-  of bkBytes: b.bytes >= int64(u)
+  of bkBytes: b.bytes >= int(u)
   of bkOpen: true
 
-func clampedTo*[T: static BoundTag](b: Bound[T]; n: int; u: Unit): int =
-  ## `n` bytes, held to the bound's largest whole number of units.
+func clampedTo*(b: TransferLimit; n: int; u: Unit): int =
+  ## `n` bytes, held to the limit's largest whole number of units.
   case b.kind
-  of bkBytes: min(n, roundedDown(b.bytes, u))
+  of bkBytes: min(n, roundedDown(int64(b.bytes), u))
   of bkOpen: n
 
-func lessUnit*[T: static BoundTag](b: Bound[T]; u: Unit): Bound[T] =
+func lessUnit*(b: TransferLimit; u: Unit): TransferLimit =
   ## Room left for one unit of source misalignment.
   case b.kind
-  of bkBytes: Bound[T](kind: bkBytes, bytes: b.bytes - int64(u))
+  of bkBytes: TransferLimit(kind: bkBytes, bytes: b.bytes - int(u))
   of bkOpen: b
 
 func `$`*(t: TransferLimit): string =

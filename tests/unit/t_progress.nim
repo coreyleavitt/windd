@@ -59,6 +59,15 @@ suite "interval override":
     var p = initProgress(d)
     check p.tick(1, ms(1000), 0) == ""
 
+  test "an interval at the clamp leaves the next-line arithmetic headroom at a century of elapsed time":
+    let d = intervalFromMs("9223372036854775807")
+    check d == initDuration(milliseconds = maxProgressIntervalMs)
+    var p = initProgress(d)
+    # a century of elapsed time: the next boundary is formed
+    # from it without overflowing int64 (the unclamped interval overflowed here)
+    let line = p.tick(1, initDuration(days = 36500), 0)
+    check line.len > 0
+
 suite "redirected form":
   test "whole newline-terminated lines, no carriage return":
     var p = initProgress(ms(1000))

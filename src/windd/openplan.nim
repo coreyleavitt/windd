@@ -48,6 +48,13 @@ type
     nLeafAttrs    ## the attributes of the leaf itself
     nReprobe      ## the probe again: a dangling link, or a leaf that appeared?
 
+  LeafAsk* = object
+    ## The failure of an open whose leaf is looked at, held whole: the one value
+    ## the ask carries and `afterLeaf` reads back, so the cause and whether the
+    ## open ran cannot come from two different opens.
+    cause*: Cause
+    attempted*: bool       ## whether that open really ran
+
   Need* = object
     ## What the open asks of the filesystem next. An ask carries what its answer
     ## is read with, so no answer exists before the one it depends on.
@@ -56,8 +63,7 @@ type
       file*: string          ## the file that holds the stream, whose attributes are wanted
     of nOpen, nReprobe: discard
     of nLeafAttrs:
-      cause*: Cause          ## the failure of the open this is asked after
-      attempted*: bool       ## whether that open really ran
+      leaf*: LeafAsk         ## the failure of the open this is asked after
 
   OpenOutcome* = object
     case succeeded*: bool
@@ -193,6 +199,9 @@ func start*(plan: OpenPlan; path: string): Step =
   ## function (`afterBase`, `afterOpen`, `afterLeaf`, `afterReprobe`) gives the
   ## next ask or the verdict, so the decisions and their order are all here and
   ## win32file only makes the calls, each at most once.
+  ## Which answer function reads which ask is the driver's exhaustive `case` over
+  ## `Need.kind` (the compiler holds that every ask is answered, not which
+  ## function answers it); the state an answer needs is carried by the ask itself.
   ## A new stream named through a link (`of=link:s`): the creating open does not
   ## follow a reparse point at the leaf, so it would make the stream on the link
   ## object itself, where an existing `link:s` is followed to the file the link
@@ -223,20 +232,21 @@ func afterOpen*(plan: OpenPlan; outcome: OpenOutcome): Step =
         # Whatever code a leaf that was absent at the probe and is not now gives
         # (a directory or junction refuses a create with access denied, a file or
         # a symlink with "exists"), its being there is the answer.
-        return asks(Need(kind: nLeafAttrs, cause: cause, attempted: true))
+        return asks(Need(kind: nLeafAttrs, leaf: LeafAsk(cause: cause, attempted: true)))
       of exPinned:
         if cause.isWin32(errFileNotFound) or cause.isWin32(errPathNotFound):
           return says(vChanged)
       of exNothing, exLeafAppeared: discard
     if plan.role == rDst and cause.isWin32(errAccessDenied):
       # Say what is wrong rather than "access denied", which suggests elevation.
-      return asks(Need(kind: nLeafAttrs, cause: cause, attempted: outcome.attempted))
+      return asks(Need(kind: nLeafAttrs, leaf: LeafAsk(cause: cause, attempted: outcome.attempted)))
     failedStep(cause)
 
-func afterLeaf*(plan: OpenPlan; cause: Cause; attempted: bool; attrs: uint32): Step =
-  ## The leaf's attributes, read once, for the failure of the open (`cause`,
-  ## and whether the open really ran).
-  if attempted and plan.expect.kind == exNoLeaf and
+func afterLeaf*(plan: OpenPlan; ask: LeafAsk; attrs: uint32): Step =
+  ## The leaf's attributes, read once, for the failure of the open the ask
+  ## carries.
+  let cause = ask.cause
+  if ask.attempted and plan.expect.kind == exNoLeaf and
      (cause.isWin32(errFileExists) or cause.isWin32(errAlreadyExists) or attrs != noAttributes):
     # A link the probe followed to nothing is not a leaf that appeared.
     if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT): return asks(Need(kind: nReprobe))

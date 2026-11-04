@@ -33,6 +33,26 @@ suite "plan fields":
     check (ts[1].dstSkip, ts[1].headMerge, ts[1].tailMerge, ts[1].payload) ==
           (0, 0, 348, 164)
 
+  test "a source longer than any real one is clamped, so offset arithmetic at the largest offset cannot overflow":
+    let top = Pos[rDst](1'i64 shl 62)       # operands' largest offset
+    let src = EndpointInfo(geo: Geometry(length: knownExtent(high(int64)), unit: Unit(512),
+                                         maxTransfer: unlimited), caps: {cRead})
+    let dst = newMemEndpoint(pattern(512), 512, role = rDst)
+    let p = plan(PlanRequest(dstOff: top, transferSize: 65536), src, dst.info).get
+    check p.len == maxCopyBytes
+    check windowBytes(p) == 65536
+    check p.finalEof(p.len) == top + p.len
+    var n = 0
+    for t in transfers(p):
+      inc n
+      if n == 3: break
+    check n == 3
+    let open = plan(PlanRequest(dstOff: top, count: some(1'i64 shl 62), transferSize: 65536),
+                    EndpointInfo(geo: Geometry(length: unboundedExtent, unit: Unit(512),
+                                               maxTransfer: unlimited), caps: {cRead}),
+                    dst.info).get
+    check open.len == maxCopyBytes
+
   test "truncate mode plans no tail merge and the eofTruncate policy":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)

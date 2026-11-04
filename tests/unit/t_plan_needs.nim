@@ -18,28 +18,30 @@ suite "scheduleNeeds agrees with the walk":
   test "every plan on a grid of units, offsets, lengths, old lengths and transfers":
     var cases = 0
     var withStage, withoutStage, withReads, withoutReads = 0
-    for unit in [512, 4096]:
+    for unit in [512, 1024, 4096]:
       for mult in [1, 2, 3, 8]:
         for srcOff in [0'i64, 100, 512, 700, 4096, 5000]:
           for dstOff in [0'i64, 100, 512, 700, 4096, 5000]:
             for len in [0'i64, 1, 100, 512, 513, 4096, 10000, 20000, 33333]:
               for oldLen in [0'i64, 300, 4096, 9000, 40000]:
-                for notrunc in [false, true]:
-                  let p = CopyPlan(srcOff: Pos[rSrc](srcOff), dstOff: Pos[rDst](dstOff), len: len,
-                                   oldLen: Pos[rDst](oldLen), unit: Unit(unit),
-                                   transfer: unit * mult,
-                                   eof: (if notrunc: eofKeep else: eofTruncate),
-                                   srcEnd: unboundedExtent)
-                  let w = walked(p)
-                  let n = scheduleNeeds(p)
-                  if n != w:
-                    checkpoint $p
-                    fail()
-                  inc cases
-                  if w.stage: inc withStage else: inc withoutStage
-                  if w.targetRead: inc withReads else: inc withoutReads
+                for srcEnd in [unboundedExtent, knownExtent(0), knownExtent(700), knownExtent(5120),
+                               knownExtent(24576), knownExtent(65536)]:
+                  for notrunc in [false, true]:
+                    let p = CopyPlan(srcOff: Pos[rSrc](srcOff), dstOff: Pos[rDst](dstOff), len: len,
+                                     oldLen: Pos[rDst](oldLen), unit: Unit(unit),
+                                     transfer: unit * mult,
+                                     eof: (if notrunc: eofKeep else: eofTruncate),
+                                     srcEnd: srcEnd)
+                    let w = walked(p)
+                    let n = scheduleNeeds(p)
+                    if n != w:
+                      checkpoint $p
+                      fail()
+                    inc cases
+                    if w.stage: inc withStage else: inc withoutStage
+                    if w.targetRead: inc withReads else: inc withoutReads
     # The grid must exercise both answers of both, or the agreement is vacuous.
-    check cases > 10000
+    check cases > 50000
     check withStage > 0 and withoutStage > 0
     check withReads > 0 and withoutReads > 0
 

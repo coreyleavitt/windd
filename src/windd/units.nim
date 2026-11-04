@@ -1,8 +1,11 @@
 ## A device's I/O unit: the sector size every transfer is aligned to. A power of
 ## two from 512 to 64 KiB, holding the BYTE VALUE (no shift) so that each use,
-## a `div` or a `mod`, is by the unit itself: a zero unit that slipped past
-## `toUnit` raises DivByZeroDefect (exit 6) where it is used, loudly, rather
-## than aligning to nothing.
+## a `div` or a `mod`, is by the unit itself. The type is a range over
+## 512..65536, so a made Unit is never zero: a constant outside it does not
+## compile and a computed one raises RangeDefect (exit 6) where it is made.
+## Only an unset Unit field (the type's default) is zero, and a `div` by it
+## raises DivByZeroDefect where it is used, loudly, rather than aligning to
+## nothing.
 ##
 ## A byte position in one side of a copy: the source or the target. The two are
 ## different types, so one cannot stand where the other is wanted; the plan's
@@ -19,19 +22,15 @@ export Role
 {.push raises: [], tags: [], noSideEffect.}
 
 type
-  Unit* = distinct int
+  Unit* = distinct range[512 .. 65536]
 
   Pos*[R: static Role] = distinct int64
 
-func `==`*(a, b: Unit): bool {.borrow.}
-func `<`*(a, b: Unit): bool {.borrow.}
-func `==`*(a: Unit; b: int): bool {.borrow.}
-func `<`*(a: Unit; b: int): bool {.borrow.}
-func `<`*(a: int; b: Unit): bool {.borrow.}
-func `div`*(a: int; b: Unit): int {.borrow.}
-func `mod`*(a: int; b: Unit): int {.borrow.}
-func `div`*(a: int64; b: Unit): int64 {.borrow.}
-func `mod`*(a: int64; b: Unit): int64 {.borrow.}
+func `==`*(a: Unit; b: int): bool = int(a) == b
+func `div`*(a: int; b: Unit): int = a div int(b)
+func `mod`*(a: int; b: Unit): int = a mod int(b)
+func `div`*(a: int64; b: Unit): int64 = a div int64(b)
+func `mod`*(a: int64; b: Unit): int64 = a mod int64(b)
 # Every rounding to a unit lives here. The core is over non-negative int64
 # (positions and lengths; a negative value is outside the contract): `div` and
 # `mod` truncate, so these agree with floor and ceiling only from zero up.
@@ -43,8 +42,8 @@ func ceilTo*(n: int64; unit: Unit): int64 =
   ## The smallest multiple of the unit not below n. The sum is formed only
   ## when n is off a boundary, so it overflows (an OverflowDefect, never a
   ## wrap) only within one unit of high(int64). The callers' bounds clear that:
-  ## operands caps offsets at 2^62 (L18), and a length is an OS file or device
-  ## size.
+  ## operands caps offsets at 2^62 and plan clamps a length to maxCopyBytes
+  ## (2^61).
   let r = n mod unit
   if r == 0: n else: n + (int64(unit) - r)
 
@@ -57,8 +56,8 @@ func roundedUp*(n: int64; unit: Unit): int =
   ## ceilTo of a byte count, as the int an I/O length is.
   int(ceilTo(n, unit))
 
-func min*(a, b: Unit): Unit {.borrow.}
-func max*(a, b: Unit): Unit {.borrow.}
+func min*(a, b: Unit): Unit = (if int(a) <= int(b): a else: b)
+func max*(a, b: Unit): Unit = (if int(b) <= int(a): a else: b)
 
 # A generic refuses `{.borrow.}` (fact d), so these are bodies. The tag lives in
 # the type alone: every one compiles to the int64 operation.

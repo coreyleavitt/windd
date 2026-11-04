@@ -183,7 +183,7 @@ id    = "s7"
 title = "func on the pure planning core: plan, admit, operands, devdesc"
 state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
-body  = "plan finalEof/windowBytes/windowAt/staged/scheduleNeeds/plan/skipWarning (plan.nim:50-52, :57, :64, :70, :114, :119, :155, :222), admit, devdesc parsers, operands.parse/parseGnuSize become `func`. `compose` (plan.nim:138) stays a proc (it mutates through ptr). The `transfers` iterator (plan.nim:105) is marked noSideEffect. rules.list rows name the pure functions in the lint column, and the lint rejects any of them declared as `proc`; mutation row: a func calling an effectful proc is rejected. Probe: fact n, a func calling the vendored results constructors. Modules: plan.nim, admit.nim, operands.nim, devdesc.nim, rules.list. Behaviour unchanged. Needs: s5b, s1. Gate: tests/unit/t_compile_rules.nim."
+body  = "plan finalEof/windowBytes/windowAt/staged/scheduleNeeds/plan/skipWarning (plan.nim:50-52, :57, :64, :70, :114, :119, :155, :222), admit, devdesc parsers, operands.parse/parseGnuSize become `func`. `compose` (plan.nim:138) is a func too: it writes through a `var openArray[byte]`, which a func may mutate, and checks each range against the buffers it is given (review L1). The `transfers` iterator (plan.nim:105) is marked noSideEffect. rules.list rows name the pure functions in the lint column, and the lint rejects any of them declared as `proc`; mutation row: a func calling an effectful proc is rejected. Probe: fact n, a func calling the vendored results constructors. Modules: plan.nim, admit.nim, operands.nim, devdesc.nim, rules.list. Behaviour unchanged. Needs: s5b, s1. Gate: tests/unit/t_compile_rules.nim."
 
 [[slice]]
 id    = "s8"
@@ -1522,12 +1522,14 @@ concurrent `Io`) and 0005 (run arithmetic).
 
 The re-cut by axis, each declared a mechanical or atomic sweep:
 
-- s22a `units.nim`, `toUnit`. units.nim also owns every rounding to a Unit:
+- s22a `units.nim`, `toUnit`. `Unit` is `distinct range[512 .. 65536]` (review L3): a made Unit is never zero; its operators with int are bodies, not borrows. units.nim also owns every rounding to a Unit:
   `floorTo`, `ceilTo` (int64 and `Pos`), `roundedDown` (a transfer cap, as an
   int) and `roundedUp`; plan and openinfo call them (review M14).
-  Extent and TransferLimit are `Bound[btLength]` and `Bound[btTransfer]`, one
-  `bkBytes | bkOpen` representation with `smaller`, `admits`, `lessUnit`,
-  `clampedTo`, `roundedUp`, `heldBytes` and `pastEnd` defined once over it.
+  Extent and TransferLimit are two object types over `bkBytes | bkOpen` (a
+  length is an int64, a transfer limit the int an I/O length is, so a length
+  cannot stand where a limit is wanted); `heldBytes`, `pastEnd`, `roundedUp`
+  and `clampedTo` are Extent's, `smaller`, `admits`, `lessUnit` and `clampedTo`
+  TransferLimit's (review R2-L7: a generic over a tag had one user per tag).
 - s22b one atomic Geometry sweep: `Geometry.unit: Unit`, `length` as `Extent =
   bkBytes(int64) | bkOpen` (files and devices are known; nul is
   unbounded), the derived `srcEnd` (the `length.isSome` test and the fallback

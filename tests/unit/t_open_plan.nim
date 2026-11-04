@@ -192,7 +192,7 @@ proc run(plan: OpenPlan; s: Script): Trace =
         doAssert ask.file == "dir\f"
         step = afterBase(s.base)
       of nOpen: step = afterOpen(plan, s.outcome)
-      of nLeafAttrs: step = afterLeaf(plan, ask.cause, ask.attempted, s.leaf)
+      of nLeafAttrs: step = afterLeaf(plan, ask.leaf, s.leaf)
       of nReprobe:
         result.verdict = $afterReprobe(s.reprobed)
         return

@@ -11,8 +11,7 @@ proc filled(n: int; v: byte): seq[byte] =
   for i in 0 ..< n: result[i] = v
 
 proc run(t: Transfer; window, stage: var seq[byte]): seq[byte] =
-  compose(t, cast[ptr UncheckedArray[byte]](addr window[0]),
-          cast[ptr UncheckedArray[byte]](addr stage[0]))
+  compose(t, window, stage)
   window
 
 proc uniform(s: seq[byte]; a, b: int; v: byte): bool =
@@ -21,6 +20,12 @@ proc uniform(s: seq[byte]; a, b: int; v: byte): bool =
   true
 
 suite "compose":
+  test "a transfer that does not fit its buffers stops instead of writing past them":
+    let big = Transfer(staging: sStaged, len: u, srcLen: u, payload: u + 1)
+    var w = filled(u, 0)
+    var s = filled(u, 0x55)
+    expect AssertionDefect: discard run(big, w, s)
+
   test "head only: kept bytes, payload, zeros":
     # window of two units; 100 kept, payload 600 at 100, then zeros
     let t = Transfer(staging: sStaged, len: 2 * u, srcLen: 2 * u, srcSkip: 0, dstSkip: 100,

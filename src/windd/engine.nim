@@ -49,12 +49,7 @@ proc allocFailure(size: int; why: Cause): WinddError =
   ## beside windd's words; the system's text is already in `why`.
   let words = $size & " bytes requested" &
               (if why.text.len > 0: ": " & why.text else: "")
-  let cause =
-    case why.origin
-    of oWin32: win32Cause(why.code, words)
-    of oOwn: ownCause(words)
-    of oNt: Cause(origin: oNt, status: why.status, text: words)
-  WinddError(op: opAlloc, cause: cause,
+  WinddError(op: opAlloc, cause: why.withText(words),
              hint: allocRemedy)
 
 proc drain(e: Endpoint; io: Io) {.raises: [], gcsafe.} =

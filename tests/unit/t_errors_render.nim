@@ -202,3 +202,11 @@ suite "exit table":
     for c in ExitClass:
       check exitDoc[c].len > 0
       check ("  " & $exitCode(c) & "  " & exitDoc[c] & "\n") in helpText
+
+suite "withText":
+  test "the words change and the origin, code and status stay":
+    let w = win32Cause(Win32Code(5), "a").withText("b")
+    check (w.origin, w.code, w.text) == (oWin32, Win32Code(5), "b")
+    let n = ntCause("x", NtStatus(7)).withText("y")
+    check (n.origin, n.status, n.text) == (oNt, NtStatus(7), "y")
+    check ownCause("a").withText("b").origin == oOwn

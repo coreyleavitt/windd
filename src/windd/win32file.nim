@@ -121,6 +121,8 @@ type
     ofFailed    ## a call failed
 
   OpenFailure = object
+    ## Not a WinddError: the open driver's own step result (phase, pin and the
+    ## refusal arm are for the driver; no error consumer wants them).
     ## A failed open step. Of a call that failed: the error, and the phase it
     ## happened in, which is what `fallsBack` needs to tell a filesystem's refusal
     ## of unbuffered I/O from a failure the buffered reopen would meet again.

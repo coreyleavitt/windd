@@ -106,6 +106,11 @@ func isWin32*(c: Cause; code: Win32Code): bool =
   of oWin32: c.code == code
   of oOwn, oNt: false
 
+func withText*(c: Cause; text: string): Cause =
+  ## The same origin and code or status, with other words over it.
+  result = c
+  result.text = text
+
 func exitCode*(c: ExitClass): int =
   case c
   of ecOk: 0

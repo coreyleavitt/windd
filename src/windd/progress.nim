@@ -21,7 +21,7 @@ include "strict.inc"
 import std/[strutils, times]
 import summary
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 const defaultProgressIntervalMs* = 1000  ## the status=progress interval when nothing overrides it
 const progressIntervalEnv* = "WINDD_PROGRESS_INTERVAL_MS"  ## overrides the status=progress interval

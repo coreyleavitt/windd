@@ -10,7 +10,7 @@ import std/strutils
 import vendor/results
 import refusal
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   DiskNumber* = range[0 .. 9999]    ## disk:N is at most four digits

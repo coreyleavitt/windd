@@ -10,7 +10,7 @@
 include "warnings.inc"
 include "strict.inc"
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 func fits(limit, off, size: int): bool =
   ## Whether [off, off + size) lies inside [0, limit). Written as differences

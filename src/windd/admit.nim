@@ -9,7 +9,7 @@ include "strict.inc"
 import vendor/results
 import probetypes, refusal, spelling
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   SrcRoute* = enum

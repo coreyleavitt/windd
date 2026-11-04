@@ -5,10 +5,10 @@
 include "warnings.inc"
 include "strict.inc"
 
-import std/strutils
+import std/[algorithm, strutils]
 import errors, operands, progress, refusal, trace
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type Doc* = tuple[name, example, text: string]
   ## `name` as printed; `example` is one operand that must parse (empty for
@@ -27,7 +27,7 @@ func operandDocs(): seq[Doc] =
     let row = switchRows[sw]
     result.add (row.name, row.example, row.text)
 
-let acceptedOperands* = operandDocs()
+const acceptedOperands* = operandDocs()
 
 const acceptedCommands*: array[1, Doc] = [
   ("list", "list", "list disks and volumes with the disk:N / vol:X spelling to paste (no elevation needed)")]
@@ -41,16 +41,9 @@ func render(d: Doc): string =
 
 func exitTable*(classes: openArray[ExitClass]): string =
   ## One line per class, the code beside its `exitDoc`, in code order whatever the
-  ## order of `classes` or of the enum. An insertion sort: `sort` with a comparator
-  ## is generic over effects this module does not allow.
+  ## order of `classes` or of the enum.
   var order = @classes
-  for i in 1 ..< order.len:
-    let c = order[i]
-    var j = i
-    while j > 0 and exitCode(order[j - 1]) > exitCode(c):
-      order[j] = order[j - 1]
-      dec j
-    order[j] = c
+  order.sort(func (a, b: ExitClass): int = cmp(exitCode(a), exitCode(b)))
   result = ""
   for c in order:
     result.add "  " & $exitCode(c) & "  " & exitDoc[c] & "\n"
@@ -64,7 +57,7 @@ const notSupportedText* = "Not supported (refused with exit 1): conv=noerror, co
   ## t_operands holds it to the refused rows of the flag tables, in both directions, and to a
   ## line for every Feature; t_golden pins the rendered help.
 
-proc buildHelp(): string =
+func buildHelp(): string =
   var every = newSeq[ExitClass]()
   for c in ExitClass: every.add c
   result = usageSynopsis & "\n\nOperands:\n"
@@ -109,4 +102,4 @@ Notes:
   (a scheduled task, a service) receives no such events.
 """
 
-let helpText* = buildHelp()
+const helpText* = buildHelp()

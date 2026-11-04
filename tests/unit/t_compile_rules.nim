@@ -7,7 +7,10 @@
 ##
 ## Row grammar: `rule | module | defines | lint | mutation | expected-message`,
 ## with `-` for an empty column.
-##   rule      what the row holds: a pragma name (`raises`, `tags`), `func`, or `poison`: the
+##   rule      what the row holds: a pragma name (`raises`, `tags`), `effect` or `global`
+##             (both the module's `noSideEffect` push: every routine of the module,
+##             whatever its kind, calls no effectful routine, and `global` reads or
+##             writes no global), or `poison`: the
 ##             module reaches no Win32 (its define is winddPure, which win32.nim and
 ##             wide.nim turn into an error), or `init`: a type is declared
 ##             `{.requiresInit.}`, so a default-constructed one is refused. `warning`:
@@ -15,16 +18,14 @@
 ##             for the warning X makes it an error in this module and in no other
 ##             (the exe and a unit test compile the module itself, so they agree).
 ##             `strict`: the module includes strict.inc, whose `{.experimental: "X".}`
-##             line turns on strictDefs or strictCaseObjects here.
+##             line turns on strictDefs, strictCaseObjects or strictFuncs here.
 ##   module   a file name in src/windd.
 ##   defines   space-separated names, each passed as -d:<name>.
-##   lint      `push`: a `{.push <rule>: [].}` line before the first non-import
-##             declaration, and no `{.pop.}` closing it.
+##   lint      `push`: a `{.push ...}` line carrying the rule's pragma (`raises: []`,
+##             `tags: []` or `noSideEffect`) in the file. Where it sits is not read:
+##             mutant accepted.
 ##             `pure`: the module also has a `tags` row, so the poison rows and the
 ##             tags rows are one list (poisonProblems holds the other direction).
-##             `func:a,b,c`: each named routine is declared `func` at the top level
-##             and none of them is declared `proc`. `func` stops a side effect, not
-##             an importc (the compiler exempts importc from noSideEffect), so this
 ##             row never claims a module avoids win32.
 ##             `init:T=expr`: the type `T` is declared `{.requiresInit.}`; `expr` is
 ##             the module's own constructor call, the positive control.
@@ -34,13 +35,16 @@
 ##   mutation  `raise`: a raise inserted into the first non-generic proc with a
 ##             block body (when there is one), and one in an appended proc.
 ##             `getenv`: an appended
-##             proc calling a stdlib proc with an effect tag.
+##             proc calling a helper that carries a stdlib effect tag (ReadEnvEffect).
 ##             `construct`: an appended proc returning a default-constructed `T`, and
 ##             beside it a proc returning `expr`. The rule's removal strips the
 ##             pragma, and both are then accepted, so a typo in either cannot pass.
 ##             `effect`: a call to a `.sideEffect` proc inserted into the body of
-##             the first listed func with a block body. The rule's removal turns
-##             the listed funcs back into procs, and the same call is then accepted.
+##             the first `proc` or `iterator` (not `func`) with a block body, and one in an appended proc. The
+##             rule's removal strips `noSideEffect` from the push, and the same calls
+##             are then accepted. `global`: an appended global var and a routine
+##             reading it, accepted the same way. An importc stays exempt from
+##             noSideEffect, so these rows never claim a module avoids win32.
 ##             `warn`: an appended routine that triggers the lint's warning. The
 ##             rule's removal drops that warning's line from warnings.inc (and the
 ##             lines that fire with it, `firesWith`), and the same routine is then
@@ -69,14 +73,13 @@ const
   vendorReadme = "README.md"
   vendorExemptNote = "exempt from the per-module rules"
   # The rule kinds a row may name. A module no slice has classified has no row.
-  knownRules = ["raises", "tags", "func", "poison", "init", "warning", "strict"]
+  knownRules = ["raises", "tags", "effect", "global", "poison", "init", "warning", "strict"]
   # CLAUDE.md is the summary a new contributor reads; it names the file that holds the rules.
   rulesFile = "src/windd/rules.list"
   # One nim check of one module takes about a second; this bound only has to tell
   # a hung compiler from a slow one, under four at a time in an 8 GB container.
   checkTimeoutMs = 120_000
   mutantMark = "cfMutant"
-  funcLint = "func:"
   initLint = "init:"
   warnLint = "warn:"
   strictLint = "strict:"
@@ -93,7 +96,7 @@ const
   # setLen's body calls default(T), so the two warnings fire together: a tree
   # without the one must lose the other to accept the mutant.
   firesWith = {"UnsafeSetLen": "UnsafeDefault"}
-  strictPragmas = ["strictDefs", "strictCaseObjects"]
+  strictPragmas = ["strictDefs", "strictCaseObjects", "strictFuncs"]
   # The poison (RFC-0007 s4): win32.nim and wide.nim refuse to compile under this
   # define, so a unit that reaches either, directly or through any import chain,
   # is rejected. Neither tags: [] nor func sees an importc (fact o).
@@ -129,9 +132,6 @@ const
   # An owner's release runs in `=destroy`, where nothing can catch, and the compiler
   # only warns about a hook that raises. A kind whose release can raise is refused, at
   # the line of win32own.nim that calls it; the same kind with a total release is not.
-  iteratorModule = "cfNoSideEffectIter.nim"
-  iteratorSource = "iterator cfIter*(): int {.noSideEffect.} =\n$1  yield 1\n"
-  sideEffectText = "can have side effects"
   releaserModule = "cfOwnedRelease.nim"
   raisingRelease = "{.raises: [IOError].} =\n  raise newException(IOError, \"no\")\n"
   totalRelease = "= discard\n"
@@ -400,7 +400,6 @@ type
     rule, module: string
     defines: seq[string]
     lint, mutation, expected: string
-    funcs: seq[string]        # the routines a `func:` lint names
     initType, initControl: string   # the type, and its constructor call, an `init:` lint names
     pragma: string                  # the warning or strict analysis a `warn:` or `strict:` lint names
 
@@ -444,11 +443,7 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
     if row.rule.len > 0 and row.rule notin knownRules:
       result.add at & "unknown rule '" & row.rule & "'"
     else:
-      if row.lint.startsWith(funcLint):
-        row.funcs = row.lint[funcLint.len .. ^1].split(',')
-        if row.rule != "func" or row.funcs.anyIt(it.len == 0):
-          result.add at & "a func lint belongs to a func row and names its routines"
-      elif row.lint.startsWith(initLint):
+      if row.lint.startsWith(initLint):
         let spec = row.lint[initLint.len .. ^1].split('=', maxsplit = 1)
         if spec.len != 2 or spec[0].len == 0 or spec[1].len == 0 or row.rule != "init":
           result.add at & "an init lint belongs to an init row and is init:Type=constructor call"
@@ -471,17 +466,17 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
         result.add at & "the pure lint belongs to the poison rule, and only to it"
       if row.rule == "poison" and row.defines != @[poisonDefine]:
         result.add at & "a poison row's only define is " & poisonDefine
-      if (row.rule == "func") != (row.funcs.len > 0):
-        result.add at & "the func rule names its routines in a func lint, and only it"
-      if (row.rule == "func") != (row.mutation == "effect"):
-        result.add at & "the effect mutation belongs to the func rule, and only to it"
+      if (row.rule == "effect") != (row.mutation == "effect"):
+        result.add at & "the effect mutation belongs to the effect rule, and only to it"
+      if (row.rule == "global") != (row.mutation == "global"):
+        result.add at & "the global mutation belongs to the global rule, and only to it"
       if (row.rule == "poison") != (row.mutation == "import"):
         result.add at & "the import mutation belongs to the poison rule, and only to it"
       if (row.rule == "init") != (row.mutation == "construct"):
         result.add at & "the construct mutation belongs to the init rule, and only to it"
       if (row.rule == "init") != (row.initType.len > 0):
         result.add at & "the init rule names its type in an init lint, and only it"
-      if row.mutation notin ["raise", "getenv", "effect", "import", "construct", "warn", "strict"]:
+      if row.mutation notin ["raise", "getenv", "effect", "global", "import", "construct", "warn", "strict"]:
         result.add at & "unknown mutation '" & row.mutation & "'"
       if row.expected.len == 0: result.add at & "a real row names its expected message"
     let key = row.rule & " " & row.module & (if row.pragma.len > 0: " " & row.pragma else: "")
@@ -557,20 +552,22 @@ proc sweepRunnerProblems(hostYml, certify: string): seq[string] =
   if not runsRulesSweep(certify): result.add "tools/certify.ps1 does not run `dev.ps1 rules`"
 
 proc poisonProblems(rows: seq[Row]): seq[string] =
-  ## The poison rows are the pure modules: every module with a tags or func row has
-  ## a poison row, and every poison row names a module with a tags row. One list,
-  ## not two, so a module cannot join the pure set and escape the poison.
-  var tagged, funced, poisoned = initHashSet[string]()
+  ## The poison rows are the pure modules: every module with a tags or effect row has
+  ## a poison row, and every poison row names a module with a tags row and an effect
+  ## row. One list, not three, so a module cannot join the pure set and escape the
+  ## poison, nor be pure without the noSideEffect push that holds its routines.
+  var tagged, effected, poisoned = initHashSet[string]()
   for r in rows:
     case r.rule
     of "tags": tagged.incl r.module
-    of "func": funced.incl r.module
+    of "effect": effected.incl r.module
     of "poison": poisoned.incl r.module
     else: discard
-  for m in tagged + funced:
-    if m notin poisoned: result.add m & " is pure (a tags or func row) and has no poison row"
+  for m in tagged + effected:
+    if m notin poisoned: result.add m & " is pure (a tags or effect row) and has no poison row"
   for m in poisoned:
     if m notin tagged: result.add m & " has a poison row and no tags row"
+    if m notin effected: result.add m & " has a poison row and no effect row"
 
 proc strictProblems(rows: seq[Row]): seq[string] =
   ## The strict analyses are held on the pure set (RFC-0007 s10), both of them: every
@@ -604,42 +601,29 @@ proc code(line: string): string =
   let at = line.find('#')
   if at >= 0: line[0 ..< at] else: line
 
-proc pushProblem(source, rule: string): string =
-  ## Why `source` does not carry `rule` as the push lint requires, or "".
-  var pushed = false
-  var declared = false
-  # Every push in the file, true for the rule's own: a pop is refused only when it
-  # closes that one. A balanced push/pop of another pragma (an import with its
-  # warning switched off, a block of declarations sharing a calling convention)
-  # is no reason to doubt the rule still holds.
-  var open: seq[bool]
-  for n, raw in source.splitLines.toSeq:
-    let line = raw.code
-    if "{.pop.}" in line:
-      if open.len > 0 and open.pop(): return "{.pop.} at line " & $(n + 1) & " closes the rule's push"
-      continue
-    if line.startsWith("{.push "):
-      let ours = (rule & ": []") in line
-      open.add ours
-      if ours and not declared: pushed = true
-      continue
-    if declared or line.strip.len == 0 or line[0] in {' ', '\t'}: continue
-    if line.startsWith("import ") or line.startsWith("from ") or line.startsWith("export ") or
-       line.startsWith("include "):
-      continue
-    declared = true
-    if not pushed:
-      return "no {.push " & rule & ": [].} before the first declaration, line " & $(n + 1)
-  if not pushed: return "no {.push " & rule & ": [].} in the file"
+proc pushPragma(rule: string): string =
+  ## The pragma a row's push line carries for `rule`: the effect and global rules are
+  ## both held by the one `noSideEffect`.
+  if rule in ["effect", "global"]: "noSideEffect" else: rule
 
-proc withoutRule(source, rule: string): string =
-  ## `source` with `rule`'s clause gone from its push line (the line itself when
+proc pushProblem(source, pragma: string): string =
+  ## Why `source` has no push line carrying `pragma`, or "". Presence only: where the
+  ## push sits and whether a pop closes it is the mutations' to prove (a push after
+  ## the first body leaves the mutant accepted).
+  let token = if pragma == "noSideEffect": pragma else: pragma & ": []"
+  for raw in source.splitLines:
+    let line = raw.code
+    if line.startsWith("{.push ") and token in line: return ""
+  "no {.push " & token & ".} in the file"
+
+proc withoutRule(source, pragma: string): string =
+  ## `source` with `pragma`'s clause gone from its push line (the line itself when
   ## nothing else is left on it): what a slice removing the rule would leave.
   var kept: seq[string]
   for raw in source.splitLines:
     if raw.startsWith("{.push "):
       var clauses = raw.strip[len("{.push ") .. ^3].split(", ")
-      clauses.keepItIf(not it.startsWith(rule & ":"))
+      clauses.keepItIf(it != pragma and not it.startsWith(pragma & ":"))
       if clauses.len > 0: kept.add "{.push " & clauses.join(", ") & ".}"
     else:
       kept.add raw
@@ -683,90 +667,6 @@ proc declaresRoutine(line, kind, name: string): bool =
   ## Whether `line` starts a top-level `kind` declaration of `name`, exported or not.
   if not line.startsWith(kind & " " & name): return false
   line.len == kind.len + 1 + name.len or line[kind.len + 1 + name.len] in {'*', '(', '[', ' ', '{'}
-
-proc funcProblems(source: string; names: seq[string]): seq[string] =
-  ## The listed routines not declared `func`, and any declared `proc`.
-  let lines = source.splitLines.mapIt(it.code)
-  for name in names:
-    if not lines.anyIt(it.declaresRoutine("func", name)):
-      result.add name & " is not declared func"
-    if lines.anyIt(it.declaresRoutine("proc", name)):
-      result.add name & " is declared proc"
-
-const
-  # The routines of a pure module that stay `proc`, each with why a func cannot hold it.
-  # Everything else a pure module declares is a func in its row, so `echo` in it would
-  # not compile (the rule table's row 2 holds the routines, not the names a row lists).
-  funcExempt: array[5, tuple[module, name, reason: string]] = [
-    ("help.nim", "buildHelp", "reads module-level lets, which a func may not"),
-    ("devdesc.nim", "readExtents", "calls the injected BytesCall, a proc parameter a func may not call"),
-    ("devdesc.nim", "readLayout", "calls the injected BytesCall, a proc parameter a func may not call"),
-    ("devdesc.nim", "readDosTarget", "calls the injected WideCall, a proc parameter a func may not call"),
-    ("summary.nim", "snprintf", "an importc: C's formatter, which formatFloat is not bit-exact with")]
-
-proc routineName(line: string): string =
-  ## The name a top-level `proc` or `iterator` line declares, backticks kept, or "".
-  for kw in ["proc ", "iterator "]:
-    if not line.startsWith(kw): continue
-    let rest = line[kw.len .. ^1]
-    if rest.startsWith('`'):
-      let close = rest.find('`', 1)
-      return if close < 0: "" else: rest[0 .. close]
-    var n = 0
-    while n < rest.len and rest[n] in IdentChars: inc n
-    return rest[0 ..< n]
-
-proc routineProblems(module, source: string; funcs: seq[string]): seq[string] =
-  ## Every top-level proc or iterator of a pure module is a func its row lists, an iterator
-  ## marked `noSideEffect` (an iterator cannot be a func), or in funcExempt; and every
-  ## funcExempt entry of the module is still a proc declared there. A name the row lists
-  ## and declares proc is funcProblems' to report.
-  var declared: seq[string]
-  for n, raw in source.splitLines.toSeq:
-    let line = raw.code
-    let name = line.routineName
-    if name.len == 0: continue
-    declared.add name
-    if name in funcs or (line.startsWith("iterator ") and "noSideEffect" in line): continue
-    if funcExempt.anyIt(it.module == module and it.name == name): continue
-    result.add module & "(" & $(n + 1) & ") " & name & " is not a func in its row or in funcExempt"
-  for e in funcExempt:
-    if e.module == module and e.name notin declared:
-      result.add module & ": funcExempt names " & e.name & ", which is not a proc declared there"
-
-proc startsWord(line, word: string): bool =
-  line.startsWith(word) and (line.len == word.len or line[word.len] notin IdentChars)
-
-const
-  declarationOpeners = ["import", "include", "export", "from", "type", "const", "let",
-                        "proc", "func", "iterator", "template", "macro", "when"]
-
-proc topLevelProblems(module, source: string): seq[string] =
-  ## Every column-0 line of a pure module is a declaration, a pragma line, or the
-  ## content of a triple-quoted literal that a declaration opened: any other statement
-  ## (an `echo`, a bare call) runs at module init and compiles in every build, which no
-  ## other hold sees. Two forms are accepted by name because they run at compile time
-  ## only: `static:` (win32types' size asserts) and the `sdkLayout(` template, which
-  ## expands to a static assert. Indented lines are continuations; a column-0 closing
-  ## bracket is not accepted, as no real pure module has one.
-  var inLiteral = false
-  for n, raw in source.splitLines.toSeq:
-    let wasIn = inLiteral
-    if raw.count("\"\"\"") mod 2 == 1: inLiteral = not inLiteral
-    if wasIn: continue
-    let line = raw.code
-    if line.len == 0 or line[0] in {' ', '\t', '\r'}: continue
-    if line.startsWith("{.") or line.startsWith("static:") or line.startsWith("sdkLayout("): continue
-    if declarationOpeners.anyIt(line.startsWord(it)): continue
-    result.add module & "(" & $(n + 1) & ") is a top-level statement: " & raw.strip
-
-proc exemptModuleProblems(poisonModules: seq[string]): seq[string] =
-  ## A funcExempt entry names a module the poison rows hold. routineProblems reads an
-  ## entry only for the module it is called on, so an entry naming any other module
-  ## would never be checked there.
-  for e in funcExempt:
-    if e.module notin poisonModules:
-      result.add "funcExempt names " & e.name & " of " & e.module & ", which is not a poison module"
 
 proc initDeclaration(line, typ: string): bool =
   ## Whether `line` starts the top-level declaration of `typ`, exported or not.
@@ -813,16 +713,6 @@ proc poisonLine(source: string): int =
   ## The 1-based line of the poison's `{.error.}`, or 0.
   for n, raw in source.splitLines.toSeq:
     if poisonText in raw: return n + 1
-
-proc withoutFuncs(source: string; names: seq[string]): string =
-  ## `source` with the listed routines back to `proc`: what a slice dropping the
-  ## rule would leave.
-  var lines = source.splitLines
-  for l in lines.mitems:
-    for name in names:
-      if l.declaresRoutine("func", name):
-        l = "proc" & l[len("func") .. ^1]
-  lines.join("\n")
 
 # ---- The include files (RFC-0007 s10) -------------------------------------------
 
@@ -897,24 +787,27 @@ proc blockBody(lines: seq[string]; i: int; last: var int): int =
   last = j
   -1
 
-proc firstProcBody(lines: seq[string]): int =
-  ## The index of the first body line of the first proc the compiler effect-checks
-  ## on its own, or -1. A generic is checked per instantiation, so a raise in one
-  ## nothing instantiates would be accepted, and a forward declaration or a body on
-  ## the signature line has no place to insert a line.
+proc firstProc(lines: seq[string]; keywords: openArray[string] = ["proc ", "func "]):
+    tuple[sig, body: int] =
+  ## The signature line and the first body line of the first proc the compiler
+  ## effect-checks on its own, or (-1, -1). A generic is checked per instantiation, so
+  ## a raise in one nothing instantiates would be accepted, and a forward declaration
+  ## or a body on the signature line has no place to insert a line.
   var i = 0
   while i < lines.len:
     let line = lines[i]
-    if line.startsWith("proc ") or line.startsWith("func "):
+    # A routine the mutations appended is no real proc, and none of the real ones follow.
+    if mutantMark in line and keywords.anyIt(line.startsWith(it)): break
+    if keywords.anyIt(line.startsWith(it)):
       let open = line.find({'(', '[', ':', '='}, 5)
       # A hook (`=destroy`) is only warned about when it raises, never refused.
       if (open < 0 or line[open] != '[') and not line.startsWith("proc `="):
         var last: int
         let body = blockBody(lines, i, last)
-        if body >= 0: return body
+        if body >= 0: return (i, body)
         i = last
     inc i
-  -1
+  (-1, -1)
 
 proc shiftMutants(mutants: var seq[Mutant]; after, by: int) =
   ## Lines were inserted at 0-based index `after`: the mutants below it move down.
@@ -924,7 +817,7 @@ proc shiftMutants(mutants: var seq[Mutant]; after, by: int) =
       m.last += by
 
 proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
-  let at = firstProcBody(lines)
+  let at = firstProc(lines).body
   # A data-only module (probetypes) has no proc to enter; its appended proc still
   # proves the rule.
   if at < 0: return
@@ -936,33 +829,27 @@ proc insertRaise(lines: var seq[string]; id: string; mutants: var seq[Mutant]; e
   shiftMutants(mutants, at, 1)
   mutants.add Mutant(id: id, expected: expected, first: at + 1, last: at + 1)
 
-proc insertEffect(lines: var seq[string]; id: string; names: seq[string];
-                  mutants: var seq[Mutant]; expected: string) =
-  ## A `.sideEffect` call in the first listed routine with a block body, its helper
-  ## declared on the line before the signature. The compiler reports the func at
-  ## its signature, so the mutant spans helper to call.
-  for i in 0 ..< lines.len:
-    # With the rule removed the same routines are procs, and the call still goes in.
-    if not names.anyIt(lines[i].code.declaresRoutine("func", it) or
-                       lines[i].code.declaresRoutine("proc", it)): continue
-    var last: int
-    let body = blockBody(lines, i, last)
-    if body < 0: continue
-    var at = body
-    while at < lines.len and lines[at].strip.len == 0: inc at
-    let indent = lines[at].len - lines[at].strip(trailing = false).len
-    lines.insert(repeat(' ', indent) & id & "Helper()", body)
-    shiftMutants(mutants, body, 1)
-    lines.insert("proc " & id & "Helper() {.sideEffect.} = discard", i)
-    shiftMutants(mutants, i, 1)
-    # The compiler names the routine it refuses, not the helper the mutant adds.
-    let sig = lines[i + 1].code
-    var name: string
-    discard parseIdent(sig, name, sig.find(' ') + 1)
-    mutants.add Mutant(id: id, expected: expected, named: name, first: i + 1, last: body + 2)
-    return
-  doAssert false, "no listed func with a block body: " & names.join(",")
-
+proc insertEffect(lines: var seq[string]; id: string; mutants: var seq[Mutant]; expected: string) =
+  ## A `.sideEffect` call in the first `proc` or `iterator` (a `func` is noSideEffect on its own, so the
+  ## removed rule would not accept it) with a block body, its helper declared on
+  ## the line before the signature. The compiler reports the routine at its
+  ## signature, so the mutant spans helper to call.
+  let (i, body) = firstProc(lines, ["proc ", "iterator "])
+  if i < 0: return
+  var at = body
+  while at < lines.len and lines[at].strip.len == 0: inc at
+  let indent = lines[at].len - lines[at].strip(trailing = false).len
+  lines.insert(repeat(' ', indent) & id & "Helper()", body)
+  shiftMutants(mutants, body, 1)
+  lines.insert("proc " & id & "Helper() {.sideEffect.} = discard", i)
+  shiftMutants(mutants, i, 1)
+  # The compiler names the routine it refuses, not the helper the mutant adds, and
+  # without the backticks of an operator.
+  let sig = lines[i + 1].code
+  let from0 = sig.find(' ') + 1
+  let stop = sig.find({'*', '(', '[', ' ', '{', ':', '='}, from0 + 1)
+  let name = sig[from0 ..< (if stop < 0: sig.len else: stop)].replace("`", "")
+  mutants.add Mutant(id: id, expected: expected, named: name, first: i + 1, last: body + 2)
 proc bindPoison(mutants: var seq[Mutant]; carriers: array[2, string]; lines: array[2, int]) =
   ## The poison mutants' messages come from the carriers, not from the mutated
   ## module: the direct import reaches win32.nim, the bridge reaches wide.nim.
@@ -985,6 +872,7 @@ type Trigger = object
   lines: seq[string]    # an appended routine only the rule refuses
   named: string         # what the compiler's message names (the mutant's own identifier, or its text)
   viaLib: string        # the stdlib file that reports the same fault where it instantiates
+  followOn: string      # a second message the compiler gives for the same line, if any
 
 proc trigger(name, id: string): Trigger =
   ## What each warning of warnings.inc, and each strict analysis, refuses, as a
@@ -1033,6 +921,11 @@ proc trigger(name, id: string): Trigger =
     Trigger(lines: @["type " & t & " = object", "  case k: bool", "  of true: a: int",
                      "  else: b: string", "proc " & id & "(o: " & t & "): int =", "  o.a"],
             named: "field access outside of valid case branch")
+  of "strictFuncs":
+    # The module's noSideEffect push alone accepts a write through a ref parameter.
+    Trigger(lines: @["type " & t & " = ref object", "  a: int",
+                     "proc " & id & "(o: " & t & ") =", "  o.a = 1"],
+            named: id, followOn: "cannot mutate location")
   else:
     doAssert false, "no trigger for " & name
     Trigger()
@@ -1056,9 +949,11 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
                   id, mutants, r.expected)
     of "getenv":
       let id = stem & "Getenv"
-      # echo carries no tag, so it would pass; getEnv's ReadEnvEffect does not.
-      appendLines(lines, ["import std/envvars", "proc " & id & "*(): string =",
-                          "  getEnv(\"" & id & "\")"], id, mutants, r.expected)
+      # echo carries no tag, so it would pass; ReadEnvEffect does not. The tag is on a
+      # helper that has no side effect: getEnv itself has one, which noSideEffect would
+      # refuse too, and the rule removed is then not the only reason for the refusal.
+      appendLines(lines, ["import std/envvars", "proc " & id & "Helper() {.tags: [ReadEnvEffect].} = discard",
+                          "proc " & id & "*() =", "  " & id & "Helper()"], id, mutants, r.expected)
     of "construct":
       let id = stem & "Construct"
       appendLines(lines, ["proc " & id & "*() =", "  discard " & r.initType & "()"], id,
@@ -1076,8 +971,18 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant];
       appendLines(lines, t.lines, id, mutants, r.expected)
       mutants[^1].named = t.named
       mutants[^1].viaLib = t.viaLib
+      mutants[^1].followOn = t.followOn
     of "effect":
-      insertEffect(lines, stem & "Effect", r.funcs, mutants, r.expected)
+      insertEffect(lines, stem & "Inserted", mutants, r.expected)
+      let id = stem & "Appended"
+      appendLines(lines, ["proc " & id & "Helper() {.sideEffect.} = discard",
+                          "proc " & id & "*() =", "  " & id & "Helper()"], id, mutants, r.expected)
+    of "global":
+      # A read of a global is not an effect the tags or raises see: only noSideEffect
+      # refuses it.
+      let id = stem & "Appended"
+      appendLines(lines, ["var " & id & "V = 0", "proc " & id & "*(): int =", "  " & id & "V"],
+                  id, mutants, r.expected)
     of "import":
       # The bare imports bring in no name, so nothing in the module can clash; they are
       # unused, which warnings.inc would refuse, so the warning is off around each. The
@@ -1202,16 +1107,6 @@ proc fileOffProblemsUnder(srcDir: string): seq[string] =
   for f in walkDirRec(srcDir):
     if f.endsWith(".nim"): result.add fileOffEscapes(f.extractFilename, readFile(f))
 
-proc globalVarProblems(name, source: string): seq[string] =
-  ## A pure module holds no mutable global. `tags: []` and `raises: []` do not see a write
-  ## to one (only a func is refused one), so the module is held to having none: no
-  ## top-level `var`, and no `{.global.}` or `{.threadvar.}` anywhere. `let` and `const` hold.
-  for n, raw in source.splitLines.toSeq:
-    let line = raw.code
-    let trimmed = line.strip(leading = false)
-    if trimmed == "var" or trimmed.startsWith("var ") or "{.global.}" in line or "threadvar" in line:
-      result.add name & "(" & $(n + 1) & ") holds a mutable global: " & raw.strip
-
 proc strayConfigProblems(paths: seq[string]): seq[string] =
   ## Nim reads a `.cfg` or `.nims` beside a source file and in every parent, and the
   ## harness copies only src/ and the root nim.cfg (copyTree), so any other one would
@@ -1243,12 +1138,15 @@ proc unitFlagProblems(container: string): seq[string] =
 # ---- Reading the compiler -----------------------------------------------------
 
 proc errorsOf(output: string): seq[Message] =
-  ## The `Error:` lines of a nim run. One with no location keeps line 0, so it
-  ## binds to no mutant.
+  ## The `Error:` lines of a nim run, each with the `>` explanation lines the compiler
+  ## prints under it (a global read is an error "can have side effects" whose explanation
+  ## says "accesses global state"). One with no location keeps line 0, so it binds to no
+  ## mutant.
   for line in output.splitLines:
     let at = line.find(" Error: ")
     if at < 0:
       if line.startsWith("Error: "): result.add Message(text: line)
+      elif line.startsWith(">") and result.len > 0: result[^1].text.add "\n" & line
       continue
     var m = Message(text: line[at + 1 .. ^1])
     let open = line.rfind('(', last = at)
@@ -1591,24 +1489,19 @@ suite "the sweep-runner lint":
     check sweepRunnerProblems(yml, "& pwsh -NoProfile -File (Join-Path $wt 'dev.ps1') test tests\n").len == 1
 
 suite "the push lint":
-  const good = "## doc\nimport std/os\nimport a,\n  b\n{.push raises: [], tags: [].}\nproc f() = discard\n"
+  const good = "## doc\nimport std/os\nimport a,\n  b\n{.push raises: [], tags: [], noSideEffect.}\nproc f() = discard\n"
 
-  test "a push before the first declaration holds, per rule":
+  test "a push carrying the pragma holds, per rule":
     check pushProblem(good, "raises") == ""
     check pushProblem(good, "tags") == ""
+    check pushProblem(good, "noSideEffect") == ""
 
   test "another rule's push does not count":
     check pushProblem("{.push raises: [].}\nproc f() = discard\n", "tags") != ""
-
-  test "a push after a declaration fails":
-    check pushProblem("import a\nconst x = 1\n{.push raises: [].}\n", "raises") != ""
+    check pushProblem("{.push raises: [].}\nproc f() = discard\n", "noSideEffect") != ""
 
   test "no push at all fails":
     check pushProblem("import a\n", "raises") != ""
-
-  test "a pop anywhere fails, a pop in a comment does not":
-    check pushProblem(good & "{.pop.}\n", "raises") != ""
-    check pushProblem(good & "# {.pop.}\n", "raises") == ""
 
   test "a commented-out push does not count":
     check pushProblem("# {.push raises: [].}\nproc f() = discard\n", "raises") != ""
@@ -1616,6 +1509,8 @@ suite "the push lint":
   test "removing a rule leaves the others":
     check pushProblem(withoutRule(good, "raises"), "raises") != ""
     check pushProblem(withoutRule(good, "raises"), "tags") == ""
+    check pushProblem(withoutRule(good, "noSideEffect"), "noSideEffect") != ""
+    check pushProblem(withoutRule(good, "noSideEffect"), "raises") == ""
     check "{.push" notin withoutRule("{.push raises: [].}\nproc f() = discard\n", "raises")
 
 suite "the include files":
@@ -1666,17 +1561,12 @@ suite "the include files":
   test "every trigger names the mutant it belongs to":
     for name in ["ProveInit", "UnsafeDefault", "UnsafeSetLen", "Uninit", "ResultShadowed",
                  "UnreachableCode", "CStringConv", "PtrToCStringConv", "Deprecated",
-                 "UnusedImport", "strictDefs", "strictCaseObjects"]:
+                 "UnusedImport", "strictDefs", "strictCaseObjects", "strictFuncs"]:
       let t = trigger(name, "cfMutantX" & name)
       check t.lines.len > 0 and t.named.len > 0
 
-  test "a pop before the rule's push closes a push of its own, one after it does not":
-    const pre = "include \"warnings.inc\"\nimport a\n{.push warning[UnusedImport]: off.}\nimport b\n{.pop.}\n"
-    check pushProblem(pre & "{.push raises: [].}\nproc f() = discard\n", "raises") == ""
-    check pushProblem(pre & "{.push raises: [].}\nproc f() = discard\n{.pop.}\n", "raises") != ""
-
 suite "the raise's target":
-  proc target(s: string): int = firstProcBody(s.splitLines)
+  proc target(s: string): int = firstProc(s.splitLines).body
 
   test "a block body":
     check target("proc f(): int =\n  1\n") == 1
@@ -1696,48 +1586,56 @@ suite "the raise's target":
   test "no proc with a block body":
     check target("template t() =\n  discard\nproc i() = discard\n") == -1
 
-suite "the func rows":
-  const src = "{.push raises: [].}\nproc keep(): int = 1\nfunc a*(x: int): int = x\nfunc b(x: int): int =\n  x + 1\nfunc c[T](x: T): T =\n  x\n"
+suite "the effect rows":
+  const src = "{.push raises: [].}\nproc keep(): int = 1\nproc gen[T](x: T): T =\n  x\nfunc a(x: int): int =\n  x\nproc b(x: int): int =\n  x + 1\n"
 
-  test "a func row parses with its routines, and a wrong pairing is refused":
-    var rows: seq[Row]
-    check parseRows("func | m.nim | - | func:a,b | effect | can have", rows).len == 0
-    check rows[0].funcs == @["a", "b"]
-    check parsed("func | m.nim | - | push | effect | x").len == 1
-    check parsed("raises | m.nim | - | func:a | raise | x").len > 0
-    check parsed("func | m.nim | - | func:a, | effect | x").len == 1
-    check parsed("func | m.nim | - | func:a | raise | x").len == 1
+  test "effect and global rows parse, and a wrong pairing is refused":
+    check parsed("effect | m.nim | - | push | effect | can have side effects").len == 0
+    check parsed("global | m.nim | - | push | global | accesses global state").len == 0
+    check parsed("effect | m.nim | - | push | raise | x").len == 1
+    check parsed("raises | m.nim | - | push | effect | x").len == 1
+    check parsed("global | m.nim | - | push | effect | x").len == 2
+    check parsed("func | m.nim | - | func:a | effect | x").len > 0
 
-  test "listed routines declared func hold, a proc or a missing one fails":
-    check funcProblems(src, @["a", "b", "c"]).len == 0
-    check funcProblems(src, @["keep"]).len == 2
-    check funcProblems(src, @["a", "gone"]).len == 1
-    check funcProblems(src.replace("func b(", "proc b("), @["b"]).len == 2
-    check funcProblems(src.replace("func a*(", "func ab*("), @["a"]).len == 1
-    check funcProblems("# proc a()\nfunc a() = discard\n", @["a"]).len == 0
+  test "both rules are held by the one noSideEffect push":
+    check pushPragma("effect") == "noSideEffect"
+    check pushPragma("global") == "noSideEffect"
+    check pushPragma("raises") == "raises"
 
-  test "removing the rule turns the listed funcs back into procs":
-    let back = withoutFuncs(src, @["a", "b"])
-    check "proc a*(" in back and "proc b(" in back and "func c[T](" in back
-
-  test "the effect lands in the first listed func with a block body":
+  test "the effect lands in the first proc (not func) with a block body, and an appended proc carries one too":
     var mutants: seq[Mutant]
-    let out1 = mutate(src, @[Row(rule: "func", module: "m.nim", mutation: "effect",
-                                 expected: "x", funcs: @["a", "b"])], mutants)
+    let out1 = mutate(src, @[Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "x")], mutants)
     let lines = out1.splitLines
-    check mutants.len == 1
-    check lines[mutants[0].first - 1].startsWith("proc cfMutantFuncEffectHelper()")
-    check lines[mutants[0].last - 1] == "  cfMutantFuncEffectHelper()"
-    check lines[mutants[0].last - 2].startsWith("func b(")
+    check mutants.len == 2
+    check lines[mutants[0].first - 1].startsWith("proc cfMutantEffectInsertedHelper()")
+    check lines[mutants[0].last - 1] == "  cfMutantEffectInsertedHelper()"
+    check lines[mutants[0].last - 2].startsWith("proc b(")
     check mutants[0].named == "b"
+    check mutants[1].id == "cfMutantEffectAppended"
+    check "  cfMutantEffectAppendedHelper()" in lines[mutants[1].first - 1 .. mutants[1].last - 1]
+
+  test "an operator is named without its backticks":
+    var mutants: seq[Mutant]
+    discard mutate("proc `or`*(a, b: int): int =\n  a\n",
+                   @[Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "x")], mutants)
+    check mutants[0].named == "or"
+
+  test "the global mutant appends a global and a routine reading it":
+    var mutants: seq[Mutant]
+    let lines = mutate(src, @[Row(rule: "global", module: "m.nim", mutation: "global", expected: "x")],
+                       mutants).splitLines
+    check mutants.len == 1
+    check lines[mutants[0].first - 1].startsWith("var cfMutantGlobalAppendedV")
+    check lines[mutants[0].last - 1] == "  cfMutantGlobalAppendedV"
 
   test "a raise inserted in an earlier proc keeps its own line":
     var mutants: seq[Mutant]
     let both = @[Row(rule: "raises", module: "m.nim", mutation: "raise", expected: "x"),
-                 Row(rule: "func", module: "m.nim", mutation: "effect", expected: "y", funcs: @["b"])]
-    let lines = mutate("proc f() =\n  discard\nfunc b(x: int): int =\n  x\n", both, mutants).splitLines
+                 Row(rule: "effect", module: "m.nim", mutation: "effect", expected: "y")]
+    let lines = mutate("proc f() =\n  discard\nfunc g() =\n  discard\nproc b(x: int): int =\n  x\n",
+                       both, mutants).splitLines
     check lines[mutants[0].first - 1].contains("raise newException")
-    check lines[mutants[2].first - 1].startsWith("proc cfMutantFuncEffectHelper()")
+    check lines[mutants[2].first - 1].startsWith("proc cfMutantEffectInsertedHelper()")
 
 suite "the init rows":
   const src = "{.push raises: [].}\ntype Box* {.requiresInit.} = object\n  n: int\ntype Boxes = int\n"
@@ -1817,6 +1715,14 @@ suite "binding a message to a mutant":
     check rejectionProblems(run(1, "C:\\x\\plan.nim(11, 6) Error: 'roundUp' can have side effects\n"), file, named).len == 0
     check rejectionProblems(run(1, "C:\\x\\plan.nim(11, 6) Error: 'other' can have side effects\n"), file, named).len > 0
 
+  test "the explanation lines under an error belong to it":
+    let g = @[Mutant(id: "cfMutantG", expected: "accesses global state", first: 10, last: 12)]
+    let both = "C:\\x\\plan.nim(11, 6) Error: 'cfMutantG' can have side effects\n" &
+               "> C:\\x\\plan.nim(12, 3) Hint: 'cfMutantG' accesses global state 'v'\n" &
+               ">> C:\\x\\plan.nim(10, 5) Hint: 'v' accessed by 'cfMutantG'\n"
+    check rejectionProblems(run(1, both), file, g).len == 0
+    check rejectionProblems(run(1, both.splitLines[0] & "\n"), file, g).len > 0
+
   test "a named follow-on message on the mutant's line is explained, on that line only":
     let f = @[Mutant(id: "cfMutantA", named: "The Box type", expected: "requires", followOn: "has no type",
                      first: 10, last: 10)]
@@ -1874,15 +1780,17 @@ suite "the poison rows":
     check parsed("raises | plan.nim | - | pure | raise | x").len == 1
     check parsed("raises | plan.nim | - | push | import | x").len == 1
 
-  test "a pure module without a poison row, or a poison row without tags, fails":
+  test "a pure module without a poison row, or a poison row without tags or effect, fails":
     let tags = Row(rule: "tags", module: "a.nim")
-    let funcs = Row(rule: "func", module: "b.nim")
+    let effect = Row(rule: "effect", module: "a.nim")
+    let effectB = Row(rule: "effect", module: "b.nim")
     let poison = [Row(rule: "poison", module: "a.nim"), Row(rule: "poison", module: "b.nim")]
-    check poisonProblems(@[tags, funcs, poison[0], poison[1]]).len == 1   # b has no tags
-    check poisonProblems(@[tags, poison[0]]).len == 0
-    check poisonProblems(@[tags]).len == 1
-    check poisonProblems(@[funcs]).len == 1
-    check poisonProblems(@[tags, Row(rule: "tags", module: "c.nim"), poison[0]]).len == 1
+    check poisonProblems(@[tags, effect, poison[0]]).len == 0
+    check poisonProblems(@[tags, effect, effectB, poison[0], poison[1]]).len == 1   # b has no tags
+    check poisonProblems(@[tags, poison[0]]).len == 1                              # a has no effect
+    check poisonProblems(@[tags, effect]).len == 1                                 # a has no poison
+    check poisonProblems(@[effectB]).len == 1
+    check poisonProblems(@[tags, effect, Row(rule: "tags", module: "c.nim"), poison[0]]).len == 1
 
   test "the windd modules a test imports, over lines and lists":
     check windddImports("import std/os\nimport windd/plan\n") == @["plan"]
@@ -1980,56 +1888,6 @@ suite "the check policy's lints":
     check checksOffProblems("m.nim", "{.checks: off.}\n").len == 1
     check checksOffProblems("m.nim", "# {.push boundChecks: off.}\n").len == 0
     check checksOffProblems("m.nim", "{.push boundChecks: on.}\n").len == 0
-
-  test "a mutable global in a module fails: a top-level var, a global or threadvar pragma":
-    check globalVarProblems("m.nim", "var hits = 0\n").len == 1
-    check globalVarProblems("m.nim", "var hits = 0\r\n").len == 1
-    check globalVarProblems("m.nim", "var\n  a = 0\n").len == 1
-    check globalVarProblems("m.nim", "var hits {.threadvar.}: int\n").len == 1
-    check globalVarProblems("m.nim", "proc f() =\n  var n {.global.} = 0\n").len == 1
-    check globalVarProblems("m.nim", "let table = 1\nconst c = 2\n").len == 0
-    check globalVarProblems("m.nim", "proc f() =\n  var n = 0\n  n += 1\n").len == 0
-    check globalVarProblems("m.nim", "# var hits = 0\nvariant = 1\n").len == 0
-
-  test "a pure module's proc fails unless it is listed, exempt, or a noSideEffect iterator":
-    check routineProblems("m.nim", "func a(): int = 1\n", @[]).len == 0
-    check routineProblems("m.nim", "proc a(): int = 1\n", @["a"]).len == 0
-    check routineProblems("m.nim", "proc a*(): int = 1\n", @[]).len == 1
-    check routineProblems("m.nim", "proc `or`*(a, b: int): int = 1\n", @[]).len == 1
-    check routineProblems("m.nim", "proc `or`*(a, b: int): int = 1\n", @["`or`"]).len == 0
-    check routineProblems("m.nim", "proc a[T](x: T) = discard\r\n", @[]).len == 1
-    check routineProblems("m.nim", "iterator it*(): int {.noSideEffect.} =\n  yield 1\n", @[]).len == 0
-    check routineProblems("m.nim", "iterator it*(): int =\n  yield 1\n", @[]).len == 1
-    check routineProblems("m.nim", "  proc inner() = discard\n# proc a() = discard\n", @[]).len == 0
-    check routineProblems("help.nim", "proc buildHelp(): string = \"\"\n", @[]).len == 0
-    check routineProblems("m.nim", "proc buildHelp(): string = \"\"\n", @[]).len == 1
-    # an exempt entry whose proc is gone or became a func is stale
-    check routineProblems("help.nim", "func buildHelp(): string = \"\"\n", @[]).len == 1
-
-  test "a pure module's top-level statement fails unless it is a declaration or a compile-time check":
-    check topLevelProblems("m.nim", "echo \"x\"\n").len == 1
-    check topLevelProblems("m.nim", "discard f()\n").len == 1
-    check topLevelProblems("m.nim", "f()\r\n").len == 1
-    check topLevelProblems("m.nim", "letx = 1\n").len == 1
-    check topLevelProblems("m.nim", "staticFoo()\n").len == 1
-    check topLevelProblems("m.nim", "let a = 1\n]\n").len == 1
-    check topLevelProblems("m.nim", "let h = \"\"\"\nx\n\"\"\"\necho 1\n").len == 1
-    check topLevelProblems("m.nim", "import a\nimport b/[c, d]\nfrom a import x\nexport a\ninclude i\n").len == 0
-    check topLevelProblems("m.nim", "let x = f()\nconst c = 2\ntype\n  A = int\n").len == 0
-    check topLevelProblems("m.nim", "proc f() =\n  echo 1\nfunc g*(): int = 1\n").len == 0
-    check topLevelProblems("m.nim", "iterator it(): int =\n  yield 1\ntemplate t() = discard\nmacro m() = discard\n").len == 0
-    check topLevelProblems("m.nim", "when defined(x):\n  echo 1\n{.push raises: [].}\n{.pop.}\n").len == 0
-    check topLevelProblems("m.nim", "static: doAssert 1 == 1\nstatic:\n  doAssert true\nsdkLayout(T, f, 0, 4)  # c\n").len == 0
-    check topLevelProblems("m.nim", "let h = \"\"\"\necho 1\n\"\"\"\n# echo 2\n").len == 0
-    check topLevelProblems("m.nim", "let h = \"\"\"a\nb\n\"\"\"\r\n\r\n").len == 0
-
-  test "a funcExempt entry naming a module outside the poison rows fails":
-    var modules = funcExempt.mapIt(it.module)
-    check exemptModuleProblems(modules).len == 0
-    modules.keepItIf(it != "summary.nim")
-    let problems = exemptModuleProblems(modules)
-    check problems.len == 1
-    check "snprintf" in problems[0]
 
   test "a Nim config other than the root nim.cfg fails, in any directory":
     check strayConfigProblems(@["nim.cfg", "src/windd.nim", "tests/unit/t_x.nim"]).len == 0
@@ -2155,58 +2013,6 @@ suite "the rules hold on the real sources":
     for p in problems: echo p
     check problems.len == 0
 
-  test "no pure module holds a mutable global, and one added to a real source is found":
-    var checked = 0
-    for r in rows:
-      if r.rule != "poison": continue
-      inc checked
-      let source = readFile(repo / "src" / "windd" / r.module)
-      let problems = globalVarProblems(r.module, source)
-      for p in problems: echo p
-      check problems.len == 0
-      # the rule's mutant: the same source with a global appended is refused on that line
-      let mutant = globalVarProblems(r.module, source & "\nvar cfGlobal = 0\n")
-      check mutant.len == 1
-      check "cfGlobal" in mutant.join("\n")
-    check checked > 0
-
-  test "every routine of a pure module is a func in its row or named exempt, and a proc added to a real source is found":
-    var funcsOf = initTable[string, seq[string]]()
-    for r in rows:
-      if r.rule == "func": funcsOf.mgetOrPut(r.module, @[]).add r.funcs
-    var checked = 0
-    for r in rows:
-      if r.rule != "poison": continue
-      inc checked
-      let source = readFile(repo / "src" / "windd" / r.module)
-      let listed = funcsOf.getOrDefault(r.module)
-      let problems = routineProblems(r.module, source, listed)
-      for p in problems: echo p
-      check problems.len == 0
-      let mutant = routineProblems(r.module, source & "\nproc cfStray*() = discard\n", listed)
-      check mutant.len == 1
-      check "cfStray" in mutant.join("\n")
-    check checked > 0
-
-  test "no pure module holds a top-level statement, and one added to a real source is found":
-    var checked = 0
-    for r in rows:
-      if r.rule != "poison": continue
-      inc checked
-      let source = readFile(repo / "src" / "windd" / r.module)
-      let problems = topLevelProblems(r.module, source)
-      for p in problems: echo p
-      check problems.len == 0
-      let mutant = topLevelProblems(r.module, source & "\necho \"cfTop\"\n")
-      check mutant.len == 1
-      check "cfTop" in mutant.join("\n")
-    check checked > 0
-
-  test "every funcExempt entry names a poison module":
-    let problems = exemptModuleProblems(rows.filterIt(it.rule == "poison").mapIt(it.module))
-    for p in problems: echo p
-    check problems.len == 0
-
   test "the poison carriers hold the guard":
     for c in poisonCarriers:
       let source = readFile(repo / "src" / "windd" / c)
@@ -2238,13 +2044,9 @@ suite "the rules hold on the real sources":
     for r in rows:
       let source = readFile(repo / "src" / "windd" / r.module)
       if r.lint == "push":
-        let why = pushProblem(source, r.rule)
+        let why = pushProblem(source, pushPragma(r.rule))
         if why.len > 0: echo r.module, ": ", why
         check why.len == 0
-      elif r.funcs.len > 0:
-        let problems = funcProblems(source, r.funcs)
-        for p in problems: echo r.module, ": ", p
-        check problems.len == 0
       elif r.pragma.len > 0:
         let why = incProblem(source, readFile(repo / "src" / "windd" / (if r.rule == "warning": warningsInc else: strictInc)), r)
         if why.len > 0: echo r.module, ": ", why
@@ -2313,11 +2115,10 @@ suite "the rules hold on the real sources":
       let tree = copyTree("removed")
       var mutants: seq[Mutant]
       let stripped = case r.rule
-        of "func": withoutFuncs(source, r.funcs)
         of "poison": source        # the rule lives in the carriers
         of "init": withoutInit(source, r.initType)
         of "warning", "strict": source   # the rule lives in the include file
-        else: withoutRule(source, r.rule)
+        else: withoutRule(source, pushPragma(r.rule))
       writeFile(tree / "src" / "windd" / module, mutate(stripped, @[r], mutants, inserted = false))
       if r.rule == "poison":
         addBridge(tree)
@@ -2382,20 +2183,6 @@ suite "the rules hold on the real sources":
     writeFile(total / "src" / "windd" / releaserModule, releaserSource % totalRelease)
     mustPass.incl jobs.len
     jobs.add generateJob("the same kind with a total release accepted", total, releaserModule)
-
-  # routineProblems accepts a pure module's `iterator ... {.noSideEffect.}` because an
-  # iterator cannot be a func and the compiler holds that pragma: one that echoes is
-  # refused, and the same iterator without the echo compiles.
-  block iterators:
-    let refused = copyTree("iterator")
-    writeFile(refused / "src" / "windd" / iteratorModule, iteratorSource % "  echo \"x\"\n")
-    expected[jobs.len] = (iteratorModule, @[Mutant(id: "cfIter", expected: sideEffectText,
-                                                   first: 1, last: 3)])
-    jobs.add checkJob("a noSideEffect iterator that echoes refused", refused, iteratorModule, @[])
-    let quiet = copyTree("iteratorQuiet")
-    writeFile(quiet / "src" / "windd" / iteratorModule, iteratorSource % "")
-    mustPass.incl jobs.len
-    jobs.add checkJob("the same iterator without the echo accepted", quiet, iteratorModule, @[])
 
   # The kinds (RFC-0007 s12b): a find handle to the kind-erased close, and an event to
   # the file read, are each a type mismatch on their own line; with the distinctions

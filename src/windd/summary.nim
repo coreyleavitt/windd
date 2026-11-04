@@ -12,7 +12,7 @@ include "strict.inc"
 import std/[options, times]
 import operands, outcome
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 # Writes only `buf`. The compiler exempts every importc from the effect check, so
 # the noSideEffect states the fact; the funcs below are checked on their own bodies.

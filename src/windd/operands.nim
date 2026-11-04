@@ -17,7 +17,7 @@ import std/[options, strutils]
 import vendor/results
 import plan, probetypes, refusal
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   SizeError* = enum seInvalid, seOverflow
@@ -340,7 +340,7 @@ func buildSynopsis(): string =
       width += 1 + token.len
   result.add "\n       windd list\n       windd --help | --version"
 
-let usageSynopsis* = buildSynopsis()
+const usageSynopsis* = buildSynopsis()
 
 type FlagDoc* = tuple[name, example, text: string]
 

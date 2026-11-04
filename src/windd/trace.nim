@@ -11,7 +11,7 @@ include "strict.inc"
 import std/[options, strutils]
 import errors, openinfo, probetypes
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 func hex8(v: uint32): string = "0x" & toHex(BiggestInt(v), 8)
 

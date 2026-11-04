@@ -615,7 +615,7 @@ body  = "Kind 7 and kind 2, on the load-bearing property. Rule table row 2 (#L74
 [[slice]]
 id    = "w22"
 title = "Rule row 2 is held by the compiler: a noSideEffect push replaces the func rows and the hand-written routine, global and top-level lints"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Kind 7, and a correction of w13 and w20: those slices approximated by source-text parsing what Nim holds itself. Probed 2026-11-03 in the container (Nim 2.2.10): `{.push noSideEffect.}` rejects with 'can have side effects' an effectful proc, iterator, method, nested proc, closure and a proc a template declares, and rejects reading or writing any global var or let ('accesses global state'), {.global.} and {.threadvar.}; an importc stays exempt (fact o); a proc-typed parameter needs a noSideEffect type, which the push gives devdesc's BytesCall and WideCall because they are declared under it. Pushed on all 21 pure modules, only help.nim's buildHelp (#L67) failed, on usageSynopsis (operands.nim#L343) and acceptedOperands (help.nim#L30). No Nim mechanism checks module top-level statements (push, strictFuncs and strictEffects all leave a top-level echo accepted). Do: every pure module's push line becomes `{.push raises: [], tags: [], noSideEffect.}` (the module set is the poison rows); usageSynopsis, acceptedOperands and helpText become const and buildHelp a func; drop the now-redundant {.noSideEffect.} on plan.nim#L149's iterator; add `{.experimental: \"strictFuncs\".}` to strict.inc (all pure modules pass it once help is const; it adds refusal of mutation through a ref or ptr a parameter reaches). rules.list: the func rows and their func: name lists go; each pure module gets an effect row whose mutation puts an effectful call in the first proc body (the shape of the raises and tags rows), plus one row whose mutation adds a global var and a routine reading it, expecting 'accesses global state'. t_compile_rules: delete funcProblems, routineProblems, funcExempt, exemptModuleProblems, topLevelProblems, globalVarProblems and their tests and vectors, and pushProblem's placement and pop parse (the mutations prove placement: a push after the first body leaves the mutant accepted), keeping an exact-token check that the push line is present; the iterators block from w20 goes too (the effect rows prove iterators through plan.nim). help.nim#L40-L52's hand-written insertion sort in exitTable, justified as sort being generic over effects, becomes std/algorithm sort (probed: a func may call it with a func comparator). Rule row 2's cells: every routine of a pure module (proc, func, iterator, method, nested, closure, template-expanded) is noSideEffect by the module push, so it calls no effectful routine and reads or writes no global; not seen: importc bodies (the win32 wall is the poison row), and module top-level statements, which no Nim feature checks: the only one left is win32types' let, and review holds the rest. Red when removed: rules.list. Update CLAUDE.md and the RFC convention text wherever they describe func rows or the removed lints."
 
@@ -767,7 +767,7 @@ with a control that compiles), a named test, or review where no machine check ex
 | Rule | Slice | Enforced by | Red when removed |
 |---|---|---|---|
 | A raising proc in a `raises: []` module is rejected | s1, s5, s6 | Every build: release exe, seam exe and unit builds, because the push is in the source | rules.list |
-| A pure module has no side effect | s1, s7, s8 | Every build: `{.push tags: [].}` plus `func`, which the compiler checks (stdlib getEnv and file I/O carry tags). Neither sees an importc without a tags pragma (fact o): reaching win32 is the next row's. Three source-text lints hold the rest, in `t_compile_rules` only (no build runs them): no mutable global, every top-level proc or iterator is a func in its row or on the named exempt list, and every column-0 line is a declaration (no module-init statement such as an `echo`) | rules.list, the global-variable lint, the every-routine lint, and the top-level-statement lint |
+| A pure module has no side effect | s1, s7, s8, w22 | Every build: `{.push raises: [], tags: [], noSideEffect.}` on the module, so every routine of it (proc, func, iterator, method, nested, closure, template-expanded) calls no effectful routine and reads or writes no global; `strictFuncs` (strict.inc) adds refusal of mutation through a ref or ptr a parameter reaches. Not seen: importc bodies (the compiler exempts them, fact o; the win32 wall is the next row's), and module top-level statements, which no Nim feature checks: the only one left is win32types' `let`, and review holds the rest | rules.list (the `effect`, `global` and `strict` rows) |
 | A pure module does not reach win32 | s4 | Second layer, `nim check -d:winddPure` from `t_compile_rules` (test/CI only); the first layer is the row above | rules.list |
 | A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
 | `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |
@@ -1080,7 +1080,7 @@ gcsafe: fact m, evidenced), `alignedbuf.nim` (`newAlignedBuf`),
 throw) and 0002 (a lock-release path with no hidden exit).
 
 **A3 — purity made real (s1, s3, s4).** The primary rule is `{.push raises:
-[], tags: [].}` plus `func` on the pure set: stdlib `getEnv` and file I/O
+[], tags: [], noSideEffect.}` on the pure set (w22; it was `func`): stdlib `getEnv` and file I/O
 carry effect tags. An `importc` without a tags pragma passes both (fact o), so
 the poison import below is what keeps a pure module off win32. Four paths from modules
 claiming purity are not: `admit -> spelling -> wide -> win32`
@@ -1147,11 +1147,11 @@ mutations there, and runs `nim check` with the command line
 unmutated copy must pass. Each mutation asserts the expected message text and
 that the message's line falls inside the mutant's line range (fact t).
 Mutations bind to real code: the lint requires the push line before the
-first non-import declaration and no `{.pop.}`; the raises mutation inserts a
+first non-import declaration and no `{.pop.}` (w22: only that the push is present; the mutations prove placement); the raises mutation inserts a
 raise into the body of the first existing real proc with a body, as well as
 appending one; the tags mutation is a stdlib effect, `getEnv` (`echo` carries
-no tag, fact o), never an importc; func-listed rows name the pure functions and the
-lint rejects them declared as `proc`.
+no tag, fact o), never an importc; the effect and global rows put a call to a `.sideEffect` helper and a
+global read in a pure module, which noSideEffect refuses (w22).
 
 A completeness lint closes the loop: every `src/windd/*.nim` is in
 `rules.list` or in a named exempt list (`cli.nim`, `src/windd.nim`, the
@@ -1192,7 +1192,7 @@ mutant red (the three lines named `no message with ...`).
 
 **A4 — `func` on the pure set (s7, s8).** The pure functions named in the
 slices become `func`, so a side effect in them is a compile error (this
-needs strictFuncs off globally, hence per-module use). Blocker:
+w22 turned strictFuncs on in strict.inc, per module). Blocker:
 `summary.nim:12` `snprintf` is an `importc` without `noSideEffect`; drop it
 for `formatFloat` if every summary vector stays bit-exact, else mark it and
 move it to `win32.nim` or a `cstd.nim`. (s8: `formatFloat` is not bit-exact against `%.0f` and `%g`, so the call stays; `noSideEffect` on it changes nothing the compiler checks, a func calling the importc compiles marked or not, so only the funcs' own bodies are proven.) `compose` (a proc in `plan.nim:112`)

@@ -9,7 +9,7 @@ include "strict.inc"
 import std/[options, strutils]
 import errors
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   PlannedRfc* = enum

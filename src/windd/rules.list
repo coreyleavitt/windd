@@ -6,54 +6,41 @@
 # rule | module | defines | lint | mutation | expected-message
 raises | plan.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | plan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | plan.nim | - | func:roundUp,floorTo,ceilTo,skew,rebase,overlapsAhead,finalEof,windowBytes,windowAt,scheduleNeeds,plan,skipWarning,at,compose | effect | can have side effects
 raises | admit.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | admit.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | admit.nim | - | func:refusedBySpelling,deviceTargetRefusal,streamsRefusal,admitSource,admitTarget | effect | can have side effects
 raises | refusal.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | refusal.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | refusal.nim | - | func:missingOperand,refusal,aboutSide,emptyTargetNote,openingTarget,featureWords,render | effect | can have side effects
 raises | probetypes.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | probetypes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | probetypes.nim | - | func:targetPin | effect | can have side effects
 raises | openinfo.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | openinfo.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | tracewriter.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | operands.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | operands.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | operands.nim | - | func:parse,plannedOf,plannedSpellings,parseGnuSize,mulOver,parseTerm,usageErr,refusalErr,parseNumber,mulBytes | effect | can have side effects
 raises | stopwait.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | setback.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | errors.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | errors.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | errors.nim | - | func:exitCode,internalErrorMessage,failureClass,copyClass,badArgumentMsg,tidyMessage,`$` | effect | can have side effects
 raises | identity.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | identity.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | identity.nim | - | func:streamOf,indexIdentity,known,unverifiable,sourceName,sameFile,sameIdentity | effect | can have side effects
 raises | outcome.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | outcome.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | summary.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | summary.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | summary.nim | - | func:cFormat,suffix,humanReadable,humanIec,abbreviationLacksPrefix,records,transferLine,render | effect | can have side effects
 raises | progress.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | progress.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | progress.nim | - | func:intervalFromMs,initProgress,due,tick,finish | effect | can have side effects
 raises | help.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | help.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | help.nim | - | func:operandDocs,render,exitTable | effect | can have side effects
 raises | devdesc.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | devdesc.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | layout.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | layout.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | devdesc.nim | - | func:deviceTypeClass,isCdromType,isDiskType,u32At,i64At,validBytes,declaredBytes,stringOffset,asciiAt,parseDeviceDescriptor,parseAccessAlignment,parseAdapterDescriptor,parseProperty,parseGeometryEx,partitionAt,parsePartitionInfo,parseDriveLayout,parseDiskExtents,boundedTo,deviceMaxTransfer,dwordBound | effect | can have side effects
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | inventory.nim | - | func:partitionLinkName,volumeLinkName,extentsByPartition,diskSpelling,volumeGuid,volumeSpelling,clean,cut,sizeText,unitText,limitText,reason,`$`,refusedProblem,openProblem,cell,diskCells,clip,extentsOn,otherDisks,render | effect | can have side effects
 raises | spelling.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | spelling.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | trace.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | trace.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | trace.nim | - | func:hex8,traceValue,render | effect | can have side effects
 raises | version.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | seam.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | nobuf.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -67,20 +54,16 @@ raises | faults.nim | winddNobufSeam | push | raise | can raise an unlisted exce
 raises | interrupt.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | openplan.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | openplan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | openplan.nim | - | func:streamBase,sourcePlan,devicePlan,probePlan,writePlan,targetPlan,reopenPinned,openFlags,opened,failed,has,asks,says,next,afterInfo | effect | can have side effects
 raises | output.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | probe.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | wide.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32types.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | win32types.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | win32types.nim | - | func:ctlCode,waitable,`or` | effect | can have side effects
 raises | wincodes.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | wincodes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | wincodes.nim | - | func:ntFailed,ntOk,ntAnswers,`==`,`$` | effect | can have side effects
 raises | units.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | units.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
-func | units.nim | - | func:toUnit,`+`,`-`,`mod`,`div`,`==`,`<`,`<=`,min,max,`$` | effect | can have side effects
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | elevation.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -90,6 +73,28 @@ raises | win32inventory.nim | - | push | raise | can raise an unlisted exception
 raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32own.nim | - | push | raise | can raise an unlisted exception: ref IOError
 
+effect | plan.nim | - | push | effect | can have side effects
+effect | admit.nim | - | push | effect | can have side effects
+effect | refusal.nim | - | push | effect | can have side effects
+effect | probetypes.nim | - | push | effect | can have side effects
+effect | openinfo.nim | - | push | effect | can have side effects
+effect | operands.nim | - | push | effect | can have side effects
+effect | errors.nim | - | push | effect | can have side effects
+effect | identity.nim | - | push | effect | can have side effects
+effect | outcome.nim | - | push | effect | can have side effects
+effect | summary.nim | - | push | effect | can have side effects
+effect | progress.nim | - | push | effect | can have side effects
+effect | help.nim | - | push | effect | can have side effects
+effect | devdesc.nim | - | push | effect | can have side effects
+effect | layout.nim | - | push | effect | can have side effects
+effect | inventory.nim | - | push | effect | can have side effects
+effect | spelling.nim | - | push | effect | can have side effects
+effect | trace.nim | - | push | effect | can have side effects
+effect | openplan.nim | - | push | effect | can have side effects
+effect | win32types.nim | - | push | effect | can have side effects
+effect | wincodes.nim | - | push | effect | can have side effects
+effect | units.nim | - | push | effect | can have side effects
+global | plan.nim | - | push | global | accesses global state
 # A pure module (a tags row) reaches no Win32: nim check -d:winddPure, with win32.nim and
 # wide.nim refusing that define. The rows are exactly the tags rows' modules (t_compile_rules).
 poison | plan.nim | winddPure | pure | import | impure import in a pure module
@@ -136,43 +141,64 @@ warning | nobuf.nim | - | warn:UnusedImport | warn | [UnusedImport]
 # rows' modules, both analyses each.
 strict | plan.nim | - | strict:strictDefs | strict | [Uninit]
 strict | plan.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | plan.nim | - | strict:strictFuncs | strict | can have side effects
 strict | admit.nim | - | strict:strictDefs | strict | [Uninit]
 strict | admit.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | admit.nim | - | strict:strictFuncs | strict | can have side effects
 strict | refusal.nim | - | strict:strictDefs | strict | [Uninit]
 strict | refusal.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | refusal.nim | - | strict:strictFuncs | strict | can have side effects
 strict | probetypes.nim | - | strict:strictDefs | strict | [Uninit]
 strict | probetypes.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | probetypes.nim | - | strict:strictFuncs | strict | can have side effects
 strict | openinfo.nim | - | strict:strictDefs | strict | [Uninit]
 strict | openinfo.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | openinfo.nim | - | strict:strictFuncs | strict | can have side effects
 strict | operands.nim | - | strict:strictDefs | strict | [Uninit]
 strict | operands.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | operands.nim | - | strict:strictFuncs | strict | can have side effects
 strict | errors.nim | - | strict:strictDefs | strict | [Uninit]
 strict | errors.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | errors.nim | - | strict:strictFuncs | strict | can have side effects
 strict | identity.nim | - | strict:strictDefs | strict | [Uninit]
 strict | identity.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | identity.nim | - | strict:strictFuncs | strict | can have side effects
 strict | outcome.nim | - | strict:strictDefs | strict | [Uninit]
 strict | outcome.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | outcome.nim | - | strict:strictFuncs | strict | can have side effects
 strict | summary.nim | - | strict:strictDefs | strict | [Uninit]
 strict | summary.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | summary.nim | - | strict:strictFuncs | strict | can have side effects
 strict | progress.nim | - | strict:strictDefs | strict | [Uninit]
 strict | progress.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | progress.nim | - | strict:strictFuncs | strict | can have side effects
 strict | help.nim | - | strict:strictDefs | strict | [Uninit]
 strict | help.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | help.nim | - | strict:strictFuncs | strict | can have side effects
 strict | devdesc.nim | - | strict:strictDefs | strict | [Uninit]
 strict | devdesc.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | devdesc.nim | - | strict:strictFuncs | strict | can have side effects
 strict | layout.nim | - | strict:strictDefs | strict | [Uninit]
 strict | layout.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | layout.nim | - | strict:strictFuncs | strict | can have side effects
 strict | inventory.nim | - | strict:strictDefs | strict | [Uninit]
 strict | inventory.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | inventory.nim | - | strict:strictFuncs | strict | can have side effects
 strict | spelling.nim | - | strict:strictDefs | strict | [Uninit]
 strict | spelling.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | spelling.nim | - | strict:strictFuncs | strict | can have side effects
 strict | trace.nim | - | strict:strictDefs | strict | [Uninit]
 strict | trace.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | trace.nim | - | strict:strictFuncs | strict | can have side effects
 strict | openplan.nim | - | strict:strictDefs | strict | [Uninit]
 strict | openplan.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | openplan.nim | - | strict:strictFuncs | strict | can have side effects
 strict | win32types.nim | - | strict:strictDefs | strict | [Uninit]
 strict | win32types.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | win32types.nim | - | strict:strictFuncs | strict | can have side effects
 strict | wincodes.nim | - | strict:strictDefs | strict | [Uninit]
 strict | wincodes.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | wincodes.nim | - | strict:strictFuncs | strict | can have side effects
 strict | units.nim | - | strict:strictDefs | strict | [Uninit]
 strict | units.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | units.nim | - | strict:strictFuncs | strict | can have side effects

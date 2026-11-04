@@ -8,7 +8,7 @@ import vendor/results
 import openinfo, refusal, units
 export units
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 const maxTransferSize* = 1 shl 40   ## the largest window a caller may ask for
 
@@ -146,7 +146,7 @@ func windowAt(p: CopyPlan; wd: Pos[spDst]): Transfer =
              srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
              tailMerge: tail, payload: payload)
 
-iterator transfers*(p: CopyPlan): Transfer {.noSideEffect.} =
+iterator transfers*(p: CopyPlan): Transfer =
   if p.len > 0:
     let b = ceilTo(p.dstOff + p.len, p.unit)
     var wd = floorTo(p.dstOff, p.unit)

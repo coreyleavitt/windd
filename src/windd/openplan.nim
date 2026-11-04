@@ -11,7 +11,7 @@ import std/[options, strutils]
 import vendor/results
 import errors, identity, openinfo, probetypes, refusal, win32types
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   ExpectKind* = enum

@@ -6,7 +6,7 @@
 include "warnings.inc"
 include "strict.inc"
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   DWORD* = uint32
@@ -398,8 +398,6 @@ const DUPLICATE_SAME_ACCESS* = 0x2'u32
 
 func waitable*(e: EventHandle): Waitable = Waitable(e)
   ## The explicit view of an event as what a wait takes.
-
-type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}
 
 const
   CTRL_C_EVENT* = 0'u32

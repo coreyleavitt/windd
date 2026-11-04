@@ -14,7 +14,7 @@ include "strict.inc"
 
 import std/options
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   Unit* = distinct int

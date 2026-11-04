@@ -164,6 +164,10 @@ proc duplicateHandle*(srcProcess: ProcessHandle; src: ThreadHandle;
                       access: DWORD; inherit: int32; options: DWORD): int32
   {.importc: "DuplicateHandle".}
 
+# The handler runs on a thread the system creates and has side effects, so the type lives
+# here and not in the pure win32types, whose noSideEffect push would make it a noSideEffect proc type.
+type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}
+
 proc setConsoleCtrlHandler*(handler: CtrlHandler; add: int32): int32
   {.importc: "SetConsoleCtrlHandler".}
 

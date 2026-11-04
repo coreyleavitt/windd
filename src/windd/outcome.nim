@@ -8,7 +8,7 @@ include "strict.inc"
 import errors
 export errors.Ending, errors.EndingKind, errors.stoppedEnd, errors.failedEnd
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   Outcome* = object

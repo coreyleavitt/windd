@@ -66,7 +66,7 @@ import std/[algorithm, options, strutils]
 from std/unicode import runeLen, runeSubStr
 import errors, openinfo, summary, units
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   BusType* = enum

@@ -9,7 +9,7 @@ include "strict.inc"
 import std/options
 import identity
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   ObjectKind* = enum

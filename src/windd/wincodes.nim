@@ -7,7 +7,7 @@
 include "warnings.inc"
 include "strict.inc"
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   Win32Code* = distinct uint32

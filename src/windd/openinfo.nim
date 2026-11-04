@@ -10,7 +10,7 @@ import std/options
 import errors, identity, units
 export errors, identity, units
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   Cap* = enum cRead, cWrite, cResize

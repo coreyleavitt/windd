@@ -7,7 +7,7 @@ import std/[options, strutils]
 import wincodes
 export wincodes
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   IoOp* = enum opOpen, opRead, opWrite, opSetEof, opFlush, opAlloc

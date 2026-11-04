@@ -14,7 +14,7 @@ import vendor/results
 import errors, inventory, layout, units, wincodes
 from win32types import sdkLayout, StorageProperty, spDevice, spAdapter
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 # ---- device types (FILE_DEVICE_*) ----
 

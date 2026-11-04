@@ -7,7 +7,7 @@ include "strict.inc"
 
 import std/strutils
 
-{.push raises: [], tags: [].}
+{.push raises: [], tags: [], noSideEffect.}
 
 type
   IdSource* = enum

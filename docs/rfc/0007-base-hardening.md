@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0007"
 title      = "RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land"
-state      = "in-progress"
+state      = "implemented"
 profile    = "rfc-flow@6"
 wiring     = "proven"
 review     = "floor"

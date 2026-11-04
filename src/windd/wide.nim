@@ -43,18 +43,26 @@ proc fromWideStrict*(w: openArray[uint16]): Option[string] =
 proc wideLen(p: ptr UncheckedArray[uint16]): int =
   while p[result] != 0: inc result
 
-proc commandLineArgs*(): Result[seq[string], int] =
-  ## The arguments after the program name, split by CommandLineToArgvW from
-  ## the process's UTF-16 command line, so Unicode is exact and quoting
-  ## follows the Windows backslash-quote rule. An argument that is not valid
-  ## UTF-16 is an error carrying its 1-based position: it cannot be
-  ## represented, and a lossy copy would name some other file.
-  var argc: int32
-  let argv = commandLineToArgvW(getCommandLineW(), addr argc)
-  if argv == nil: return ok(newSeq[string]())
+type
+  ArgvPtr* = ptr UncheckedArray[ptr UncheckedArray[uint16]]
+  ArgsFailureKind* = enum
+    afBadArgument     ## an argument is not valid UTF-16: `position` names it
+    afNoCommandLine   ## CommandLineToArgvW failed: `code` is its GetLastError
+  ArgsFailure* = object
+    kind*: ArgsFailureKind
+    position*: int        ## 1-based; afBadArgument only
+    code*: Win32Code      ## afNoCommandLine only
+
+proc argsFromArgv*(argv: ArgvPtr; argc: int; code: Win32Code): Result[seq[string], ArgsFailure] =
+  ## The arguments after the program name in a CommandLineToArgvW result. A nil
+  ## `argv` is that call failing (`code` is its error), never an empty command
+  ## line: the program name is always there. An argument that is not valid
+  ## UTF-16 is an error carrying its 1-based position.
+  if argv == nil:
+    return err(ArgsFailure(kind: afNoCommandLine, code: code))
   var args: seq[string]
   var bad = 0
-  for i in 1 ..< int(argc):
+  for i in 1 ..< argc:
     let p = argv[i]
     let a = fromWideStrict(p.toOpenArray(0, wideLen(p) - 1))
     if a.isNone:
@@ -62,7 +70,17 @@ proc commandLineArgs*(): Result[seq[string], int] =
       break
     args.add a.get
   discard localFree(argv)
-  if bad > 0: err(bad) else: ok(args)
+  if bad > 0: err(ArgsFailure(kind: afBadArgument, position: bad)) else: ok(args)
+
+proc commandLineArgs*(): Result[seq[string], ArgsFailure] =
+  ## The arguments after the program name, split by CommandLineToArgvW from
+  ## the process's UTF-16 command line, so Unicode is exact and quoting
+  ## follows the Windows backslash-quote rule. An argument that is not valid
+  ## UTF-16 cannot be represented, and a lossy copy would name some other file.
+  var argc: int32
+  let argv = commandLineToArgvW(getCommandLineW(), addr argc)
+  let code = if argv == nil: Win32Code(getLastErrorRaw()) else: Win32Code(0)
+  argsFromArgv(argv, int(argc), code)
 
 const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
 

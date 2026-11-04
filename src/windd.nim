@@ -15,7 +15,14 @@ when isMainModule:
   # shell, is exit 6, and the handler thread is still released.
   try:
     let args = commandLineArgs()
-    code = if args.isErr: usageExit(args.error) else: runCli(args.get, phase)
+    if args.isOk:
+      code = runCli(args.get, phase)
+    elif args.error.kind == afBadArgument:
+      code = usageExit(args.error.position)
+    else:
+      say(sErr, internalErrorMessage("reading the command line failed: " &
+                                     systemCause(args.error.code).text, phase))
+      code = exitCode(ecInternal)
   except Exception as e:
     try:
       say(sErr, internalErrorMessage(e.msg, phase))

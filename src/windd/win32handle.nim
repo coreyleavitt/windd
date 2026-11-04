@@ -64,6 +64,11 @@ proc settled*(h: WinFileHandle; iosb: var IoStatusBlock; status: NtStatus;
   ## still waits for it. A request that completes despite the cancel is its
   ## status; only one the cancel aborted is the stop. A cancel with no stop up
   ## is a status like any other, for the caller.
+  ##
+  ## Precondition: this query is the only I/O in flight on `h`. An Nt query has
+  ## no OVERLAPPED to name, so the cancel is CancelIoEx(h, nil), which cancels
+  ## every I/O on the handle; the callers (the open and the classifier) hold a
+  ## handle no transfer has been issued on.
   var waited = Answer[void].ok()
   var final = status
   if status == STATUS_PENDING:
@@ -141,6 +146,17 @@ proc ntQueryInfo*[T](h: WinFileHandle; stop: StopSignal): Answer[Result[T, Cause
     if ntAnswers(s, T is FileFsAttributeInfo): answered(info)
     else: failed(ntCause(what, s))
 
+const maxNameBytes* = 65534
+  ## An NT path is at most 32767 UTF-16 units. A FileNameLength above it is a
+  ## redirector's claim, not a name, and is never sized for.
+
+proc retryNameBuffer*(nameLength: uint32): Option[int] =
+  ## The buffer size for asking the name query again after STATUS_BUFFER_OVERFLOW
+  ## reported `nameLength` bytes of name: the name and its header; none above
+  ## the NT path limit.
+  if nameLength > uint32(maxNameBytes): none(int)
+  else: some(int(nameLength) + offsetOf(FileNameInfo, fileName))
+
 proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdentity]] =
   ## FileIdInfo, else the 64-bit file index of GetFileInformationByHandle, plus
   ## the stream the handle was opened on; none when neither query answers. A
@@ -154,7 +170,11 @@ proc queryIdentity*(h: WinFileHandle; stop: StopSignal): Answer[Option[FileIdent
   var nameStatus = ?ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),
                                 FileNameInformationClass, stop)
   if nameStatus == STATUS_BUFFER_OVERFLOW:
-    let need = int(fileNameLength(buf)) + offsetOf(FileNameInfo, fileName)
+    let sized = retryNameBuffer(fileNameLength(buf))
+    # A name longer than any path is not retried for: the stream cannot be told,
+    # so the identity is unverifiable rather than one that omits the stream.
+    if sized.isNone: return ok(none(FileIdentity))
+    let need = sized.get
     if need > buf.len:
       buf = newSeq[byte](need)
       nameStatus = ?ntQueryFile(h, iosb, addr buf[0], uint32(buf.len),

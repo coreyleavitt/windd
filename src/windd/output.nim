@@ -27,6 +27,25 @@ proc writeAllBytes(h: StdHandle; p: pointer; len: int) =
       return
     done += int(n)
 
+const consoleChunk = 8192
+  ## UTF-16 units per WriteConsoleW call: the console refuses a very large single
+  ## write, and a call may write fewer than asked, so the loop below goes on from
+  ## the count it is given.
+
+proc writeAllConsole(h: StdHandle; w: openArray[uint16]; len: int) =
+  ## The first `len` units of `w`, in as many calls as it takes, stopping at the
+  ## first failure or zero-length write as `writeAllBytes` does. A chunk never
+  ## ends between the halves of a surrogate pair.
+  var done = 0
+  while done < len:
+    var chunk = min(len - done, consoleChunk)
+    if chunk > 1 and w[done + chunk - 1] in 0xD800'u16 .. 0xDBFF'u16:
+      dec chunk
+    var n: DWORD
+    if writeConsoleW(h, unsafeAddr w[done], DWORD(chunk), addr n, nil) == 0 or n == 0:
+      return
+    done += int(n)
+
 proc emit*(s: Stream; text: string) =
   ## Writes text exactly as given, as one call.
   if text.len == 0: return
@@ -35,9 +54,8 @@ proc emit*(s: Stream; text: string) =
   var mode: DWORD
   if getConsoleMode(h, addr mode) != 0:
     let w = toWide(text)
-    var n: DWORD
     # The trailing NUL toWide appends is not written.
-    discard writeConsoleW(h, unsafeAddr w[0], DWORD(w.len - 1), addr n, nil)
+    writeAllConsole(h, w, w.len - 1)
   else:
     writeAllBytes(h, unsafeAddr text[0], text.len)
 

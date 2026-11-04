@@ -57,3 +57,13 @@ suite "sectorSize and adapterMaxTransfer fall back when the device does not answ
     var buf: array[64, byte]
     check queryProperty(h, spAdapter, buf).isErr
     check callBytes(h, Ioctl[void, ReplyBytes](IOCTL_DISK_GET_LENGTH_INFO), buf).isErr
+
+suite "an empty reply buffer (L14)":
+  test "is a driver refusal, not an index Defect, on both forms":
+    let h = openPlain("emptybuf")
+    doAssert pointer(h) != invalidHandleValue
+    defer: discard closeHandle(h)
+    var empty: seq[byte]
+    check callBytes(h, Ioctl[void, ReplyBytes](IOCTL_DISK_GET_LENGTH_INFO), empty).isErr
+    check callBytes(h, Ioctl[StoragePropertyQuery, ReplyBytes](IOCTL_STORAGE_QUERY_PROPERTY),
+                    StoragePropertyQuery(propertyId: uint32(spAdapter)), empty, noStop()).get.isErr

@@ -135,3 +135,17 @@ suite "N overlapped records on one handle":
 
 # The scratch directory does not outlive the run.
 removeTree(getTempDir() / "windd-r1h2")
+
+suite "the end-of-file code and the transfer length (L12, L13)":
+  test "ERROR_HANDLE_EOF ends a read and fails a write":
+    check readsToEnd(ioRead, errHandleEof)
+    check not readsToEnd(ioWrite, errHandleEof)
+    check not readsToEnd(ioRead, cancelled)
+
+  test "a length that fits a DWORD passes, one that does not is a Defect":
+    check dwordLen(0) == 0
+    check dwordLen(int(high(uint32))) == high(uint32)
+    expect AssertionDefect:
+      discard dwordLen(int(high(uint32)) + 1)
+    expect AssertionDefect:
+      discard dwordLen(-1)

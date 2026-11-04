@@ -102,14 +102,19 @@ proc call*[O: not ReplyBytes](h: WinFileHandle; c: Ioctl[void, O];
 # The code still carries its input type, so the pairing is checked as it is for
 # `call`; `I = void` is a code that takes none.
 
+proc bytesAt(buf: openArray[byte]): pointer =
+  ## The address the driver is given for a reply buffer: nil for an empty one,
+  ## which has no first element to take the address of.
+  if buf.len == 0: nil else: unsafeAddr buf[0]
+
 proc callBytes*(h: WinFileHandle; c: Ioctl[void, ReplyBytes]; buf: var openArray[byte];
                 stop: StopSignal): Called[int] =
-  ioctl(h, uint32(c), nil, 0, addr buf[0], buf.len, stop)
+  ioctl(h, uint32(c), nil, 0, bytesAt(buf), buf.len, stop)
 
 proc callBytes*[I: not void](h: WinFileHandle; c: Ioctl[I, ReplyBytes]; input: I;
                              buf: var openArray[byte]; stop: StopSignal): Called[int] =
   var arg = input
-  ioctl(h, uint32(c), addr arg, sizeof I, addr buf[0], buf.len, stop)
+  ioctl(h, uint32(c), addr arg, sizeof I, bytesAt(buf), buf.len, stop)
 
 const ioctlQueryProperty = Ioctl[StoragePropertyQuery, ReplyBytes](IOCTL_STORAGE_QUERY_PROPERTY)
 

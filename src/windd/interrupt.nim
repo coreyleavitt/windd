@@ -58,7 +58,10 @@ var state: Interrupt
 const closeWaitMs = 4500'u32
   ## CTRL_CLOSE_EVENT: the system terminates the process about five seconds after
   ## the handler is called (SetConsoleCtrlHandler / HandlerRoutine documentation),
-  ## so the wait stays below that. The other events wait without a bound.
+  ## so the wait stays below that. The other events wait without a bound. The
+  ## wait is what the handler holds back: on return the system ends the process
+  ## at once, so a flush that runs past this bound is cut by the system, not
+  ## completed (the guarantee is "the flush if it finishes in time").
 
 const cancelPeriodMs = 50'u32
   ## How often a press that is waiting for the main thread repeats its cancel.

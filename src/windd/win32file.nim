@@ -254,7 +254,11 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
 
 proc verifyIsFile(h: WinFileHandle; role: Role; spelling: string; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified
-  ## again, and must still be a file.
+  ## again, and must still be a file. "File" here is what the OS answers: a raw
+  ## disk, volume or partition handle has no file name and no standard
+  ## information. No further query separates a raw device from a file on the
+  ## same handle: the device type and GetFileType say disk for both, so a
+  ## second check of that kind would add no evidence.
   let now = ?reclassify(h, role, stop)
   if now.isErr: return failed(fatal(now.error))
   if now.get.kind != obFile:

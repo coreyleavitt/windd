@@ -1019,7 +1019,10 @@ allocation, the final length fix and the flush are never cancelled, so an
 `ERROR_OPERATION_ABORTED` there, with or without a stop pressed, is an ordinary
 I/O error (exit 3). The
 handler runs on its own thread and blocks until the main thread is done, which
-for `CTRL_CLOSE_EVENT` is bounded by the system's roughly five-second limit. A
+for `CTRL_CLOSE_EVENT` is bounded by the system's roughly five-second limit (the
+handler waits at most 4.5 s and then returns, after which the system ends the
+process, so a flush still running then is cut off: the orderly stop holds for a
+close only if it finishes in time). A
 second press while the first is still being handled returns FALSE at once, so
 the default handler terminates the process: the operator's explicit override of
 an orderly stop that is taking too long. If the finishing write fails, exit 3

@@ -1,6 +1,7 @@
 ## F34: UTF-16 that is not valid is refused, never turned into U+FFFD.
 
 import std/[options, unittest]
+import vendor/results
 import windd/[errors, wide]
 
 suite "strict UTF-16 to UTF-8":
@@ -20,3 +21,10 @@ suite "strict UTF-16 to UTF-8":
 suite "bad argument message":
   test "names the 1-based position":
     check badArgumentMsg(2) == "argument 2 is not valid Unicode (unpaired surrogate)"
+
+suite "command line split":
+  test "a failed CommandLineToArgvW is a failure carrying its code, not no arguments":
+    let r = argsFromArgv(nil, 0, Win32Code(8))
+    check r.isErr
+    check r.error.kind == afNoCommandLine
+    check r.error.code == Win32Code(8)

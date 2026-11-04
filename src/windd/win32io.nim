@@ -36,6 +36,20 @@ proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
   w.setWake(waitable(borrow(w.ev)))
   Result[Io, WinddError].ok(Io(w))
 
+func readsToEnd*(kind: IoKind; code: Win32Code): bool =
+  ## ERROR_HANDLE_EOF is a read past the end of the file: a 0-byte success. A
+  ## write has no end to reach, so the same code on one is the failure it says.
+  kind == ioRead and code == errHandleEof
+
+proc dwordLen*(len: int): DWORD =
+  ## The length ReadFile and WriteFile take. A transfer is at most `dwordBound`
+  ## bytes (the file and device adapters' maxTransfer), which fits a DWORD; a
+  ## length outside it is the caller's broken invariant, a Defect here and not
+  ## a silent truncation.
+  doAssert len >= 0 and int64(len) <= int64(high(uint32)),
+    "a transfer length does not fit a DWORD: " & $len
+  DWORD(len)
+
 proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io;
                    rq: Xfer): Started =
   ## Re-arm the record (new offset, length, buffer and kind; the kernel's
@@ -47,15 +61,15 @@ proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io;
   w.ov.offset = uint32(rq.off and 0xFFFFFFFF'i64)
   w.ov.offsetHigh = uint32(rq.off shr 32)
   let done =
-    if rq.kind == ioRead: readFile(h, rq.buf, DWORD(rq.len), nil, addr w.ov)
-    else: writeFile(h, rq.buf, DWORD(rq.len), nil, addr w.ov)
+    if rq.kind == ioRead: readFile(h, rq.buf, dwordLen(rq.len), nil, addr w.ov)
+    else: writeFile(h, rq.buf, dwordLen(rq.len), nil, addr w.ov)
   if done != 0:
     return stDone                    # completed at issue; finish reads the count
   let code = lastError()
   if code == errIoPending:
     return stPending
   # Refused at issue: settled now, so finish has nothing to wait for.
-  if code == errHandleEof:
+  if readsToEnd(rq.kind, code):
     io.settle(IoResult.ok(0))
   else:
     io.settle(IoResult.err(inContext(code, if rq.kind == ioRead: opRead else: opWrite,
@@ -73,7 +87,7 @@ proc finishWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io): Res
   var code = Win32Code(0)
   if getOverlappedResult(h, addr w.ov, addr n, 1) == 0:
     code = lastError()
-  if code == errHandleEof:
+  if readsToEnd(io.kind, code):
     return io.settle(IoResult.ok(0))
   if code != Win32Code(0):
     return io.settle(IoResult.err(inContext(code, if io.kind == ioRead: opRead else: opWrite,

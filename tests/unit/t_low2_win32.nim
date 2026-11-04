@@ -141,6 +141,16 @@ suite "queryIdentity keeps the stream of a very long name (F35, F70)":
     check id.get.isSome
     check id.get.get.stream == "str"
 
+suite "the name retry is sized by a capped length (L11)":
+  test "a name within the NT path limit gets its length plus the header":
+    check retryNameBuffer(2000).get == 2000 + offsetOf(FileNameInfo, fileName)
+    check retryNameBuffer(uint32(maxNameBytes)).isSome
+    check maxNameBytes == 2 * 32767
+
+  test "a length above the limit is not sized for, however large":
+    check retryNameBuffer(uint32(maxNameBytes) + 1).isNone
+    check retryNameBuffer(0xFFFFFFFF'u32).isNone
+
 suite "setInfoEx sets a structure by its own class, beside getInfoEx":
   proc scratch(): string =
     getTempDir().replace('/', '\\') & "windd-setinfo-" & $getCurrentProcessId()

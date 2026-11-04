@@ -68,18 +68,18 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L7 | liveness | plan.nim:230-231; openinfo.nim:81 | wNoLength and the unbounded source arm have no product producer (stdin is RFC-0006). | open |
 | L8 | liveness | t_compile_rules.nim:1068-1085 | DoD item 2's build-flag equivalence is a text match on container.ps1, not the flags nim ran with. | fixed (narrowed: the container-exported WINDD_BUILD_FLAGS and nim.cfg are compiled against a static canary in t_compile_rules; the release-vs-seam difference stays a text match, stated in DoD 2) |
 | L9 | liveness | src/windd/interrupt.nim:73 | cancelRounds* is exported for tests only. | open |
-| L10 | win32 | src/windd/wide.nim:54 | CommandLineToArgvW returning nil reads as no arguments. | open |
-| L11 | win32, security | src/windd/win32handle.nim:157-160 | queryIdentity sizes its retry from FileNameLength with no cap (a hostile redirector can ask for 4 GiB). | open |
-| L12 | win32 | src/windd/win32io.nim:47-50 | DWORD(len) rests on the caller's dwordBound invariant. | open |
-| L13 | win32 | win32io.nim:58, :76-77 | ERROR_HANDLE_EOF maps to a 0-byte success for writes too. | open |
-| L14 | win32 | src/windd/devquery.nim:107,112 | addr buf[0] on an empty openArray. | open |
-| L15 | win32 | src/windd/win32handle.nim:40 | cancelIoEx(h, nil) cancels every I/O on the handle; settled's precondition is unstated. | open |
-| L16 | win32 | src/windd/output.nim:40 | One WriteConsoleW call, result ignored; long text can be cut. | open |
-| L17 | win32 | src/windd/interrupt.nim:117-119 | CTRL_CLOSE_EVENT: returning TRUE lets the system end the process before main's flush. | open |
+| L10 | win32 | src/windd/wide.nim:54 | CommandLineToArgvW returning nil reads as no arguments. | fixed (t_wide: argsFromArgv(nil) is afNoCommandLine with the code; main exits 6 with the message) |
+| L11 | win32, security | src/windd/win32handle.nim:157-160 | queryIdentity sizes its retry from FileNameLength with no cap (a hostile redirector can ask for 4 GiB). | fixed (t_low2_win32: retryNameBuffer is none above 65534 bytes; the identity is then unverifiable) |
+| L12 | win32 | src/windd/win32io.nim:47-50 | DWORD(len) rests on the caller's dwordBound invariant. | fixed (t_overlapped: dwordLen is a named Defect outside a DWORD) |
+| L13 | win32 | win32io.nim:58, :76-77 | ERROR_HANDLE_EOF maps to a 0-byte success for writes too. | fixed (t_overlapped: readsToEnd is true for a read only) |
+| L14 | win32 | src/windd/devquery.nim:107,112 | addr buf[0] on an empty openArray. | fixed (t_devquery_fallbacks: an empty buffer is a refusal on both callBytes forms) |
+| L15 | win32 | src/windd/win32handle.nim:40 | cancelIoEx(h, nil) cancels every I/O on the handle; settled's precondition is unstated. | fixed (narrowed: settled states its precondition, one operation in flight on the handle) |
+| L16 | win32 | src/windd/output.nim:40 | One WriteConsoleW call, result ignored; long text can be cut. | fixed (writeAllConsole loops until all units are written or a call fails; no console in the container to show it) |
+| L17 | win32 | src/windd/interrupt.nim:117-119 | CTRL_CLOSE_EVENT: returning TRUE lets the system end the process before main's flush. | fixed (narrowed: the handler waits at most 4.5 s and the system then ends the process; comment and RFC-0001 say so) |
 | L18 | engine | operands.nim:112; plan.nim:74, :104-111 | Overflow safety at maxByteOffset 2^62 rests on the endpoint set (no unbounded readable source). | open |
 | L19 | engine | src/windd/progress.nim:51 | The interval clamp leaves little int64 headroom. | open |
 | L20 | security | tools/certify.ps1:12-18 | Predictable worktree path; $Sha not validated (a leading `-` is an option). | open |
-| L21 | security | src/windd/win32file.nim (established) | File-versus-device rests on name and standard info failing on raw devices; no second check on the write handle. | open |
+| L21 | security | src/windd/win32file.nim (established) | File-versus-device rests on name and standard info failing on raw devices; no second check on the write handle. | fixed (narrowed: no further query separates a raw device from a file; verifyIsFile says so) |
 | L22 | harness | t_interrupt_handler.nim:183-193, :265-275 | Absence asserted over fixed windows with no readiness handshake. | fixed (t_interrupt_handler: absence watched only after awaitInCall, over absenceWindowMs = 10 x interrupt.cancelPeriodMs) |
 | L23 | harness | tests/unit/t_operands.nim:734-737 | The RFC digits in the expected help line come from the same table as help. | open |
 | L24 | harness | tests/unit/t_issuer_callers.nim:12-24 | Token grep for "only the engine calls the issuers"; weak comment strip. Goes with M6. | fixed (t_issuer_callers deleted with M6: `start` needs an `Xfer` only the issuers make, so the call sites are the compiler's; that the engine alone calls the issuers is narrowed out of the RFC row) |

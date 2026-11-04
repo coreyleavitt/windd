@@ -17,8 +17,17 @@ $tmp = [IO.Path]::GetTempPath()
 $run = [IO.Path]::GetRandomFileName().Replace('.', '')
 $wt = Join-Path $tmp "windd-certify-$short-$run"
 $log = Join-Path $tmp "windd-certify-$short-$run.log"
+# Keep the newest 20 of its own logs; older ones are pruned.
+Get-ChildItem -LiteralPath $tmp -Filter 'windd-certify-*.log' -File -ErrorAction SilentlyContinue |
+  Sort-Object LastWriteTime -Descending | Select-Object -Skip 20 |
+  Remove-Item -Force -ErrorAction SilentlyContinue
 & git -C $repo worktree add --detach -- $wt $full 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host "certify: worktree add failed at $wt"; exit 2 }
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "certify: worktree add failed at $wt"
+  if (Test-Path -LiteralPath $wt) { Remove-Item -LiteralPath $wt -Recurse -Force -ErrorAction SilentlyContinue }
+  & git -C $repo worktree prune 2>&1 | Out-Null
+  exit 2
+}
 $sw = [Diagnostics.Stopwatch]::StartNew()
 Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
 $code = 1

@@ -27,16 +27,17 @@ suite "a stop that became a setback":
     check classOf(Setback(kind: sbFailed, err: io(opWrite))) == ecCopy
 
   test "a refusal is class 1, by its kind and not by its words":
-    check classOf(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), endpoint: "x")) == ecUsage
-    check exitCode(classOf(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), endpoint: "x", created: true))) == 1
+    check classOf(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst))) == ecUsage
+    check exitCode(classOf(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), created: true))) == 1
     let sameWords = WinddError(op: opOpen, cause: ownCause("target changed while opening"))
     check classOf(Setback(kind: sbFailed, err: sameWords)) == ecOpen
 
   test "the text":
-    check $Setback(kind: sbStopped) == interruptedWhileOpening
-    check $Setback(kind: sbStopped, created: true) == "interrupted while opening"
-    check $Setback(kind: sbFailed, err: io(opWrite)) == $io(opWrite)
-    check $Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst), endpoint: "x") ==
+    let ops = spelled("in", "x")
+    check render(Setback(kind: sbStopped), ops) == interruptedWhileOpening
+    check render(Setback(kind: sbStopped, created: true), ops) == "interrupted while opening"
+    check render(Setback(kind: sbFailed, err: io(opWrite)), ops) == $io(opWrite)
+    check render(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst)), ops) ==
       "target changed while opening: x"
 
 suite "an independent 995 is an ordinary error":

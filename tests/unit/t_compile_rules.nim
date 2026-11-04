@@ -308,8 +308,8 @@ const
   exitClassRowText = "type mismatch"
 
   # RFC-0007 s17b: a WhyKind member needs a `render` arm. A member appended last to a copy
-  # of refusal.nim (in the enum, and in the payload-less branch of Why and of `spellingOf`,
-  # so only `render` is short) leaves the `case` over the kind not exhaustive, and the
+  # of refusal.nim (in the enum, and in the payload-less branch of Why, so only
+  # `render` is short; each kind's words, operand included, are that one arm) leaves the `case` over the kind not exhaustive, and the
   # compiler says so on the line that opens it, and refuses the value of every arm of a
   # `case` that cannot cover its type. With the arm the copy compiles.
   whyMember = "wCfProbe"
@@ -317,7 +317,7 @@ const
   whyEnumLast = "    wStreamOnLink         ## "
   whyBranchEnds = ["       wOverlap:", "     wOverlap:"]
   whyCase = "  result = case rf.why.kind"
-  whyArmBefore = "  if rf.role.isSome:"
+  whyArmBefore = "  if targetCreated: result.add emptyTargetNote(spellings[rDst])"
 
   # RFC-0007 s22c: a position of one space where the other is wanted. Copies of engine.nim
   # pass a target position to the source's issuer and to a direct `start`, and a source

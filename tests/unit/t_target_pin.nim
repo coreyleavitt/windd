@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, identity, probe, setback, stop, win32, win32error, win32file, win32handle]
+import windd/[admit, endpoint, errors, identity, probe, refusal, setback, stop, win32, win32error, win32file, win32handle]
 import ../support/[hookcodes, scratch, teststop]
 
 proc fresh(name: string): string =
@@ -27,6 +27,10 @@ proc raceHooks(onOpen: proc () {.raises: [CatchableError].}): OpenHooks =
       raceStep: onOpen()
   hooks
 
+proc words(s: Setback; spelling: string): string =
+  ## What the CLI prints for a setback of an open of `spelling`.
+  render(s, spelled(spelling, spelling))
+
 proc pinOf(path: string): TargetPin =
   ## What admission hands the open for the target at `path`.
   let p = probe(path, rDst, noStop())
@@ -39,7 +43,7 @@ proc openPinned(path: string; hooks: OpenHooks;
                  stop = noStop())
 
 proc isChanged(r: Result[Win32File, Setback]): bool =
-  r.isErr and r.error.kind == sbRefused and ($r.error).startsWith("target changed while opening: ")
+  r.isErr and r.error.kind == sbRefused and words(r.error, "x").startsWith("target changed while opening: ")
 
 proc isRefusedLink(r: Result[Win32File, Setback]): bool =
   r.isErr and r.error.kind == sbRefused and classOf(r.error) == ecUsage
@@ -81,7 +85,7 @@ suite "an absent target is created, never adopted (F54)":
     doAssert c == 0, "mklink failed (privilege?): " & o
     let r = openPinned(path, realHooks())
     check r.isRefusedLink
-    check $r.error == "opening target " & path & ": the target is a symbolic link or " &
+    check words(r.error, path) == "opening target " & path & ": the target is a symbolic link or " &
       "junction whose target does not exist; windd does not create a file through a link"
     check not fileExists(victim)
 
@@ -147,11 +151,11 @@ suite "a probed file is opened as it is, never recreated (F54)":
     check r.error.kind == sbRefused     # nothing changed: the file's identity cannot be read
     check classOf(r.error) == ecUsage
     check not r.error.created
-    check $r.error == "opening target " & path & ": the probe could not read the file's " &
+    check words(r.error, path) == "opening target " & path & ": the probe could not read the file's " &
       "identity, so it cannot be checked to be the file the probe saw"
-    check "identity" in $r.error
-    check "target changed" notin $r.error
-    check path in $r.error                    # the endpoint spelling is carried
+    check "identity" in words(r.error, path)
+    check "target changed" notin words(r.error, path)
+    check path in words(r.error, path)                    # the endpoint spelling is carried
     check readFile(path) == "DATA"
 
   test "conv=excl needs no identity: an existing target with an unreadable one collides (exit 2)":
@@ -290,7 +294,7 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
     check r.isErr
     check r.error.kind == sbStopped
     check classOf(r.error) == ecStopped
-    check "target changed" notin $r.error
+    check "target changed" notin words(r.error, path)
 
   test "any other error of the re-probe is reported as itself":
     let path = danglingLink("reprobefail")
@@ -301,7 +305,7 @@ suite "the dangling-link re-probe returns its own error (R4b, F92)":
     check r.isErr
     check r.error.kind == sbFailed
     check r.error.err.cause.code == errAccessDenied
-    check "target changed" notin $r.error
+    check "target changed" notin words(r.error, path)
 
 suite "the buffered reopen of a file whose identity was never read (F105)":
   test "refused as unreadable, not as a changed target; the file this run created is reported":
@@ -319,9 +323,9 @@ suite "the buffered reopen of a file whose identity was never read (F105)":
     check r.isErr
     check r.error.kind == sbRefused
     check classOf(r.error) == ecUsage
-    check $r.error == "opening target " & path & ": the file's identity could not be read, " &
+    check words(r.error, path) == "opening target " & path & ": the file's identity could not be read, " &
       "so it cannot be checked on the buffered reopen"
-    check path in $r.error
+    check path in words(r.error, path)
     check r.error.created
     check fileExists(path) and getFileSize(path) == 0
 
@@ -332,7 +336,7 @@ suite "a refusal ends the open":
                            hooks = raceHooks(proc () = writeFile(path, "KEEP")))
     check r.isErr
     check r.error.kind == sbRefused
-    check $r.error == "target changed while opening: out.bin"
+    check words(r.error, "out.bin") == "target changed while opening: out.bin"
     check exitCode(classOf(r.error)) == 1
 
   test "a filesystem's refusal of unbuffered I/O reopens; a refusal of the target does not":
@@ -482,7 +486,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     check r.isErr
     check r.error.kind == sbFailed
     check r.error.err.cause.code == errAccessDenied
-    check "the file is read-only" in $r.error
+    check "the file is read-only" in words(r.error, path)
 
   test "a pinned file, access denied: read-only only if the file is":
     let path = fresh("refusedpinned") / "t.bin"
@@ -490,13 +494,13 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     let plain = openPinned(path, refusing(uint32(errAccessDenied)))
     check plain.isErr
     check plain.error.err.cause.code == errAccessDenied
-    check "read-only" notin $plain.error
+    check "read-only" notin words(plain.error, path)
     setFilePermissions(path, {fpUserRead})
     let ro = openPinned(path, refusing(uint32(errAccessDenied)))
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check ro.isErr
     check ro.error.err.cause.code == errAccessDenied
-    check "the file is read-only" in $ro.error
+    check "the file is read-only" in words(ro.error, path)
 
   test "conv=excl of a probed file, access denied: nothing expected, read-only still said":
     let path = fresh("refusedexcl") / "t.bin"
@@ -505,7 +509,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     let r = openPinned(path, refusing(uint32(errAccessDenied)), tdCreateNew)
     setFilePermissions(path, {fpUserRead, fpUserWrite})
     check r.isErr
-    check "the file is read-only" in $r.error
+    check "the file is read-only" in words(r.error, path)
 
   test "a source, access denied: never asks about the leaf, whatever the file is":
     let path = fresh("refusedsrc") / "t.bin"
@@ -516,7 +520,7 @@ suite "a refused open is not an open that ran (the open table's attempted)":
     check r.isErr
     check r.error.kind == sbFailed
     check r.error.err.cause.code == errAccessDenied
-    check "read-only" notin $r.error
+    check "read-only" notin words(r.error, path)
 
 suite "the open table, for what no other test reaches (F96)":
   test "a source that is absent is a plain failure, not a changed target":
@@ -554,7 +558,7 @@ suite "the open table, for what no other test reaches (F96)":
     check r.isErr
     check r.error.kind == sbFailed
     check r.error.err.cause.code == errAccessDenied
-    check "the file is read-only" in $r.error
+    check "the file is read-only" in words(r.error, path)
 
   test "conv=excl of a probed file that is still there collides, with no pin to report it changed":
     let path = fresh("exclcollides") / "t.bin"
@@ -637,7 +641,7 @@ suite "a new stream asks about its file before anything else (F87, F96)":
     let r = openPinned(link & ":s", hooks)
     check r.isErr
     check r.error.kind == sbRefused
-    check $r.error == "opening target " & link & ":s: the target names a new stream of a " &
+    check words(r.error, link & ":s") == "opening target " & link & ":s: the target names a new stream of a " &
       "symbolic link or junction; windd does not create a stream on a link"
     check refusals == 0
     check not fileExists(victim & ":s")

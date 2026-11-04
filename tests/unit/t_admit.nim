@@ -13,23 +13,23 @@ proc admitted(k: ObjectKind): Result[DstRoute, Refusal] =
 
 proc srcRouteOf(k: ObjectKind): SrcRoute =
   let r = admitSource(k)
-  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error, "X", "X") else: "")
+  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error, spelled("X", "X")) else: "")
   r.get
 
 proc dstRouteOf(k: ObjectKind): DstKind =
   let r = admitted(k)
-  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error, "X", "X") else: "")
+  doAssert r.isOk, "refused: " & (if r.isErr: render(r.error, spelled("X", "X")) else: "")
   r.get.kind
 
 proc srcRefusalOf(k: ObjectKind): string =
   let r = admitSource(k)
   doAssert r.isErr, "admitted as " & $r.get
-  render(r.error, "X", "X")
+  render(r.error, spelled("X", "X"))
 
 proc dstRefusalOf(k: ObjectKind): string =
   let r = admitted(k)
   doAssert r.isErr, "admitted as " & $r.get.kind
-  render(r.error, "X", "X")
+  render(r.error, spelled("X", "X"))
 
 suite "source admission":
   test "the probe decides a source's route":
@@ -64,11 +64,11 @@ suite "target admission":
     check not refusedBySpelling(esPath)
     # The refusal takes no probe result: it is the same whatever the probe of
     # the trace found, or whether it failed.
-    check render(deviceTargetRefusal(), dst = "X") == devTarget
+    check render(deviceTargetRefusal(), spelled("", "X")) == devTarget
 
   test "one decision: a probed device behind a path spelling gets the same text":
     check dstRefusalOf(obStorageDevice) == devTarget
 
   test "refusals name the spelling the caller gave":
     let r = admitTarget(Probed(kind: obDirectory))
-    check render(r.error, dst = "C:\\some dir").endsWith(": C:\\some dir")
+    check render(r.error, spelled("", "C:\\some dir")).endsWith(": C:\\some dir")

@@ -12,17 +12,17 @@ const
 proc sourceRefusal(k: ObjectKind): string =
   let r = admitSource(k)
   doAssert r.isErr
-  render(r.error, "X", "X")
+  render(r.error, spelled("X", "X"))
 
 proc targetRefusal(k: ObjectKind): string =
   let r = admitTarget(Probed(kind: k))
   doAssert r.isErr
-  render(r.error, "X", "X")
+  render(r.error, spelled("X", "X"))
 
 proc spellingRefusal(s: string): string =
   let r = classify(s)
   doAssert r.isErr
-  render(aboutSide(r.error, rSrc), src = s)
+  render(aboutSide(r.error, rSrc), spelled(s, ""))
 
 suite "admission refusals read as they always have":
   test "a source":
@@ -34,7 +34,7 @@ suite "admission refusals read as they always have":
   test "a target":
     check targetRefusal(obStorageDevice) ==
       "device targets are not supported (planned: RFC-0002, safe device writes): X"
-    check render(deviceTargetRefusal(), dst = "disk:1") ==
+    check render(deviceTargetRefusal(), spelled("", "disk:1")) ==
       "device targets are not supported (planned: RFC-0002, safe device writes): disk:1"
     check targetRefusal(obDirectory) == "target is a directory: X"
     check targetRefusal(obPipe) == streams
@@ -56,7 +56,7 @@ suite "spelling refusals read as they always have":
 suite "a refusal names its operand by its role, and only so":
   test "the spelling is the role's side, inline or appended":
     for why in [Why(kind: wBadDisk), Why(kind: wTargetChanged), Why(kind: wSourceDirectory)]:
-      let onSrc = render(aboutSide(why, rSrc), src = "S", dst = "D")
-      let onDst = render(aboutSide(why, rDst), src = "S", dst = "D")
+      let onSrc = render(aboutSide(why, rSrc), spelled("S", "D"))
+      let onDst = render(aboutSide(why, rDst), spelled("S", "D"))
       check "S" in onSrc and "D" notin onSrc
       check "D" in onDst and "S" notin onDst

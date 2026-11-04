@@ -464,7 +464,7 @@ proc openPlanned(path, spelling: string; plan: OpenPlan; opts: FileOptions;
   let failure = r.get.error
   case failure.kind
   of ofRefused:
-    err(Setback(created: made, kind: sbRefused, refusal: failure.refusal, endpoint: spelling))
+    err(Setback(created: made, kind: sbRefused, refusal: failure.refusal))
   of ofFailed: err(setbackOf(failure.err, stop, created = made))
 
 proc openSourceFile*(path, spelling: string; stop: StopSignal;
@@ -481,8 +481,7 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
   let plan = targetPlan(disposition, pin, writeThrough)
   if plan.isErr:
     # Refused before any handle exists.
-    return err(Setback(kind: sbRefused, refusal: aboutSide(plan.error, rDst),
-                       endpoint: spelling))
+    return err(Setback(kind: sbRefused, refusal: aboutSide(plan.error, rDst)))
   openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =

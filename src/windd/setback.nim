@@ -30,10 +30,6 @@ type
     of sbFailed: err*: WinddError
     of sbRefused:
       refusal*: Refusal
-      endpoint*: string
-        ## What the user typed for the side that was refused, which the line names
-        ## as `WinddError.endpoint` does: the adapter that refused knows it.
-        ## A refusal is of a target, so it is the target's spelling.
 
 proc classOf*(s: Setback): ExitClass =
   ## The class of a setback, a function of the value alone.
@@ -42,11 +38,13 @@ proc classOf*(s: Setback): ExitClass =
   of sbFailed: failureClass(s.err)
   of sbRefused: ecUsage
 
-proc `$`*(s: Setback): string =
+proc render*(s: Setback; spellings: Spellings): string =
+  ## The setback in words. A refusal names its operand by the spelling the caller
+  ## gives for its side, as `render` of a `Refusal` does; a setback carries none.
   case s.kind
   of sbStopped: interruptedWhileOpening
   of sbFailed: $s.err
-  of sbRefused: render(s.refusal, src = s.endpoint, dst = s.endpoint)
+  of sbRefused: render(s.refusal, spellings)
 
 proc setbackOf*(e: WinddError; stop: StopSignal; created = false): Setback =
   ## A failed call, at an adapter's exit. A failure of an open-class call that

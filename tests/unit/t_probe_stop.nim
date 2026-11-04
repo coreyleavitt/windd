@@ -7,7 +7,7 @@
 
 import std/[atomics, os, strutils, unittest]
 import vendor/results
-import windd/[endpoint, errors, faults, setback, stop, wide, win32, win32file]
+import windd/[endpoint, errors, faults, refusal, setback, stop, wide, win32, win32file]
 import ../support/teststop
 
 const boundMs = 10000'u32
@@ -36,7 +36,7 @@ proc runMain(r: ptr Run) {.thread.} =
     if res.isOk:
       r.outcome.store(0)
     else:
-      r.text = $res.error
+      r.text = render(res.error, spelled(r.path, r.path))
       r.outcome.store(int(res.error.kind) + 1)
   discard setEvent(r.done)
 

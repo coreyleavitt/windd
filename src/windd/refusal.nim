@@ -6,7 +6,7 @@
 include "warnings.inc"
 include "strict.inc"
 
-import std/[options, strutils]
+import std/strutils
 import errors
 
 {.push raises: [], tags: [], noSideEffect.}
@@ -69,12 +69,25 @@ type
        wOverlap:
       discard
 
+  UnsidedKind* = range[wTransferTooSmall .. wOverlap]
+    ## The reasons about no one side: the two ends' geometry, a missing length, the
+    ## one file. Only these can be a refusal with no role (`refusal`); every other
+    ## kind names an operand, so it is made with the side it is about.
+
   Refusal* = object
-    ## `role` is set when the refusal is about one side: `render` names the
-    ## spelling the user gave for that side, the one way a refusal names its
-    ## operand (the pure layers never see spellings).
-    why*: Why
-    role*: Option[Role]
+    ## A reason and, for a refusal about one side, which side: `render` takes the
+    ## spelling the user gave for it from the caller (the pure layers never see
+    ## spellings). The fields are private: a refusal is made by `refusal` (about
+    ## no side, of a kind that names no operand) or `aboutSide`, so a kind that
+    ## names an operand always has the role that names it.
+    why: Why
+    case sided: bool
+    of true: role: Role
+    of false: discard
+
+  Spellings* = array[Role, string]
+    ## What the user typed for each end, the one thing `render` needs besides the
+    ## refusal.
 
 const plannedTopic*: array[PlannedRfc, string] = [
   rfc0002: "safe device writes",
@@ -100,13 +113,17 @@ func missingOperand*(f: Feature; operand: string): string =
   "missing " & operand & "= (" & featureInfo[f].what & " is planned: " &
     $featureInfo[f].rfc & ", " & plannedTopic[featureInfo[f].rfc] & ")"
 
-func refusal*(why: Why): Refusal =
+func refusal*(kind: static UnsidedKind): Refusal =
   ## A refusal about no one side.
-  Refusal(why: why)
+  Refusal(why: Why(kind: kind), sided: false)
 
 func aboutSide*(why: Why; role: Role): Refusal =
   ## A refusal about one side, which `render` names by the spelling given for it.
-  Refusal(why: why, role: some(role))
+  Refusal(why: why, sided: true, role: role)
+
+func spelled*(src, dst: string): Spellings =
+  ## The spellings of a run's two operands, for `render`.
+  [rSrc: src, rDst: dst]
 
 func emptyTargetNote*(target: string): string =
   "; the empty target " & target & " was created"
@@ -115,27 +132,13 @@ func openingTarget(spelling, why: string): string =
   ## The line an open failure of the target prints, for a reason of windd's own.
   $WinddError(op: opOpen, role: rDst, endpoint: spelling, cause: ownCause(why))
 
-func appendsSpelling(why: Why): bool =
-  ## Whether `render` ends the words with the side's spelling. The reasons that
-  ## place it inside their words do not, nor do the standard streams (`-` names
-  ## both sides and is in the words).
-  ## strictCaseObjects accepts a variant-field read in the first arm of a `case`
-  ## only, so the feature is read in the first arm.
-  case why.kind
-  of wFeature:
-    why.feature in {fDeviceTarget, fPipe}
-  of wBadDisk, wBadVolume, wDriveRelative, wInvalidPath, wIdentityUnreadable,
-     wReopenUnpinned, wDanglingLink, wStreamOnLink:
-    false
-  of wNulSource, wSourceDirectory, wTargetDirectory, wTargetChanged,
-     wSourceIdentityUnverifiable, wTargetIdentityUnverifiable, wCannotRead,
-     wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile,
-     wOverlap:
-    true
+func named(words, name: string): string =
+  ## Words that end with the operand they are about.
+  words & ": " & name
 
-func featureWords(why: Why): string =
+func featureWords(why: Why; name: string): string =
   ## A feature's refusal. `-` names both standard streams, so the stream features
-  ## share one and the refusal cannot say which side it was typed for.
+  ## share one words, with no operand after them; the others end with it.
   case why.kind
   of wFeature:
     let info = featureInfo[why.feature]
@@ -144,7 +147,8 @@ func featureWords(why: Why): string =
       "'-' (standard streams) is not supported yet (planned: " & $info.rfc & ", " &
         plannedTopic[info.rfc] & ")"
     of fDeviceTarget, fPipe:
-      info.what & " (planned: " & $info.rfc & ", " & plannedTopic[info.rfc] & ")"
+      named(info.what & " (planned: " & $info.rfc & ", " & plannedTopic[info.rfc] & ")",
+            name)
   else: ""
 
 func invalidPathWords(why: Why; name: string): string =
@@ -153,23 +157,27 @@ func invalidPathWords(why: Why; name: string): string =
     name & ": not a valid path: " & $why.cause
   else: ""
 
-func render*(rf: Refusal; src = ""; dst = ""; targetCreated = false): string =
-  ## The refusal in words, naming the operand it is about: the spelling `src` or
-  ## `dst` gives for the side the role names, the one place a refusal gets a
-  ## spelling. The plan runs after the open, so a target the open created is
+func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
+  ## The refusal in words, naming the operand it is about: the spelling that
+  ## `spellings` gives for the side the refusal names, the one place a refusal
+  ## gets a spelling. Each kind states its words once, with the operand where it
+  ## belongs. The plan runs after the open, so a target the open created is
   ## there, empty, and the message says so (the file is reported, not deleted).
-  let name = if rf.role.isNone: ""
-             elif rf.role.get == rSrc: src
-             else: dst
+  let name = case rf.sided
+             of true: spellings[rf.role]
+             of false: ""
   result = case rf.why.kind
     of wSourceIdentityUnverifiable:
-      "the source's identity could not be established, so the same-file check cannot run"
+      named("the source's identity could not be established, so the same-file check cannot run",
+            name)
     of wTargetIdentityUnverifiable:
-      "the target's identity could not be established, so the same-file check cannot run"
-    of wCannotRead: "the source does not support reading"
-    of wCannotWrite: "the target does not support writing"
+      named("the target's identity could not be established, so the same-file check cannot run",
+            name)
+    of wCannotRead: named("the source does not support reading", name)
+    of wCannotWrite: named("the target does not support writing", name)
     of wNoTargetRead:
-      "the target does not support reading, which keeping its existing bytes needs"
+      named("the target does not support reading, which keeping its existing bytes needs",
+            name)
     of wTransferTooSmall:
       "the endpoints' maximum transfer is too small for the sector size"
     of wNoLength: "the source has no length, so a count is required"
@@ -178,17 +186,17 @@ func render*(rf: Refusal; src = ""; dst = ""; targetCreated = false): string =
     of wOverlap:
       "source and target are the same file and their ranges overlap with the target " &
         "ahead of the source: a forward copy would overwrite bytes it has not read yet"
-    of wNulSource: "nul is not a source"
-    of wSourceDirectory: "source is a directory"
-    of wTargetDirectory: "target is a directory"
-    of wFeature: featureWords(rf.why)
+    of wNulSource: named("nul is not a source", name)
+    of wSourceDirectory: named("source is a directory", name)
+    of wTargetDirectory: named("target is a directory", name)
+    of wFeature: featureWords(rf.why, name)
     of wBadDisk: "bad disk number in '" & name & "' (expected disk:N, e.g. disk:0)"
     of wBadVolume: "bad volume in '" & name & "' (expected vol:X, vol:X: or vol:{GUID})"
     of wDriveRelative:
       "'" & name & "' is a drive-relative path on Windows, not the volume; " &
-        "use vol:" & name[0].toUpperAscii & " for the volume"
+        "use vol:" & name.substr(0, 0).toUpperAscii & " for the volume"
     of wInvalidPath: invalidPathWords(rf.why, name)
-    of wTargetChanged: "target changed while opening"
+    of wTargetChanged: named("target changed while opening", name)
     of wIdentityUnreadable:
       openingTarget(name, "the probe could not read the file's identity, " &
                           "so it cannot be checked to be the file the probe saw")
@@ -201,6 +209,4 @@ func render*(rf: Refusal; src = ""; dst = ""; targetCreated = false): string =
     of wStreamOnLink:
       openingTarget(name, "the target names a new stream of a symbolic link or " &
                           "junction; windd does not create a stream on a link")
-  if rf.role.isSome:
-    if appendsSpelling(rf.why): result.add ": " & name
-  if targetCreated: result.add emptyTargetNote(dst)
+  if targetCreated: result.add emptyTargetNote(spellings[rDst])

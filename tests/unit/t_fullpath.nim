@@ -7,7 +7,7 @@ import windd/[errors, refusal, spelling, wide]
 
 proc path(s: string): string =
   let r = resolveOperand(s, rDst)
-  doAssert r.isOk, s & ": " & (if r.isErr: render(r.error, dst = s) else: "")
+  doAssert r.isOk, s & ": " & (if r.isErr: render(r.error, spelled("", s)) else: "")
   r.get.path
 
 suite "resolve":
@@ -56,7 +56,7 @@ suite "resolve":
   test "a path GetFullPathNameW refuses is refused with its code":
     let r = resolveOperand(repeat('x', 33000), rDst)
     check r.isErr
-    check render(r.error, dst = repeat('x', 33000)) == repeat('x', 33000) & ": not a valid path: " &
+    check render(r.error, spelled("", repeat('x', 33000))) == repeat('x', 33000) & ": not a valid path: " &
       "The filename or extension is too long (error 206)"
 
   test "a malformed disk spelling is refused without a path call":

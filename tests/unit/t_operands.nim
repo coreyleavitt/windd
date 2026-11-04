@@ -769,7 +769,7 @@ suite "not-yet-supported features":
 
   test "a refusal for a feature names the topic its row states":
     for f in Feature:
-      let words = render(aboutSide(Why(kind: wFeature, feature: f), rDst), dst = "x")
+      let words = render(aboutSide(Why(kind: wFeature, feature: f), rDst), spelled("", "x"))
       check ("planned: " & $featureInfo[f].rfc & ", " & plannedTopic[featureInfo[f].rfc] & ")") in words
 
   test "every planned RFC of the one table has a file, and operands' planned rows use it":
@@ -781,7 +781,7 @@ suite "not-yet-supported features":
       check repoRfc($p.rfc).len > 0
 
   test "the pipe refusal names the topic RFC-0006 has everywhere else":
-    check render(aboutSide(Why(kind: wFeature, feature: fPipe), rDst), dst = "x").contains(
+    check render(aboutSide(Why(kind: wFeature, feature: fPipe), rDst), spelled("", "x")).contains(
       "(planned: RFC-0006, streams and images)")
 
   test "the transfer size row says the size is rounded up, as RFC-0001 plans":

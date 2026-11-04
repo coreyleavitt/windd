@@ -48,7 +48,7 @@ proc complained(e: WinddError; spelling: string; note = ""): string =
 proc reported(s: Setback; spelling: string): string =
   ## cli.report
   case s.kind
-  of sbStopped, sbRefused: "windd: " & $s & "\n"
+  of sbStopped, sbRefused: "windd: " & render(s, spelled("in.bin", spelling)) & "\n"
   of sbFailed: complained(s.err, spelling)
 
 # ---- children: the texts only a writer produces ---------------------------
@@ -84,13 +84,13 @@ proc spellingVectors(): seq[Vector] =
                     ("invalid-path", repeat('x', 33000))]:
     let r = resolveOperand(s, rDst)
     doAssert r.isErr, name
-    result.add ("refusal-spelling-" & name, usageLine(render(r.error, dst = s)))
+    result.add ("refusal-spelling-" & name, usageLine(render(r.error, spelled("", s))))
 
 proc admitVectors(): seq[Vector] =
   template src(name, spelling: string; kind: ObjectKind) =
-    result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(kind).error, src = spelling)))
+    result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(kind).error, spelled(spelling, ""))))
   template dst(name, spelling: string; found: ObjectKind) =
-    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found)).error, dst = spelling)))
+    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found)).error, spelled("", spelling))))
   src("null", "nul", obNull)
   src("directory", "C:\\data", obDirectory)
   src("pipe", "\\\\.\\pipe\\p", obPipe)
@@ -100,7 +100,7 @@ proc admitVectors(): seq[Vector] =
   dst("pipe", "\\\\.\\pipe\\p", obPipe)
   dst("char-device", "\\\\.\\COM1", obCharDevice)
   result.add ("refusal-admit-target-spelling",
-              usageLine(render(deviceTargetRefusal(), dst = "disk:1")))
+              usageLine(render(deviceTargetRefusal(), spelled("", "disk:1"))))
 
 proc fileId(n: uint8; source = idFileId): Identity =
   var f = FileIdentity(volume: 7, source: source)
@@ -117,7 +117,7 @@ proc planVectors(): seq[Vector] =
                created = false): Vector =
     let p = plan(r, src, dst)
     doAssert p.isErr, name
-    ("refusal-plan-" & name, usageLine(render(p.error, "in.bin", "out.bin", created)))
+    ("refusal-plan-" & name, usageLine(render(p.error, spelled("in.bin", "out.bin"), created)))
   let base = PlanRequest(count: some(1024'i64), transferSize: anyTransfer)
   result.add refused("source-unverifiable", base, side(rSrc, identity = unverifiable()),
                      side(rDst, identity = fileId(2)))
@@ -177,9 +177,9 @@ proc operandsVectors(): seq[Vector] =
 # ---- errors outside those modules -----------------------------------------
 
 proc errorVectors(): seq[Vector] =
-  result.add ("error-interrupted-while-opening", "windd: " & $Setback(kind: sbStopped) & "\n")
+  result.add ("error-interrupted-while-opening", "windd: " & render(Setback(kind: sbStopped), spelled("", "")) & "\n")
   result.add ("error-interrupted-created",
-              "windd: " & $Setback(kind: sbStopped, created: true) &
+              "windd: " & render(Setback(kind: sbStopped, created: true), spelled("", "")) &
               emptyTargetNote("out.bin") & "\n")
   result.add ("error-bad-argument", usageLine(badArgumentMsg(3)))
   result.add ("error-nt-status",

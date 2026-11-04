@@ -214,7 +214,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
                else: src.geo.maxTransfer
   let cap = smaller(srcCap, dst.geo.maxTransfer)
   if not cap.admits(unit):
-    return err(Refusal(why: Why(kind: wTransferTooSmall)))
+    return err(refusal(wTransferTooSmall))
   let transfer = cap.clampedTo(roundedUp(requested, unit), unit)
 
   # GNU: a count past the source's end copies what is there.
@@ -224,16 +224,16 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     len = max(0'i64, Pos[rSrc](src.geo.length.bytes) - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
   of bkOpen:
-    if r.count.isNone: return err(Refusal(why: Why(kind: wNoLength)))
+    if r.count.isNone: return err(refusal(wNoLength))
     len = r.count.get
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
   if sameIdentity(src.identity, dst.identity):
     if r.eof == eofTruncate:
-      return err(Refusal(why: Why(kind: wSameFile)))
+      return err(refusal(wSameFile))
     if overlapsAhead(r.srcOff, r.dstOff, len):
-      return err(Refusal(why: Why(kind: wOverlap)))
+      return err(refusal(wOverlap))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,

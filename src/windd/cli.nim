@@ -19,10 +19,10 @@ proc complain(e: WinddError; spelling: string; note = "") =
   if v.endpoint.len == 0: v.endpoint = spelling
   say(sErr, "windd: " & $v & note)
 
-proc report(s: Setback; spelling: string; note = ""): int =
+proc report(s: Setback; spelling: string; ops: Spellings; note = ""): int =
   ## Print a setback of the pre-copy phase and return the exit code of its class.
   case s.kind
-  of sbStopped, sbRefused: say(sErr, "windd: " & $s & note)
+  of sbStopped, sbRefused: say(sErr, "windd: " & render(s, ops) & note)
   of sbFailed: complain(s.err, spelling, note)
   exitCode(classOf(s))
 
@@ -33,12 +33,12 @@ type Reported = distinct int
 
 proc halt(code: int): Reported = Reported(code)
 
-proc reportTargetOpen(f: Setback; spelling: string): int =
+proc reportTargetOpen(f: Setback; spelling: string; ops: Spellings): int =
   ## A failed target open. One that a stop aborted after the open had created
   ## the file says the file is there, empty.
-  report(f, spelling, if f.created and f.kind == sbStopped: emptyTargetNote(spelling) else: "")
+  report(f, spelling, ops, if f.created and f.kind == sbStopped: emptyTargetNote(spelling) else: "")
 
-proc reportProbe(s: Setback; spec: OpenSpec): int =
+proc reportProbe(s: Setback; spec: OpenSpec; ops: Spellings): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
   ## is, so the spelling decides whether access denied carries the elevation
   ## hint (a Mount-DiskImage volume refuses the probe itself).
@@ -46,7 +46,7 @@ proc reportProbe(s: Setback; spec: OpenSpec): int =
   if v.kind == sbFailed:
     let hint = elevationHintFor(v.err.cause, isDeviceEndpoint(spec))
     if hint.isSome: v.err.hint = hint.get
-  report(v, spec.spelling)
+  report(v, spec.spelling, ops)
 
 proc usageFail(msg: string): int =
   say(sErr, "windd: " & msg)
@@ -121,6 +121,7 @@ proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
   ## is checked before it); reports, usage failures and trace lines run
   ## outside any region. err carries the exit code, the failure already
   ## reported.
+  let ops = spelled(a.src, a.dst)
   if refusedBySpelling(ds.spec.kind):
     # disk:N and vol:X are refused before the source is probed (a device
     # target is reported ahead of any source problem). Still probe the object,
@@ -131,27 +132,27 @@ proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
     # always exit 1, never 4. The probe is only the trace's.
     if not stop.stopped:
       discard tracedProbe(tr, rDst, cancellable(stop, probe(ds.path, rDst, stop)))
-    return err(halt(usageFail(render(deviceTargetRefusal(), dst = a.dst))))
+    return err(halt(usageFail(render(deviceTargetRefusal(), ops))))
 
   # Probe and admit each side, before anything is opened for I/O.
   let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop)))
-  if sp.isErr: return err(halt(reportProbe(sp.error, ss)))
+  if sp.isErr: return err(halt(reportProbe(sp.error, ss, ops)))
   let srcRoute = admitSource(sp.get.kind)
-  if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error, src = a.src))))
+  if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error, ops))))
   let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
-  if dp.isErr: return err(halt(reportProbe(dp.error, ds)))
+  if dp.isErr: return err(halt(reportProbe(dp.error, ds, ops)))
   let dstRoute = admitTarget(dp.get)
-  if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error, dst = a.dst))))
+  if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error, ops))))
 
   # Open. The source line is traced as soon as the source is open, so a target
   # that fails to open keeps it.
   let so = blockingStep(stop, a.dst, openSource(srcRoute.get, ss, sp.get, pol, stop))
-  if so.isErr: return err(halt(report(so.error, ss.spelling)))
+  if so.isErr: return err(halt(report(so.error, ss.spelling, ops)))
   let src = so.get
   tr.emit TraceEvent(kind: teOpen, info: src.endpoint.facts)
   let to = blockingStep(stop, a.dst,
                         openTarget(dstRoute.get, ds, pol, src, stop))
-  if to.isErr: return err(halt(reportTargetOpen(to.error, ds.spelling)))
+  if to.isErr: return err(halt(reportTargetOpen(to.error, ds.spelling, ops)))
   # Traced before any refusal below, so a refused copy still shows where each
   # side's identity came from.
   let dst = to.get
@@ -163,12 +164,13 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   defer: tr.close()
   let pol = a.policy
   let req = toPlanRequest(a)
+  let ops = spelled(a.src, a.dst)
 
   # Resolve spellings.
   let ss = resolveOperand(a.src, rSrc)
-  if ss.isErr: return usageFail(render(ss.error, src = a.src))
+  if ss.isErr: return usageFail(render(ss.error, ops))
   let ds = resolveOperand(a.dst, rDst)
-  if ds.isErr: return usageFail(render(ds.error, dst = a.dst))
+  if ds.isErr: return usageFail(render(ds.error, ops))
   # The pre-copy phase is the one place a Ctrl+C aborts a blocked call, one
   # call at a time (see blockingStep). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
@@ -186,7 +188,7 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   # same file and overlap.
   let p = plan(req, src.info, dst.info)
   if p.isErr:
-    return usageFail(render(p.error, a.src, a.dst, opened.get.created))
+    return usageFail(render(p.error, ops, opened.get.created))
   tr.emit TraceEvent(kind: teXfer, size: p.get.transfer)
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))

@@ -249,15 +249,14 @@ suite "planner capability refusals (F7)":
     let dst = newMemEndpoint(@[], 512, role = rDst)
     let p = plan(PlanRequest(count: some(4096'i64), transferSize: anyTransfer), src.info, dst.info)
     check p.isErr
-    check p.error.role == some(rSrc)
-    check render(p.error).len > 0
+    check render(p.error, spelled("S", "D")).endsWith(": S")
 
   test "a target without cWrite is refused for the target":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst, caps = {cRead, cResize})
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info)
     check p.isErr
-    check p.error.role == some(rDst)
+    check render(p.error, spelled("S", "D")).endsWith(": D")
 
   test "a target that must be read for a merge needs cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
@@ -265,7 +264,7 @@ suite "planner capability refusals (F7)":
     let p = plan(PlanRequest(dstOff: Pos[rDst](100), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info)
     check p.isErr
-    check p.error.role == some(rDst)
+    check render(p.error, spelled("S", "D")).endsWith(": D")
 
   test "a target that is never merged needs no cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)

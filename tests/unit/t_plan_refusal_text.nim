@@ -22,7 +22,7 @@ proc side(identity = fileId(1); length = knownExtent(4096); caps = {cRead, cWrit
 proc refusedText(r: PlanRequest; src, dst: EndpointInfo; created = false): string =
   let p = plan(r, src, dst)
   doAssert p.isErr, "planned"
-  render(p.error, "in.bin", "out.bin", created)
+  render(p.error, spelled("in.bin", "out.bin"), created)
 
 suite "every plan refusal reads as it always has":
   let base = PlanRequest(count: some(1024'i64), transferSize: anyTransfer)
@@ -59,22 +59,22 @@ suite "every plan refusal reads as it always has":
       "ahead of the source: a forward copy would overwrite bytes it has not read yet"
 
 suite "a plan refusal names the empty target it left":
-  let sameFile = Refusal(why: Why(kind: wSameFile))
+  let sameFile = refusal(wSameFile)
   let aboutSrc = aboutSide(Why(kind: wCannotRead), rSrc)
   let aboutDst = aboutSide(Why(kind: wCannotWrite), rDst)
 
   test "a refusal after the open created the target says so":
-    check render(sameFile, "in.bin", "out.bin", true) ==
+    check render(sameFile, spelled("in.bin", "out.bin"), true) ==
       "source and target are the same file (copying a file onto itself needs " &
       "conv=notrunc); the empty target out.bin was created"
-    check render(aboutDst, "in.bin", "out.bin", true) ==
+    check render(aboutDst, spelled("in.bin", "out.bin"), true) ==
       "the target does not support writing: out.bin; the empty target out.bin was created"
 
   test "the note is the one the interrupted open uses":
-    check render(sameFile, "in.bin", "out.bin", true).endsWith(
+    check render(sameFile, spelled("in.bin", "out.bin"), true).endsWith(
       emptyTargetNote("out.bin"))
     check emptyTargetNote("out.bin") == "; the empty target out.bin was created"
 
   test "a target that was already there gets no note":
-    check render(aboutSrc, "in.bin", "out.bin", false) ==
+    check render(aboutSrc, spelled("in.bin", "out.bin"), false) ==
       "the source does not support reading: in.bin"

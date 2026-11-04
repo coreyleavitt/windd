@@ -60,7 +60,7 @@ proc side(identity: Identity; caps = {cRead, cWrite, cResize}): EndpointInfo =
 
 proc refusal(r: Result[CopyPlan, Refusal]): string =
   doAssert r.isErr, "planned"
-  render(r.error)
+  render(r.error, spelled("S", "D"))
 
 suite "the planner decides every identity refusal":
   let a = known(ident(idFileId, wideSerial, 42))
@@ -95,10 +95,10 @@ suite "the planner decides every identity refusal":
     let u = unverifiable()
     let rs = plan(PlanRequest(transferSize: anyTransfer), side(u), side(b))
     check "identity could not be established" in refusal(rs)
-    check rs.error.role == some(rSrc)
+    check refusal(rs).endsWith(": S")
     let rd = plan(PlanRequest(transferSize: anyTransfer), side(a), side(u))
     check "identity could not be established" in refusal(rd)
-    check rd.error.role == some(rDst)
+    check refusal(rd).endsWith(": D")
 
   test "an unverifiable side is refused before any other refusal":
     let r = plan(PlanRequest(transferSize: anyTransfer), side(unverifiable(), caps = {}), side(b))

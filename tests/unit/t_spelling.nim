@@ -8,13 +8,13 @@ import windd/[errors, refusal, spelling]
 
 proc spec(s: string): EndpointSpec =
   let r = classify(s)
-  doAssert r.isOk, s & ": " & (if r.isErr: render(aboutSide(r.error, rSrc), src = s) else: "")
+  doAssert r.isOk, s & ": " & (if r.isErr: render(aboutSide(r.error, rSrc), spelled(s, "")) else: "")
   r.get
 
 proc refusal(s: string): string =
   let r = classify(s)
   doAssert r.isErr, s & " was accepted"
-  render(aboutSide(r.error, rSrc), src = s)
+  render(aboutSide(r.error, rSrc), spelled(s, ""))
 
 suite "device spellings":
   test "disk:N is a disk spec and opens PhysicalDriveN":

@@ -61,7 +61,7 @@ suite "the target open plan":
       let r = targetPlan(row.disposition, pinOf(row.seen), writeThrough = false)
       check (cell, r.isErr) == (cell, row.refused)
       if row.refused:
-        check render(aboutSide(r.error, rDst), dst = target) == "opening target out.bin: the probe could not read " &
+        check render(aboutSide(r.error, rDst), spelled("", target)) == "opening target out.bin: the probe could not read " &
           "the file's identity, so it cannot be checked to be the file the probe saw"
         continue
       let p = r.get
@@ -143,7 +143,7 @@ suite "the pin of a probed target":
   test "the refusal of an unidentified file names the reason, and is not a changed target (F94)":
     let r = targetPlan(tdAlways, pinOf(pkUnidentified), writeThrough = false)
     check r.isErr
-    check render(aboutSide(r.error, rDst), dst = target) == "opening target out.bin: the probe could not read " &
+    check render(aboutSide(r.error, rDst), spelled("", target)) == "opening target out.bin: the probe could not read " &
       "the file's identity, so it cannot be checked to be the file the probe saw"
 
 # ---- the open's steps ------------------------------------------------------

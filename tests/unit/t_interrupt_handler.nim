@@ -19,9 +19,19 @@ import windd/interrupt {.all.}
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc ConnectNamedPipe(h: WinFileHandle; ov: pointer): int32 {.importc.}
+proc GetThreadIOPendingFlag(h: ThreadHandle; pending: ptr int32): int32 {.importc.}
 {.pop.}
 
-const boundMs = 5000'u32
+const
+  boundMs = 5000'u32
+    ## The longest any wait here is allowed for something that must happen: a
+    ## liveness bound, so a regression fails red instead of hanging.
+  absentPeriods = 10'u32
+  absenceWindowMs = absentPeriods * cancelPeriodMs
+    ## How long an absence is watched: `absentPeriods` periods of the handler's
+    ## repeated cancel (interrupt.cancelPeriodMs), so a cancel that was going
+    ## to reach the call has been tried that many times. Used only after
+    ## `awaitInCall` has shown the call is in flight.
 
 type
   Press = object
@@ -107,6 +117,19 @@ proc blockedMain(b: ptr Blocked) {.thread.} =
   b.returned.store(int(r) + 1)
   discard setEvent(b.done)
 
+proc awaitInCall(b: var Blocked) =
+  ## Block until the thread is inside its synchronous call: the kernel lists the
+  ## call's request against the thread (GetThreadIOPendingFlag), which is the
+  ## very request CancelSynchronousIo cancels. Without this an absence below
+  ## would hold just as well of a thread that never got there.
+  let t0 = getTickCount64()
+  var inCall = 0'i32
+  while inCall == 0:
+    doAssert GetThreadIOPendingFlag(b.handle, addr inCall) != 0
+    if inCall == 0:
+      doAssert getTickCount64() - t0 < uint64(boundMs), "the thread never entered its call"
+      sleep(1)
+
 type Scenario = enum
   inRegion          ## the main thread is inside the cancellable region
   outOfRegion       ## the main thread is in no region
@@ -143,7 +166,7 @@ proc pressedAgainstBlocked(sc: Scenario; attempts, waitMs: int;
   doAssert pointer(b.pipe) != invalidHandleValue
   createThread(b.thread, blockedMain, addr b)
   doAssert waitForSingleObject(waitable(b.ready), boundMs) == WAIT_OBJECT_0
-  sleep(100)                                    # let the thread reach the call
+  awaitInCall(b)
   var released = false
   for attempt in 1 .. attempts:
     let me = getCurrentProcess()
@@ -180,17 +203,17 @@ suite "CancelSynchronousIo":
   test "outside the region the press cancels nothing":
     var code: uint32
     var returned: int
-    check not pressedAgainstBlocked(outOfRegion, 5, 300, code, returned)
+    check not pressedAgainstBlocked(outOfRegion, 1, int(absenceWindowMs), code, returned)
 
   test "after the region was left the press cancels nothing":
     var code: uint32
     var returned: int
-    check not pressedAgainstBlocked(afterLeave, 5, 300, code, returned)
+    check not pressedAgainstBlocked(afterLeave, 1, int(absenceWindowMs), code, returned)
 
   test "inside a shielded step (the write probe's restore) the press cancels nothing":
     var code: uint32
     var returned: int
-    check not pressedAgainstBlocked(inShield, 5, 300, code, returned)
+    check not pressedAgainstBlocked(inShield, 1, int(absenceWindowMs), code, returned)
 
   test "the press still sets the flag and the event outside the region":
     initInterrupt(ownThreadHandle())
@@ -262,7 +285,7 @@ suite "the press repeats its cancel (R4a, F89)":
     doAssert pointer(b.pipe) != invalidHandleValue
     createThread(b.thread, blockedMain, addr b)
     doAssert waitForSingleObject(waitable(b.ready), boundMs) == WAIT_OBJECT_0
-    sleep(100)                                  # let the thread reach the call
+    awaitInCall(b)
     let me = getCurrentProcess()
     var dup: ThreadHandle
     doAssert duplicateHandle(me, b.handle, me, addr dup, 0, 0, DUPLICATE_SAME_ACCESS) != 0
@@ -275,7 +298,7 @@ suite "the press repeats its cancel (R4a, F89)":
         pressAsync(addr p, CTRL_C_EVENT)
         check waitAny([sig.waitable], boundMs) == 0
         # Several periods of the handler's loop pass with the shield held.
-        heldBack = waitForSingleObject(waitable(b.done), 500) == WAIT_TIMEOUT
+        heldBack = waitForSingleObject(waitable(b.done), absenceWindowMs) == WAIT_TIMEOUT
       released = waitForSingleObject(waitable(b.done), boundMs) == WAIT_OBJECT_0
     release(addr p)
     if not released:

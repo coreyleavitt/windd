@@ -5,7 +5,7 @@ title      = "RFC-0007 — Base hardening: make the compiler enforce the base's 
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "pending"
+review     = "floor"
 size       = "l"
 value      = "high"
 blocked_by = ["0001"]
@@ -651,6 +651,16 @@ at = "619272a405c3995d0f3e99f9f1dc908384e1a42e"
 owner = "corey"
 date = 2026-11-04
 reason = "RFC-0007's slices s0a-s33 and w1-w23 landed and wiring is proven at 619272a; first review of the surface 9945ae2..619272a."
+ledger = "0007-review"
+
+[[audit]]
+id = "review-2"
+closes = "review"
+verdict = "floor"
+at = "6120360259592a447231e888715de8dce5b604ed"
+owner = "corey"
+date = 2026-11-04
+reason = "round 4, 0 C/H/M at 6120360 (certified, full sweep 192/192)"
 ledger = "0007-review"
 +++
 

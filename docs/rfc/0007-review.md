@@ -2,7 +2,7 @@
 type    = "review"
 id      = "0007-review"
 title   = "RFC-0007 base hardening — code review ledger"
-state   = "pending"
+state   = "floor"
 profile = "rfc-flow@6"
 +++
 
@@ -158,3 +158,33 @@ the mark casts off its side effect, and `$` on a Setback or Refusal is an
 | R3-L3 | tests | src/windd/cli.nim:86,100 | No unit test mints each product endpoint kind (file, null, decorated) through asEnd. | open |
 | R3-L4 | tests | src/windd/stopwait.nim (mkPlainSettle) | The mark fires for both "no wake" and "not pending"; t_stop_wait's comment overstates what it distinguishes. | open |
 | R3-L5 | correctness | src/windd/refusal.nim, setback.nim | A defaulted Refusal or a Setback(kind: sbRefused) with no refusal renders an unsided default; no product path builds one. | open |
+
+## Round 4 (delta 46b45e7..6120360, the round-3 fixes and the round-2 gate fixes)
+
+One sonnet reviewer covered correctness, security, design, tests and liveness.
+The round gate certified 6120360 (69 + 1 files, full sweep 192 of 192 rows in
+291 s on 2 workers). Floor reached: 0 Critical, High or Medium inside the surface.
+
+### Refuted
+
+| # | Source | Issue | Status |
+|---|---|---|---|
+| R4-M1 | correctness | `Result[Ended[R], Setback]` with a requiresInit payload was unverified. | refuted (the certified gate at 6120360 compiles and runs cli's open paths) |
+
+### Low
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R4-L1 | correctness | src/windd/stopwait.nim:70-73 | The mark's cast hides only noSideEffect; a gcsafe callback reaching it would still see the global. | open |
+| R4-L2 | correctness | src/windd/refusal.nim:128-131 | aboutSide's doAssert is a runtime backstop; no producer passes an unsided kind, which the call sites in wide.nim and openplan do not state. | open |
+| R4-L3 | design | refusal.nim:170, setback.nim:41 | The two `$` {.error.} overloads differ in form (func vs proc) and their comments say "the fields" loosely. | open |
+| R4-L4 | tests | t_compile_rules.nim:320-323 | whySpan has no in-block control inserting after wOverlap; its comment calls the unmutated tree the control. | open |
+| R4-L5 | tests | t_compile_rules.nim:1378-1381 | mintTree replaces every `e: Endpoint` field while asserting only that one exists. | open |
+| R4-L6 | tests | t_compile_rules.nim:390 | The conversion mutant matches only "Ended" in the error text. | open |
+
+## Close
+
+Floor at round 4, 6120360. Trend of in-scope Critical/High/Medium per round:
+round 1, 14 Medium; round 2, 1 High and 4 Medium; round 3, 2 Medium plus two
+gate failures; round 4, none. Every finding after round 1 was induced by the
+previous round's fixes. The Lows above and the open Lows of rounds 1 to 3 remain.

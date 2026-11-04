@@ -92,3 +92,42 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - D1 (High to L1): compose's writes are bounded by Transfer's construction and the engine's read check (engine.nim:169); a design preference.
 - D2 (High to L2): the three-window lemma holds for every input; t_plan_needs compares scheduleNeeds with the full iterator walk over a 10,000-case grid.
 - S1 link half: following a link at a file path is the recorded decision (tracewriter.nim:27-28, 0001-review F38); only the `\??\` and handle-classification half stands (M1).
+
+## Round 2 (delta eb3a604..a2a3c08, the round-1 fixes)
+
+Mandate (operator, round 1): fix all 14 Mediums in the loop. Round 1's fixes
+landed as 14 commits; the round gate at a2a3c08 was NOT certified: one file
+failed, t_compile_rules, on R2-H1. Four sonnet reviewers re-reviewed the delta
+(correctness, security, design, liveness and tests). Security found nothing
+exploitable. Every finding below was induced by a round-1 fix.
+
+### High
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R2-H1 | liveness (confirmed by the gate) | tests/unit/t_compile_rules.nim:359-360, ~1250 | M6's xferTree matches a multi-line needle against endpoint.nim; the CRLF gate worktree never contains it, and the doAssert kills the harness before any row runs. | fixed (xferTree reads endpoint.nim with CRLF folded; certified by the round gate in a CRLF worktree) |
+
+### Medium
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R2-M1 | design, correctness | src/windd/setback.nim:28-49; refusal.nim (render, appendsSpelling) | M10b moved the spelling rather than removing it: Setback.sbRefused carries an endpoint string rendered as both src and dst, and appendsSpelling is a hand-kept partition of WhyKind parallel to render's case. render with no role renders an empty name (an IndexDefect on name[0] for wDriveRelative). | open |
+| R2-M2 | design | src/windd/endpoint.nim (holdEnd, issuers); units.nim imports errors for Role | M11 ties the issuer to the endpoint's end with a doAssert on every issue; a type minted once at open (distinct source and target endpoints) would hold it. Role sits in errors.nim, so the pure leaf units.nim pulls in errors. | open |
+| R2-M3 | design | src/windd/errors.nim:53, :170; engine.nim:113-115 | M4's beforeCopy is a public mutable bool on every WinddError; the exit class should follow from the value's own identity (a distinct op or phase), not a flag a producer can forget. | open |
+| R2-M4 | tests | tests/unit/t_stop_wait.nim (pokeAfterEntry, completeLate, pressInRefusedWait); t_stop_device.nim:103 | Two waits still order by a 100 ms grace sleep and can silently cover the already-complete path; pressInRefusedWait couples to the poll cadence; t_stop_device keeps a sleep(300) "let the thread reach the wait". | open |
+
+### Low
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R2-L1 | design | src/windd/win32file.nim:95-107 | The release flavour restates seven hook wrappers beside the injectable record; nothing checks the two agree. (The liveness half, "the release open path never runs in the container", is refuted: the e2e copy tests run WINDD_EXE, the release exe, on real files.) | open |
+| R2-L2 | security, correctness | src/windd/tracewriter.nim (openTrace) | The trace file is opened with append access, OPEN_ALWAYS, before it is classified: a link to a device gets a write-access open (closed unwritten), and a missing file is created. | open |
+| R2-L3 | correctness | src/windd/tracewriter.nim (write) | One failed open silences the tracer for the run; the CRT version retried each line. | open |
+| R2-L4 | design | src/windd/endpoint.nim | Io duplicates Xfer's fields with a bare int64 offset; probeXfer takes any kind. | open |
+| R2-L5 | design | t_compile_rules.nim:620-646 | The routineKeywords line check is a lexical guess the appended mutant already covers. | open |
+| R2-L6 | design | src/windd/openplan.nim | Need does not tie an ask to its one answer function; afterLeaf takes state back from the driver. | open |
+| R2-L7 | design | src/windd/openinfo.nim | Bound's generic algebra has one user per tag; TransferLimit.bytes is int64 against an int I/O length. | open |
+| R2-L8 | tests | t_interrupt_handler.nim | absenceWindowMs = 10 cancel periods traces to no contract. | open |
+| R2-L9 | tests | dev.ps1, tools/container.ps1, gate.ps1 | The 924 worker-second cost is one machine's reading; ProcessorCount and countProcessors are not cross-checked. | open |
+| R2-L10 | liveness | bench/checks.ps1 | The bound runs only by hand (DoD item 4); the RFC should say the gate does not hold it. | open |
+| R2-L11 | tests | tests/unit/t_tracewriter.nim | The NUL block's tail asserts nothing. | open |

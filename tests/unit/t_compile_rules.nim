@@ -1244,7 +1244,8 @@ proc xferTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[l
   result.tree = copyTree(name)
   if open:
     let path = result.tree / "src" / "windd" / posIssuers
-    var text = readFile(path)
+    # The fields' needle spans lines; a gate worktree checks the source out CRLF.
+    var text = readFile(path).replace("\r\n", "\n")
     for (old, opened) in [(xferFieldsClosed, xferFieldsOpen), (xferRequiresInit, "Xfer* = object"),
                           (xferCtor, "func xfer*(kind: IoKind;")]:
       doAssert old in text, old

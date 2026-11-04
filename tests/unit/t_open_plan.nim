@@ -171,27 +171,31 @@ type
     reprobed: ObjectKind
 
   Trace = object
-    asked: seq[Need]
+    asked: seq[NeedKind]
     verdict: string              ## `$Verdict`: a case object has no ==
 
 proc run(plan: OpenPlan; s: Script): Trace =
   ## The loop win32file runs, against a script. Each answer is asked for once
   ## at most, or the open would not end.
-  var f = OpenFacts(streamFile: if s.stream: some("f") else: none(string))
+  var step = start(plan, if s.stream: "dir\f:s" else: "dir\f")
   while true:
-    let step = next(plan, f)
     case step.kind
     of sVerdict:
       result.verdict = $step.verdict
       return
     of sNeed:
-      doAssert step.need notin result.asked, "asked again: " & $step.need
-      result.asked.add step.need
-      case step.need
-      of nBaseAttrs: f.baseAttrs = some(s.base)
-      of nOpen: f.outcome = some(s.outcome)
-      of nLeafAttrs: f.leafAttrs = some(s.leaf)
-      of nReprobe: f.reprobed = some(s.reprobed)
+      let ask = step.need
+      doAssert ask.kind notin result.asked, "asked again: " & $ask.kind
+      result.asked.add ask.kind
+      case ask.kind
+      of nBaseAttrs:
+        doAssert ask.file == "dir\f"
+        step = afterBase(s.base)
+      of nOpen: step = afterOpen(plan, s.outcome)
+      of nLeafAttrs: step = afterLeaf(plan, ask.cause, ask.attempted, s.leaf)
+      of nReprobe:
+        result.verdict = $afterReprobe(s.reprobed)
+        return
 
 proc failedScript(code: Win32Code; attempted: bool; leaf = noAttrs;
                   reprobed = obFile): Script =
@@ -224,7 +228,7 @@ proc formerBranches(plan: OpenPlan; s: Script): Trace =
   let code = s.code
   result.asked = @[nOpen]
   var askedLeaf = false
-  proc leaf(asked: var seq[Need]): uint32 =
+  proc leaf(asked: var seq[NeedKind]): uint32 =
     if not askedLeaf:
       askedLeaf = true
       asked.add nLeafAttrs

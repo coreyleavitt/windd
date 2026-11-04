@@ -217,38 +217,39 @@ proc openHandle(path, spelling: string; plan: OpenPlan; buffering: Buffering;
   ## failure is phOpen: the only step whose failure the filesystem's refusal can
   ## be. On an answer, `owner` holds the handle.
   let w = toWide(path)
-  var facts = OpenFacts(streamFile: streamBase(path))
   hooks.beforeOpen(spelling, plan.role)
+  var step = start(plan, path)
   while true:
-    let step = next(plan, facts)
     case step.kind
     of sVerdict:
       through(settle(step.verdict, plan.role, spelling))
       return answered()
     of sNeed:
-      case step.need
+      let ask = step.need
+      case ask.kind
       of nBaseAttrs:
-        let bw = toWide(facts.streamFile.get)
-        facts.baseAttrs = some(getFileAttributesW(addr bw[0]))
+        let bw = toWide(ask.file)
+        step = afterBase(getFileAttributesW(addr bw[0]))
       of nOpen:
         let refused = if buffering == bfBuffered: Result[void, Cause].ok()
                       else: hooks.refuseOpen(spelling)
         if refused.isErr:
-          facts.outcome = some(failed(refused.error, attempted = false))
+          step = afterOpen(plan, failed(refused.error, attempted = false))
         else:
           var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
                                        openFlags(plan, buffering == bfBuffered)))
           if made.isOk:
             owner = move(made.get)
-            facts.outcome = some(opened())
+            step = afterOpen(plan, opened())
           else:
-            facts.outcome = some(failed(made.error, attempted = true))
+            step = afterOpen(plan, failed(made.error, attempted = true))
       of nLeafAttrs:
-        facts.leafAttrs = some(getFileAttributesW(addr w[0]))
+        step = afterLeaf(plan, ask.cause, ask.attempted, getFileAttributesW(addr w[0]))
       of nReprobe:
         let again = ?hooks.reprobe(path, plan.role, stop)
         if again.isErr: return failed(fatal(again.error))
-        facts.reprobed = some(again.get.kind)
+        through(settle(afterReprobe(again.get.kind), plan.role, spelling))
+        return answered()
 
 proc verifyIsFile(h: WinFileHandle; role: Role; spelling: string; stop: StopSignal): OpenStep[void] =
   ## Step 2, targets: the handle about to be trusted with a write is classified

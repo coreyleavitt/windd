@@ -42,12 +42,22 @@ type
     writeThrough*: bool    ## oflag=sync/dsync
     expect*: Expect
 
-  Need* = enum
-    ## What the open asks of the filesystem next.
+  NeedKind* = enum
     nBaseAttrs    ## the attributes of the file that holds a named stream
     nOpen         ## CreateFileW, or the hook that refuses it
     nLeafAttrs    ## the attributes of the leaf itself
     nReprobe      ## the probe again: a dangling link, or a leaf that appeared?
+
+  Need* = object
+    ## What the open asks of the filesystem next. An ask carries what its answer
+    ## is read with, so no answer exists before the one it depends on.
+    case kind*: NeedKind
+    of nBaseAttrs:
+      file*: string          ## the file that holds the stream, whose attributes are wanted
+    of nOpen, nReprobe: discard
+    of nLeafAttrs:
+      cause*: Cause          ## the failure of the open this is asked after
+      attempted*: bool       ## whether that open really ran
 
   OpenOutcome* = object
     case succeeded*: bool
@@ -60,14 +70,6 @@ type
         ## CreateFileW really ran. False for a `refuseOpen` hook, whose code says
         ## nothing about the leaf: the seam's `.swap.` and `.nobuf.` path relies
         ## on that for which open reports a change.
-
-  OpenFacts* = object
-    ## What the open knows so far: an Option per answer, none until asked.
-    streamFile*: Option[string]    ## `streamBase` of the path; not an answer, set first
-    baseAttrs*: Option[uint32]
-    outcome*: Option[OpenOutcome]
-    leafAttrs*: Option[uint32]
-    reprobed*: Option[ObjectKind]
 
   VerdictKind* = enum
     vAccept
@@ -183,24 +185,36 @@ func has(attrs, bit: uint32): bool =
 
 func asks(n: Need): Step = Step(kind: sNeed, need: n)
 
-func says(k: range[vAccept .. vStreamOnLink]): Step =
+func says(k: range[vAccept .. vReadOnly]): Step =
   Step(kind: sVerdict, verdict: Verdict(kind: k))
 
-func next*(plan: OpenPlan; f: OpenFacts): Step =
-  ## The open's next ask, or its verdict. win32file's loop answers each ask in
-  ## `f` and calls again, so the decisions and their order are all here.
-  if f.outcome.isNone:
-    # A new stream named through a link (`of=link:s`). The creating open does
-    # not follow a reparse point at the leaf, so it would make the stream on
-    # the link object itself, where an existing `link:s` is followed to the
-    # file the link names. Refused before anything is created.
-    if plan.expect.kind == exNoLeaf and f.streamFile.isSome:
-      if f.baseAttrs.isNone: return asks(nBaseAttrs)
-      if f.baseAttrs.get.has(FILE_ATTRIBUTE_REPARSE_POINT): return says(vStreamOnLink)
-    return asks(nOpen)
-  let outcome = f.outcome.get
+func start*(plan: OpenPlan; path: string): Step =
+  ## The open's first ask. The open is a chain: `start`, then each answer's
+  ## function (`afterBase`, `afterOpen`, `afterLeaf`, `afterReprobe`) gives the
+  ## next ask or the verdict, so the decisions and their order are all here and
+  ## win32file only makes the calls, each at most once.
+  ## A new stream named through a link (`of=link:s`): the creating open does not
+  ## follow a reparse point at the leaf, so it would make the stream on the link
+  ## object itself, where an existing `link:s` is followed to the file the link
+  ## names. Asked about, and refused, before anything is created.
+  if plan.expect.kind == exNoLeaf:
+    let holder = streamBase(path)
+    if holder.isSome: return asks(Need(kind: nBaseAttrs, file: holder.get))
+  asks(Need(kind: nOpen))
+
+func afterBase*(attrs: uint32): Step =
+  ## The attributes of the file that holds the stream: a link there refuses.
+  if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT): says(vStreamOnLink)
+  else: asks(Need(kind: nOpen))
+
+func failedStep(cause: Cause): Step =
+  Step(kind: sVerdict, verdict: Verdict(kind: vFailed, cause: cause))
+
+func afterOpen*(plan: OpenPlan; outcome: OpenOutcome): Step =
+  ## What the open's outcome means: a handle is accepted at once (its checks come
+  ## after), a failure may need the leaf looked at.
   case outcome.succeeded
-  of true: return says(vAccept)
+  of true: says(vAccept)
   of false:
     let cause = outcome.cause
     if outcome.attempted:
@@ -209,24 +223,32 @@ func next*(plan: OpenPlan; f: OpenFacts): Step =
         # Whatever code a leaf that was absent at the probe and is not now gives
         # (a directory or junction refuses a create with access denied, a file or
         # a symlink with "exists"), its being there is the answer.
-        if f.leafAttrs.isNone: return asks(nLeafAttrs)
-        let attrs = f.leafAttrs.get
-        if cause.isWin32(errFileExists) or cause.isWin32(errAlreadyExists) or attrs != noAttributes:
-          # A link the probe followed to nothing is not a leaf that appeared.
-          if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT):
-            if f.reprobed.isNone: return asks(nReprobe)
-            if f.reprobed.get == obAbsent: return says(vDangling)
-          return says(vChanged)
+        return asks(Need(kind: nLeafAttrs, cause: cause, attempted: true))
       of exPinned:
         if cause.isWin32(errFileNotFound) or cause.isWin32(errPathNotFound):
           return says(vChanged)
       of exNothing, exLeafAppeared: discard
     if plan.role == rDst and cause.isWin32(errAccessDenied):
       # Say what is wrong rather than "access denied", which suggests elevation.
-      if f.leafAttrs.isNone: return asks(nLeafAttrs)
-      if f.leafAttrs.get.has(FILE_ATTRIBUTE_READONLY):
-        return Step(kind: sVerdict, verdict: Verdict(kind: vReadOnly))
-    Step(kind: sVerdict, verdict: Verdict(kind: vFailed, cause: cause))
+      return asks(Need(kind: nLeafAttrs, cause: cause, attempted: outcome.attempted))
+    failedStep(cause)
+
+func afterLeaf*(plan: OpenPlan; cause: Cause; attempted: bool; attrs: uint32): Step =
+  ## The leaf's attributes, read once, for the failure of the open (`cause`,
+  ## and whether the open really ran).
+  if attempted and plan.expect.kind == exNoLeaf and
+     (cause.isWin32(errFileExists) or cause.isWin32(errAlreadyExists) or attrs != noAttributes):
+    # A link the probe followed to nothing is not a leaf that appeared.
+    if attrs.has(FILE_ATTRIBUTE_REPARSE_POINT): return asks(Need(kind: nReprobe))
+    return says(vChanged)
+  if plan.role == rDst and cause.isWin32(errAccessDenied) and attrs.has(FILE_ATTRIBUTE_READONLY):
+    return says(vReadOnly)
+  failedStep(cause)
+
+func afterReprobe*(kind: ObjectKind): Verdict =
+  ## A link at the leaf: one that leads to nothing is dangling, any other
+  ## answer is a leaf that appeared.
+  if kind == obAbsent: Verdict(kind: vDangling) else: Verdict(kind: vChanged)
 
 func afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
   ## The checks on a handle, once it is known to be a file and its information

@@ -241,7 +241,11 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   # Overflow safety rests on this bound and on the cap on the source length above.
   # Operands holds both offsets to
   # maxByteOffset (2^62) and a count to the same; no real source holds
-  # maxCopyBytes (2^61, 2 EiB) bytes, so the clamp changes no copy; with it
+  # maxCopyBytes (2^61, 2 EiB) bytes, so the clamp changes no copy of a known-length
+  # source (a count past its end already copies what is there, and operands clamps a
+  # huge count on purpose, as GNU reads to the end). A count past
+  # maxCopyBytes is therefore not refused; the clamp meets it only against an open
+  # length, which no endpoint has yet. With it
   # `dstOff + len`, `srcOff + len` and the unit round-ups above them stay far
   # from int64's top whatever the endpoint reports.
   len = min(len, maxCopyBytes)

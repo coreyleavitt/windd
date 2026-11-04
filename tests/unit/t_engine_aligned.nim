@@ -106,21 +106,21 @@ suite "plan":
     check plan(PlanRequest(count: some(4096'i64), transferSize: anyTransfer), geo(512), geo(512)).isOk
 
   test "srcOff past the end plans zero bytes":
-    let r = plan(PlanRequest(srcOff: Pos[spSrc](16384), transferSize: anyTransfer), geo(4096, knownExtent(8192'i64)), geo(4096))
+    let r = plan(PlanRequest(srcOff: Pos[rSrc](16384), transferSize: anyTransfer), geo(4096, knownExtent(8192'i64)), geo(4096))
     check r.get.len == 0
     var n = 0
     for t in transfers(r.get): inc n
     check n == 0
 
   test "transfers ascend by whole units; the last may be shorter":
-    let r = plan(PlanRequest(srcOff: Pos[spSrc](4096), dstOff: Pos[spDst](8192), transferSize: 8192),
+    let r = plan(PlanRequest(srcOff: Pos[rSrc](4096), dstOff: Pos[rDst](8192), transferSize: 8192),
                  geo(4096, knownExtent(24576'i64)), geo(4096))
     var got: seq[Transfer]
     for t in transfers(r.get): got.add t
     check got.len == 3
-    check (got[0].srcOff, got[0].dstOff, got[0].len) == (Pos[spSrc](4096), Pos[spDst](8192), 8192)
-    check (got[1].srcOff, got[1].dstOff, got[1].len) == (Pos[spSrc](12288), Pos[spDst](16384), 8192)
-    check (got[2].srcOff, got[2].dstOff, got[2].len) == (Pos[spSrc](20480), Pos[spDst](24576), 4096)
+    check (got[0].srcOff, got[0].dstOff, got[0].len) == (Pos[rSrc](4096), Pos[rDst](8192), 8192)
+    check (got[1].srcOff, got[1].dstOff, got[1].len) == (Pos[rSrc](12288), Pos[rDst](16384), 8192)
+    check (got[2].srcOff, got[2].dstOff, got[2].len) == (Pos[rSrc](20480), Pos[rDst](24576), 4096)
 
 proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
              req: PlanRequest; srcMax = unlimited; dstMax = unlimited):
@@ -156,7 +156,7 @@ suite "engine":
   test "a window copies exactly that window and truncates the target after it":
     let data = pattern(65536)
     let old = pattern(131072)
-    let req = PlanRequest(srcOff: Pos[spSrc](8192), dstOff: Pos[spDst](16384), count: some(24576'i64),
+    let req = PlanRequest(srcOff: Pos[rSrc](8192), dstOff: Pos[rDst](16384), count: some(24576'i64),
                           transferSize: 8192)
     let r = runCopy(data, 4096, old, 4096, req)
     check r.outcome.ending.kind != ekFailed
@@ -169,7 +169,7 @@ suite "engine":
   test "srcOff past the end copies nothing but still truncates":
     let old = pattern(16384)
     let r = runCopy(pattern(8192), 4096, old, 4096,
-                    PlanRequest(srcOff: Pos[spSrc](32768), dstOff: Pos[spDst](4096), transferSize: anyTransfer))
+                    PlanRequest(srcOff: Pos[rSrc](32768), dstOff: Pos[rDst](4096), transferSize: anyTransfer))
     check r.outcome.ending.kind != ekFailed
     check r.outcome.bytesIn == 0
     check r.dst.contents == old[0 ..< 4096]
@@ -186,7 +186,7 @@ suite "engine":
     let data = pattern(64 * 1024)
     let src = newMemEndpoint(data, 4096, role = rSrc, length = some(int64(128 * 1024)))
     let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
-    let p = plan(PlanRequest(dstOff: Pos[spDst](8192), transferSize: 32768), src.info, dst.info).get
+    let p = plan(PlanRequest(dstOff: Pos[rDst](8192), transferSize: 32768), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opRead
@@ -229,7 +229,7 @@ suite "engine write count":
     let base = newMemEndpoint(@[], 4096, role = rDst)
     let dst = ShortWriter()
     dst.init(base.facts)
-    let p = plan(PlanRequest(dstOff: Pos[spDst](4096), transferSize: 8192), src.info, dst.info).get
+    let p = plan(PlanRequest(dstOff: Pos[rDst](4096), transferSize: 8192), src.info, dst.info).get
     let o = copy(p, src, dst, nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opWrite
@@ -262,7 +262,7 @@ suite "planner capability refusals (F7)":
   test "a target that must be read for a merge needs cRead":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(8192), 512, role = rDst, caps = {cWrite, cResize})
-    let p = plan(PlanRequest(dstOff: Pos[spDst](100), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
+    let p = plan(PlanRequest(dstOff: Pos[rDst](100), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info)
     check p.isErr
     check p.error.role == some(rDst)
@@ -296,7 +296,7 @@ suite "engine allocation (F1)":
       tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int]] =
     let src = newMemEndpoint(pattern(64 * 1024), 4096, role = rSrc)
     let dst = newMemEndpoint(pattern(128 * 1024), 4096, role = rDst)
-    let p = plan(PlanRequest(srcOff: Pos[spSrc](srcOff), transferSize: 32768), src.info, dst.info).get
+    let p = plan(PlanRequest(srcOff: Pos[rSrc](srcOff), transferSize: 32768), src.info, dst.info).get
     var sizes: ref seq[int]
     new sizes
     (copy(p, src, dst, nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)

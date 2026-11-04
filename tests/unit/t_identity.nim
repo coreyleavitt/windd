@@ -84,7 +84,7 @@ suite "the planner decides every identity refusal":
 
   test "notrunc allows the same file unless the target is ahead of the source":
     check plan(PlanRequest(eof: eofKeep, transferSize: anyTransfer), side(a), side(a)).isOk
-    check "overlap" in refusal(plan(PlanRequest(dstOff: Pos[spDst](512), eof: eofKeep, transferSize: anyTransfer), side(a), side(a)))
+    check "overlap" in refusal(plan(PlanRequest(dstOff: Pos[rDst](512), eof: eofKeep, transferSize: anyTransfer), side(a), side(a)))
 
   test "a device or nul is never the same file":
     check plan(PlanRequest(transferSize: anyTransfer), side(Identity()), side(a)).isOk

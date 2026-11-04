@@ -33,7 +33,7 @@ export outcome
 {.push raises: [].}
 
 type
-  Observer* = proc (dstOff: Pos[spDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.}
+  Observer* = proc (dstOff: Pos[rDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.}
     ## blockDone: called once per transfer, in plan order, after the write is
     ## confirmed and before the slot is reused. `dstOff` is the window's offset
     ## in the target; `payload` is a view of the bytes the transfer copied, as

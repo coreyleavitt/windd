@@ -13,14 +13,15 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/options
+import errors
+export Role
 
 {.push raises: [], tags: [], noSideEffect.}
 
 type
   Unit* = distinct int
 
-  Space* = enum spSrc, spDst
-  Pos*[S: static Space] = distinct int64
+  Pos*[R: static Role] = distinct int64
 
 func `==`*(a, b: Unit): bool {.borrow.}
 func `<`*(a, b: Unit): bool {.borrow.}
@@ -41,15 +42,15 @@ func max*(a, b: Unit): Unit {.borrow.}
 
 # A generic refuses `{.borrow.}` (fact d), so these are bodies. The tag lives in
 # the type alone: every one compiles to the int64 operation.
-func `+`*[S: static Space](p: Pos[S]; n: int64): Pos[S] {.inline.} = Pos[S](int64(p) + n)
-func `-`*[S: static Space](a, b: Pos[S]): int64 {.inline.} = int64(a) - int64(b)
-func `mod`*[S: static Space](p: Pos[S]; n: int): int64 {.inline.} = int64(p) mod n
-func `==`*[S: static Space](a, b: Pos[S]): bool {.inline.} = int64(a) == int64(b)
-func `<`*[S: static Space](a, b: Pos[S]): bool {.inline.} = int64(a) < int64(b)
-func `<=`*[S: static Space](a, b: Pos[S]): bool {.inline.} = int64(a) <= int64(b)
-func min*[S: static Space](a, b: Pos[S]): Pos[S] {.inline.} = (if a <= b: a else: b)
-func max*[S: static Space](a, b: Pos[S]): Pos[S] {.inline.} = (if b <= a: a else: b)
-func `$`*[S: static Space](p: Pos[S]): string = $int64(p)
+func `+`*[R: static Role](p: Pos[R]; n: int64): Pos[R] {.inline.} = Pos[R](int64(p) + n)
+func `-`*[R: static Role](a, b: Pos[R]): int64 {.inline.} = int64(a) - int64(b)
+func `mod`*[R: static Role](p: Pos[R]; n: int): int64 {.inline.} = int64(p) mod n
+func `==`*[R: static Role](a, b: Pos[R]): bool {.inline.} = int64(a) == int64(b)
+func `<`*[R: static Role](a, b: Pos[R]): bool {.inline.} = int64(a) < int64(b)
+func `<=`*[R: static Role](a, b: Pos[R]): bool {.inline.} = int64(a) <= int64(b)
+func min*[R: static Role](a, b: Pos[R]): Pos[R] {.inline.} = (if a <= b: a else: b)
+func max*[R: static Role](a, b: Pos[R]): Pos[R] {.inline.} = (if b <= a: a else: b)
+func `$`*[R: static Role](p: Pos[R]): string = $int64(p)
 
 func toUnit*(n: uint32): Option[Unit] =
   ## The only way to make a Unit from a driver's number: a power of two from 512

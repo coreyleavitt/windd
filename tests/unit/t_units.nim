@@ -24,16 +24,16 @@ suite "toUnit":
     expect DivByZeroDefect: discard 1024 mod zero()
 
 suite "Pos":
-  let a = Pos[spSrc](4096)
-  let b = Pos[spDst](4096)
+  let a = Pos[rSrc](4096)
+  let b = Pos[rDst](4096)
   test "a position moves by a count and two positions differ by a count":
-    check a + 100 == Pos[spSrc](4196)
-    check a + -96 == Pos[spSrc](4000)
+    check a + 100 == Pos[rSrc](4196)
+    check a + -96 == Pos[rSrc](4000)
     check a + 100 - a == 100'i64
 
     check (a + 700) mod 512 == 188'i64
   test "positions of one space compare":
-    check a == Pos[spSrc](4096)
+    check a == Pos[rSrc](4096)
     check a < a + 1
     check a <= a
     check a + 1 > a
@@ -43,7 +43,7 @@ suite "Pos":
     check max(a, a + 1) == a + 1
   test "a position prints as its number":
     check $(a + 700) == "4796"
-    check $Pos[spDst](-1) == "-1"
+    check $Pos[rDst](-1) == "-1"
   test "the two spaces do not mix":
     check not compiles(a == b)
     check not compiles(a < b)
@@ -57,7 +57,7 @@ suite "Pos":
     check not compiles((let n: int64 = a; n))
     check not compiles((var x = a; x = 5'i64))
     check not compiles(a == 4096'i64)
-    check compiles(Pos[spDst](5'i64) + 1)
+    check compiles(Pos[rDst](5'i64) + 1)
 
 suite "Unit past the plan boundary":
   test "the plan's unit is a Unit, not a number":

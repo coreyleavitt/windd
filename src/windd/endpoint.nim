@@ -191,17 +191,26 @@ proc probeXfer*(kind: IoKind; len: int; buf: ptr UncheckedArray[byte]): Xfer {.i
   ## and so at no position. No other offset has a name.
   xfer(kind, 0, len, buf)
 
-proc issueRead*(src: Endpoint; io: Io; off: Pos[spSrc]; len: int;
+template holdEnd(e: Endpoint; R: static Role) =
+  ## The one place a runtime end meets a static one: an endpoint is issued only
+  ## positions of its own end. A mismatch is a programming error, a Defect (exit 6).
+  doAssert e.role == R, "a " & $R & " position was issued to the " & $e.role & " endpoint"
+
+proc issueRead*(src: Endpoint; io: Io; off: Pos[rSrc]; len: int;
                 buf: ptr UncheckedArray[byte]): Started {.inline.} =
+  holdEnd(src, rSrc)
   src.start(io, xfer(ioRead, int64(off), len, buf))
 
-proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
+proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[rDst]; len: int;
                      buf: ptr UncheckedArray[byte]): Started {.inline.} =
+  holdEnd(dst, rDst)
   dst.start(io, xfer(ioRead, int64(off), len, buf))
 
-proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
+proc issueWrite*(dst: Endpoint; io: Io; off: Pos[rDst]; len: int;
                  buf: ptr UncheckedArray[byte]): Started {.inline.} =
+  holdEnd(dst, rDst)
   dst.start(io, xfer(ioWrite, int64(off), len, buf))
 
-proc issueEof*(dst: Endpoint; at: Pos[spDst]): VoidResult {.inline.} =
+proc issueEof*(dst: Endpoint; at: Pos[rDst]): VoidResult {.inline.} =
+  holdEnd(dst, rDst)
   dst.setEof(int64(at))

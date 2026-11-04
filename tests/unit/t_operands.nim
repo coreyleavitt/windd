@@ -141,8 +141,8 @@ suite "accepted operands":
     check o.ibs == 4096
     check o.obs == 4096
     check o.skipGiven == 3
-    check o.srcOff == Pos[spSrc](3 * 4096)
-    check o.dstOff == Pos[spDst](4 * 4096)
+    check o.srcOff == Pos[rSrc](3 * 4096)
+    check o.dstOff == Pos[rDst](4 * 4096)
     check o.count == some(5 * 4096'i64)
     check o.status.isNone
     check o.transferSize == int(MiB)
@@ -152,8 +152,8 @@ suite "accepted operands":
     check o.ibs == 512
     check o.obs == 512
     check o.skipGiven == 0
-    check o.srcOff == Pos[spSrc](0)
-    check o.dstOff == Pos[spDst](0)
+    check o.srcOff == Pos[rSrc](0)
+    check o.dstOff == Pos[rDst](0)
     check o.count.isNone
     check o.eof == eofTruncate
     check o.policy == CopyPolicy(disposition: tdAlways)
@@ -172,7 +172,7 @@ suite "accepted operands":
   test "numbers take GNU suffixes":
     check okOf("bs=2x512").ibs == 1024
     check okOf("bs=1Mx2").obs == 2 * MiB
-    check okOf("skip=1K", "bs=1").srcOff == Pos[spSrc](1024)
+    check okOf("skip=1K", "bs=1").srcOff == Pos[rSrc](1024)
     check okOf("count=2b", "bs=1").count == some(1024'i64)
 
   test "iflag, oflag, conv and status values":
@@ -199,16 +199,16 @@ suite "accepted operands":
 
   test "a B in skip, seek or count counts bytes (GNU)":
     let o = okOf("skip=1kB", "seek=3B", "count=2MiB")
-    check o.srcOff == Pos[spSrc](1000)
-    check o.dstOff == Pos[spDst](3)
+    check o.srcOff == Pos[rSrc](1000)
+    check o.dstOff == Pos[rDst](3)
     check o.count == some(2 * MiB)
 
 suite "repetition":
   test "the last operand wins":
     check okOf("bs=1K", "bs=2K").ibs == 2048
     check okOf("skip=1", "skip=9").skipGiven == 9
-    check okOf("skip=1", "skip=9", "bs=1").srcOff == Pos[spSrc](9)
-    check okOf("seek=1", "seek=9", "bs=1").dstOff == Pos[spDst](9)
+    check okOf("skip=1", "skip=9", "bs=1").srcOff == Pos[rSrc](9)
+    check okOf("seek=1", "seek=9", "bs=1").dstOff == Pos[rDst](9)
     check okOf("count=1", "count=9", "bs=1").count == some(9'i64)
     check okOf("status=none", "status=progress").status == some(stProgress)
     let r = copyOf(parse(@["if=a", "if=c", "of=b", "of=d"]).get)
@@ -218,11 +218,11 @@ suite "repetition":
 
   test "flags from repeated iflag, oflag and conv accumulate":
     let i = okOf("iflag=skip_bytes", "iflag=count_bytes", "skip=2", "count=3", "bs=1K")
-    check i.srcOff == Pos[spSrc](2)
+    check i.srcOff == Pos[rSrc](2)
     check i.count == some(3'i64)
     let o = okOf("oflag=sync", "oflag=seek_bytes", "seek=4", "bs=1K")
     check o.policy.writeThrough
-    check o.dstOff == Pos[spDst](4)
+    check o.dstOff == Pos[rDst](4)
     let c = okOf("conv=notrunc", "conv=fsync", "conv=notrunc")
     check c.eof == eofKeep
     check c.policy.flush
@@ -230,31 +230,31 @@ suite "repetition":
 suite "units":
   test "skip and count are ibs units, seek is obs units":
     let r = req("ibs=1K", "obs=4K", "skip=2", "seek=3", "count=5")
-    check r.srcOff == Pos[spSrc](2048)
-    check r.dstOff == Pos[spDst](3 * 4096)
+    check r.srcOff == Pos[rSrc](2048)
+    check r.dstOff == Pos[rDst](3 * 4096)
     check r.count == some(5 * 1024'i64)
 
   test "bs sets all three units":
     let r = req("bs=4K", "skip=1", "seek=1", "count=1")
-    check r.srcOff == Pos[spSrc](4096)
-    check r.dstOff == Pos[spDst](4096)
+    check r.srcOff == Pos[rSrc](4096)
+    check r.dstOff == Pos[rDst](4096)
     check r.count == some(4096'i64)
 
   test "the _bytes flags make the value bytes":
     let r = req("ibs=1K", "obs=4K", "skip=17", "seek=33", "count=100",
                  "iflag=skip_bytes,count_bytes", "oflag=seek_bytes")
-    check r.srcOff == Pos[spSrc](17)
-    check r.dstOff == Pos[spDst](33)
+    check r.srcOff == Pos[rSrc](17)
+    check r.dstOff == Pos[rDst](33)
     check r.count == some(100'i64)
 
   test "each _bytes flag affects only its own operand":
     let r = req("ibs=1K", "obs=4K", "skip=2", "seek=3", "count=5", "iflag=skip_bytes")
-    check r.srcOff == Pos[spSrc](2)
-    check r.dstOff == Pos[spDst](3 * 4096)
+    check r.srcOff == Pos[rSrc](2)
+    check r.dstOff == Pos[rDst](3 * 4096)
     check r.count == some(5 * 1024'i64)
     let c = req("ibs=1K", "obs=4K", "skip=2", "seek=3", "count=5", "oflag=seek_bytes")
-    check c.srcOff == Pos[spSrc](2048)
-    check c.dstOff == Pos[spDst](3)
+    check c.srcOff == Pos[rSrc](2048)
+    check c.dstOff == Pos[rDst](3)
     check c.count == some(5 * 1024'i64)
 
   test "no count stays unbounded; notrunc comes from conv":
@@ -289,10 +289,10 @@ suite "units by flag and by bs":
   proc rq(extra: varargs[string]): PlanRequest = req(@units & @extra)
 
   test "each operand with and without its own flag":
-    check rq("skip=3").srcOff == Pos[spSrc](3072)
-    check rq("skip=3", "iflag=skip_bytes").srcOff == Pos[spSrc](3)
-    check rq("seek=3").dstOff == Pos[spDst](12288)
-    check rq("seek=3", "oflag=seek_bytes").dstOff == Pos[spDst](3)
+    check rq("skip=3").srcOff == Pos[rSrc](3072)
+    check rq("skip=3", "iflag=skip_bytes").srcOff == Pos[rSrc](3)
+    check rq("seek=3").dstOff == Pos[rDst](12288)
+    check rq("seek=3", "oflag=seek_bytes").dstOff == Pos[rDst](3)
     check rq("count=3").count == some(3072'i64)
     check rq("count=3", "iflag=count_bytes").count == some(3'i64)
 
@@ -300,22 +300,22 @@ suite "units by flag and by bs":
     for args in [@["bs=2K", "skip=3", "seek=3", "count=3"],
                  @["skip=3", "seek=3", "count=3", "bs=2K"]]:
       let r = req(@units & args)
-      check r.srcOff == Pos[spSrc](6144)
-      check r.dstOff == Pos[spDst](6144)
+      check r.srcOff == Pos[rSrc](6144)
+      check r.dstOff == Pos[rDst](6144)
       check r.count == some(6144'i64)
     let b = req(@units & @["bs=2K", "skip=3", "seek=3", "count=3", "iflag=skip_bytes,count_bytes",
                            "oflag=seek_bytes"])
-    check b.srcOff == Pos[spSrc](3)
-    check b.dstOff == Pos[spDst](3)
+    check b.srcOff == Pos[rSrc](3)
+    check b.dstOff == Pos[rDst](3)
     check b.count == some(3'i64)
 
   test "a B in the value counts bytes for that operand, and the last given wins":
-    check rq("skip=1kB").srcOff == Pos[spSrc](1000)
-    check rq("seek=3B").dstOff == Pos[spDst](3)
+    check rq("skip=1kB").srcOff == Pos[rSrc](1000)
+    check rq("seek=3B").dstOff == Pos[rDst](3)
     check rq("count=2kB").count == some(2000'i64)
-    check rq("skip=1kB", "skip=5").srcOff == Pos[spSrc](5120)
-    check rq("skip=5", "skip=1kB").srcOff == Pos[spSrc](1000)
-    check rq("skip=1kB", "skip=5", "iflag=skip_bytes").srcOff == Pos[spSrc](5)
+    check rq("skip=1kB", "skip=5").srcOff == Pos[rSrc](5120)
+    check rq("skip=5", "skip=1kB").srcOff == Pos[rSrc](1000)
+    check rq("skip=1kB", "skip=5", "iflag=skip_bytes").srcOff == Pos[rSrc](5)
 
   test "the count clamps to the largest byte offset; skip and seek at the limit are exact":
     let top = 1'i64 shl 62
@@ -324,9 +324,9 @@ suite "units by flag and by bs":
     check rq("count=4503599627370496").count == some(top)
     check rq("count=4611686018427387905", "iflag=count_bytes").count == some(top)
     check rq("count=4611686018427387903", "iflag=count_bytes").count == some(top - 1)
-    check rq("skip=4503599627370496").srcOff == Pos[spSrc](top)
-    check rq("seek=1125899906842624").dstOff == Pos[spDst](top)
-    check req("skip=0", "ibs=4E").srcOff == Pos[spSrc](0)
+    check rq("skip=4503599627370496").srcOff == Pos[rSrc](top)
+    check rq("seek=1125899906842624").dstOff == Pos[rDst](top)
+    check req("skip=0", "ibs=4E").srcOff == Pos[rSrc](0)
 
 suite "overflow against the other faults of a line":
   const big = "skip=9999999999999999"
@@ -463,12 +463,12 @@ suite "characterization (RFC-0007 s18a)":
   test "every accepted flag spelling lands in its set":
     # Each spelling's whole effect, against the plain copy.
     let plain = okOf("bs=1K", "skip=2", "seek=2", "count=2")
-    check okOf("iflag=skip_bytes", "bs=1K", "skip=2", "seek=2", "count=2").srcOff == Pos[spSrc](2)
+    check okOf("iflag=skip_bytes", "bs=1K", "skip=2", "seek=2", "count=2").srcOff == Pos[rSrc](2)
     check okOf("iflag=count_bytes", "bs=1K", "skip=2", "seek=2", "count=2").count == some(2'i64)
     check okOf("iflag=direct").policy.srcDirect
     check okOf("iflag=fullblock", "bs=1K", "skip=2", "seek=2", "count=2") == plain
     check okOf("iflag=nocache", "bs=1K", "skip=2", "seek=2", "count=2") == plain
-    check okOf("oflag=seek_bytes", "bs=1K", "skip=2", "seek=2", "count=2").dstOff == Pos[spDst](2)
+    check okOf("oflag=seek_bytes", "bs=1K", "skip=2", "seek=2", "count=2").dstOff == Pos[rDst](2)
     check okOf("oflag=sync").policy.writeThrough
     check okOf("oflag=dsync").policy.writeThrough
     check okOf("oflag=direct").policy.dstDirect

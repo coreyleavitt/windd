@@ -90,8 +90,8 @@ type
     src*, dst*: string
     ibs*, obs*: int64              # bytes; bs= sets both
     skipGiven*: int64              # the skip count parsed, before the unit multiply; the warning prints it
-    srcOff*: Pos[spSrc]
-    dstOff*: Pos[spDst]
+    srcOff*: Pos[rSrc]
+    dstOff*: Pos[rDst]
     count*: Option[int64]          # bytes; none: to the end of the source
     eof*: EofPolicy
     transferSize*: TransferSize    # --transfer-size, else max(ibs, obs, 1 MiB)
@@ -578,7 +578,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
                        srcDirect: ifDirect in iflag, dstDirect: ofDirect in oflag)
   ok(Operands(action: aCopy, copy: CopyOperands(
     src: src, dst: dst, ibs: inBlock, obs: outBlock, skipGiven: skip,
-    srcOff: Pos[spSrc](so.get), dstOff: Pos[spDst](dof.get), count: bytes,
+    srcOff: Pos[rSrc](so.get), dstOff: Pos[rDst](dof.get), count: bytes,
     eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: TransferSize(ts),
     policy: pol, status: status)))
 

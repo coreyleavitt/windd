@@ -333,12 +333,12 @@ const
               ("discard dst.issueWrite(dstIo, t.dstOff,", "discard dst.issueWrite(dstIo, t.srcOff,")]
   posText = "type mismatch"
   posIssuers = "endpoint.nim"
-  posIssuerTags = [("proc issueRead*(src: Endpoint; io: Io; off: Pos[spSrc];",
-                    "proc issueRead*(src: Endpoint; io: Io; off: Pos[spDst];"),
-                   ("proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spDst];",
-                    "proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spSrc];"),
-                   ("proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spDst];",
-                    "proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spSrc];")]
+  posIssuerTags = [("proc issueRead*(src: Endpoint; io: Io; off: Pos[rSrc];",
+                    "proc issueRead*(src: Endpoint; io: Io; off: Pos[rDst];"),
+                   ("proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[rDst];",
+                    "proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[rSrc];"),
+                   ("proc issueWrite*(dst: Endpoint; io: Io; off: Pos[rDst];",
+                    "proc issueWrite*(dst: Endpoint; io: Io; off: Pos[rSrc];")]
   # RFC-0007 s23: a transfer is started only through an issuer, which takes a typed
   # position. A copy of engine.nim names an `Xfer` every way it could, with what the
   # compiler says on its line (the name the messages share, the one that must appear,
@@ -362,7 +362,7 @@ const
   xferCtor = "func xfer(kind: IoKind;"
   posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
   posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
-  posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[spDst](int64(r.srcOff)), len: len,"
+  posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[rDst](int64(r.srcOff)), len: len,"
 
   # RFC-0007 s18a: a member of Conv, IFlag, OFlag, Status, Operand or Switch needs a row
   # in its table, and an Operand or Switch also an arm in the parse loop's `case`. A member appended to a

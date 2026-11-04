@@ -37,7 +37,7 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   let dst = newMemEndpoint(old, du, cap, rDst)
   src.failAt = srcFail
   dst.failAt = dstFail
-  let req = PlanRequest(srcOff: Pos[spSrc](int64(s)), dstOff: Pos[spDst](int64(d)), count: some(int64(l)),
+  let req = PlanRequest(srcOff: Pos[rSrc](int64(s)), dstOff: Pos[rDst](int64(d)), count: some(int64(l)),
                         transferSize: t,
                         eof: (if notrunc: eofKeep else: eofTruncate))
   let p = plan(req, src.info, dst.info).get
@@ -129,11 +129,11 @@ suite "count beyond the source":
   test "a count past the source's end is clamped to what is there":
     let src = newMemEndpoint(pattern(3000), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100000'i64), transferSize: anyTransfer), src.info, dst.info).get.len ==
+    check plan(PlanRequest(srcOff: Pos[rSrc](1024), count: some(100000'i64), transferSize: anyTransfer), src.info, dst.info).get.len ==
           1976
-    check plan(PlanRequest(srcOff: Pos[spSrc](1024), count: some(100'i64), transferSize: anyTransfer), src.info, dst.info).get.len ==
+    check plan(PlanRequest(srcOff: Pos[rSrc](1024), count: some(100'i64), transferSize: anyTransfer), src.info, dst.info).get.len ==
           100
-    check plan(PlanRequest(srcOff: Pos[spSrc](5000), count: some(100'i64), transferSize: anyTransfer), src.info, dst.info).get.len == 0
+    check plan(PlanRequest(srcOff: Pos[rSrc](5000), count: some(100'i64), transferSize: anyTransfer), src.info, dst.info).get.len == 0
     var lengthless = newNullEndpoint().info   # no length; readable here, as a stream would be
     lengthless.caps = {cRead}
     check plan(PlanRequest(count: some(100'i64), transferSize: anyTransfer), lengthless, dst.info).get.len == 100
@@ -315,7 +315,7 @@ suite "interrupt at an unaligned edge (F26)":
     flag.store(false)
     let srcEp = newMemEndpoint(result.src, su, role = rSrc)
     let dstEp = newMemEndpoint(result.old, du, role = rDst)
-    let p = plan(PlanRequest(srcOff: Pos[spSrc](int64(s)), dstOff: Pos[spDst](int64(d)), count: some(int64(l)),
+    let p = plan(PlanRequest(srcOff: Pos[rSrc](int64(s)), dstOff: Pos[rDst](int64(d)), count: some(int64(l)),
                              transferSize: 2 * u, eof: (if nt: eofKeep else: eofTruncate)), srcEp.info, dstEp.info).get
     let trip = proc (e: MemEndpoint; reads: int) =
       if reads == readNo: flag.store(true)
@@ -389,7 +389,7 @@ suite "short reads at the edges":
       let u = max(su, du)
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
-      let p = plan(PlanRequest(dstOff: Pos[spDst](int64(2 * u + 5)), count: some(100'i64),
+      let p = plan(PlanRequest(dstOff: Pos[rDst](int64(2 * u + 5)), count: some(100'i64),
                                eof: eofKeep, transferSize: anyTransfer), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
       let o = copy(p, src, dst, nil, noStop())
@@ -404,7 +404,7 @@ suite "short reads at the edges":
       let u = max(su, du)
       let src = newMemEndpoint(pattern(8 * u), su, role = rSrc)
       let dst = newMemEndpoint(pattern(10 * u, 2), du, role = rDst)
-      let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(100'i64), eof: eofKeep, transferSize: anyTransfer),
+      let p = plan(PlanRequest(dstOff: Pos[rDst](5), count: some(100'i64), eof: eofKeep, transferSize: anyTransfer),
                    src.info, dst.info).get
       check dst.setEof(50).isOk
       let o = copy(p, src, dst, nil, noStop())

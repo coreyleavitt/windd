@@ -20,52 +20,52 @@ suite "plan fields":
   test "windows, skips and merge counts for a known case":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
-    let req = PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](700), count: some(1000'i64),
+    let req = PlanRequest(srcOff: Pos[rSrc](17), dstOff: Pos[rDst](700), count: some(1000'i64),
                           transferSize: 1024, eof: eofKeep)
     let ts = all(plan(req, src.info, dst.info).get)
     check ts.len == 2
     check (ts[0].dstOff, ts[0].len, ts[0].srcOff, ts[0].srcLen, ts[0].srcSkip) ==
-          (Pos[spDst](512), 1024, Pos[spSrc](0), 1024, 17)
+          (Pos[rDst](512), 1024, Pos[rSrc](0), 1024, 17)
     check (ts[0].dstSkip, ts[0].headMerge, ts[0].tailMerge, ts[0].payload) ==
           (188, 188, 0, 836)
     check (ts[1].dstOff, ts[1].len, ts[1].srcOff, ts[1].srcLen, ts[1].srcSkip) ==
-          (Pos[spDst](1536), 512, Pos[spSrc](512), 512, 341)
+          (Pos[rDst](1536), 512, Pos[rSrc](512), 512, 341)
     check (ts[1].dstSkip, ts[1].headMerge, ts[1].tailMerge, ts[1].payload) ==
           (0, 0, 348, 164)
 
   test "truncate mode plans no tail merge and the eofTruncate policy":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
-    let p = plan(PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](700), count: some(1000'i64),
+    let p = plan(PlanRequest(srcOff: Pos[rSrc](17), dstOff: Pos[rDst](700), count: some(1000'i64),
                              transferSize: 1024), src.info, dst.info).get
     check p.eof == eofTruncate
-    check p.oldLen == Pos[spDst](4096)
+    check p.oldLen == Pos[rDst](4096)
     for t in transfers(p): check t.tailMerge == 0
-    let n = plan(PlanRequest(dstOff: Pos[spDst](700), eof: eofKeep, count: some(1'i64), transferSize: anyTransfer),
+    let n = plan(PlanRequest(dstOff: Pos[rDst](700), eof: eofKeep, count: some(1'i64), transferSize: anyTransfer),
                  src.info, dst.info).get
     check n.eof == eofKeep
 
   test "finalEof: dstOff + confirmed when truncating, at least oldLen under notrunc":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
-    let t = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), transferSize: anyTransfer), src.info, dst.info).get
-    check finalEof(t, 0) == Pos[spDst](700)
-    check finalEof(t, 1000) == Pos[spDst](1700)
-    let n = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
+    let t = plan(PlanRequest(dstOff: Pos[rDst](700), count: some(1000'i64), transferSize: anyTransfer), src.info, dst.info).get
+    check finalEof(t, 0) == Pos[rDst](700)
+    check finalEof(t, 1000) == Pos[rDst](1700)
+    let n = plan(PlanRequest(dstOff: Pos[rDst](700), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, dst.info).get
-    check finalEof(n, 0) == Pos[spDst](4096)
-    check finalEof(n, 1000) == Pos[spDst](4096)
-    check finalEof(n, 3500) == Pos[spDst](4200)
+    check finalEof(n, 0) == Pos[rDst](4096)
+    check finalEof(n, 1000) == Pos[rDst](4096)
+    check finalEof(n, 3500) == Pos[rDst](4200)
     let short = newMemEndpoint(pattern(100), 512, role = rDst)
-    let z = plan(PlanRequest(dstOff: Pos[spDst](700), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
+    let z = plan(PlanRequest(dstOff: Pos[rDst](700), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                  src.info, short.info).get
-    check finalEof(z, 0) == Pos[spDst](100)
-    check finalEof(z, 1) == Pos[spDst](701)
+    check finalEof(z, 0) == Pos[rDst](100)
+    check finalEof(z, 1) == Pos[rDst](701)
 
   test "the largest window is clamped to the span of a small copy":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(@[], 512, role = rDst)
-    let p = plan(PlanRequest(dstOff: Pos[spDst](100), count: some(3000'i64),
+    let p = plan(PlanRequest(dstOff: Pos[rDst](100), count: some(3000'i64),
                              transferSize: 8 shl 30), src.info, dst.info).get
     check p.transfer == 8 shl 30
     check windowBytes(p) == 3584
@@ -93,41 +93,41 @@ suite "maxTransfer with a shifted source":
   test "a source cap that leaves no room for a shifted window is refused":
     let dst = newMemEndpoint(@[], 512, role = rDst)
     let src = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(512), role = rSrc)
-    check plan(PlanRequest(srcOff: Pos[spSrc](17), transferSize: anyTransfer), src.info, dst.info).isErr
-    check plan(PlanRequest(srcOff: Pos[spSrc](17), dstOff: Pos[spDst](17), transferSize: anyTransfer), src.info, dst.info).isOk
-    check plan(PlanRequest(srcOff: Pos[spSrc](512), transferSize: anyTransfer), src.info, dst.info).isOk
+    check plan(PlanRequest(srcOff: Pos[rSrc](17), transferSize: anyTransfer), src.info, dst.info).isErr
+    check plan(PlanRequest(srcOff: Pos[rSrc](17), dstOff: Pos[rDst](17), transferSize: anyTransfer), src.info, dst.info).isOk
+    check plan(PlanRequest(srcOff: Pos[rSrc](512), transferSize: anyTransfer), src.info, dst.info).isOk
     let wide = newMemEndpoint(pattern(8192), 512, maxTransfer = boundedBytes(1024), role = rSrc)
-    let p = plan(PlanRequest(srcOff: Pos[spSrc](17), transferSize: 1 shl 20), wide.info, dst.info).get
+    let p = plan(PlanRequest(srcOff: Pos[rSrc](17), transferSize: 1 shl 20), wide.info, dst.info).get
     check p.transfer == 512
 
 suite "skip past the end warning (s25)":
   test "warns only when the skip lands past the end, and not under status=none":
     let len = knownExtent(40960)
-    let w = skipWarning("skip=1000", "in.bin", Pos[spSrc](1024000), len, false)
+    let w = skipWarning("skip=1000", "in.bin", Pos[rSrc](1024000), len, false)
     check w.isSome
     check w.get == "windd: skip=1000 (1024000 bytes) is past the end of the source " &
                    "in.bin (40960 bytes); nothing was copied"
-    check skipWarning("skip=40", "in.bin", Pos[spSrc](40960), len, false).isNone      # exactly at the end
-    check skipWarning("skip=5", "in.bin", Pos[spSrc](5120), len, false).isNone
-    check skipWarning("skip=1000", "in.bin", Pos[spSrc](1024000), len, true).isNone   # status=none
-    check skipWarning("skip=1000", "in.bin", Pos[spSrc](1024000), unboundedExtent, false).isNone
+    check skipWarning("skip=40", "in.bin", Pos[rSrc](40960), len, false).isNone      # exactly at the end
+    check skipWarning("skip=5", "in.bin", Pos[rSrc](5120), len, false).isNone
+    check skipWarning("skip=1000", "in.bin", Pos[rSrc](1024000), len, true).isNone   # status=none
+    check skipWarning("skip=1000", "in.bin", Pos[rSrc](1024000), unboundedExtent, false).isNone
 
 suite "the bridges between the spaces":
-  let s = Pos[spSrc](4096)
-  let d = Pos[spDst](1000)
+  let s = Pos[rSrc](4096)
+  let d = Pos[rDst](1000)
   test "skew is the source position less the target position, source first":
     check skew(s, d) == 3096'i64
-    check skew(Pos[spSrc](0), d) == -1000'i64
+    check skew(Pos[rSrc](0), d) == -1000'i64
     check not compiles(skew(d, s))
   test "rebase carries a target position across to the source at the same distance":
     check rebase(s, d, d) == s
     check rebase(s, d, d + 700) == s + 700
     check not compiles(rebase(d, s, s))
   test "overlapsAhead: the target starts after the source and inside the bytes to read":
-    check overlapsAhead(Pos[spSrc](0), Pos[spDst](512), 513)
-    check not overlapsAhead(Pos[spSrc](0), Pos[spDst](512), 512)     # exactly behind the end
-    check not overlapsAhead(Pos[spSrc](512), Pos[spDst](512), 4096)  # at the source: no shift
-    check not overlapsAhead(Pos[spSrc](512), Pos[spDst](0), 4096)    # behind it: reads first
+    check overlapsAhead(Pos[rSrc](0), Pos[rDst](512), 513)
+    check not overlapsAhead(Pos[rSrc](0), Pos[rDst](512), 512)     # exactly behind the end
+    check not overlapsAhead(Pos[rSrc](512), Pos[rDst](512), 4096)  # at the source: no shift
+    check not overlapsAhead(Pos[rSrc](512), Pos[rDst](0), 4096)    # behind it: reads first
     check not compiles(overlapsAhead(d, s, 1'i64))
   test "a plan field holds only its own space":
     check not compiles(PlanRequest(srcOff: d, transferSize: anyTransfer))
@@ -145,8 +145,8 @@ suite "staging is the old four-field predicate, and target reads imply it":
             for len in [0'i64, 1, 512, 4097, 20000]:
               for oldLen in [0'i64, 300, 9000, 40000]:
                 for eof in [eofTruncate, eofKeep]:
-                  let p = CopyPlan(srcOff: Pos[spSrc](srcOff), dstOff: Pos[spDst](dstOff), len: len,
-                                   oldLen: Pos[spDst](oldLen), unit: Unit(unit),
+                  let p = CopyPlan(srcOff: Pos[rSrc](srcOff), dstOff: Pos[rDst](dstOff), len: len,
+                                   oldLen: Pos[rDst](oldLen), unit: Unit(unit),
                                    transfer: unit * mult, eof: eof, srcEnd: unboundedExtent)
                   for t in transfers(p):
                     let skewed = t.srcSkip != 0 or t.dstSkip != 0 or
@@ -167,6 +167,6 @@ suite "staging is the old four-field predicate, and target reads imply it":
     let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
     let dst = newMemEndpoint(pattern(4096), 512, role = rDst)
     for (d, c) in [(0'i64, 0'i64), (700, 0), (9000, 10), (700, 1000)]:
-      let p = plan(PlanRequest(dstOff: Pos[spDst](d), count: some(c), transferSize: anyTransfer), src.info, dst.info).get
+      let p = plan(PlanRequest(dstOff: Pos[rDst](d), count: some(c), transferSize: anyTransfer), src.info, dst.info).get
       check p.eof == eofTruncate
-      check finalEof(p, 0) == Pos[spDst](d)
+      check finalEof(p, 0) == Pos[rDst](d)

@@ -26,8 +26,8 @@ type
     sStaged  ## the source read goes through the stage buffer
 
   PlanRequest* = object
-    srcOff*: Pos[spSrc]
-    dstOff*: Pos[spDst]
+    srcOff*: Pos[rSrc]
+    dstOff*: Pos[rDst]
     count*: Option[int64]     # bytes; none = to the source's end
     transferSize*: TransferSize  # requested; operands owns the default
     eof*: EofPolicy
@@ -41,9 +41,9 @@ type
 
   Transfer* = object
     ## One target-aligned window and everything needed to execute it.
-    dstOff*: Pos[spDst]       # window start in the target, a multiple of unit
+    dstOff*: Pos[rDst]       # window start in the target, a multiple of unit
     len*: int                 # window length, a multiple of unit
-    srcOff*: Pos[spSrc]       # aligned source window start
+    srcOff*: Pos[rSrc]       # aligned source window start
     srcLen*: int              # source read length: covers srcSkip + payload, a
                               # multiple of the source unit, never past the
                               # source's own unit-rounded end
@@ -58,10 +58,10 @@ type
                                      # share a unit), issued before compose
 
   CopyPlan* = object
-    srcOff*: Pos[spSrc]
-    dstOff*: Pos[spDst]
+    srcOff*: Pos[rSrc]
+    dstOff*: Pos[rDst]
     len*: int64
-    oldLen*: Pos[spDst]       # the target's end at plan time
+    oldLen*: Pos[rDst]       # the target's end at plan time
     unit*: Unit               # max(src.unit, dst.unit)
     srcEnd*: Extent           # the source's length rounded up to its own unit
     needsTargetRead*: bool    # some transfer keeps existing target bytes
@@ -70,20 +70,20 @@ type
     eof*: EofPolicy           # eofTruncate cuts the target at dstOff before the first write
 
 func roundUp(n: int; unit: Unit): int = (n + int(unit) - 1) div unit * int(unit)
-func floorTo[S: static Space](p: Pos[S]; unit: Unit): Pos[S] = p + -(p mod int(unit))
-func ceilTo[S: static Space](p: Pos[S]; unit: Unit): Pos[S] = floorTo(p + (int64(unit) - 1), unit)
+func floorTo[R: static Role](p: Pos[R]; unit: Unit): Pos[R] = p + -(p mod int(unit))
+func ceilTo[R: static Role](p: Pos[R]; unit: Unit): Pos[R] = floorTo(p + (int64(unit) - 1), unit)
 
 # The only places in the plan where the two sides meet.
 
-func skew*(a: Pos[spSrc]; b: Pos[spDst]): int64 =
+func skew*(a: Pos[rSrc]; b: Pos[rDst]): int64 =
   ## How far the source position is ahead of the target position.
   int64(a) - int64(b)
 
-func rebase*(srcStart: Pos[spSrc]; dstStart, at: Pos[spDst]): Pos[spSrc] =
+func rebase*(srcStart: Pos[rSrc]; dstStart, at: Pos[rDst]): Pos[rSrc] =
   ## The source position that lands on target position `at`.
   srcStart + (at - dstStart)
 
-func overlapsAhead*(src: Pos[spSrc]; dst: Pos[spDst]; len: int64): bool =
+func overlapsAhead*(src: Pos[rSrc]; dst: Pos[rDst]; len: int64): bool =
   ## Same-file overlap: the target starts inside the `len` source bytes still to
   ## be read, so the copy would overwrite its own input.
   int64(dst) > int64(src) and int64(dst) < int64(src) + len
@@ -91,7 +91,7 @@ func overlapsAhead*(src: Pos[spSrc]; dst: Pos[spDst]; len: int64): bool =
 func at*(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)
 
-func finalEof*(p: CopyPlan; confirmed: int64): Pos[spDst] =
+func finalEof*(p: CopyPlan; confirmed: int64): Pos[rDst] =
   ## The target's length once `confirmed` payload bytes are on disk.
   ## Under notrunc, nothing written means nothing touched.
   if p.eof == eofTruncate: p.dstOff + confirmed
@@ -104,7 +104,7 @@ func windowBytes*(p: CopyPlan): int =
   let span = ceilTo(p.dstOff + p.len, p.unit) - floorTo(p.dstOff, p.unit)
   int(min(int64(p.transfer), span))
 
-func windowAt(p: CopyPlan; wd: Pos[spDst]): Transfer =
+func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
   ## The transfer whose target window starts at `wd`: `floorTo(dstOff, unit)`
   ## plus a multiple of `transfer`, below the plan's end.
   let endAt = p.dstOff + p.len
@@ -225,7 +225,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   var len: int64
   case src.geo.length.kind
   of exKnown:
-    len = max(0'i64, Pos[spSrc](src.geo.length.bytes) - r.srcOff)
+    len = max(0'i64, Pos[rSrc](src.geo.length.bytes) - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
   of exUnbounded:
     if r.count.isNone: return err(Refusal(why: Why(kind: wNoLength)))
@@ -240,7 +240,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
       return err(Refusal(why: Why(kind: wOverlap)))
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
-                   oldLen: Pos[spDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,
+                   oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,
                    eof: r.eof,
                    srcEnd: src.geo.length.roundedUp(src.geo.unit))
   let needs = scheduleNeeds(p)
@@ -250,7 +250,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     return err(aboutSide(wNoTargetRead, rDst))
   ok(p)
 
-func skipWarning*(skipOperand, srcSpelling: string; srcOff: Pos[spSrc];
+func skipWarning*(skipOperand, srcSpelling: string; srcOff: Pos[rSrc];
                   srcLen: Extent; quiet: bool): Option[string] =
   ## The warning for a skip that lands past the end of a source of known
   ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip

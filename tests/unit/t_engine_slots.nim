@@ -25,7 +25,7 @@ proc rig(dstResizes = true): Rig =
   # does not resize is how a test keeps the final setEof from adding an error.
   var planned = dst.info
   planned.caps.incl cResize
-  let p = plan(PlanRequest(dstOff: Pos[spDst](5), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
+  let p = plan(PlanRequest(dstOff: Pos[rDst](5), count: some(1000'i64), eof: eofKeep, transferSize: anyTransfer),
                src.info, planned).get
   Rig(src: src, dst: dst, p: p)
 
@@ -173,12 +173,12 @@ suite "the observer's payload view":
     for i in 0 ..< data.len: data[i] = byte((i * 7 + 3) mod 251)
     let src = newMemEndpoint(data, 512, role = rSrc)
     let dst = newMemEndpoint(newSeq[byte](12000), 512, role = rDst)
-    let p = plan(PlanRequest(srcOff: Pos[spSrc](100), dstOff: Pos[spDst](700), count: some(8000'i64),
+    let p = plan(PlanRequest(srcOff: Pos[rSrc](100), dstOff: Pos[rDst](700), count: some(8000'i64),
                              transferSize: 2048, eof: eofKeep),
                  src.info, dst.info).get
     var seen: seq[byte]
     var offs: seq[int64]
-    let obs = proc (dstOff: Pos[spDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
+    let obs = proc (dstOff: Pos[rDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
       {.cast(gcsafe).}:      # test-level vars are globals; the test is single-threaded
         offs.add int64(dstOff)
         for b in payload: seen.add b

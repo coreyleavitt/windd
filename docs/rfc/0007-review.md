@@ -188,3 +188,22 @@ Floor at round 4, 6120360. Trend of in-scope Critical/High/Medium per round:
 round 1, 14 Medium; round 2, 1 High and 4 Medium; round 3, 2 Medium plus two
 gate failures; round 4, none. Every finding after round 1 was induced by the
 previous round's fixes. The Lows above and the open Lows of rounds 1 to 3 remain.
+
+## Low-fix pass (delta b1c6e7e..076ed2e)
+
+The operator asked for every open Low fixed. Six batches closed them (fixed,
+narrowed or wontfix with the decision cited). A regression review of the delta
+found nothing above Low; the gate at 076ed2e failed one file (t_devquery_fallbacks:
+L3's change dropped `==` on Unit, which Option[Unit] needs), restored at the
+next commit.
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R5-L1 | tests | t_compile_rules.nim pushProblem | R2-L5's narrowing leaves a routine above the push held by no rule. | wontfix (owner direction: no lexical lint of Nim source; the narrowed claim is in the harness header and RFC row 799) |
+| R5-L2 | tests | t_compile_rules.nim workflowSweepRuns | `- run: pwsh dev.ps1 rules` is not recognised; a nested `- ` list under `with:` mis-bounds a step. | open |
+| R5-L3 | correctness | src/windd/plan.nim:232-247 | count= above 2^61 is clamped to maxCopyBytes with no message. | open |
+| R5-L4 | correctness | src/windd/plan.nim compose | The new doAsserts are reachable only from a hand-built Transfer. | wontfix (a caller-contract assertion; plan and windowAt construct every product Transfer) |
+| R5-L5 | correctness | src/windd/engine.nim step | A direct transfer passes `stageData.toOpenArray(0, srcLen-1)` with stageData nil. | open |
+| R5-L6 | correctness | src/windd/output.nim writeAllConsole | A partial WriteConsoleW write can start the next chunk inside a surrogate pair. | open |
+| R5-L7 | correctness | src/windd/win32handle.nim queryIdentity | An over-long name discards the already-read file id; the refusal is safe, only conservative. | wontfix (refusing an identity it cannot fully read is the conservative side; the name length is a hostile or broken redirector) |
+| R5-L8 | tooling | tools/certify.ps1 | Random-suffixed logs accumulate in temp; a failed worktree add can leave a directory. | open |

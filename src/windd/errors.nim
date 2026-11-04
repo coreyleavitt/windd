@@ -50,6 +50,7 @@ type
     context*: string  # the caller's words over the cause: what was being done
     cause*: Cause
     hint*: string   # advice appended after the code; empty for most errors
+    beforeCopy*: bool  # the engine hit it before the first transfer: no byte had moved
 
 type
   ExitClass* = enum
@@ -123,8 +124,9 @@ const allocRemedy* = "use a smaller bs= or --transfer-size="
 const exitDoc*: array[ExitClass, string] = [
   ecOk: "success",
   ecUsage: "usage error or refusal; nothing was written",
-  ecOpen: "open, permission, sharing, excl or nocreat failure, or no memory for\n" &
-          "     the transfer buffers (" & allocRemedy & ")",
+  ecOpen: "open, permission, sharing, excl or nocreat failure, a failed truncate\n" &
+          "     before the copy, or no memory for the transfer buffers\n" &
+          "     (" & allocRemedy & ")",
   ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
   ecStopped: "interrupted; the target is exactly the confirmed prefix",
   ecInternal: "internal error (a bug in windd); the target may be partial"]
@@ -156,10 +158,11 @@ func internalErrorMessage*(msg: string; phase: Phase): string =
 
 func failureClass*(e: WinddError): ExitClass =
   ## The class of an error value, a function of the value alone. An error before
-  ## the first byte moved (an open, or the transfer buffers) is a set-up failure;
-  ## any other is an I/O failure mid-copy. A refusal is not an error value, so it
-  ## has no class here: see `setback.classOf`.
-  if e.op in setupOps: ecOpen
+  ## the first byte moved (an open, the transfer buffers, or any failure the
+  ## engine marked `beforeCopy`, as the truncate ahead of the first transfer) is a
+  ## set-up failure; any other is an I/O failure mid-copy. A refusal is not an
+  ## error value, so it has no class here: see `setback.classOf`.
+  if e.op in setupOps or e.beforeCopy: ecOpen
   else: ecCopy
 
 func copyClass*(ending: Ending; flushErr: Option[WinddError]): ExitClass =

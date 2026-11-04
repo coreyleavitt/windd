@@ -561,7 +561,10 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
   if dof.isErr: return err(dof.error)
   var bytes = none(int64)
   if count.isSome:
-    # A count past any possible source is just "everything"; clamp, do not fail.
+    # A count that parsed is clamped when its byte product passes the largest byte
+    # offset: it reads to the end of any source. One past int64 never gets here:
+    # parseNumber refuses it as "number too large", as GNU dd refuses a number its
+    # integer type cannot hold.
     let c = mulBytes("count", count.get, cntUnit)
     bytes = some(if c.isOk: min(c.get, maxByteOffset) else: maxByteOffset)
   let ts = if transferSize.isSome: transferSize.get

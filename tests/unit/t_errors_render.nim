@@ -146,6 +146,7 @@ suite "exit classes":
   test "an error value's class follows its operation":
     check failureClass(WinddError(op: opOpen)) == ecOpen
     check failureClass(WinddError(op: opAlloc)) == ecOpen
+    check failureClass(WinddError(op: opSetEof, beforeCopy: true)) == ecOpen
     for op in [opRead, opWrite, opSetEof, opFlush]:
       check failureClass(WinddError(op: op)) == ecCopy
 

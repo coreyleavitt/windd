@@ -376,3 +376,40 @@ suite "endpoint interface is total (F14)":
     check o2.ending.kind == ekFailed
     check o2.ending.error.op == opWrite
     check o2.bytesOut == 0
+
+type EofFailer = ref object of Endpoint
+  ## A target whose set-end fails on its `failOn`th call, as a full or locked
+  ## volume can.
+  calls: int
+  failOn: int
+
+method setEof(e: EofFailer; n: int64): Result[void, WinddError] {.raises: [], gcsafe.} =
+  inc e.calls
+  if e.calls == e.failOn:
+    return err(WinddError(op: opSetEof, role: rDst, at: n,
+                          cause: win32Cause(errLockViolation, "set-end failed")))
+  e.inner.setEof(n)
+
+suite "a failed set-end is classified by whether a byte had moved":
+  proc run(failOn: int): tuple[o: Outcome, mem: MemEndpoint] =
+    let src = newMemEndpoint(pattern(8192), 512, role = rSrc)
+    let mem = newMemEndpoint(@[], 512, role = rDst)
+    let dst = EofFailer(failOn: failOn)
+    dst.decorate(mem)
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
+    (copy(p, src, dst, nil, noStop()), mem)
+
+  test "the truncate before the first transfer is exit 2: nothing has moved":
+    let r = run(1)
+    check r.o.ending.kind == ekFailed
+    check r.o.ending.error.op == opSetEof
+    check r.o.bytesOut == 0
+    check r.mem.contents.len == 0
+    check exitCode(copyClass(r.o.ending, none(WinddError))) == 2
+
+  test "the final set-end after the loop is exit 3: the bytes have moved":
+    let r = run(2)
+    check r.o.ending.kind == ekFailed
+    check r.o.ending.error.op == opSetEof
+    check r.o.bytesOut == 8192
+    check exitCode(copyClass(r.o.ending, none(WinddError))) == 3

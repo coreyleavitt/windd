@@ -426,6 +426,8 @@ suite "refusals and usage errors":
     check msgOf("count=1.5") == "invalid number: count=1.5"
     check msgOf("ibs=1m") == "invalid number: ibs=1m"
     check msgOf("skip=99999999999999999999") == "number too large: skip=99999999999999999999"
+    check msgOf("count=99999999999999999999") == "number too large: count=99999999999999999999"
+    check msgOf("count=9223372036854775808") == "number too large: count=9223372036854775808"
     check msgOf("--transfer-size=junk") == "invalid number: --transfer-size=junk"
     check msgOf("--transfer-size=2T") == "number too large: --transfer-size=2T"
 

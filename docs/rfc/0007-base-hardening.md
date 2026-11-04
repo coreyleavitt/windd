@@ -4,8 +4,8 @@ id         = "0007"
 title      = "RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land"
 state      = "in-progress"
 profile    = "rfc-flow@6"
-wiring     = "unproven"
-review     = "unreviewed"
+wiring     = "proven"
+review     = "pending"
 size       = "l"
 value      = "high"
 blocked_by = ["0001"]
@@ -633,6 +633,25 @@ state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "Kind 2. w16 made dwordBound (src/windd/devdesc.nim#L372-L376) the one spelling of the DWORD bound, but deviceMaxTransfer (#L378-L390) repeats its rounding (`cap div unit * int64(unit)`) instead of calling it; the two agree only by test (tests/unit/t_devicecap.nim#L51). Give devdesc one func that bounds a cap to a multiple of the unit and have both read it. w18 made featureInfo's rfc the one spelling of a planned RFC, but help.nim#L87 still writes `(planned: RFC-0006)` by hand inside buildHelp's literal, and t_operands.nim#L733-L736 holds it with a second hand copy. Build that line from featureInfo[fStdin].rfc and build the test's expected lines from the table too. Also correct w16's body wording: the probe path erases Unit to int twice (src/windd/win32file.nim#L273 for the transfer length and #L321 for the allocation), not once."
 
+
+[[audit]]
+id = "wiring-1"
+closes = "wiring"
+verdict = "proven"
+at = "619272a405c3995d0f3e99f9f1dc908384e1a42e"
+owner = "corey"
+date = 2026-11-04
+reason = "Four wiring audits (2026-11-02 to 2026-11-04). Load-bearing property: the compiler enforces the base's rules. Every rule row is held by a pragma, type or mutation the gate runs: tools/certify.ps1 runs dev.ps1 test tests and the full sweep (dev.ps1 rules, 185 rows, certified at 619272a). Rule row 2 is the noSideEffect push on all 21 pure modules (w22), and module top-level statements are stated as review's. w1-w23 closed the gaps the audits found; the fourth audit found only wording, fixed at 619272a."
+
+[[audit]]
+id = "review-1"
+closes = "review"
+verdict = "pending"
+at = "619272a405c3995d0f3e99f9f1dc908384e1a42e"
+owner = "corey"
+date = 2026-11-04
+reason = "RFC-0007's slices s0a-s33 and w1-w23 landed and wiring is proven at 619272a; first review of the surface 9945ae2..619272a."
+ledger = "0007-review"
 +++
 
 # RFC-0007 — Base hardening: make the compiler enforce the base's rules before device writes land

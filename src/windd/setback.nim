@@ -38,8 +38,8 @@ proc classOf*(s: Setback): ExitClass =
   of sbFailed: failureClass(s.err)
   of sbRefused: ecUsage
 
-proc `$`*(s: Setback): string {.error: "a setback names its operand: render(s, spellings)".}
-  ## The system `$` would print the fields; a setback has words only with the
+func `$`*(s: Setback): string {.error: "a setback names its operand: render(s, spellings)".}
+  ## The generic object `$` would print the fields; a setback has words only with the
   ## operands' spellings.
 
 proc render*(s: Setback; spellings: Spellings): string =

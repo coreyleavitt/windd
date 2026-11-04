@@ -128,6 +128,9 @@ proc resolve*(spec: EndpointSpec): Result[OpenSpec, Why] =
 proc resolveOperand*(spelling: string; role: Role): Result[OpenSpec, Refusal] =
   ## classify, then resolve: the one call for a caller that wants the path. A
   ## refusal is about the side `role` names, whose spelling `render` supplies.
+  ## `classify` and `resolve` produce only kinds that name an operand (bad disk,
+  ## bad volume, drive-relative, invalid path, a feature), the kinds `aboutSide`
+  ## accepts.
   let spec = classify(spelling)
   if spec.isErr: return err(aboutSide(spec.error, role))
   let open = resolve(spec.get)

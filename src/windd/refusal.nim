@@ -74,12 +74,13 @@ type
     ## one file. Only these can be a refusal with no role (`refusal`); every other
     ## kind names an operand, so it is made with the side it is about.
 
-  Refusal* = object
+  Refusal* {.requiresInit.} = object
     ## A reason and, for a refusal about one side, which side: `render` takes the
     ## spelling the user gave for it from the caller (the pure layers never see
     ## spellings). The fields are private: a refusal is made by `refusal` (about
     ## no side, of a kind that names no operand) or `aboutSide`, so a kind that
-    ## names an operand always has the role that names it.
+    ## names an operand always has the role that names it. `requiresInit` refuses a
+    ## defaulted one, which would have no kind of its own to render.
     why: Why
     case sided: bool
     of true: role: Role
@@ -168,7 +169,7 @@ func invalidPathWords(why: Why; name: string): string =
   else: ""
 
 func `$`*(rf: Refusal): string {.error: "a refusal names its operand: render(rf, spellings)".}
-  ## The system `$` would print the fields; a refusal has words only with the
+  ## The generic object `$` would print the fields; a refusal has words only with the
   ## operands' spellings.
 
 func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =

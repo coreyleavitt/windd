@@ -179,7 +179,8 @@ proc fatal(e: WinddError): OpenFailure =
 
 proc refused(why: Why): OpenFailure =
   ## windd refuses the target, for the reason given: nothing was written. Every
-  ## refusal is of a target.
+  ## refusal is of a target. The reasons given (`targetPlan`'s) all name the
+  ## target operand, never one of the unsided kinds `aboutSide` refuses.
   OpenFailure(kind: ofRefused, refusal: aboutSide(why, rDst))
 
 proc changed(): OpenFailure =

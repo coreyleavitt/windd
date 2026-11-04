@@ -40,7 +40,7 @@ proc createFile*(name: pointer; access: Access; share: ShareMode;
                  disposition: Disposition; flags: OpenFlags): WinFileHandle =
   ## CreateFileW with its five words in five types, so none can stand in another's
   ## place. Adopt the result as the argument, so nothing runs before its failure
-  ## code is read. `disposition` is 1 or 3, so the conversion cannot truncate.
+  ## code is read. `disposition` is 1, 3 or 4, so the conversion cannot truncate.
   createFileRaw(name, DWORD(access), DWORD(share), nil, DWORD(ord(disposition)),
                 DWORD(flags), nil)
 

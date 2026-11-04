@@ -42,6 +42,7 @@ type
     ## the API's, and only the ones windd asks for are named.
     CREATE_NEW = 1
     OPEN_EXISTING = 3
+    OPEN_ALWAYS = 4
 
   Waitable* = distinct pointer
     ## What a wait waits on, of whatever kind: an event, or the file object
@@ -246,6 +247,8 @@ const
   NO_ACCESS* = Access(0)         ## attributes and identity only: no data access
   GENERIC_READ* = Access(0x80000000'u32)
   GENERIC_WRITE* = Access(0x40000000'u32)
+  FILE_APPEND_DATA* = Access(0x4'u32)
+  FILE_READ_ATTRIBUTES* = Access(0x80'u32)
   NO_SHARE* = ShareMode(0)
   FILE_SHARE_READ* = ShareMode(0x1'u32)
   FILE_SHARE_WRITE* = ShareMode(0x2'u32)

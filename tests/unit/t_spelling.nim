@@ -117,5 +117,14 @@ suite "isDeviceEndpoint":
               "\\\\server\\share\\f", "\\\\?\\UNC\\server\\share\\f"]:
       check not dev(s, s)
 
+  test "the NT-namespace prefix \\??\\ reads as \\\\?\\ does":
+    proc raw(p: string): bool =
+      isDeviceEndpoint(OpenSpec(spelling: p, path: p, spec: spec(p)))
+    for s in ["\\??\\PhysicalDrive0", "\\??\\C:", "\\??\\Volume{abc}",
+              "\\??\\GLOBALROOT\\Device\\HarddiskVolume1"]:
+      check raw(s)
+    for s in ["\\??\\C:\\x", "\\??\\c:\\x\\trace.txt", "\\??\\UNC\\server\\share\\f"]:
+      check not raw(s)
+
   test "a legacy device name resolved to a file path is not a device":
     check not dev("com1", "C:\\work\\com1")

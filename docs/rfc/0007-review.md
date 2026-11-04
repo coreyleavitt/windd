@@ -40,7 +40,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
-| M1 | security, win32 | src/windd/tracewriter.nim:23-34, :53 | WINDD_TRACE is guarded by spelling only: `\??\PhysicalDrive0` passes isDeviceEndpoint and the CRT append open reaches the device; the copy target is classified from its handle (probe.classifyHandle), the trace file is not. Verifier: Low (an env var the operator sets; links are a recorded decision). | open |
+| M1 | security, win32 | src/windd/tracewriter.nim:23-34, :53 | WINDD_TRACE is guarded by spelling only: `\??\PhysicalDrive0` passes isDeviceEndpoint and the CRT append open reaches the device; the copy target is classified from its handle (probe.classifyHandle), the trace file is not. Verifier: Low (an env var the operator sets; links are a recorded decision). | fixed (t_tracewriter: `NUL` and NT-prefix device spellings refused, a regular file appended through the handle; t_spelling NT prefix) |
 | M2 | liveness | bench/checks.ps1:130-139, :155 | DoD item 4's 5% bound is printed, never enforced: the script exits 0 at any regression, and -Rounds 1 passes against "at least 5". | open |
 | M3 | engine | src/windd/operands.nim:430-439, :563-566 | The comment says a count past any source is clamped; parseNumber refuses one past int64 first (exit 1), so only the block-size multiply is clamped. | open |
 | M4 | engine | src/windd/engine.nim:376-380; errors.nim:16, :122-130 | A failed pre-copy truncate (opSetEof before any byte moves) exits 3, whose text says "mid-copy; the target is exactly the confirmed prefix"; class 2 is "before any byte moves". | open |

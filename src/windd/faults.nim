@@ -59,15 +59,13 @@ proc appendToTrace(line: string) {.raises: [], gcsafe.} =
   ## Faults run before the CLI's Tracer exists, and the seam is not the CLI:
   ## this sink reads WINDD_TRACE itself and opens, appends and closes per line,
   ## so it stays outside the Tracer. The line's format is not decided here:
-  ## `render` owns it, as for every other event.
+  ## `render` owns it, as for every other event. The file is opened and judged
+  ## by `openTrace`, as the Tracer's is.
   try:
     let path = getEnv(traceEnv)
-    if path.len == 0 or traceTargetRefused(path): return
-    var f: File
-    if open(f, path, fmAppend):
-      f.writeLine line
-      f.close()
-  except IOError, OSError: discard
+    let f = openTrace(path)
+    if f.held: discard appendLine(borrow(f), line)
+  except OSError: discard
 
 proc faultTrace(fault, state: string) {.raises: [].} =
   ## A fault announcing that it is in effect, appended to WINDD_TRACE: the

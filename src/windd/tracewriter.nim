@@ -7,31 +7,66 @@
 include "warnings.inc"
 
 import std/[os, strutils]
-import spelling, trace
+import vendor/results
+import errors, probe, spelling, stop, trace, wide, win32, win32own
 
 {.push raises: [].}
 
 type
   Tracer* = ref object
     ## `path` is read once, from the environment, when the run starts; the file
-    ## is opened on the first event and kept open, each line flushed so a run
-    ## that ends abruptly keeps what it traced. No path means a silent tracer.
+    ## is opened on the first event and kept open, each line written as it is
+    ## made so a run that ends abruptly keeps what it traced. No path means a
+    ## silent tracer, and so does a path that opened nothing a trace may be
+    ## appended to: that is decided once, on the first event.
     path: string
-    file: File
-    isOpen: bool
+    file: Owned[WinFileHandle]
 
 proc traceTargetRefused*(path: string): bool =
-  ## WINDD_TRACE names a file the user chose, and windd may run elevated: a
-  ## spelling in the device namespace (`\\.\PhysicalDrive1`, `\\?\Volume{...}`)
-  ## would make the append write text into a disk or volume. Refused from the
-  ## spelling, by the same rule the copy's own operands use. A link at a file
-  ## path is followed as for any file the user names; only the spelling is
-  ## constrained. `/` is read as `\` by CreateFile, so the check runs on the
-  ## text with every `/` turned into `\` (`//./PhysicalDrive1`, `/\.\...`).
-  ## Pure text: no Win32 call decides it. faults.nim uses this same proc.
+  ## The spelling half of the guard: a path in the device namespace
+  ## (`\\.\PhysicalDrive1`, `\\?\Volume{...}`, `\??\PhysicalDrive1`) is not
+  ## opened at all, so no device is touched for a write-access open. It is not
+  ## the guard: a bare `NUL`, a link to a device, or a spelling this rule does
+  ## not know reaches CreateFileW, and `openTrace` classifies the handle it
+  ## got. A link at a file path is followed as for any file the user names.
+  ## `/` is read as `\` by CreateFile, so the check runs on the text with every
+  ## `/` turned into `\` (`//./PhysicalDrive1`, `/??/...`). Pure text.
   if path.len == 0: return false
   isDeviceEndpoint(OpenSpec(spelling: path, path: path.replace('/', '\\'),
                             spec: EndpointSpec(spelling: path, kind: esPath)))
+
+proc openTrace*(path: string): Owned[WinFileHandle] =
+  ## WINDD_TRACE names a file the user chose, and windd may run elevated: what
+  ## the path opens is classified from the opened handle, as the copy's target
+  ## is (probe.reclassify), and anything but a regular file is closed unwritten.
+  ## The handle appends (FILE_APPEND_DATA, with FILE_READ_ATTRIBUTES for the
+  ## classification) and shares read and write, as the C runtime's append did,
+  ## so a reader or a second appender of the same file is not refused. Empty
+  ## when the path is empty, refused by spelling, cannot be opened, or is not a
+  ## file; check `held`.
+  if path.len == 0 or traceTargetRefused(path): return
+  let w = toWide(path)
+  var made = adopt(createFile(addr w[0], FILE_APPEND_DATA or FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL))
+  if made.isErr: return
+  let kind = reclassify(borrow(made.get), rDst, noStop())
+  if kind.isErr or kind.get.isErr or kind.get.get.kind != obFile: return
+  result = move(made.get)
+
+proc appendLine*(h: WinFileHandle; line: string): bool =
+  ## One line and its newline, written at the end of the file. False when the
+  ## write failed (full disk, vanished file): the line is dropped.
+  let data = line & "\n"
+  var at = 0
+  while at < data.len:
+    let chunk = min(data.len - at, 65536)    # in DWORD range
+    var written: DWORD
+    if writeFile(h, unsafeAddr data[at], DWORD(chunk), addr written, nil) == 0 or
+       written == 0:
+      return false
+    at += int(written)
+  true
 
 proc newTracer*(path: string): Tracer =
   ## A refused target (`traceTargetRefused`) gives a silent tracer, as no path does.
@@ -46,22 +81,18 @@ proc emit*(sink: TraceSink; ev: TraceEvent) =
   sink(render(ev))
 
 proc write(t: Tracer; line: string) =
-  ## A write that fails (full disk, vanished file) drops that line: the tracer
-  ## does not raise into the copy.
-  try:
-    if not t.isOpen:
-      if not open(t.file, t.path, fmAppend): return
-      t.isOpen = true
-    t.file.writeLine line
-    t.file.flushFile()
-  except IOError:
-    discard
+  ## A write that fails drops that line: the tracer does not raise into the
+  ## copy. A path that opened nothing a trace may be appended to makes the
+  ## tracer silent from then on, so the object is opened once, not once a line.
+  if not t.file.held:
+    t.file = openTrace(t.path)
+    if not t.file.held:
+      t.path = ""
+      return
+  discard appendLine(borrow(t.file), line)
 
 proc close*(t: Tracer) =
-  if t.isOpen:
-    t.isOpen = false
-    try: t.file.close()
-    except IOError: discard
+  t.file = Owned[WinFileHandle]()
 
 proc emit*(t: Tracer; ev: TraceEvent) =
   ## A silent tracer renders nothing: the event is built, never formatted.

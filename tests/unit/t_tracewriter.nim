@@ -3,7 +3,7 @@
 ## target spelled in the device namespace.
 
 import std/[os, strutils, unittest]
-import windd/[endpoint, trace, tracewriter]
+import windd/[endpoint, trace, tracewriter, win32own]
 
 suite "tracer":
   test "no path is silent; a path is opened once and appended to":
@@ -44,6 +44,34 @@ suite "tracer":
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
     t.close()
     check not fileExists(p)
+
+  test "the NT-namespace spelling of a device is refused (M1)":
+    check traceTargetRefused(r"\??\PhysicalDrive0")
+    check traceTargetRefused("/??/PhysicalDrive0")
+    check traceTargetRefused(r"\??\C:")
+    check not traceTargetRefused(r"\??\C:\x\trace.txt")
+    check not openTrace(r"\??\PhysicalDrive0").held
+
+  test "a spelling no rule knows is judged by what its handle is (M1)":
+    # `NUL` is a bare name the spelling rule passes; CreateFileW opens the NUL
+    # device. The handle classifies as a null device, so it is closed unwritten.
+    check not traceTargetRefused("NUL")
+    check not openTrace("NUL").held
+    let t = newTracer("NUL")
+    t.emit TraceEvent(kind: teFlush, flushRole: rDst)
+    t.emit TraceEvent(kind: teXfer, size: 1)
+    t.close()
+
+  test "a regular file opened through the handle receives the trace":
+    let p = getTempDir() / ("windd_trace_handle_" & $getCurrentProcessId() & ".txt")
+    writeFile(p, "kept\n")
+    block:
+      let h = openTrace(p)
+      check h.held
+      check appendLine(borrow(h), "one")
+      check appendLine(borrow(h), "two")
+    check readFile(p) == "kept\none\ntwo\n"
+    removeFile(p)
 
 var sunk {.threadvar.}: seq[string]
 

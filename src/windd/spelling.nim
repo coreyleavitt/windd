@@ -51,25 +51,28 @@ func isGuid(s: string): bool =
 func refuse(why: Why): Result[EndpointSpec, Refusal] =
   err(refusal(why))
 
+func tailIsFile(rest: string): bool =
+  ## What follows `\\?\` or `\??\`: `C:\...` is a file and `UNC\...` a share.
+  ## `C:` with nothing after the colon is the volume; only `C:\...` is a file.
+  let drive = rest.len >= 3 and rest[0] in Letters and rest[1] == ':' and
+              rest[2] == '\\'
+  let unc = rest.len >= 3 and rest[0 .. 2].toLowerAscii == "unc" and
+            (rest.len == 3 or rest[3] == '\\')
+  drive or unc
+
 func isDeviceEndpoint*(spec: OpenSpec): bool =
   ## Whether the spelling names a device rather than a file, decided from the
   ## text alone: used where an open failed and there is no handle to ask.
   ## disk:N and vol:X are devices; of the raw paths, everything in the device
-  ## namespace is, except `\\?\C:\...` (a file) and `\\?\UNC\...` (a share).
+  ## namespace is, except `\\?\C:\...` (a file) and `\\?\UNC\...` (a share). The
+  ## NT-namespace prefix `\??\`, which CreateFileW passes through, reads the same.
   if spec.spec.kind != esPath: return true
   let p = spec.path
+  if p.len >= 4 and p[0 .. 3] == "\\??\\": return not tailIsFile(p[4 .. ^1])
   if p.len < 4 or p[0 .. 1] != "\\\\" or p[3] != '\\': return false
   case p[2]
   of '.': true
-  of '?':
-    let rest = p[4 .. ^1]
-    # `\\?\C:` with nothing after the colon is the volume; only `\\?\C:\...`
-    # is a file.
-    let drive = rest.len >= 3 and rest[0] in Letters and rest[1] == ':' and
-                rest[2] == '\\'
-    let unc = rest.len >= 3 and rest[0 .. 2].toLowerAscii == "unc" and
-              (rest.len == 3 or rest[3] == '\\')
-    not (drive or unc)
+  of '?': not tailIsFile(p[4 .. ^1])
   else: false
 
 func splitLeaf*(spelling: string): tuple[dir, leaf: string] =

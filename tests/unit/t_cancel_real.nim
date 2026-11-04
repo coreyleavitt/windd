@@ -30,8 +30,8 @@ proc openPipe(p: var Pipe; name: string): bool =
   true
 
 proc startRead(p: var Pipe): Started =
-  startWin32Io(borrow(p.server), rSrc, "pipe", p.io, ioRead, rawOff(0), 512,
-               cast[ptr UncheckedArray[byte]](addr p.buf[0]))
+  startWin32Io(borrow(p.server), rSrc, "pipe", p.io,
+               rawXfer(ioRead, 0, 512, cast[ptr UncheckedArray[byte]](addr p.buf[0])))
 
 proc poke(p: Pipe) =
   ## Complete a pending read by writing a byte from the client.
@@ -63,7 +63,7 @@ suite "the real Win32 cancel":
 suite "cancel and waitAny are total":
   test "cancel on a handle CancelIoEx rejects returns without raising":
     let io = newWin32Io(rSrc, "bad").get
-    io.arm(ioRead, rawOff(0), 512, nil)         # pending, as far as the record knows
+    io.arm(rawXfer(ioRead, 0, 512, nil))         # pending, as far as the record knows
     cancelWin32Io(WinFileHandle(invalidHandleValue), io)
     check io.state == ioPending         # cancel never settles; finish does
 

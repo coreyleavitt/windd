@@ -270,7 +270,7 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
     let op = overlappedOp(ph, io)
     var waited = Answer[void].ok()
     settling(op, kind == ioRead,
-             startWin32Io(ph, role, spelling, io, kind, fileStart, int(unit), buf) == stPending):
+             startWin32Io(ph, role, spelling, io, probeXfer(kind, int(unit), buf)) == stPending):
       waited = awaitOrStop(op, stop)
     let r = finishWin32Io(ph, role, spelling, io)
     if r.isErr:

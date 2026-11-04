@@ -72,7 +72,7 @@ suite "an injected transfer error settles the record (F61)":
     let unit = int(f.geo.unit)
     let io = d.newIo().get
     let buf = newAlignedBuf(unit).get
-    check d.start(io, ioRead, rawOff(int64(unit)), unit, buf.data) in {stDone, stPending}
+    check d.rawStart(io, ioRead, (int64(unit)), unit, buf.data) in {stDone, stPending}
     let first = d.finish(io)
     check first.isErr
     check first.error.cause.code == errInvalidParameter

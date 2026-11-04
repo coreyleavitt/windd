@@ -27,11 +27,10 @@ method newIo(e: Recorder): Result[Io, WinddError] =
   e.log.add "newIo"
   Result[Io, WinddError].ok(Io())
 
-method start(e: Recorder; io: Io; kind: IoKind; off: FileOff; len: int;
-             buf: ptr UncheckedArray[byte]): Started =
+method start(e: Recorder; io: Io; rq: Xfer): Started =
   e.log.add "start"
-  io.arm(kind, off, len, buf)
-  io.settle(IoResult.ok(len))
+  io.arm(rq)
+  io.settle(IoResult.ok(rq.len))
   stDone
 
 method poll(e: Recorder; io: Io): bool =
@@ -57,7 +56,7 @@ proc callEvery(d: Endpoint) =
   ## Every method of the interface, once.
   let io = d.newIo().get
   let buf = newAlignedBuf(512).get
-  check d.start(io, ioRead, rawOff(0), 512, buf.data) == stDone
+  check d.rawStart(io, ioRead, 0, 512, buf.data) == stDone
   discard d.poll(io)
   discard d.finish(io)
   d.cancel(io)
@@ -106,7 +105,7 @@ suite "a decorator forwards by construction (F81, F98)":
     check d != Endpoint(inner)
     let io = d.newIo().get
     let buf = newAlignedBuf(512).get
-    check d.start(io, ioRead, rawOff(0), 512, buf.data) == stPending
+    check d.rawStart(io, ioRead, 0, 512, buf.data) == stPending
     check not d.poll(io)
     d.cancel(io)
     check d.finish(io).isErr

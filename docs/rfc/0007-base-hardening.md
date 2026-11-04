@@ -791,7 +791,9 @@ with a control that compiles), a named test, or review where no machine check ex
 | A handle of the wrong kind (`closeHandle` on a `FindHandle`; an event passed as a file) | s12a-d | Every build (types) | `t_compile_rules` blocks `copier`, `releaser`, `kinds`, `ownedKinds` |
 | `getInfoEx` on a type with no registered info class | s13b | Every build (a one-line static error with a custom message) | `t_compile_rules` blocks `infoClasses`, `noClass` |
 | A storage property query read as another property's reply, or asked by a bare number | w17 | Every build (the query is generic over a static `StorageProperty` and returns that property's parsed reply) | `t_compile_rules` block `storageProperty` |
-| A source-space position used as a target-space position | s22c | Every build (`Pos[spSrc]` and `Pos[spDst]` are different types; the typed issuers in the engine are the only place the sides meet) | `t_compile_rules` block `posSpaces` |
+| A source-space position used as a target-space position | s22c | Every build (`Pos[spSrc]` and `Pos[spDst]` are different types; the typed issuers in endpoint.nim are the only place the sides meet) | `t_compile_rules` block `posSpaces` |
+| A transfer started at an offset and kind the caller names: an `Xfer` built, declared or passed as a number outside endpoint.nim | s23 | Every build (`Xfer` is `requiresInit` with private fields and no exported constructor; `start` takes one, and only the issuers and `probeXfer` make one). Held residue: `default(Xfer)` compiles on Nim 2.2.10 (probed: `requiresInit` refuses `var x: Xfer` and `Xfer(...)` but not `default`), and so does `cast[Xfer]`, a zero request (a read of length 0 at offset 0, no buffer) that `cast` and `privateAccess` also reach; those are review's, as for any type. That the engine alone calls the issuers is not held: an issuer takes a typed `Pos`, which is what a caller must have | `t_compile_rules` block `xferSeam` (with a control that opens the type) |
+| A check switched off in src (`checks`, `boundChecks`, `overflowChecks`, `rangeChecks`, `objChecks`, `fieldChecks`, `infChecks`, `nanChecks` with `off`) | s2b | An exact list of those switch names over the pragma text (lower case, no spaces or `_`, `=` as `:`); no compiler form holds it, because `compileOption` sees the state where it is written and a `push` further down a file is invisible to it | `t_compile_rules` test "a check turned off in a module fails, in any spelling" |
 | An operand enum member with no table row | s18a | Every build (exhaustive `case` and enum-indexed array) | `t_compile_rules` block `tables` |
 | An `ExitClass` member with no `exitCode` arm or `exitDoc` row | s21 | Every build (exhaustive `case` and enum-indexed array) | `t_compile_rules` block `exitClass` |
 | A `Why` arm with no `render` arm | s17b | Every build (exhaustive `case`) | `t_compile_rules` block `whyArms` |
@@ -1495,9 +1497,10 @@ Enforcement is at the one place the sides meet: typed issuers in the engine
 `Pos[spDst]`) convert to the untyped method call, where `engine.nim:149` and
 `:171` pass `t.srcOff` today. No ReadWindow/WriteWindow. Spike rule kept: if the
 plan needs more than these three bridges, fall back to untagged and strike the
-property-table row. s23 then retypes `Io.off` (`endpoint.nim:71`) and the
-`off` parameter of `start` to a space-erased `FileOff`, which only the typed
-issuers can construct, and the Observer's `dstOff` to `Pos[spDst]`. Explicit
+property-table row. s23 then retypes `Io.off` (`endpoint.nim:71`) to a plain `int64` and
+`start` to take one `Xfer` (kind, offset, length, buffer; private fields,
+`requiresInit`, no exported constructor) that only the typed issuers and the
+open's probe make, so the untyped call cannot be made outside endpoint.nim, and the Observer's `dstOff` to `Pos[spDst]`. Explicit
 `$` keeps trace output unchanged. Note for 0004: verify plans re-read the
 target as a source, so its positions are `spSrc` in the verify plan. Evidence:
 `plan.nim:50-62`, `engine.nim:141-200`. Eases 0003 (offset mix-ups in

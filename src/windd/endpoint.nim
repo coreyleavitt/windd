@@ -42,21 +42,24 @@ type
     ioPending   ## started; finish has not yet consumed the completion
     ioSettled   ## finish (or start, on an immediate outcome) holds the result
 
-  FileOff* = object
-    ## A byte offset into the endpoint's own object. `start` is shared by both
-    ## roles, so the position's tag is erased here. An object and not a distinct:
-    ## a distinct would convert from any Pos or int64 anywhere it is visible, and
-    ## the private field is what stops that. Read with `bytes`; a position becomes
-    ## one only in the issuers below. One int64 by value, with no cost over a bare
-    ## offset.
-    bytes: int64
+  Xfer* {.requiresInit.} = object
+    ## One transfer, as an endpoint's `start` receives it. `start` is shared by
+    ## both roles, so the position's tag is erased in it. The fields are private
+    ## and there is no exported constructor: only the issuers below and
+    ## `probeXfer` make one, so code outside this module has no way to name an
+    ## offset and a kind for an endpoint (`var x: Xfer` and `Xfer(...)` do not
+    ## compile there). Read through the accessors; `arm` copies it into the record.
+    kind: IoKind
+    off: int64
+    len: int
+    buf: ptr UncheckedArray[byte]
 
   Io* = ref object of RootObj
     ## One transfer record, re-armed by every start. The caller owns `buf` and
     ## must keep the record, its buffer and its endpoint alive until finish.
     ## The fields are read through the accessors below; only `arm`, `settle`
     ## and `setWake` write them, so no endpoint can leave a record half-armed.
-    off: FileOff
+    off: int64
     len: int
     buf: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
     kind: IoKind
@@ -104,13 +107,13 @@ proc info*(e: Endpoint): EndpointInfo =
 
 const
   notImplemented = "this endpoint does not implement it"
-  fileStart* = FileOff(bytes: 0)
-    ## The object's first byte: the open's probe, which transfers before any plan
-    ## and so at no position. No other offset has a name.
 
-func bytes*(f: FileOff): int64 {.inline.} = f.bytes
+func kind*(x: Xfer): IoKind {.inline.} = x.kind
+func off*(x: Xfer): int64 {.inline.} = x.off
+func len*(x: Xfer): int {.inline.} = x.len
+func buf*(x: Xfer): ptr UncheckedArray[byte] {.inline.} = x.buf
 
-proc off*(io: Io): FileOff = io.off
+proc off*(io: Io): int64 = io.off
 proc len*(io: Io): int = io.len
 proc buf*(io: Io): ptr UncheckedArray[byte] = io.buf
 proc kind*(io: Io): IoKind = io.kind
@@ -122,14 +125,13 @@ proc setWake*(io: Io; wake: Waitable) =
   ## What a `newIo` calls once for the event its transfers signal.
   io.wake = wake
 
-proc arm*(io: Io; kind: IoKind; off: FileOff; len: int;
-          buf: ptr UncheckedArray[byte]) {.raises: [], gcsafe.} =
+proc arm*(io: Io; rq: Xfer) {.raises: [], gcsafe.} =
   ## What every start does first: the record describes the new transfer and is
   ## pending until something settles it.
-  io.kind = kind
-  io.off = off
-  io.len = len
-  io.buf = buf
+  io.kind = rq.kind
+  io.off = rq.off
+  io.len = rq.len
+  io.buf = rq.buf
   io.state = ioPending
 
 proc settle*(io: Io; r: IoResult): IoResult {.raises: [], gcsafe, discardable.} =
@@ -144,12 +146,11 @@ method newIo*(e: Endpoint): Result[Io, WinddError] {.base, raises: [], gcsafe.} 
   if e.inner != nil: return e.inner.newIo()
   Result[Io, WinddError].ok(Io())
 
-method start*(e: Endpoint; io: Io; kind: IoKind; off: FileOff; len: int;
-              buf: ptr UncheckedArray[byte]): Started {.base, raises: [], gcsafe.} =
-  if e.inner != nil: return e.inner.start(io, kind, off, len, buf)
-  io.arm(kind, off, len, buf)
-  io.settle(IoResult.err(WinddError(op: (if kind == ioRead: opRead else: opWrite),
-                                    role: e.role, at: off.bytes,
+method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base, raises: [], gcsafe.} =
+  if e.inner != nil: return e.inner.start(io, rq)
+  io.arm(rq)
+  io.settle(IoResult.err(WinddError(op: (if rq.kind == ioRead: opRead else: opWrite),
+                                    role: e.role, at: rq.off,
                                     cause: ownCause("transfers: " & notImplemented))))
   stDone
 
@@ -178,22 +179,29 @@ method flush*(e: Endpoint): Result[void, WinddError] {.base, raises: [], gcsafe.
 
 # The one place a position meets the method calls: the source is read at a source
 # position, the target at a target position, and the engine issues through these.
-# They live here, beside the type, because a private `fromPos` is the only way Nim
-# gives to keep the erasure from every other caller, the engine's loop included.
+# They live here, beside the type, because `Xfer` has no constructor outside this
+# module and a call to `start` needs one: these and `probeXfer` are the only ways
+# to start a transfer, the engine's loop included.
 
-func fromPos[S: static Space](p: Pos[S]): FileOff {.inline.} = FileOff(bytes: int64(p))
+func xfer(kind: IoKind; off: int64; len: int; buf: ptr UncheckedArray[byte]): Xfer {.inline.} =
+  Xfer(kind: kind, off: off, len: len, buf: buf)
+
+proc probeXfer*(kind: IoKind; len: int; buf: ptr UncheckedArray[byte]): Xfer {.inline.} =
+  ## The open's probe: the object's first byte, which transfers before any plan
+  ## and so at no position. No other offset has a name.
+  xfer(kind, 0, len, buf)
 
 proc issueRead*(src: Endpoint; io: Io; off: Pos[spSrc]; len: int;
                 buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  src.start(io, ioRead, fromPos(off), len, buf)
+  src.start(io, xfer(ioRead, int64(off), len, buf))
 
 proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
                      buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  dst.start(io, ioRead, fromPos(off), len, buf)
+  dst.start(io, xfer(ioRead, int64(off), len, buf))
 
 proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spDst]; len: int;
                  buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  dst.start(io, ioWrite, fromPos(off), len, buf)
+  dst.start(io, xfer(ioWrite, int64(off), len, buf))
 
 proc issueEof*(dst: Endpoint; at: Pos[spDst]): VoidResult {.inline.} =
   dst.setEof(int64(at))

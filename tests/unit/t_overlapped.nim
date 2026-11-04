@@ -85,7 +85,7 @@ suite "N overlapped records on one handle":
       for j in 0 ..< i:
         check pointer(r.ios[i].wake) != pointer(r.ios[j].wake)
     for i in 0 ..< nRec:
-      discard r.src.start(r.ios[i], ioRead, rawOff(int64(i) * MiB), MiB, r.bufs[i].data)
+      discard r.src.rawStart(r.ios[i], ioRead, (int64(i) * MiB), MiB, r.bufs[i].data)
     for i in countdown(nRec - 1, 0):
       let got = r.src.finish(r.ios[i])
       check got.isOk
@@ -95,7 +95,7 @@ suite "N overlapped records on one handle":
 
   test "finish is idempotent once settled":
     let r = rig(path)
-    discard r.src.start(r.ios[0], ioRead, rawOff(0), MiB, r.bufs[0].data)
+    discard r.src.rawStart(r.ios[0], ioRead, 0, MiB, r.bufs[0].data)
     let a = r.src.finish(r.ios[0])
     let b = r.src.finish(r.ios[0])
     check a.isOk and b.isOk
@@ -105,19 +105,19 @@ suite "N overlapped records on one handle":
   test "records are reused through waitAny, poll and finish":
     let r = rig(path)
     for i in 0 ..< nRec:
-      discard r.src.start(r.ios[i], ioRead, rawOff(int64(i) * MiB), MiB, r.bufs[i].data)
+      discard r.src.rawStart(r.ios[i], ioRead, (int64(i) * MiB), MiB, r.bufs[i].data)
     check r.drainBy(0)
     for i in 0 ..< nRec:                   # the same records, re-armed
-      discard r.src.start(r.ios[i], ioRead, rawOff(int64(nRec + i) * MiB), MiB, r.bufs[i].data)
+      discard r.src.rawStart(r.ios[i], ioRead, (int64(nRec + i) * MiB), MiB, r.bufs[i].data)
     check r.drainBy(int64(nRec) * MiB)
 
   test "cancel, finish (ok or cancelled), then reuse":
     let r = rig(path)
-    discard r.src.start(r.ios[0], ioRead, rawOff(0), MiB, r.bufs[0].data)
+    discard r.src.rawStart(r.ios[0], ioRead, 0, MiB, r.bufs[0].data)
     r.src.cancel(r.ios[0])
     let c = r.src.finish(r.ios[0])
     check c.isOk or c.error.cause.code == cancelled
-    discard r.src.start(r.ios[0], ioRead, rawOff(3 * int64(MiB)), MiB, r.bufs[0].data)
+    discard r.src.rawStart(r.ios[0], ioRead, (3 * int64(MiB)), MiB, r.bufs[0].data)
     let again = r.src.finish(r.ios[0])
     check again.isOk
     if again.isOk:
@@ -126,7 +126,7 @@ suite "N overlapped records on one handle":
 
   test "a read at the end settles inside start: stDone, ok(0)":
     let r = rig(path)
-    let st = r.src.start(r.ios[0], ioRead, rawOff(int64(fileMiB) * MiB), MiB, r.bufs[0].data)
+    let st = r.src.rawStart(r.ios[0], ioRead, (int64(fileMiB) * MiB), MiB, r.bufs[0].data)
     check st == stDone
     check r.src.poll(r.ios[0])
     let got = r.src.finish(r.ios[0])

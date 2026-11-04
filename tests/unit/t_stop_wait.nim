@@ -287,7 +287,7 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
   test "the same through an endpoint's record, whose wake the OS refuses":
     let e = newManualEndpoint()
     let io = e.newIo().get
-    discard e.start(io, ioRead, rawOff(0), 512, nil)
+    discard e.rawStart(io, ioRead, 0, 512, nil)
     io.setWake(Waitable(nil))
     var ts = newTestStop()
     var presser: Thread[ptr TestStop]

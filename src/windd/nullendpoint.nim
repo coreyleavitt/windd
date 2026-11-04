@@ -21,13 +21,13 @@ proc newNullEndpoint*(unit = Unit(512); spelling = "nul"): NullEndpoint =
 
 proc badParam(e: Endpoint; io: Io; what: string): Result[int, WinddError] =
   err(WinddError(op: (if io.kind == ioRead: opRead else: opWrite), role: e.role,
-                 at: io.off.bytes, cause: win32Cause(errInvalidParameter, what)))
+                 at: io.off, cause: win32Cause(errInvalidParameter, what)))
 
 proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
   ## The alignment rules a raw device enforces, so a misaligned write is caught
   ## here as it would be there.
   let unit = e.geo.unit
-  if io.off.bytes mod unit != 0:
+  if io.off mod unit != 0:
     return badParam(e, io, "offset not a multiple of the sector size")
   if io.len mod unit != 0:
     return badParam(e, io, "length not a multiple of the sector size")
@@ -35,9 +35,8 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
     return badParam(e, io, "buffer address not a multiple of the sector size")
   ok(io.len)
 
-method start*(e: NullEndpoint; io: Io; kind: IoKind; off: FileOff; len: int;
-              buf: ptr UncheckedArray[byte]): Started =
-  io.arm(kind, off, len, buf)
+method start*(e: NullEndpoint; io: Io; rq: Xfer): Started =
+  io.arm(rq)
   io.settle(checkRules(e, io))
   stDone
 

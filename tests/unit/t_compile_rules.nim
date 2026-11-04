@@ -333,24 +333,27 @@ const
                     "proc issueMergeRead*(dst: Endpoint; io: Io; off: Pos[spSrc];"),
                    ("proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spDst];",
                     "proc issueWrite*(dst: Endpoint; io: Io; off: Pos[spSrc];")]
-  posDirectAfter = "discard src.issueRead(srcIo, t.dstOff,"
-  # RFC-0007 s23: every way a direct `start` from the engine could spell an offset
-  # out of a position or a number, with what the compiler says on its line (the
-  # name the messages share, the one that must appear, the one that may follow).
-  posDirects = [
-    ("discard src.start(srcIo, ioRead, t.dstOff, t.srcLen, into)", posText, posText, "has no type"),
-    ("discard src.start(srcIo, ioRead, int64(t.dstOff), t.srcLen, into)", posText, posText, "has no type"),
-    ("discard src.start(srcIo, ioRead, 4096, t.srcLen, into)", posText, posText, "has no type"),
-    ("discard src.start(srcIo, ioRead, FileOff(t.dstOff), t.srcLen, into)", posText, posText, "has no type"),
-    ("discard src.start(srcIo, ioRead, FileOff(int64(t.dstOff)), t.srcLen, into)", posText, posText,
-     "has no type"),
-    ("discard src.start(srcIo, ioRead, FileOff(bytes: 4096), t.srcLen, into)", "'bytes'",
-     "is not accessible", "has no type"),
-    ("discard src.start(srcIo, ioRead, fromPos(t.dstOff), t.srcLen, into)", "'fromPos'",
-     "undeclared", "has no type")]
-  # A direct `start` that does compile, at the same line: the offset is already a
-  # FileOff, so the spellings above are refused for the offset and nothing else.
-  posDirectControl = "discard src.start(srcIo, ioRead, srcIo.off, t.srcLen, into)"
+  # RFC-0007 s23: a transfer is started only through an issuer, which takes a typed
+  # position. A copy of engine.nim names an `Xfer` every way it could, with what the
+  # compiler says on its line (the name the messages share, the one that must appear,
+  # the one that may follow, whether the control keeps the line): a number where
+  # `start` wants one, a construction of one, a `var` of one, and the private
+  # constructor the issuers use. The control opens the type (exported fields, no
+  # requiresInit, the constructor exported) and the lines that name it compile:
+  # the closed type alone is what refuses them.
+  xferAnchor = "discard src.issueRead(srcIo, t.srcOff,"
+  xferDirects = [
+    ("discard src.start(srcIo, int64(t.dstOff))", posText, posText, "has no type", false),
+    ("discard src.start(srcIo, 4096)", posText, posText, "has no type", false),
+    ("discard src.start(srcIo, Xfer(kind: ioRead, off: int64(t.dstOff), len: t.srcLen, buf: into))",
+     "is not accessible", "is not accessible", "undeclared field", true),
+    ("block: (var x: Xfer; discard src.start(srcIo, x))", "Xfer", "doesn't have a default value", "is initialized", true),
+    ("discard src.start(srcIo, xfer(ioRead, int64(t.dstOff), t.srcLen, into))", "'xfer'",
+     "undeclared", "has no type", true)]
+  xferFieldsClosed = "    kind: IoKind\n    off: int64\n    len: int\n    buf: ptr UncheckedArray[byte]\n"
+  xferFieldsOpen = "    kind*: IoKind\n    off*: int64\n    len*: int\n    buf*: ptr UncheckedArray[byte]\n"
+  xferRequiresInit = "Xfer* {.requiresInit.} = object"
+  xferCtor = "func xfer(kind: IoKind;"
   posField = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,"
   posFieldSwapped = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.srcOff, len: len,"
   posFieldErased = "  var p = CopyPlan(srcOff: r.srcOff, dstOff: Pos[spDst](int64(r.srcOff)), len: len,"
@@ -979,21 +982,6 @@ proc forbiddenFlagProblems(name, text: string): seq[string] =
     for f in forbiddenFlags:
       if f in line: result.add name & " sets " & f & ": " & raw.strip
 
-proc fileOffEscapes(name, text: string): seq[string] =
-  ## What the private field cannot refuse: a cast, reaching past `private` on
-  ## purpose, and the zero an object always has. windd has no use for any; the tests
-  ## have tests/support/rawoff.nim. The engine goes through the issuers, so it does
-  ## not name the type at all.
-  const anywhere = ["privateAccess", "{.all.}", "rawOff", "cast[FileOff]", "FileOff()", "default(FileOff)"]
-  const inEngine = ["FileOff", "fileStart"]
-  for raw in text.splitLines:
-    let line = raw.split('#')[0]
-    for s in anywhere:
-      if s in line: result.add name & " spells " & s & ": " & raw.strip
-    if name == posEngine:
-      for s in inEngine:
-        if s in line: result.add name & " spells " & s & ": " & raw.strip
-
 proc seamBuildProblems(container: string): seq[string] =
   ## The release exe and the seam exe are the one Build function, once with no
   ## extra flag and once with -d:winddNobufSeam alone, so nothing else can differ.
@@ -1016,12 +1004,27 @@ proc seamBuildProblems(container: string): seq[string] =
   if not noExtraByDefault: result.add "Build's $extra does not default to nothing"
   if not releaseFlag: result.add "$buildFlags does not hold -d:release"
 
+const checkNames = ["checks", "boundchecks", "overflowchecks", "rangechecks", "objchecks",
+                    "fieldchecks", "infchecks", "nanchecks"]
+
+proc normalisedPragmas(source: string): string =
+  ## The source as Nim reads a switch name: no comment, lower case, no spaces or
+  ## underscores (Nim ignores both), and `=` as `:` (it takes either). One string,
+  ## so a pragma split over lines reads as it does to the compiler.
+  for raw in source.splitLines:
+    for c in raw.code.toLowerAscii:
+      if c notin {' ', '\t', '_'}: result.add (if c == '=': ':' else: c)
+
 proc checksOffProblems(module, source: string): seq[string] =
-  ## A module turning a check off in place, unless it is a named hot kernel.
+  ## A module turning a check off in place, unless it is a named hot kernel. No
+  ## compiler feature holds this: `when compileOption("boundChecks")` sees the
+  ## state where it is written, and a `push` further down the file is invisible to
+  ## it. So it is an exact list of switch names, each with `:off`.
   if module in hotKernels: return
-  for n, raw in source.splitLines.toSeq:
-    if "checks:off" in raw.code.toLowerAscii.replace(" ", ""):
-      result.add module & "(" & $(n + 1) & ") turns a check off: " & raw.strip
+  let text = normalisedPragmas(source)
+  for n in checkNames:
+    if n & ":off" in text: result.add module & " turns " & n & " off"
+
 
 proc checksOffProblemsUnder(srcDir: string): seq[string] =
   ## Every .nim under src/, not src/windd alone: windd.nim and the vendored
@@ -1029,12 +1032,6 @@ proc checksOffProblemsUnder(srcDir: string): seq[string] =
   ## "no check turned off outside a named kernel" too.
   for f in walkDirRec(srcDir):
     if f.endsWith(".nim"): result.add checksOffProblems(f.extractFilename, readFile(f))
-
-proc fileOffProblemsUnder(srcDir: string): seq[string] =
-  ## fileOffEscapes over the same set: a vendored file has no use for the private
-  ## field either, and the scan is as cheap there as anywhere.
-  for f in walkDirRec(srcDir):
-    if f.endsWith(".nim"): result.add fileOffEscapes(f.extractFilename, readFile(f))
 
 proc strayConfigProblems(paths: seq[string]): seq[string] =
   ## Nim reads a `.cfg` or `.nims` beside a source file and in every parent, and the
@@ -1201,11 +1198,9 @@ proc whyTree(name: string; arm: bool): tuple[tree: string; caseLine: int] =
   writeFile(path, lines.join("\n"))
 
 proc posEngineTree(name: string; erased: bool):
-    tuple[tree: string; lines: seq[int]; direct: seq[tuple[line, which: int]]] =
-  ## A copy of the tree whose engine swaps the spaces at every issuer's call and adds a
-  ## direct `start`, in each of `posDirects`. `lines` are the swapped lines and `direct`
-  ## the added ones; with `erased` the issuers take the swapped tags and the one `start`
-  ## added passes a FileOff it already has.
+    tuple[tree: string; lines: seq[int]] =
+  ## A copy of the tree whose engine swaps the spaces at every issuer's call; with
+  ## `erased` the issuers take the swapped tags too. `lines` are the swapped lines.
   result.tree = copyTree(name)
   if erased:
     let issuers = result.tree / "src" / "windd" / posIssuers
@@ -1217,25 +1212,45 @@ proc posEngineTree(name: string; erased: bool):
   let path = result.tree / "src" / "windd" / posEngine
   var lines = readFile(path).splitLines
   var swaps = 0
-  var at = 0
-  while at < lines.len:
+  for at in 0 ..< lines.len:
     for (old, swapped) in posEdits:
       if old in lines[at]:
         lines[at] = lines[at].replace(old, swapped)
         result.lines.add at + 1
         inc swaps
-    if posDirectAfter in lines[at]:
-      let indent = lines[at].len - lines[at].strip(trailing = false).len
-      if erased:
-        lines.insert(repeat(' ', indent) & posDirectControl, at + 1)
-        inc at
-      else:
-        for which, d in posDirects:
-          lines.insert(repeat(' ', indent) & d[0], at + 1)
-          result.direct.add (line: at + 2, which: which)
-          inc at
-    inc at
   doAssert swaps == posEdits.len + 1, "the source's read is issued at two places, the others at one"
+  writeFile(path, lines.join("\n"))
+
+proc xferTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[line, which: int]]] =
+  ## A copy of the tree whose engine names an `Xfer` in each of `xferDirects` (the
+  ## ones the control keeps, when `open`), after the first source read. With `open`
+  ## the type's fields and constructor are exported and its requiresInit is gone.
+  result.tree = copyTree(name)
+  if open:
+    let path = result.tree / "src" / "windd" / posIssuers
+    var text = readFile(path)
+    for (old, opened) in [(xferFieldsClosed, xferFieldsOpen), (xferRequiresInit, "Xfer* = object"),
+                          (xferCtor, "func xfer*(kind: IoKind;")]:
+      doAssert old in text, old
+      text = text.replace(old, opened)
+    writeFile(path, text)
+  let path = result.tree / "src" / "windd" / posEngine
+  var lines = readFile(path).splitLines
+  let at = block:
+    var found = -1
+    for i, l in lines:
+      if xferAnchor in l:
+        found = i
+        break
+    found
+  doAssert at >= 0, xferAnchor
+  let indent = lines[at].len - lines[at].strip(trailing = false).len
+  var n = at
+  for which, d in xferDirects:
+    if open and not d[4]: continue
+    inc n
+    lines.insert(repeat(' ', indent) & d[0], n)
+    result.direct.add (line: n + 1, which: which)
   writeFile(path, lines.join("\n"))
 
 proc posPlanTree(name, field: string): tuple[tree: string; line: int] =
@@ -1793,12 +1808,20 @@ suite "the check policy's lints":
     check seamBuildProblems(container.replace("[string[]] $extra = @()", "[string[]] $extra = @('--opt:none')")).len > 0
     check seamBuildProblems(container & "& nim c @buildFlags @extra again\n").len > 0
 
-  test "a check turned off in a module fails, in either spacing, not in a comment":
-    check checksOffProblems("m.nim", "{.push boundChecks: off.}\n").len == 1
-    check checksOffProblems("m.nim", "{.push overflowChecks:off, rangeChecks:off.}\n").len == 1
-    check checksOffProblems("m.nim", "{.checks: off.}\n").len == 1
-    check checksOffProblems("m.nim", "# {.push boundChecks: off.}\n").len == 0
-    check checksOffProblems("m.nim", "{.push boundChecks: on.}\n").len == 0
+  test "a check turned off in a module fails, in any spelling, not in a comment":
+    # every switch name the lint lists, in each spelling Nim reads as the same
+    for n in ["checks", "boundChecks", "overflowChecks", "rangeChecks", "objChecks",
+              "fieldChecks", "infChecks", "nanChecks"]:
+      for spelled in ["{.push " & n & ": off.}", "{.push " & n & ":off.}", "{.push " & n & "=off.}",
+                      "{.push " & n & " = off.}", "{." & n & ": off.}",
+                      "{.push " & n.toUpperAscii & ": OFF.}", "{.push " & n.toLowerAscii & ": off.}",
+                      "{.push " & n[0 .. 0] & "_" & n[1 .. ^1] & ": off.}",
+                      "{.push\n  " & n & ":\n  off.}", "{.push stacktrace: on, " & n & ": off.}"]:
+        check checksOffProblems("m.nim", spelled & "\n").len >= 1
+        check checksOffProblems("m.nim", "# " & spelled.replace("\n", " ") & "\n").len == 0
+      check checksOffProblems("m.nim", "{.push " & n & ": on.}\n").len == 0
+    check checksOffProblems("m.nim", "{.push overflowChecks:off, rangeChecks:off.}\n").len >= 2
+    check checksOffProblems("m.nim", "{.push stacktrace: off.}\n").len == 0
 
   test "a Nim config other than the root nim.cfg fails, in any directory":
     check strayConfigProblems(@["nim.cfg", "src/windd.nim", "tests/unit/t_x.nim"]).len == 0
@@ -1839,26 +1862,14 @@ suite "the check policy holds on the real tree":
       for p in problems: echo p
       check problems.len == 0
 
-  test "no module reaches past FileOff's private field":
-    check fileOffEscapes("x.nim", "let o = cast[FileOff](n)").len == 1
-    check fileOffEscapes("x.nim", "import endpoint {.all.}").len == 1
-    check fileOffEscapes("x.nim", "let o = default(FileOff)").len == 1
-    check fileOffEscapes("x.nim", "# cast[FileOff] in a comment").len == 0
-    check fileOffEscapes("x.nim", "e.start(io, kind, fileStart, n, b)").len == 0
-    check fileOffEscapes(posEngine, "e.start(io, kind, fileStart, n, b)").len == 1
-    let problems = fileOffProblemsUnder(repo / "src")
-    for p in problems: echo p
-    check problems.len == 0
-
-  test "the source lints walk every shipped source: the entry point and the vendored code too":
+  test "the check lint walks every shipped source: the entry point and the vendored code too":
     let tree = scratchPath("rules", "lintwalk")
     createDir tree / "windd"
     createDir tree / "vendor"
     writeFile(tree / "windd.nim", "{.push boundChecks: off.}\n")
-    writeFile(tree / "vendor" / "v.nim", "let o = cast[FileOff](n)\n")
+    writeFile(tree / "vendor" / "v.nim", "{.push rangeChecks: off.}\n")
     writeFile(tree / "windd" / "m.nim", "let ok = 1\n")
-    check checksOffProblemsUnder(tree).len == 1
-    check fileOffProblemsUnder(tree).len == 1
+    check checksOffProblemsUnder(tree).len >= 2
 
   test "no Nim config but nim.cfg exists in the checkout":
     var files: seq[string]
@@ -2272,16 +2283,12 @@ suite "the rules hold on the real sources":
     for line in refused.lines:
       found.add Mutant(id: "posEngine" & $line, named: posText, expected: posText, followOn: "has no type",
                        first: line, last: line)
-    for (line, which) in refused.direct:
-      let d = posDirects[which]
-      found.add Mutant(id: "posDirect" & $line, named: d[1], expected: d[2], followOn: d[3],
-                       first: line, last: line)
     expected[jobs.len] = (posEngine, found)
-    jobs.add checkJob("a position of the wrong space at an issuer, or a raw offset at `start`, refused",
+    jobs.add checkJob("a position of the wrong space at an issuer refused",
                       refused.tree, posEngine, @[])
     let control = posEngineTree("posEngineErased", true)
     mustPass.incl jobs.len
-    jobs.add checkJob("the same swaps with the tags moved, and a `start` given a FileOff, compile",
+    jobs.add checkJob("the same swaps with the tags moved compile",
                       control.tree, posEngine, @[])
     let field = posPlanTree("posPlanSwapped", posFieldSwapped)
     expected[jobs.len] = (posPlan, @[Mutant(id: "posPlanField", named: posText, expected: posText,
@@ -2290,6 +2297,21 @@ suite "the rules hold on the real sources":
     let erased = posPlanTree("posPlanErased", posFieldErased)
     mustPass.incl jobs.len
     jobs.add checkJob("the same field with the tag erased compiles", erased.tree, posPlan, @[])
+  # A transfer cannot be started but through an issuer (RFC-0007 s23): an `Xfer` is
+  # not constructible, declarable or nameable outside endpoint.nim.
+  block xferSeam:
+    let refused = xferTree("xferClosed", false)
+    var found: seq[Mutant]
+    for (line, which) in refused.direct:
+      let d = xferDirects[which]
+      found.add Mutant(id: "xfer" & $line, named: d[1], expected: d[2], followOn: d[3],
+                       first: line, last: line)
+    expected[jobs.len] = (posEngine, found)
+    jobs.add checkJob("a transfer started with a number, or an Xfer built, declared or constructed outside endpoint.nim, refused",
+                      refused.tree, posEngine, @[])
+    let control = xferTree("xferOpen", true)
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same lines compile once the type is opened", control.tree, posEngine, @[])
   # A member of each operand enum needs a row in its table (RFC-0007 s18a).
   block tables:
     for t in tableEnums:

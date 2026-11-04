@@ -75,7 +75,7 @@ proc awaitMark(a: ptr Awaited) =
 
 type Poker = object
   pending: ptr Pending
-  waited: Awaited          # the wait has taken the plain-settle path
+  waited: Awaited          # the wait has taken the no-wake settle path (mkNoWake: the stop has no wake)
 
 proc pokeAfterEntry(k: ptr Poker) {.thread.} =
   awaitMark(addr k.waited)
@@ -134,11 +134,11 @@ suite "awaitOverlapped":
     let ts = newTestStop(withWake = false)
     ts.trigger()
     var poker: Thread[ptr Poker]
-    var k = Poker(pending: addr p, waited: awaiting(mkPlainSettle))
+    var k = Poker(pending: addr p, waited: awaiting(mkNoWake))
     createThread(poker, pokeAfterEntry, addr k)
     let r = awaitOverlapped(p.server, addr p.ov, ts.sig, addr p.got)
     joinThread(poker)
-    check k.waited.seen.load() == 1      # the pending operation was settled plainly, then completed
+    check k.waited.seen.load() == 1      # the pending operation was settled with no wait taken (the stop has no wake), then completed
     check r.isOk
     if r.isOk: check r.get.get == 1
     p.close()

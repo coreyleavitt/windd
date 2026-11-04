@@ -60,7 +60,8 @@ when defined(winddUnitHooks):
     mkWait         ## about to block on the operation's wake and the stop's
     mkCancel       ## the stop won and the operation has been asked to cancel
     mkLook         ## a refused wait looked at the stop and found it down
-    mkPlainSettle  ## about to settle with no wait taken (no wake, or already done)
+    mkNoWake       ## the stop has no wake: settling with no wait taken
+    mkSettled      ## the stop has a wake but the operation is no longer pending: settling with no wait taken
 
   var marks*: array[Mark, Atomic[int]]
     ## Exists only with -d:winddUnitHooks: the release build has no counter and
@@ -69,8 +70,10 @@ when defined(winddUnitHooks):
 template mark(m: untyped) =
   # The counter is test instrumentation: its global write must not make the wait
   # (and every pure-typed callback that reaches it) side-effecting in unit builds.
+  # The global is an array of atomics, so a gcsafe caller (a thread body) may
+  # reach it: the cast hides the global from the gcsafe check as well.
   when defined(winddUnitHooks):
-    {.cast(noSideEffect).}: discard marks[m].fetchAdd(1)
+    {.cast(noSideEffect), cast(gcsafe).}: discard marks[m].fetchAdd(1)
 
 proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   ## Block until one of the records' events is signalled or `ms` elapses
@@ -100,7 +103,9 @@ proc awaitOrStop*[P](p: P; stop: StopSignal): Answer[void] =
   ## Wait for `p`, already issued, or for the stop, whichever comes first, and
   ## return with `p` settled. The caller's finish reads what it settled as.
   mixin pending, wake, settle
-  if stop.hasWake and pending(p):
+  if not stop.hasWake:
+    mark(mkNoWake)
+  elif pending(p):
     let wakes = [wake(p), stop.waitable]
     mark(mkWait)
     case waitAny(wakes, INFINITE)
@@ -114,7 +119,8 @@ proc awaitOrStop*[P](p: P; stop: StopSignal): Answer[void] =
         mark(mkLook)
     else:
       discard
-  mark(mkPlainSettle)
+  else:
+    mark(mkSettled)
   discard settle(p)
   Answer[void].ok()
 

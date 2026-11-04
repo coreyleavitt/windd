@@ -16,7 +16,8 @@
 - **DoD item 4 (2026-11-04):** `bench/checks.ps1 -Against <9945ae2 worktree>\bin\windd.exe -OtherTree -Rounds 6` at 641dc08 (code = 6120360): shipped 1,583 vs 1,521 Mcycles, delta 4.09%, PASS within 5%. Invocation medians spanned 9.96% and 11.53% in that session, so the margin is inside the noise.
 - **Host CI (2026-11-04):** run 41889277045 at 641dc08 green in 28.6 min; container gates 18.6 min, full rules sweep 7.5 min (first CI run), host gates 2.3 min, well inside the 110-minute job timeout.
 - **Low-fix pass (2026-11-04):** every open Low of rounds 1 to 4 closed in six batches (fixed, narrowed, or wontfix citing a decision: L6, L7), plus the 8 Lows its regression review found (R5-L1, L4, L7 wontfix; the rest fixed or narrowed). Certified 0f2a5ee: 69 + 1 files, full sweep 192 of 192 rows in 368 s on 2 workers, longest check 6.4 s. The engine copy loop was restructured (05c3649), so the DoD item 4 bench and host CI figures above are from 641dc08, before it.
-- **Resume:** none. RFC-0007 is complete. Optional: rerun bench/checks.ps1 -OtherTree and host.yml at 0f2a5ee to re-certify the bench and CI after the low-fix pass.
+- **Re-certified after the low-fix pass (2026-11-04, 916d7f6, code = 0f2a5ee):** bench/checks.ps1 -OtherTree -Rounds 6 against 9945ae2: delta -10.64%, PASS within 5% (invocation medians spanned 20.13% and 14.10%, so read it as no regression, not a gain). Host CI run 41932267454 green in 25 min: container gates 17.3 min, full rules sweep 5.5 min, host gates 2.1 min.
+- **Resume:** none. RFC-0007 is complete.
 - **Open forks:** none.
 
 ## Grind method

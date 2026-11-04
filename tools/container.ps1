@@ -41,9 +41,9 @@ $versionDef = "-d:winddVersion=$($version.Str)"
 # (RFC-0007 s10 drops the hint rule): the warnings that matter are errors per module, in
 # src/windd/warnings.inc, so these flags need not carry them.
 $buildFlags = @('--hints:off', '-d:release', $versionDef)
-# A unit test is built without -d:release; t_compile_rules reads these too, so the
+# A unit test is built without -d:release and with -d:winddUnitHooks (win32file.injectable); t_compile_rules reads these too, so the
 # roots it checks as a unit test are checked the way the test is built.
-$unitFlags = @('--hints:off', $versionDef)
+$unitFlags = @('--hints:off', '-d:winddUnitHooks', $versionDef)
 
 function Build([string] $out = $exe, [string] $cache = 'C:\nc\windd', [string[]] $extra = @()) {
   $res = "$cache\windd.res"

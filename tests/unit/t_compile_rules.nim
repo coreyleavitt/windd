@@ -2088,6 +2088,17 @@ suite "the rules hold on the real sources":
     jobs.add Job(label: "fact: " & fixture, program: nim,
                  args: @["check", "--errorMax:0", "--nimcache:" & scratchPath("rules", "nc")] &
                        buildFlags & @[facts / fixture])
+  # The open's injection points (review M12): a test sets a hook field, so the
+  # unit build accepts the fixture and the release build, which has no hooks to
+  # set, refuses it.
+  mustPass.incl jobs.len
+  jobs.add Job(label: "fact: cf_release_hooks under the unit flags", program: nim,
+               args: @["check", "--errorMax:0", "--nimcache:" & scratchPath("rules", "ncu")] &
+                     unitFlags & @[facts / "cf_release_hooks.nim"])
+  let releaseHooksAt = jobs.len
+  jobs.add Job(label: "cf_release_hooks refused under the release flags", program: nim,
+               args: @["check", "--errorMax:0", "--nimcache:" & scratchPath("rules", "nc")] &
+                     buildFlags & @[facts / "cf_release_hooks.nim"])
   let defectExe = scratchPath("rules", "cf_defect_through_raises.exe")
   mustPass.incl jobs.len
   jobs.add Job(label: "fact: build cf_defect_through_raises", program: nim,
@@ -2443,6 +2454,10 @@ suite "the rules hold on the real sources":
   test "a test that reaches wide is refused by the poison, so the pure tests prove something":
     check runs[refusedAt].code != 0
     check poisonText in runs[refusedAt].outp
+
+  test "the release open has no hook to set: a field of OpenHooks is an undeclared field":
+    check runs[releaseHooksAt].code != 0
+    check "undeclared field: 'refuseOpen'" in runs[releaseHooksAt].outp
 
   test "the message for an unregistered info structure is the guard's, and without it the compiler's own":
     check runs[unguardedAt].code != 0

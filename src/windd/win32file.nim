@@ -16,65 +16,96 @@ type
     ## A file on an overlapped handle. Everything it is lives in `facts`
     ## (mode, attrs and the buffered fallback included).
 
-  OpenHooks* = object
-    ## The three places where the filesystem can answer an open in a way the
-    ## real calls cannot be made to in a test (a redirector that refuses
-    ## FILE_FLAG_NO_BUFFERING, one that rejects the sector-size class). Each
-    ## returns ok to let the real call proceed, or the Cause of the Win32 error the
-    ## filesystem "gave". `realHooks` is the only production value; the test
-    ## build's faults.nim builds the others. Faults that happen after the open
-    ## are not here: they decorate the finished endpoint.
-    refuseOpen*: proc (spelling: string): Result[void, Cause]
-      ## Before an unbuffered CreateFileW (a buffered open is never refused).
-    refuseProbe*: proc (spelling: string): Result[void, Cause]
-      ## Before the unbuffered probe's I/O, which happens before the endpoint
-      ## exists and so cannot be a decorated I/O.
-    storage*: proc (spelling: string; h: WinFileHandle;
-                    storage: var FileStorageInfo): Result[void, Cause]
-      ## The FileStorageInfo query and the size it reports.
-    beforeOpen*: proc (spelling: string; role: Role)
-      ## Called immediately before each CreateFileW of a data handle: the
-      ## window between the probe and the open, so a test can make the
-      ## filesystem change in it deterministically.
-    beforeProbe*: proc (spelling: string; h: WinFileHandle)
-      ## Called on the open handle of a target seen empty, immediately before
-      ## the write probe asks its size again: the window between `readInfo` and
-      ## the probe, so a test can grow the file in it deterministically.
-    probeHandle*: proc (spelling: string; h: WinFileHandle): WinFileHandle
-      ## The handle the unbuffered probe's READ goes to: `h` itself, or (a test)
-      ## another overlapped handle whose read stays pending until cancelled, so
-      ## the wait on it can be shown to honour a stop. The caller owns the
-      ## substitute.
-    reprobe*: proc (path: string; role: Role; stop: StopSignal): Asked[Probed]
-      ## The probe an open makes again to tell a dangling link from a leaf that
-      ## appeared; a test makes it fail or stop. It is the probe short of its
-      ## exit, so the open's own exit stays the one conversion.
-    readback*: proc (spelling: string; info: var HandleInfo): Result[void, Cause]
-      ## After the open handle's size, attributes, mode and identity are read:
-      ## a test replaces what a provider could not have answered (an identity
-      ## no query can establish), which no filesystem of a container does. A
-      ## failure is a query of the handle that failed, or that the stop
-      ## aborted, once the file exists.
+const injectable* = defined(winddNobufSeam) or defined(winddUnitHooks)
+  ## Whether an open can be handed the faults of a test: the seam exe
+  ## (-d:winddNobufSeam) and a unit test (-d:winddUnitHooks, in the harness's
+  ## unit flags). The release exe has neither, so its OpenHooks is empty and
+  ## every call below is the real operation, inlined.
 
-proc realHooks*(): OpenHooks =
-  OpenHooks(
-    readback: proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
-      Result[void, Cause].ok(),
-    probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle = h,
-    reprobe: proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
-      probeSteps(path, role, stop),
-    refuseOpen: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
-    refuseProbe: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
-    storage: proc (spelling: string; h: WinFileHandle;
-                   storage: var FileStorageInfo): Result[void, Cause] =
-      let got = getInfoEx[FileStorageInfo](h)
-      if got.isErr:
-        Result[void, Cause].err(got.error)
-      else:
-        storage = got.get
+proc realStorage(spelling: string; h: WinFileHandle;
+                 storage: var FileStorageInfo): Result[void, Cause] =
+  let got = getInfoEx[FileStorageInfo](h)
+  if got.isErr:
+    Result[void, Cause].err(got.error)
+  else:
+    storage = got.get
+    Result[void, Cause].ok()
+
+when injectable:
+  type
+    OpenHooks* = object
+      ## The places where the filesystem can answer an open in a way the real
+      ## calls cannot be made to in a test (a redirector that refuses
+      ## FILE_FLAG_NO_BUFFERING, one that rejects the sector-size class). Each
+      ## returns ok to let the real call proceed, or the Cause of the Win32 error
+      ## the filesystem "gave". `realHooks` is the production value; the test
+      ## build's faults.nim builds the others. Faults that happen after the open
+      ## are not here: they decorate the finished endpoint. Without `injectable`
+      ## this type is empty and the same names are the real operations.
+      refuseOpen*: proc (spelling: string): Result[void, Cause]
+        ## Before an unbuffered CreateFileW (a buffered open is never refused).
+      refuseProbe*: proc (spelling: string): Result[void, Cause]
+        ## Before the unbuffered probe's I/O, which happens before the endpoint
+        ## exists and so cannot be a decorated I/O.
+      storage*: proc (spelling: string; h: WinFileHandle;
+                      storage: var FileStorageInfo): Result[void, Cause]
+        ## The FileStorageInfo query and the size it reports.
+      beforeOpen*: proc (spelling: string; role: Role)
+        ## Called immediately before each CreateFileW of a data handle: the
+        ## window between the probe and the open, so a test can make the
+        ## filesystem change in it deterministically.
+      beforeProbe*: proc (spelling: string; h: WinFileHandle)
+        ## Called on the open handle of a target seen empty, immediately before
+        ## the write probe asks its size again: the window between `readInfo` and
+        ## the probe, so a test can grow the file in it deterministically.
+      probeHandle*: proc (spelling: string; h: WinFileHandle): WinFileHandle
+        ## The handle the unbuffered probe's READ goes to: `h` itself, or (a test)
+        ## another overlapped handle whose read stays pending until cancelled, so
+        ## the wait on it can be shown to honour a stop. The caller owns the
+        ## substitute.
+      reprobe*: proc (path: string; role: Role; stop: StopSignal): Asked[Probed]
+        ## The probe an open makes again to tell a dangling link from a leaf that
+        ## appeared; a test makes it fail or stop. It is the probe short of its
+        ## exit, so the open's own exit stays the one conversion.
+      readback*: proc (spelling: string; info: var HandleInfo): Result[void, Cause]
+        ## After the open handle's size, attributes, mode and identity are read:
+        ## a test replaces what a provider could not have answered (an identity
+        ## no query can establish), which no filesystem of a container does. A
+        ## failure is a query of the handle that failed, or that the stop
+        ## aborted, once the file exists.
+
+  proc realHooks*(): OpenHooks =
+    OpenHooks(
+      readback: proc (spelling: string; info: var HandleInfo): Result[void, Cause] =
         Result[void, Cause].ok(),
-    beforeOpen: proc (spelling: string; role: Role) = discard,
-    beforeProbe: proc (spelling: string; h: WinFileHandle) = discard)
+      probeHandle: proc (spelling: string; h: WinFileHandle): WinFileHandle = h,
+      reprobe: proc (path: string; role: Role; stop: StopSignal): Asked[Probed] =
+        probeSteps(path, role, stop),
+      refuseOpen: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
+      refuseProbe: proc (spelling: string): Result[void, Cause] = Result[void, Cause].ok(),
+      storage: realStorage,
+      beforeOpen: proc (spelling: string; role: Role) = discard,
+      beforeProbe: proc (spelling: string; h: WinFileHandle) = discard)
+else:
+  type
+    OpenHooks* = object
+      ## Empty: the release open has no injection point.
+
+  proc realHooks*(): OpenHooks = OpenHooks()
+  proc refuseOpen(hooks: OpenHooks; spelling: string): Result[void, Cause] {.inline.} =
+    Result[void, Cause].ok()
+  proc refuseProbe(hooks: OpenHooks; spelling: string): Result[void, Cause] {.inline.} =
+    Result[void, Cause].ok()
+  proc storage(hooks: OpenHooks; spelling: string; h: WinFileHandle;
+               storage: var FileStorageInfo): Result[void, Cause] {.inline.} =
+    realStorage(spelling, h, storage)
+  proc beforeOpen(hooks: OpenHooks; spelling: string; role: Role) {.inline.} = discard
+  proc beforeProbe(hooks: OpenHooks; spelling: string; h: WinFileHandle) {.inline.} = discard
+  proc probeHandle(hooks: OpenHooks; spelling: string; h: WinFileHandle): WinFileHandle {.inline.} = h
+  proc reprobe(hooks: OpenHooks; path: string; role: Role; stop: StopSignal): Asked[Probed] {.inline.} =
+    probeSteps(path, role, stop)
+  proc readback(hooks: OpenHooks; spelling: string; info: var HandleInfo): Result[void, Cause] {.inline.} =
+    Result[void, Cause].ok()
 
 type
   FileOptions* = object
@@ -102,17 +133,17 @@ proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
   ## the query class, or reports a size no I/O could be aligned to, has given
   ## no usable unit; the error carries a code `fallsBack` accepts, since that
   ## is a refusal of the unbuffered path and not a windd bug.
-  var storage: FileStorageInfo
-  let asked = hooks.storage(spelling, h, storage)
+  var sizes: FileStorageInfo
+  let asked = hooks.storage(spelling, h, sizes)
   if asked.isErr:
     return err(inContext(asked.error, opOpen, role, 0, spelling,
                          "querying the sector size"))
-  let unit = toUnit(storage.logicalBytesPerSector)
+  let unit = toUnit(sizes.logicalBytesPerSector)
   if unit.isNone:
     return err(WinddError(op: opOpen, role: role, endpoint: spelling,
                           cause: win32Cause(errInvalidParameter,
                                             "the file system reported an unusable sector size (" &
-                                            $storage.logicalBytesPerSector & ")")))
+                                            $sizes.logicalBytesPerSector & ")")))
   ok(unit.get)
 
 type

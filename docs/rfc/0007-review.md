@@ -131,3 +131,30 @@ exploitable. Every finding below was induced by a round-1 fix.
 | R2-L9 | tests | dev.ps1, tools/container.ps1, gate.ps1 | The 924 worker-second cost is one machine's reading; ProcessorCount and countProcessors are not cross-checked. | open |
 | R2-L10 | liveness | bench/checks.ps1 | The bound runs only by hand (DoD item 4); the RFC should say the gate does not hold it. | open |
 | R2-L11 | tests | tests/unit/t_tracewriter.nim | The NUL block's tail asserts nothing. | open |
+
+## Round 3 (delta 0c3ec0c..46b45e7, the round-2 fixes)
+
+Two sonnet reviewers re-reviewed the delta (correctness and security; design,
+liveness and tests). Security found nothing. The round gate at 46b45e7 was NOT
+certified: six files failed to compile (a pure-typed inventory callback reached
+R2-M4's unit-build mark, a global write) and t_low2_win32 rendered a Setback
+through the system `$` after R2-M1 removed its own. Both were fixed at dd84fbe:
+the mark casts off its side effect, and `$` on a Setback or Refusal is an
+`{.error.}` overload.
+
+### Medium
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R3-M1 | design | src/windd/endpoint.nim:194-198 | `Ended[R] = distinct Endpoint` can be minted by any module with a plain conversion `Ended[rDst](e)`, skipping asEnd's role check; "minted once, by asEnd" is not held. | open |
+| R3-M2 | design, correctness | src/windd/refusal.nim:72 | `UnsidedKind = range[wTransferTooSmall .. wOverlap]` is whatever WhyKind's declaration order puts between two members: a sided kind inserted there becomes constructible with no side and renders an empty operand; no row holds the order. | open |
+
+### Low
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| R3-L1 | design | src/windd/endpoint.nim:227-236 | issueTruncate relabels setEof's opSetEof after the fact; issueEof and issueTruncate differ only by that relabel. | open |
+| R3-L2 | design | src/windd/cli.nim (report, reportTargetOpen, reportProbe) | Each takes both `spelling` and `ops: Spellings`; the spelling is ops[role]. | open |
+| R3-L3 | tests | src/windd/cli.nim:86,100 | No unit test mints each product endpoint kind (file, null, decorated) through asEnd. | open |
+| R3-L4 | tests | src/windd/stopwait.nim (mkPlainSettle) | The mark fires for both "no wake" and "not pending"; t_stop_wait's comment overstates what it distinguishes. | open |
+| R3-L5 | correctness | src/windd/refusal.nim, setback.nim | A defaulted Refusal or a Setback(kind: sbRefused) with no refusal renders an unsided default; no product path builds one. | open |

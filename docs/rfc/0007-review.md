@@ -147,7 +147,7 @@ the mark casts off its side effect, and `$` on a Setback or Refusal is an
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
 | R3-M1 | design | src/windd/endpoint.nim:194-198 | `Ended[R] = distinct Endpoint` can be minted by any module with a plain conversion `Ended[rDst](e)`, skipping asEnd's role check; "minted once, by asEnd" is not held. | fixed (t_compile_rules mintSeam: `Ended[rSrc](e: x)`, a default `Ended` and a conversion are refused outside endpoint.nim; control opens the type) |
-| R3-M2 | design, correctness | src/windd/refusal.nim:72 | `UnsidedKind = range[wTransferTooSmall .. wOverlap]` is whatever WhyKind's declaration order puts between two members: a sided kind inserted there becomes constructible with no side and renders an empty operand; no row holds the order. | open |
+| R3-M2 | design, correctness | src/windd/refusal.nim:72 | `UnsidedKind = range[wTransferTooSmall .. wOverlap]` is whatever WhyKind's declaration order puts between two members: a sided kind inserted there becomes constructible with no side and renders an empty operand; no row holds the order. | fixed (`when` error in refusal.nim holds the span equal to `unsidedKinds`; t_compile_rules whySpan refuses an inserted kind; `aboutSide` asserts the kind is sided) |
 
 ### Low
 

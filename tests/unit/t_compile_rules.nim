@@ -317,6 +317,13 @@ const
   whyEnumLast = "    wStreamOnLink         ## "
   whyBranchEnds = ["       wOverlap:", "     wOverlap:"]
   whyCase = "  result = case rf.why.kind"
+  # RFC-0007 review R3-M2: the unsided kinds are a named set, and the span `UnsidedKind` is
+  # held equal to it. A member inserted inside the span (and given its branch and arm, so
+  # that nothing else is short) is refused by the static assert; the control is the
+  # unmutated tree, which `whyArm`'s control and the shipped build already compile.
+  whySpanAfter = "    wNoLength             ## "
+  whySpanAssert = "when {UnsidedKind.low .. UnsidedKind.high} != unsidedKinds:"
+  whySpanText = "WhyKind has a member"
   whyArmBefore = "  if targetCreated: result.add emptyTargetNote(spellings[rDst])"
 
   # RFC-0007 s22c: a position of one space where the other is wanted. Copies of engine.nim
@@ -1241,6 +1248,27 @@ proc whyTree(name: string; arm: bool): tuple[tree: string; caseLine: int] =
     inc at
   result.caseLine = lines.find(whyCase) + 1
   doAssert result.caseLine > 0
+  writeFile(path, lines.join("\n"))
+
+proc whySpanTree(name: string): tuple[tree: string; assertLine: int] =
+  ## A copy of the tree whose WhyKind has one more member inside the unsided span
+  ## (between wNoLength and wSameFile), with its payload-less branch and its `render`
+  ## arm, so that only the named set of `unsidedKinds` is short of it.
+  result.tree = copyTree(name)
+  let path = result.tree / "src" / "windd" / whyModule
+  var lines = readFile(path).splitLines
+  var at = 0
+  while at < lines.len:
+    let line = lines[at]
+    if line.startsWith(whySpanAfter): lines.insert("    " & whyMember, at + 1)
+    elif line in whyBranchEnds:
+      lines[at] = line[0 ..< line.high] & ", " & whyMember & ":"
+    elif line == whyArmBefore:
+      lines.insert("    of " & whyMember & ": \"probe\"", at)
+      inc at
+    inc at
+  result.assertLine = lines.find(whySpanAssert) + 1
+  doAssert result.assertLine > 0
   writeFile(path, lines.join("\n"))
 
 proc posEngineTree(name: string; erased: bool):
@@ -2401,6 +2429,13 @@ suite "the rules hold on the real sources":
     let control = whyTree("whyArm", true)
     mustPass.incl jobs.len
     jobs.add checkJob("a reason with a render arm compiles", control.tree, whyModule, @[])
+  # A kind inserted into the unsided span is refused (RFC-0007 review R3-M2). The control
+  # puts the same member after the span, with the same branch and arm: it compiles.
+  block whySpan:
+    let refused = whySpanTree("whySpanInserted")
+    expected[jobs.len] = (whyModule, @[Mutant(id: "whySpan", named: whySpanText, expected: whySpanText,
+                                              first: refused.assertLine, last: refused.assertLine + 1)])
+    jobs.add checkJob("a reason inserted into the unsided span refused", refused.tree, whyModule, @[])
   # A position of one space is refused where the other is wanted (RFC-0007 s22c).
   block posSpaces:
     let refused = posEngineTree("posEngineSwapped", false)

@@ -89,6 +89,14 @@ type
     ## What the user typed for each end, the one thing `render` needs besides the
     ## refusal.
 
+const unsidedKinds* = {wTransferTooSmall, wNoLength, wSameFile, wOverlap}
+  ## The unsided reasons, named: `UnsidedKind` is the span between two of them, so
+  ## a kind inserted into the enum between them would be in the span without being
+  ## named here, and the assert below refuses it.
+
+when {UnsidedKind.low .. UnsidedKind.high} != unsidedKinds:
+  {.error: "WhyKind has a member between wTransferTooSmall and wOverlap that is not unsided".}
+
 const plannedTopic*: array[PlannedRfc, string] = [
   rfc0002: "safe device writes",
   rfc0005: "rescue reads",
@@ -119,6 +127,8 @@ func refusal*(kind: static UnsidedKind): Refusal =
 
 func aboutSide*(why: Why; role: Role): Refusal =
   ## A refusal about one side, which `render` names by the spelling given for it.
+  ## A kind about no side is made by `refusal`, so here it is a Defect.
+  doAssert why.kind notin unsidedKinds, "an unsided reason was given a side"
   Refusal(why: why, sided: true, role: role)
 
 func spelled*(src, dst: string): Spellings =

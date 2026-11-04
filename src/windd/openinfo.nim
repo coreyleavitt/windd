@@ -131,7 +131,7 @@ func admits*(t: TransferLimit; u: Unit): bool =
 func clampedTo*(t: TransferLimit; n: int; u: Unit): int =
   ## `n` bytes, held to the limit's largest whole number of units.
   case t.kind
-  of tlBytes: min(n, t.bytes div u * int(u))
+  of tlBytes: min(n, roundedDown(int64(t.bytes), u))
   of tlUnlimited: n
 
 func lessUnit*(t: TransferLimit; u: Unit): TransferLimit =

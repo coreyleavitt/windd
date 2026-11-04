@@ -65,6 +65,13 @@ suite "Unit past the plan boundary":
     check not compiles(CopyPlan(unit: 512))
     check compiles(CopyPlan(unit: Unit(512)))
 
+suite "roundedDown":
+  test "the largest multiple of the unit within the cap":
+    check roundedDown(4096, Unit(512)) == 4096
+    check roundedDown(4607, Unit(512)) == 4096
+    check roundedDown(511, Unit(512)) == 0
+    check roundedDown(0xFFFFFFFF'i64, Unit(4096)) == 4294963200
+
 suite "Unit in the inventory":
   proc row(d: DiskInfo): seq[string] =
     for l in render(@[d], 200).splitLines:

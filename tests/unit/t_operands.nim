@@ -760,6 +760,8 @@ suite "not-yet-supported features":
 
   test "a feature whose line help lost is seen":
     check unnamedFeatures(helpText.replace("Pipes and character", "Character")) == @[fPipe]
+    check unnamedFeatures(helpText.replace("(standard streams)", "(streams)")) ==
+      @[fStdin, fStdout]
     check unnamedFeatures(helpText.replace("Writing to a disk", "Writing to a volume")) ==
       @[fDeviceTarget]
 

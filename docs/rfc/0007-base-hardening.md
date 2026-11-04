@@ -622,7 +622,7 @@ body  = "Kind 7, and a correction of w13 and w20: those slices approximated by s
 [[slice]]
 id    = "w23"
 title = "Wiring re-audit 3: the transfer rounding lives in units and the plan reads it; help's three planned lines read one table"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_devicecap.nim"
 body  = "Kind 2. boundedTo (src/windd/devdesc.nim#L372-L376) says it is the one rounding every transfer bound shares, but the plan's final transfer bound rounds by its own spelling: TransferLimit.clampedTo (src/windd/openinfo.nim#L131-L135, `t.bytes div u * int(u)`), read on every copy at src/windd/plan.nim#L222. Move the rounding into units.nim (both modules import units; openinfo and devdesc do not import each other), exported, and have devdesc and openinfo read it. Help's three planned-feature lines read two tables: the `-` line reads featureInfo[fStdin].rfc (src/windd/help.nim#L88), the other two the PlannedRfc literals (help.nim#L58-L62); spell all three through featureInfo. refusal.nim's featureInfo doc (src/windd/refusal.nim#L93-L95) still says help's prose is hand-written; correct it. t_operands' line-lost test (tests/unit/t_operands.nim#L761-L764) has no `-` case; add one."
 

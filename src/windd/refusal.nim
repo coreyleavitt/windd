@@ -91,8 +91,9 @@ const featureInfo*: array[Feature, tuple[rfc: PlannedRfc, what: string]] = [
   fPipe: (rfc: rfc0006, what: "pipes and character devices are not supported")]
   ## The one table of what is not supported yet: the RFC that owns it and the words
   ## that open its refusal. The usage errors for a missing
-  ## if= or of= read it too (`missingOperand`); they are not Whys. Help's prose is
-  ## hand-written; t_operands holds it to these rows.
+  ## if= or of= read it too (`missingOperand`); they are not Whys. Help's `-`, disk
+  ## and pipe lines read it through their Feature; the flag spellings' RFCs are
+  ## read from `plannedSpellings`. t_operands holds the rest of the prose to these rows.
 
 func missingOperand*(f: Feature; operand: string): string =
   ## The usage text for an if= or of= left out, which would have meant `f`.

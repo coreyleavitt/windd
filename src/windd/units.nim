@@ -31,6 +31,11 @@ func `div`*(a: int; b: Unit): int {.borrow.}
 func `mod`*(a: int; b: Unit): int {.borrow.}
 func `div`*(a: int64; b: Unit): int64 {.borrow.}
 func `mod`*(a: int64; b: Unit): int64 {.borrow.}
+func roundedDown*(cap: int64; unit: Unit): int =
+  ## The largest multiple of the unit within cap: the one rounding every
+  ## transfer bound shares.
+  int(cap div unit * int64(unit))
+
 func min*(a, b: Unit): Unit {.borrow.}
 func max*(a, b: Unit): Unit {.borrow.}
 

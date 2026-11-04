@@ -51,8 +51,8 @@ func exitTable*(classes: openArray[ExitClass]): string =
 const notSupportedText* = "Not supported (refused with exit 1): conv=noerror, conv=sync (planned:\n" &
   "  " & $rfc0005 & "); conv=sparse (" & $rfc0006 & "); conv=ascii, ebcdic, ibm, block, unblock,\n" &
   "  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or\n" &
-  "  volume is planned for " & $rfc0002 & ". Pipes and character devices are planned for\n" &
-  "  " & $rfc0006 & ".\n"
+  "  volume is planned for " & $featureInfo[fDeviceTarget].rfc & ". Pipes and character devices are planned for\n" &
+  "  " & $featureInfo[fPipe].rfc & ".\n"
   ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
   ## t_operands holds it to the refused rows of the flag tables, in both directions, and to a
   ## line for every Feature; t_golden pins the rendered help.

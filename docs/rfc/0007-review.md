@@ -200,7 +200,7 @@ next commit.
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
 | R5-L1 | tests | t_compile_rules.nim pushProblem | R2-L5's narrowing leaves a routine above the push held by no rule. | wontfix (owner direction: no lexical lint of Nim source; the narrowed claim is in the harness header and RFC row 799) |
-| R5-L2 | tests | t_compile_rules.nim workflowSweepRuns | `- run: pwsh dev.ps1 rules` is not recognised; a nested `- ` list under `with:` mis-bounds a step. | open |
+| R5-L2 | tests | t_compile_rules.nim workflowSweepRuns | `- run: pwsh dev.ps1 rules` is not recognised; a nested `- ` list under `with:` mis-bounds a step. | fixed (t_compile_rules sweep-runner lint cases: `- run:` first key, nested list under with:) |
 | R5-L3 | correctness | src/windd/plan.nim:232-247 | count= above 2^61 is clamped to maxCopyBytes with no message. | open |
 | R5-L4 | correctness | src/windd/plan.nim compose | The new doAsserts are reachable only from a hand-built Transfer. | wontfix (a caller-contract assertion; plan and windowAt construct every product Transfer) |
 | R5-L5 | correctness | src/windd/engine.nim step | A direct transfer passes `stageData.toOpenArray(0, srcLen-1)` with stageData nil. | open |

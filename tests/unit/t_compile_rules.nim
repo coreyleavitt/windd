@@ -595,20 +595,32 @@ proc runsRulesSweep(text: string): bool =
       return true
 
 proc workflowSweepRuns(yml: string): bool =
-  ## True when a workflow step's `run:` is exactly `pwsh dev.ps1 rules` and the step has
-  ## no `if:` or `continue-on-error:` key: an exact-config check of the step, so a step
-  ## that is skipped, or whose failure is ignored, does not run the sweep.
+  ## True when a workflow step's `run:` is exactly `pwsh dev.ps1 rules` (as the step's
+  ## first key, `- run: ...`, or a later one) and the step has no `if:` or
+  ## `continue-on-error:` key: an exact-config check of the step, so a step that is
+  ## skipped, or whose failure is ignored, does not run the sweep. A step is the lines
+  ## from a `- ` at the steps list's indent to the next line at or left of that
+  ## indent; a nested list under `with:` is deeper and starts no step.
   let lines = yml.splitLines
+  proc indent(s: string): int = s.len - s.strip(trailing = false).len
   for n, raw in lines:
-    if raw.strip != "run: pwsh dev.ps1 rules": continue
+    var run = raw.strip
+    let dashed = run.startsWith("- ")
+    if dashed: run = run[2 .. ^1].strip
+    if run != "run: pwsh dev.ps1 rules": continue
+    # The steps list's indent: the dash's own, or two left of a later key's.
+    let dashAt = if dashed: indent(raw) else: indent(raw) - 2
     var first = n
-    while first > 0 and not lines[first].strip.startsWith("- "): dec first
+    while first > 0 and not (lines[first].strip.startsWith("- ") and indent(lines[first]) == dashAt):
+      dec first
     var last = n
-    while last + 1 < lines.len and not lines[last + 1].strip.startsWith("- "): inc last
+    while last + 1 < lines.len and
+        (lines[last + 1].strip.len == 0 or indent(lines[last + 1]) > dashAt):
+      inc last
     var gated = false
     for k in first .. last:
       var l = lines[k].strip
-      if l.startsWith("- "): l = l[2 .. ^1].strip
+      if l.startsWith("- ") and indent(lines[k]) == dashAt: l = l[2 .. ^1].strip
       if l.startsWith("if:") or l.startsWith("continue-on-error:"): gated = true
     if not gated: return true
 
@@ -1582,6 +1594,16 @@ suite "the sweep-runner lint":
 
   test "a workflow step and a script line that run the sweep hold":
     check sweepRunnerProblems(yml, ps1).len == 0
+
+  test "a step whose first key is run holds, and is gated by a later if":
+    check sweepRunnerProblems("      - run: pwsh dev.ps1 rules\n", ps1).len == 0
+    check sweepRunnerProblems("      - run: pwsh dev.ps1 rules\n        if: false\n", ps1).len == 1
+    check sweepRunnerProblems("      - run: pwsh dev.ps1 rules\n        continue-on-error: true\n", ps1).len == 1
+
+  test "a nested list under with: starts no step":
+    check sweepRunnerProblems("      - name: s\n        with:\n          paths:\n            - a\n            - b\n        run: pwsh dev.ps1 rules\n", ps1).len == 0
+    check sweepRunnerProblems("      - name: s\n        if: false\n        with:\n          paths:\n            - a\n        run: pwsh dev.ps1 rules\n", ps1).len == 1
+    check sweepRunnerProblems("      - name: s\n        run: pwsh dev.ps1 rules\n        with:\n          paths:\n            - if: x\n", ps1).len == 0
 
   test "a host.yml without the step fails":
     check sweepRunnerProblems("        run: pwsh dev.ps1 test tests\n", ps1).len == 1

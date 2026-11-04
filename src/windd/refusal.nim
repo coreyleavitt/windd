@@ -157,6 +157,10 @@ func invalidPathWords(why: Why; name: string): string =
     name & ": not a valid path: " & $why.cause
   else: ""
 
+func `$`*(rf: Refusal): string {.error: "a refusal names its operand: render(rf, spellings)".}
+  ## The system `$` would print the fields; a refusal has words only with the
+  ## operands' spellings.
+
 func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
   ## The refusal in words, naming the operand it is about: the spelling that
   ## `spellings` gives for the side the refusal names, the one place a refusal

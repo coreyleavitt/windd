@@ -2,7 +2,7 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[devquery, elevation, endpoint, errors, probe, setback, stop, wide, win32, win32error, win32own,
+import windd/[devquery, elevation, endpoint, errors, probe, refusal, setback, stop, wide, win32, win32error, win32own,
               win32handle, win32inventory, wincodes]
 import ../support/teststop
 
@@ -47,7 +47,7 @@ suite "an Nt failure as its own origin (F31)":
     let failedCall = Asked[int].ok(Result[int, WinddError].err(cancelled))
     let quiet = setback(failedCall, noStop())
     check quiet.error.kind == sbFailed
-    check $quiet.error == "opening source: NtQueryInformationFile failed (NTSTATUS 0xC0000120)"
+    check render(quiet.error, spelled("S", "D")) == "opening source: NtQueryInformationFile failed (NTSTATUS 0xC0000120)"
     let ts = newTestStop()
     ts.trigger()
     check setback(failedCall, ts.sig).error.kind == sbStopped

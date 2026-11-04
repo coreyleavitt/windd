@@ -67,7 +67,10 @@ when defined(winddUnitHooks):
     ## `mark` is nothing there.
 
 template mark(m: untyped) =
-  when defined(winddUnitHooks): discard marks[m].fetchAdd(1)
+  # The counter is test instrumentation: its global write must not make the wait
+  # (and every pure-typed callback that reaches it) side-effecting in unit builds.
+  when defined(winddUnitHooks):
+    {.cast(noSideEffect).}: discard marks[m].fetchAdd(1)
 
 proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   ## Block until one of the records' events is signalled or `ms` elapses

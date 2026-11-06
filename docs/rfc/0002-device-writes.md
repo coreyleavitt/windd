@@ -71,7 +71,7 @@ id    = "s5"
 title = "Confirmation: the prompt, the answer, --yes, and the console read"
 state = "pending"
 gate  = "tests/unit/t_confirm.nim"
-body  = "New pure module confirm.nim. promptText(c: Clearance): string renders the one disk exactly as inventory.render prints it in windd list, with its volumes and their letters, and ends with what to type (fork confirm-token). confirm(c: Clearance; typed: string): Result[Confirmed, Why]; assumeYes(c: Clearance): Confirmed; needsPrompt(yes, stdinIsConsole: bool): Result[bool, Why]. Confirmed is requiresInit with private fields. New arms: wNotConfirmed (a wrong or empty answer) and wNoTerminal (stdin is not a console and --yes is absent), both sided rDst, exit 1. Under --yes the same block is printed to stderr unless status=none, so a script's log shows what was written. The console read (ReadConsoleW on a console; GetConsoleMode on STD_INPUT_HANDLE decides) is one blockingStep, so a press during the prompt exits 4, before the copy started."
+body  = "New pure module confirm.nim. promptText(c: Clearance): string renders the one disk exactly as inventory.render prints it in windd list, with its volumes and their letters, and ends with the token to type, shown on its own line (d3: the serial's last four characters, or the size in GB when the disk reports no serial; the user only repeats what is shown, compared case-insensitively and trimmed). confirm(c: Clearance; typed: string): Result[Confirmed, Why]; assumeYes(c: Clearance): Confirmed; needsPrompt(yes, stdinIsConsole: bool): Result[bool, Why]. Confirmed is requiresInit with private fields. New arms: wNotConfirmed (a wrong or empty answer) and wNoTerminal (stdin is not a console and --yes is absent), both sided rDst, exit 1. Under --yes the same block is printed to stderr unless status=none, so a script's log shows what was written. The console read (ReadConsoleW on a console; GetConsoleMode on STD_INPUT_HANDLE decides) is one blockingStep, so a press during the prompt exits 4, before the copy started."
 
 [[slice]]
 id    = "s6"
@@ -134,7 +134,7 @@ id    = "s14"
 title = "Lock contention: retry, then say what holds the volume, and stop"
 state = "pending"
 gate  = "tests/host/device_write_e2e.ps1"
-body  = "lockplan's vBusy is rendered: after the retries, exit 2, with the volume named and its holder or holders, per fork holder-naming. The host vector is a PowerShell child that holds a file on E: open during the run. Asserted: exit 2; the message (the child's name and PID under option A); the volume still mounted with its data intact; and no byte written. If holder-naming.A is chosen, a half-day spike on the host comes first, and its result is recorded here before the slice is briefed."
+body  = "lockplan's vBusy is rendered: after the retries, exit 2, with the volume named and its holder or holders (d2). The host vector is a PowerShell child that holds a file on E: open during the run. Asserted: exit 2; the message names the child and its PID; the volume still mounted with its data intact; and no byte written. A half-day spike on the host comes first (d2): the handle-table walk on a guard thread, and how it fails; its result is recorded here before the slice is briefed. When the walk fails at run time, the message names the volume and points to Resource Monitor."
 
 [[item]]
 id       = "guard-policy"
@@ -178,11 +178,13 @@ resolves = ["guard-policy"]
 id       = "holder-naming"
 title    = "How does windd name what holds a volume it cannot lock?"
 question = "When FSCTL_LOCK_VOLUME still fails after the retries, should windd find and name the processes holding handles on that volume (which needs the system handle table, since the Restart Manager takes file paths and has no volume resource), or name only the volume and tell the user how to find the holder?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "holder-naming.A"
 lean     = "Naming the holder is the difference between a fixable message and a dead end, and it is the promise the Testing section makes. Process Explorer and handle.exe show the walk is reliable in practice. Done best-effort, with B's message when the walk fails, it costs a guard thread and one adapter, and the half-day spike settles the risk before any brief is written."
+choice = "holder-naming.A"
+reason = "Operator pick 2026-11-06: walk the handle table best effort, after a half-day spike; B's message is the fallback."
 
 [[option]]
 id    = "holder-naming.A"
@@ -213,11 +215,13 @@ ev    = ["docs/rfc/0002-device-writes.md#/^names the process [h]olding/"]
 id       = "confirm-token"
 title    = "What does the user type to confirm an interactive device write?"
 question = "The prompt shows the disk's model, size, bus and volumes. To proceed, should the user type back the disk number, or something they can only get by reading the prompt (the last four characters of the serial, or the size when the disk reports no serial)?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "confirm-token.B"
 lean     = "d1 guards against a wrong digit, and typing the number back repeats that digit: a user who meant disk 2 and typed of=disk:3 types 3 again. A token read off the prompt proves the user looked at the disk being wiped, at the cost of four characters. Scripts are unaffected, since --yes skips the prompt."
+choice = "confirm-token.B"
+reason = "Operator pick 2026-11-06, on the condition that the prompt shows the token and the user only repeats it."
 
 [[option]]
 id    = "confirm-token.A"
@@ -237,6 +241,22 @@ of    = "confirm-token.B"
 text  = "d1's lean names the wrong digit as the risk the guard exists for."
 basis = "read"
 ev    = ["docs/rfc/0002-device-writes.md#/because of a wrong [d]igit/"]
+
+[[decision]]
+id       = "d2"
+title    = "Holder naming: walk the system handle table, best effort, after a spike"
+state    = "settled"
+date     = 2026-11-06
+reason   = "Operator pick (holder-naming.A). s14 opens with a half-day host spike on NtQuerySystemInformation(SystemExtendedHandleInformation) and NtQueryObject on a guard thread; its result is recorded in s14 before the slice is briefed. When the walk fails, the message falls back to option B's words (the volume, and Resource Monitor's Associated Handles)."
+resolves = ["holder-naming"]
+
+[[decision]]
+id       = "d3"
+title    = "Confirmation token: the serial's last four characters (or the size), shown in the prompt and typed back"
+state    = "settled"
+date     = 2026-11-06
+reason   = "Operator pick (confirm-token.B), on the condition that windd shows the token and the user only repeats it. The prompt prints the token on its own line ('Type 7F3A to write disk 3:'), taken from the same disk block it shows; the user never has to find or derive it. The answer is compared case-insensitively with surrounding whitespace trimmed."
+resolves = ["confirm-token"]
 +++
 
 # RFC-0002 — Safe device writes: lock, dismount, guard
@@ -414,13 +434,13 @@ device's end.
 ### Confirmation
 
 The prompt shows the disk exactly as `windd list` does, its volumes included,
-and asks for the token of fork `confirm-token`. A Ctrl+C at the prompt exits
+and shows the token to type back (d3). A Ctrl+C at the prompt exits
 4. `--yes` skips the prompt but prints the same block to stderr.
 
 ### Contention
 
 When the lock still fails after the backoff, windd exits 2 and says what
-holds the volume. How it finds the holder is fork `holder-naming`. The
+holds the volume. It walks the system handle table, best effort (d2). The
 Restart Manager names the holder of a known file, not of a volume.
 
 ### What the user sees
@@ -473,7 +493,7 @@ formatted VHD's bytes, so the write carries a real partition table.
 "No handle opened for write" is observed through the trace: a `probe
 role=dst` line and no `open role=dst` line, as `Test-Refused` in
 tests/host/device_e2e.ps1 already asserts for sources. The open-file case
-names the process holding the volume (fork `holder-naming`).
+names the process holding the volume (d2).
 
 ## Mutation table
 

@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0002"
 title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
-state      = "draft"
+state      = "ready"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"

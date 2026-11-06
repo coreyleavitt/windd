@@ -81,11 +81,13 @@ gate  = "tests/host/device_write_e2e.ps1"
 id       = "guard-policy"
 title    = "Which disks may be written without an override flag?"
 question = "Beyond always refusing system/boot/pagefile disks, should windd also require an explicit flag to write any fixed (non-removable) disk?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "risk"
 recommendation = "guard-policy.A"
 lean     = "The overwhelmingly common target is a USB stick or SD card. A second internal drive is a rare, deliberate act, and one extra flag there is cheap compared with wiping a data disk because of a wrong digit."
+choice = "guard-policy.A"
+reason = "Operator pick 2026-11-06: removable/USB/SD writable by default; fixed disks need --allow-fixed; system/boot/pagefile always refused."
 
 [[option]]
 id    = "guard-policy.A"
@@ -104,6 +106,14 @@ id    = "guard-policy.c1"
 of    = "guard-policy.A"
 text  = "STORAGE_DEVICE_DESCRIPTOR.RemovableMedia is false for many USB SSD enclosures, while BusType reports BusTypeUsb; the guard should key on bus type as well as the removable flag."
 basis = "told"
+
+[[decision]]
+id       = "d1"
+title    = "Guard policy: removable, USB and SD disks by default; fixed disks need --allow-fixed"
+state    = "settled"
+date     = 2026-11-06
+reason   = "Operator pick (guard-policy.A). System, boot and pagefile disks are always refused; any other fixed disk needs --allow-fixed. Per guard-policy.c1, the guard keys on bus type (USB, SD) as well as RemovableMedia, so a USB SSD enclosure that reports itself fixed is not pushed to the flag."
+resolves = ["guard-policy"]
 +++
 
 # RFC-0002 — Safe device writes: lock, dismount, guard

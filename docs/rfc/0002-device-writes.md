@@ -50,21 +50,28 @@ id    = "s1b"
 title = "System facts: the system, boot, pagefile and dump volumes"
 state = "done"
 gate  = "tests/unit/t_system_facts.nim"
-body  = "New I/O module win32system.nim (a raises row in rules.list) produces SystemFacts. Each fact is an Option, and an unread fact is recorded as unread, never as absent. The facts:\n- System volume: the volume of GetSystemWindowsDirectoryW, through GetVolumePathNameW, GetVolumeNameForVolumeMountPointW and QueryDosDeviceW (no handle). hiberfil.sys and swapfile.sys only ever live there, so they need no separate probe; swapfile.sys is not in the live pagefile list.\n- Boot disk: HKLM\\SYSTEM\\Setup\\SystemPartition, a \\Device\\HarddiskVolumeN the kernel rewrites at every boot and bcdboot reads, resolved to a disk through the volume's NT device name (s3). It works unelevated, on BIOS and on UEFI. When it is missing, FirmwareBootDevice's ARC name is resolved through \\ArcName with the existing NtQuerySymbolicLinkObject; otherwise unread.\n- Pagefile volumes: from the live list (NtQuerySystemInformation SystemPageFileInformation, class 18, in the existing ntdll block; unelevated), falling back to Memory Management ExistingPageFiles, then PagingFiles, where '?:' means the system volume. Each path maps to its volume by GetVolumePathNameW, never by its letter.\n- Dump volume: the CrashControl DedicatedDumpFile volume; an absent value is 'no dedicated dump', distinct from unread. DumpFile is not a fact: the crash writes go to the system volume's pagefile.\n- VHD host volume: when the system volume's disk is file-backed (native VHD boot), the volume holding the booted VHD, from GetStorageDependencyInformation (virtdisk.dll); unread when that query fails, which refuses every disk.\nEvery fact is keyed by NT volume device name, never by disk number; s2a joins it to the inventory. The registry reads join the existing advapi32 block. Container gate: the container's own system volume is found, and each other fact is read or recorded unread."
+body  = "New I/O module win32system.nim (a raises row in rules.list) produces SystemFacts. Each fact is an Option, and an unread fact is recorded as unread, never as absent. The facts:\n- System volume: the volume of GetSystemWindowsDirectoryW, through GetVolumePathNameW, GetVolumeNameForVolumeMountPointW and QueryDosDeviceW (no handle). hiberfil.sys and swapfile.sys only ever live there, so they need no separate probe; swapfile.sys is not in the live pagefile list.\n- Boot disk: HKLM\\SYSTEM\\Setup\\SystemPartition, a \\Device\\HarddiskVolumeN the kernel rewrites at every boot and bcdboot reads, resolved to a disk through the volume's NT device name (s3a). It works unelevated, on BIOS and on UEFI. When it is missing, FirmwareBootDevice's ARC name is resolved through \\ArcName with the existing NtQuerySymbolicLinkObject; otherwise unread.\n- Pagefile volumes: from the live list (NtQuerySystemInformation SystemPageFileInformation, class 18, in the existing ntdll block; unelevated), falling back to Memory Management ExistingPageFiles, then PagingFiles, where '?:' means the system volume. Each path maps to its volume by GetVolumePathNameW, never by its letter.\n- Dump volume: the CrashControl DedicatedDumpFile volume; an absent value is 'no dedicated dump', distinct from unread. DumpFile is not a fact: the crash writes go to the system volume's pagefile.\n- VHD host volume: when the system volume's disk is file-backed (native VHD boot), the volume holding the booted VHD, from GetStorageDependencyInformation (virtdisk.dll); unread when that query fails, which refuses every disk.\nEvery fact is keyed by NT volume device name, never by disk number; s2a joins it to the inventory. The registry reads join the existing advapi32 block. Container gate: the container's own system volume is found, and each other fact is read or recorded unread."
 
 [[slice]]
-id    = "s3"
-title = "Volume set and where the source lives: the volumes to lock, and what must not be among them"
+id    = "s3a"
+title = "Volume set: the volumes to lock, and the disks that cannot be written"
 state = "pending"
 gate  = "tests/unit/t_volumeset.nim"
-body  = "No new module. VolumeInfo gains device*: string, the NT device name, which enumerateVolumes reads for every volume with QueryDosDeviceW (today it is read only in mapRefused). An unread name makes that volume unknown. inventory.nim gains volumeSet(d: DiskInfo): Result[VolumeSet, Refusal], which refuses a disk with an unknown volume or with a volume that has extents on another disk, and sourceOnTarget(p: SourcePlace; s: VolumeSet; disk): Option[What]. SourcePlace has three arms: a file, by its NT volume device from GetFinalPathNameByHandleW with VOLUME_NAME_NT (a new importc in win32file, tested in t_fullpath); a device, by its disk number; and none, for a non-file source such as RFC-0006's stdin or decoder, which never hits. The places checked are the source, the WINDD_TRACE file, the current directory (GetCurrentDirectoryW) and windd.exe's own image (GetModuleFileNameW). Each holds a handle that would defeat the lock, so each hit is a refusal naming which (wSourceOnTarget, sided rSrc, exit 1). The check is never keyed on the volume serial, which clones share."
+body  = "No new module. VolumeInfo gains device*: string, the NT device name, which enumerateVolumes reads for every volume with QueryDosDeviceW (today it is read only in mapRefused); an empty name is unread and makes that volume unknown. VolumeSet holds the disk number and its members (GUID path, NT device, letter) in the inventory's order, with a sorted GUID list for s8b's re-check.\nvolumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal]\nIt refuses, sided rDst: an unknown volume on the disk, and any unmapped volume (one whose extents could not be read, which could be on any disk), as unread; then a volume with extents on another disk (wSpannedVolume, owned here; s2a reuses the exported predicate). Storage Spaces and LDM membership come from the partition types already in the layout reply (PARTITION_INFORMATION_EX: MBR type 0x42, the LDM and Spaces GPT type GUIDs): devdesc decodes them and DiskInfo gains pool*: Option[PoolKind], filled by describeDisk; s2a refuses on it. GuardKind and guardWord start here in refusal.nim with the members this slice raises (unread, spanned, ok); s2a adds the rest."
+
+[[slice]]
+id    = "s3b"
+title = "Where the source lives: the places that must not be on the target"
+state = "pending"
+gate  = "tests/unit/t_volumeset.nim"
+body  = "Place is a variant per handle: unread (the default, ordinal 0, which refuses, so a forgotten place fails closed), a file by its NT volume device, a disk by its number, and none for a non-file source such as RFC-0006's stdin or decoder. SourcePlace = array[What, Place] over the source, the WINDD_TRACE file, the current directory and windd.exe's image; each holds a handle that would defeat the lock. sourceOnTarget*(src: SourcePlace; s: VolumeSet): Option[What] returns the first hit; a hit is wSourceOnTarget(what), sided rDst (the target is what is refused), exit 1. One mechanism fills every file place: GetFinalPathNameByHandleW with VOLUME_NAME_NT on the held handle (the source's, the trace writer's), and for the current directory (GetCurrentDirectoryW) and the image (GetModuleFileNameW) a zero-access backup-semantics open of the path; a device source reads IOCTL_STORAGE_GET_DEVICE_NUMBER. The importcs go in win32.nim, the wrappers in win32file. OpenInfo carries the source's place. Never keyed on the volume serial, which clones share."
 
 [[slice]]
 id    = "s2a"
 title = "Guard: one pure decision over the target, the source place, the system facts and the flags"
 state = "pending"
 gate  = "tests/unit/t_guards.nim"
-body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nguard*(t: DiskInfo; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal]\nThe signature is exactly that. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nRefused, in this order, each a sided arm (all rDst except wSourceOnTarget):\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3's source-place hit;\n- a disk hosting the system, boot, pagefile, dump or VHD host volume (wSystemDisk(hosts: SystemRole));\n- a disk with an unread fact that decides it: its descriptor, its bus, or one of its volumes' devices (wDiskUnread(what)). An unread global fact refuses only the disks it could be about: an unread pagefile list refuses every disk, and an unread boot partition refuses the system volume's disk;\n- a Storage Spaces pool member or an LDM dynamic disk (wPoolMember), which --allow-fixed does not override;\n- a volume with extents on another disk (wSpannedVolume);\n- a read-only or offline disk, with its remedy (wDiskReadOnly, wDiskOffline);\n- a fixed disk without --allow-fixed (wFixedDisk). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
+body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nverdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts; flags: GuardFlags): GuardVerdict is the pure classification that `windd list` (s2b) and guard share, so the column and the refusal cannot drift.\nguard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] adds the pin compare and the source places, and mints Clearance. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nOne Why arm, wGuard(verdict), sided rDst, carries the verdict (hosts: set[SystemRole]; what was unread), so the GUARD column and the refusal read one value. Refused, in this order:\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3b's source-place hit, or an unread place;\n- a disk hosting the system, boot, pagefile, dump or VHD host volume (GuardKind system, boot, pagefile, dump, host);\n- a disk with an unread fact that decides it: its descriptor (which carries the bus), its pool membership, or one of its volumes' devices (unread). An unread global fact refuses only the disks it could be about: an unread pagefile list or VHD host refuses every disk, an unread system volume refuses every disk, and an unread boot partition refuses the system volume's disk;\n- a Storage Spaces pool member or an LDM dynamic disk (pool), which --allow-fixed does not override;\n- a volume with extents on another disk (spanned, s3a's predicate);\n- a read-only or offline disk, with its remedy (read-only, offline);\n- a fixed disk without --allow-fixed (fixed). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table in refusal.nim, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
 
 [[slice]]
 id    = "s2b"
@@ -85,7 +92,7 @@ id    = "s5"
 title = "Confirmation: the token, the answer, --yes, and the console read"
 state = "pending"
 gate  = "tests/unit/t_confirm.nim"
-body  = "Pure half in guard.nim, beside Clearance, so no fields are exported between the two steps:\n- token(c: Clearance): string. Under d3 it is the last four characters of the SERIAL cell as inventory.render prints it, or the whole serial when it is shorter; when the serial is '-', it is the SIZE cell's text. So the user repeats exactly what windd printed.\n- promptText(c: Clearance): string is the disk's list block with its volumes, then 'Type <token> to write disk N:'.\n- answer(c: Clearance; yes: bool; typed: Option[string]): Result[Confirmed, Refusal], with three arms. --yes gives Confirmed. No console and no --yes gives wNoTerminal. A wrong or empty answer gives wNotConfirmed. Matching is case-insensitive and trims whitespace.\n- Confirmed is requiresInit, minted only here, and read through accessors.\nI/O half in output.nim (a raises row): the console reader. GetConsoleMode on STD_INPUT_HANDLE decides whether stdin is a console; ReadConsoleW reads the answer as one blockingStep, so a press at the prompt exits 4.\nUnder --yes the prompt block goes to stderr unless status=none."
+body  = "Pure half in guard.nim, beside Clearance, so no fields are exported between the two steps:\n- token(c: Clearance): string. Under d3 it is the last four characters of the SERIAL cell as inventory prints it (inventory exports its unclipped cell text, so the token is cut from the same function render uses), or the whole serial when it is shorter; when the serial is '-', it is the SIZE cell's text. So the user repeats exactly what windd printed.\n- promptText(c: Clearance; width: int): string is the disk's list block with its volumes, then 'Type <token> to write disk N:'.\n- answer(c: Clearance; yes: bool; typed: Option[string]): Result[Confirmed, Refusal], with three arms. --yes gives Confirmed. No console and no --yes gives wNoTerminal. A wrong or empty answer gives wNotConfirmed. Matching is case-insensitive, trims whitespace and collapses inner runs of it (a SIZE token such as '64 MiB' has a space).\n- Confirmed is requiresInit, minted only here, and read through accessors.\nI/O half in output.nim (a raises row): the console reader. GetConsoleMode on STD_INPUT_HANDLE decides whether stdin is a console; ReadConsoleW reads the answer as one blockingStep, so a press at the prompt exits 4.\nUnder --yes the prompt block goes to stderr unless status=none."
 
 [[slice]]
 id    = "s6"
@@ -141,7 +148,7 @@ id    = "s9c"
 title = "Disk targets through windd.exe: wire the chain into cli and retire the disk-target refusal"
 state = "pending"
 gate  = "tests/e2e/t_endpoints.nim"
-body  = "One commit, as RFC-0007 w12 required.\ncli's device branch, in order:\n1. Open the source.\n2. Probe the target.\n3. Read the inventory and SystemFacts.\n4. Guard (with SourcePlace).\n5. answer (the console reader).\n6. writeSession.\n7. Report through copyClass.\nconv=excl with a device target is a usage refusal, as GNU dd's EEXIST is. nocreat, notrunc and oflag=direct are accepted with no effect.\nRetired for disk targets in this commit:\n- fDeviceTarget's disk half. It is renamed fVolumeTarget, whose refusal stays until s13b. Its featureInfo row and featureWords branch go with it.\n- admit.deviceTargetRefusal for disks.\n- admit.refusedBySpelling and its one caller, the pre-probe refusal in openOperands, with its trace-only probe.\n- In help.nim: the notSupportedText sentence, the three Endpoints lines ending 'a source only', and the line after them.\n- The 'target: a file, or nul' text of operands.nim's of row.\n- The helpLine row in t_operands.\n- In tests: t_admit's device rows, t_refusal_text's device line, and the golden_vectors entries refusal-admit-target-device and refusal-admit-target-spelling with their goldens.\n- The comment in unelevated_errors.ps1.\n- help.txt.\nt_device_target_stop's 'exit 1, never 4' premise is rewritten for disks: a press during the probe or the prompt is exit 4, like any target. Its vol:C half moves in s13b.\nhelp's exit table gains rows from errors.nim exitDoc.\nContainer e2e (the container has no physical disk): of=disk:0 and of=disk:999 both exit 2 at the probe, with no open role=dst line. The guard through the exe is s12's.\nt_endpoints and t_copy_aligned are flipped. Afterward, a grep for fDeviceTarget in src and tests finds nothing."
+body  = "One commit, as RFC-0007 w12 required.\ncli's device branch, in order:\n1. Open the source.\n2. Probe the target.\n3. Read the inventory and SystemFacts.\n4. Guard (with SourcePlace). A probe device number with no inventory row goes to the guard as a DiskInfo whose descriptor is unread, so it is refused, never accepted.\n5. answer (the console reader).\n6. writeSession.\n7. Report through copyClass.\nconv=excl with a device target is a usage refusal, as GNU dd's EEXIST is. nocreat, notrunc and oflag=direct are accepted with no effect.\nRetired for disk targets in this commit:\n- fDeviceTarget's disk half. It is renamed fVolumeTarget, whose refusal stays until s13b. Its featureInfo row and featureWords branch go with it.\n- admit.deviceTargetRefusal for disks.\n- admit.refusedBySpelling and its one caller, the pre-probe refusal in openOperands, with its trace-only probe.\n- In help.nim: the notSupportedText sentence, the three Endpoints lines ending 'a source only', and the line after them.\n- The 'target: a file, or nul' text of operands.nim's of row.\n- The helpLine row in t_operands.\n- In tests: t_admit's device rows, t_refusal_text's device line, and the golden_vectors entries refusal-admit-target-device and refusal-admit-target-spelling with their goldens.\n- The comment in unelevated_errors.ps1.\n- help.txt.\nt_device_target_stop's 'exit 1, never 4' premise is rewritten for disks: a press during the probe or the prompt is exit 4, like any target. Its vol:C half moves in s13b.\nhelp's exit table gains rows from errors.nim exitDoc.\nContainer e2e (the container has no physical disk): of=disk:0 and of=disk:999 both exit 2 at the probe, with no open role=dst line. The guard through the exe is s12's.\nt_endpoints and t_copy_aligned are flipped. Afterward, a grep for fDeviceTarget in src and tests finds nothing."
 
 [[slice]]
 id    = "s9d"
@@ -183,7 +190,7 @@ id    = "s13a"
 title = "Volume targets: the write path for vol:X and \\\\.\\X:"
 state = "pending"
 gate  = "tests/host/device_write_e2e.ps1"
-body  = "A volume target is a VolumeSet of one, from s3:\n- The lock and the dismount go on the same handle that writes, so any other handle on the volume makes the lock fail.\n- FSCTL_ALLOW_EXTENDED_DASD_IO covers the trailing sectors. It is already applied to volume sources.\n- The guard runs on the volume's disk.\n- deviceWritePlan gets a volume arm.\nGates: a host vector writes a pattern over the VHD's volume byte-exact, and t_open_plan covers the volume arm."
+body  = "A volume target is a VolumeSet of one, from s3a:\n- The lock and the dismount go on the same handle that writes, so any other handle on the volume makes the lock fail.\n- FSCTL_ALLOW_EXTENDED_DASD_IO covers the trailing sectors. It is already applied to volume sources.\n- The guard runs on the volume's disk.\n- deviceWritePlan gets a volume arm.\nGates: a host vector writes a pattern over the VHD's volume byte-exact, and t_open_plan covers the volume arm."
 
 [[slice]]
 id    = "s13b"
@@ -385,7 +392,7 @@ A green suite alone is not done. `wiring` moves to `proven` only through
 ### Phase order
 
 1. Resolve the operands.
-2. Open the source, and find where it lives (s3).
+2. Open the source, and find where it lives (s3b).
 3. Probe the target with zero access: the device number and the pin.
 4. Read the inventory and SystemFacts.
 5. **Guard**, which includes the self-destruct check.
@@ -421,7 +428,7 @@ The chain holds by construction:
 
 ```nim
 # guard.nim (pure): minted here, read anywhere through accessors
-guard*(t: DiskInfo; probe: DiskPin; src: SourcePlace; sys: SystemFacts;
+guard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: SourcePlace; sys: SystemFacts;
        flags: GuardFlags): Result[Clearance, Refusal]                    # s2a
 answer*(c: Clearance; yes: bool; typed: Option[string]):
        Result[Confirmed, Refusal]                                        # s5
@@ -463,7 +470,7 @@ and the write handle.
 ### Volume set
 
 The volume set is every volume with an extent on the target disk, from the
-inventory RFC-0001 already builds (s3).
+inventory RFC-0001 already builds (s3a).
 
 - **Refused:** a disk with a volume whose extents or NT device name could
   not be read, or with a volume that has extents on another disk.
@@ -518,7 +525,7 @@ The guard is one pure decision (s2a) over:
 
 - the inventory row;
 - the probe's pin;
-- where the source lives (s3);
+- where the source lives (s3b);
 - `SystemFacts` (s1b);
 - the flags.
 
@@ -532,7 +539,7 @@ UEFI, so the common case is never "unread".
 - **Too large:** a write larger than the target is refused by plan (s4),
   after the write-open and before any lock or byte. This also covers
   `seek=`.
-- **Self-destruct (s3):** keyed on the source's NT volume device or its
+- **Self-destruct (s3b):** keyed on the source's NT volume device or its
   disk, never on the volume serial, which clones share. It also covers the
   places where windd itself holds a handle that would defeat the lock: the
   trace file, the current directory, and windd.exe's own image.
@@ -550,7 +557,7 @@ and a zstd frame's size is optional) cannot be checked up front.
 
 | Event | Class | Where |
 |---|---|---|
-| Guard refusal, source on target, pin mismatch at the probe | 1, refusal, nothing opened for write | s2a, s3 |
+| Guard refusal, source on target, pin mismatch at the probe | 1, refusal, nothing opened for write | s2a, s3b |
 | Wrong or empty token; no console and no `--yes` | 1, refusal | s5 |
 | Target too small; pin mismatch on the write handle; volume set changed | 1, refusal, opened, nothing written | s4, s8b |
 | `conv=excl` with a device target | 1, usage | s9c |
@@ -614,7 +621,7 @@ worktrees beside the product slices, off the critical path.
 | Slices | What they build |
 |---|---|
 | s1a, s1b | The inputs: disk pin and attributes, system facts |
-| s3 | Volume set and source place |
+| s3a, s3b | Volume set and source place |
 | s2a | The guard |
 | s2b | The guard live through `windd list` |
 | s4 | Size refusal and tail |

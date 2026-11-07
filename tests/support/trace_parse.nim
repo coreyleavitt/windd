@@ -7,7 +7,7 @@
 ## a trace.
 
 type TraceRecord* = object
-  event*: string                      ## the first word: probe, open, xfer, flush, fault
+  event*: string                      ## the first word: probe, open, xfer, flush, fault, system
   pairs*: seq[(string, string)]       ## the later words in order; a word with no `=` is a key with value ""
 
 proc words(line: string): seq[string] =

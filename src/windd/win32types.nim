@@ -395,6 +395,44 @@ sdkLayout(ObjectAttributes, attributes, 24, 4)               # Attributes
 sdkLayout(ObjectAttributes, securityDescriptor, 32, 8)       # SecurityDescriptor
 sdkLayout(ObjectAttributes, securityQualityOfService, 40, 8) # SecurityQualityOfService
 
+# ---- system facts (RFC-0002 s1b) ----
+
+type
+  SystemPagefileInformation* = object   # SYSTEM_PAGEFILE_INFORMATION
+    nextEntryOffset*, totalSize*, totalInUse*, peakUsage*: uint32
+    pageFileName*: UnicodeString        # Buffer points into the same reply
+
+  StorageDependencyInfo* = object       # STORAGE_DEPENDENCY_INFO, header
+    version*, numberEntries*: uint32    # the entries follow at 8
+
+  StorageDependencyEntry2* = object     # STORAGE_DEPENDENCY_INFO_TYPE_2
+    dependencyTypeFlags*, providerSpecificFlags*: uint32
+    deviceId*: uint32                   # VIRTUAL_STORAGE_TYPE.DeviceId
+    vendorId*: array[16, uint8]         # VIRTUAL_STORAGE_TYPE.VendorId (GUID)
+    ancestorLevel*: uint32
+    dependencyDeviceName*, hostVolumeName*: pointer
+    dependentVolumeName*, dependentVolumeRelativePath*: pointer
+
+static:
+  doAssert sizeof(SystemPagefileInformation) == 32
+  doAssert sizeof(StorageDependencyInfo) == 8
+  doAssert sizeof(StorageDependencyEntry2) == 64
+
+sdkLayout(SystemPagefileInformation, nextEntryOffset, 0, 4)   # NextEntryOffset
+sdkLayout(SystemPagefileInformation, pageFileName, 16, 16)    # PageFileName
+sdkLayout(StorageDependencyInfo, version, 0, 4)               # Version
+sdkLayout(StorageDependencyInfo, numberEntries, 4, 4)         # NumberEntries
+sdkLayout(StorageDependencyEntry2, ancestorLevel, 28, 4)      # AncestorLevel
+sdkLayout(StorageDependencyEntry2, hostVolumeName, 40, 8)     # HostVolumeName
+
+const
+  systemPageFileInformationClass* = 18'i32       # SystemPageFileInformation
+  STORAGE_DEPENDENCY_INFO_VERSION_2* = 2'u32
+  GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES* = 1'u32
+  RRF_RT_REG_SZ* = 0x2'u32
+  RRF_RT_REG_MULTI_SZ* = 0x20'u32
+  HKEY_LOCAL_MACHINE* = 0x80000002'u64
+
 const
   TOKEN_QUERY* = 0x0008'u32
   TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation

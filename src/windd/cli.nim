@@ -8,7 +8,7 @@ include "warnings.inc"
 import std/[monotimes, options, os]
 import elevation, errors, setback, wide
 import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
-       refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory
+       refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory, win32system
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -267,6 +267,8 @@ proc runCli*(args: seq[string]; phase: var Phase;
     # Partial information is still the answer: a disk or volume that could not
     # be read is listed with its reason (see inventory.nim), so the exit is 0.
     let inv = disks.get
+    # RFC-0002 s1b: the system facts the guard will consume (s2b) go to the trace.
+    tracerFromEnv().emit TraceEvent(kind: teSystem, facts: readSystemFacts())
     emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), inv.unmapped,
                       inv.unreadable))
     exitCode(ecOk)

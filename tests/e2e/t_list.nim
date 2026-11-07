@@ -8,7 +8,7 @@
 import std/[os, strutils, unittest]
 import vendor/results
 import windd/[help, spelling]
-import ../support/spawn
+import ../support/[scratch, spawn]
 
 let exe = getEnv("WINDD_EXE")
 
@@ -77,3 +77,19 @@ suite "windd list":
     for c in acceptedCommands:
       let r = run(c.example.split(' '))
       check r.code == 0
+
+suite "windd list system facts (RFC-0002 s1b)":
+  test "WINDD_TRACE gains one system line with the container's own system volume":
+    let traceFile = scratchPath("s1b", "trace.txt")
+    let r = runWindd(exe, ["list"], env = {"WINDD_TRACE": traceFile})
+    check r.code == 0
+    let lines = readTrace(traceFile)
+    check lines.len == 1
+    check lines[0].startsWith("system system=\\Device\\")
+    # Every other fact is a device, none or unread; the container decides which.
+    for k in ["boot", "pagefiles", "dump", "host"]:
+      check field(lines[0], k).len > 0
+  test "without WINDD_TRACE nothing is written and the listing is unchanged":
+    let r = run(["list"])
+    check r.code == 0
+    check r.err.len == 0

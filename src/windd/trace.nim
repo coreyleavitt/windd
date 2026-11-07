@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import errors, openinfo, probetypes
+import errors, openinfo, probetypes, sysfacts
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -33,7 +33,7 @@ func traceValue*(v: string): string =
 const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trace file
 
 type
-  TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault
+  TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault, teSystem
 
   TraceEvent* = object
     ## One event of the trace, as data. Each arm has its own field names, so a
@@ -51,6 +51,8 @@ type
     of teFault:
       fault*: string   ## the seam fault's name, e.g. `hang`
       state*: string   ## what it announces, e.g. `pending`
+    of teSystem:
+      facts*: SystemFacts
 
 func render*(ev: TraceEvent): string =
   ## The event's line. No `else`: a new arm without a line does not compile.
@@ -76,3 +78,6 @@ func render*(ev: TraceEvent): string =
   of teFault:
     # A seam's announcement, which a test waits on instead of sleeping.
     "fault " & ev.fault & " " & ev.state
+  of teSystem:
+    # RFC-0002 s1b: one line per `windd list`, each key a device, `none` or `unread`.
+    "system " & factWords(ev.facts)

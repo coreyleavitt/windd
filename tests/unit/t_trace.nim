@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[endpoint, errors, nullendpoint, openinfo, probetypes, trace]
+import windd/[endpoint, errors, nullendpoint, openinfo, probetypes, sysfacts, trace]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -91,6 +91,16 @@ suite "the other events":
       "fault hang pending"
     check render(TraceEvent(kind: teFault, fault: "overflowdefect",
                             state: "wrapped to -5")) == "fault overflowdefect wrapped to -5"
+  test "the system line: the facts in a fixed key order, parsed by the one reader":
+    let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),
+                        pagefiles: some(@["\\Device\\HarddiskVolume3"]), dump: some(none(string)))
+    let line = render(TraceEvent(kind: teSystem, facts: f))
+    check line == "system system=\\Device\\HarddiskVolume3 boot=\\Device\\HarddiskVolume1 " &
+      "pagefiles=\\Device\\HarddiskVolume3 dump=none host=unread"
+    let r = parseTraceLine(line)
+    check r.event == "system"
+    check r.keys == @["system", "boot", "pagefiles", "dump", "host"]
+    check r.get("host") == "unread"
 
 suite "the trace parser":
   test "an open line reads into ordered keys":

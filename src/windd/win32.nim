@@ -153,6 +153,16 @@ proc getVolumePathNamesForVolumeNameW*(volume: pointer; names: pointer; len: DWO
 proc queryDosDeviceW*(name: pointer; target: pointer; max: DWORD): DWORD
   {.importc: "QueryDosDeviceW".}
 
+proc getSystemWindowsDirectoryW*(buf: pointer; size: DWORD): DWORD
+  {.importc: "GetSystemWindowsDirectoryW".}
+
+proc getVolumePathNameW*(file: pointer; volumePath: pointer; len: DWORD): int32
+  {.importc: "GetVolumePathNameW".}
+
+proc getVolumeNameForVolumeMountPointW*(mountPoint: pointer; volumeName: pointer;
+                                        len: DWORD): int32
+  {.importc: "GetVolumeNameForVolumeMountPointW".}
+
 proc getCurrentProcess*(): ProcessHandle {.importc: "GetCurrentProcess".}
 
 proc getCurrentThread*(): ThreadHandle {.importc: "GetCurrentThread".}
@@ -218,6 +228,10 @@ proc ntQuerySymbolicLinkObjectRaw(h: LinkHandle; target: ptr UnicodeString;
                                      returned: ptr uint32): int32
   {.importc: "NtQuerySymbolicLinkObject".}
 
+proc ntQuerySystemInformationRaw(cls: int32; info: pointer; length: uint32;
+                                 returned: ptr uint32): int32
+  {.importc: "NtQuerySystemInformation".}
+
 {.pop.}
 
 proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
@@ -235,6 +249,18 @@ proc ntOpenSymbolicLinkObject*(h: ptr LinkHandle; access: uint32;
 proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
                                 returned: ptr uint32): NtStatus =
   NtStatus(cast[uint32](ntQuerySymbolicLinkObjectRaw(h, target, returned)))
+
+proc ntQuerySystemInformation*(cls: int32; info: pointer; length: uint32;
+                               returned: ptr uint32): NtStatus =
+  NtStatus(cast[uint32](ntQuerySystemInformationRaw(cls, info, length, returned)))
+
+{.push dynlib: "virtdisk".}
+
+proc getStorageDependencyInformation*(h: WinFileHandle; flags: DWORD; size: uint32;
+                                      info: pointer; used: ptr uint32): DWORD
+  {.importc: "GetStorageDependencyInformation".}
+
+{.pop.}
 
 {.push dynlib: "shell32".}
 
@@ -271,6 +297,10 @@ proc openProcessToken*(process: ProcessHandle; access: DWORD; token: ptr TokenHa
 proc getTokenInformation*(token: TokenHandle; infoClass: uint32; info: pointer;
                           infoLen: DWORD; returned: ptr DWORD): int32
   {.importc: "GetTokenInformation".}
+
+proc regGetValueW*(hkey: pointer; subKey, value: pointer; flags: DWORD; kind: ptr DWORD;
+                   data: pointer; size: ptr DWORD): int32
+  {.importc: "RegGetValueW".}
 
 {.pop.}
 

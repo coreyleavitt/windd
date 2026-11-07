@@ -82,6 +82,15 @@ suite "volumeSet":
   test "an unmapped volume with no problem is not on any disk, and passes":
     let cd = vol("z", devB, [])
     check volumeSet(disk(3, [vol("a", devA, [(3, 0'i64, 10'i64)])]), [cd]).isOk
+  test "an unmapped volume on an optical or floppy device is never on a disk, problem or not":
+    let d = disk(3, [vol("a", devA, [(3, 0'i64, 10'i64)])])
+    for dev in ["\\Device\\CdRom0", "\\Device\\cdrom3", "\\Device\\Floppy0"]:
+      let v = vol("z", dev, [], problem = "reading extents: x (error 1)")
+      check not unmappedUnread(v)
+      check volumeSet(d, [v]).isOk
+    check unmappedUnread(vol("z", devB, [], problem = "x"))
+    check unmappedUnread(vol("z", "", [], problem = "x"))        # no device: could be anywhere
+    check not unmappedUnread(vol("z", "", []))
   test "a spanned volume refuses the disk":
     let d = disk(3, [vol("a", devA, [(3, 0'i64, 10'i64), (4, 0'i64, 10'i64)])])
     let s = volumeSet(d, none0)

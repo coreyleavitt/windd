@@ -69,14 +69,14 @@ body  = "Place is a variant per handle: unread (the default, ordinal 0, which re
 [[slice]]
 id    = "s2a"
 title = "Guard: one pure decision over the target, the source place, the system facts and the flags"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_guards.nim"
 body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nverdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts; flags: GuardFlags): GuardVerdict is the pure classification that `windd list` (s2b) and guard share, so the column and the refusal cannot drift.\nguard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] adds the pin compare and the source places, and mints Clearance. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nOne Why arm, wGuard(verdict), sided rDst, carries the verdict (hosts: set[SystemRole]; what was unread), so the GUARD column and the refusal read one value. Refused, in this order:\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3b's source-place hit, or an unread place;\n- a disk hosting the system, boot, pagefile, dump or VHD host volume (GuardKind system, boot, pagefile, dump, host);\n- a disk with an unread fact that decides it: its descriptor (which carries the bus), its pool membership, or one of its volumes' devices (unread). An unread global fact refuses only the disks it could be about: an unread pagefile list or VHD host refuses every disk, an unread system volume refuses every disk, and an unread boot partition refuses the system volume's disk;\n- a Storage Spaces pool member or an LDM dynamic disk (pool), which --allow-fixed does not override;\n- a volume with extents on another disk (spanned, s3a's predicate);\n- a read-only or offline disk, with its remedy (read-only, offline);\n- a fixed disk without --allow-fixed (fixed). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table in refusal.nim, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
 
 [[slice]]
 id    = "s2b"
 title = "`windd list` shows the guard's verdict: the GUARD column"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_inventory_render.nim"
 body  = "render(inv, width, guards: openArray[string]) takes the words as a parallel column, so inventory does not import guard. cli's list action reads SystemFacts, runs the guard for each disk (no source, no flags) and passes the words.\nWords:\n- system, boot, pagefile, dump;\n- unread, pool, spanned, read-only, offline;\n- fixed: help says --allow-fixed;\n- ok.\nThe column is placed where right-clipping keeps it, ahead of the free text. The six list goldens move with it. Unelevated, a disk whose properties cannot be read renders 'unread', never 'ok'.\nGates:\n- t_list: in the container, its unmapped C: still renders with no disk row.\n- list_e2e.ps1: Get-DiskColumns is updated, and a vector asserts 'fixed' on the fixture VHD and the Get-Disk IsSystem disk reading 'system'.\nFrom this slice the guard runs live through windd.exe list."
 

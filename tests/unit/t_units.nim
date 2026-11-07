@@ -108,7 +108,7 @@ suite "Extent and TransferLimit":
 
 suite "Unit in the inventory":
   proc row(d: DiskInfo): seq[string] =
-    for l in render(@[d], 200).splitLines:
+    for l in render(@[d], 200, ["ok"]).splitLines:
       if l.startsWith("disk:"): return l.splitWhitespace
   const base = DiskInfo(number: 1, size: 1048576, vendor: "A", product: "B", serial: "C")
   test "sector sizes are Units and the adapter limit a TransferLimit":

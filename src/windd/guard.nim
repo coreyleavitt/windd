@@ -1,0 +1,154 @@
+## The guard (RFC-0002 s2a): one pure decision over the target's inventory row,
+## the probe's pin, where the run's handles live, the system facts and the
+## flags. `verdict` is the classification `windd list`'s GUARD column and the
+## guard share, so the column and the refusal cannot drift; `guard` adds the pin
+## compare and the source places and mints the `Clearance` a device write plan
+## needs. Pure: nothing here opens a handle.
+##
+## It fails closed: a fact that was not read refuses every disk it could be
+## about. An unread descriptor, attributes or partition table refuses the disk;
+## an unread volume device, or an unmapped volume that could still be on a disk,
+## refuses every disk; an unread system volume, pagefile list, dump or VHD host
+## fact refuses every disk; an unread boot partition refuses the system
+## volume's disk. The priority is `GuardKind`'s order: the verdict is the first
+## member that fires.
+
+include "warnings.inc"
+include "strict.inc"
+
+import std/[options, strutils]
+import vendor/results
+import inventory, openinfo, refusal, sysfacts
+
+{.push raises: [], tags: [], noSideEffect.}
+
+type
+  GuardFlags* = object
+    allowFixed*: bool   ## --allow-fixed: a fixed disk may be written (decision d1)
+
+  ClearanceBody = object
+    ## What a clearance holds: the row, the pin the probe read (which the write
+    ## session compares with the write handle's) and the volumes a write locks.
+    disk: DiskInfo
+    pin: DiskPin
+    volumes: VolumeSet
+
+  Cleared = distinct ClearanceBody
+    ## The body behind a distinct type. The compiler holds a field of a distinct
+    ## type as one `requiresInit` must see initialized; it does not hold a plain
+    ## object field whose type carries a case object (DiskPin's identity), and a
+    ## `requiresInit` object mixing the two kinds cannot sit in a `Result`'s err
+    ## branch (Nim 2.2.10). One distinct field keeps the type mintable here only.
+
+  HostKind = range[gkSystem .. gkHost]
+
+type Clearance* {.requiresInit.} = object
+  ## A target the guard cleared. The field is private and the type is
+  ## `requiresInit`, so a clearance is minted by `mint` here and nowhere else
+  ## (a default one does not compile; rules.list's init row holds it); it is
+  ## read through the accessors below. Declared on its own line, as that row reads it.
+  body: Cleared
+
+static:
+  # The first GuardKind members are one per SystemRole, in its order, so a role's
+  # kind is `GuardKind(ord(role))` and the words agree.
+  for r in SystemRole:
+    doAssert guardWord[GuardKind(ord(r))] == $r, "GuardKind and SystemRole have drifted apart"
+
+func mint(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet): Clearance =
+  ## The one constructor; private. The rules.list init row's positive control.
+  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes)))
+
+func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
+func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
+func volumes*(c: Clearance): lent VolumeSet = ClearanceBody(c.body).volumes
+
+func hostsDevice(t: DiskInfo; device: string): bool =
+  ## Whether a volume of `t` is `device` (object names compare without case; an
+  ## unread device matches nothing).
+  if device.len == 0: return false
+  for v in t.volumes:
+    if v.device.len > 0 and cmpIgnoreCase(v.device, device) == 0: return true
+  false
+
+func hostsOf(t: DiskInfo; sys: SystemFacts): set[SystemRole] =
+  ## The roles whose (read) volume lives on `t`.
+  result = {}
+  if sys.system.isSome and hostsDevice(t, sys.system.get): result.incl srSystem
+  if sys.boot.isSome and hostsDevice(t, sys.boot.get): result.incl srBoot
+  if sys.pagefiles.isSome:
+    for p in sys.pagefiles.get:
+      if hostsDevice(t, p): result.incl srPagefile
+  if sys.dump.isSome and sys.dump.get.isSome and hostsDevice(t, sys.dump.get.get):
+    result.incl srDump
+  if sys.host.isSome and sys.host.get.isSome and hostsDevice(t, sys.host.get.get):
+    result.incl srHost
+
+func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): Option[Unread] =
+  ## What was not read that decides `t`: the disk's own facts, then its volumes
+  ## (and any unmapped volume that could be on it), then the system's, in role
+  ## order. None when everything that decides the disk was read.
+  if t.problem.len > 0 or t.pin.isNone or t.attrs.isNone or t.pool.isNone:
+    return some(Unread(kind: ukDisk))
+  for v in t.volumes:
+    if v.device.len == 0 or v.problem.len > 0: return some(Unread(kind: ukVolume))
+  for v in unmapped:
+    if unmappedUnread(v): return some(Unread(kind: ukVolume))
+  if sys.system.isNone: return some(Unread(kind: ukFact, role: srSystem))
+  if sys.boot.isNone and hostsDevice(t, sys.system.get):
+    return some(Unread(kind: ukFact, role: srBoot))
+  if sys.pagefiles.isNone: return some(Unread(kind: ukFact, role: srPagefile))
+  if sys.dump.isNone: return some(Unread(kind: ukFact, role: srDump))
+  if sys.host.isNone: return some(Unread(kind: ukFact, role: srHost))
+  none(Unread)
+
+func fixedPasses(t: DiskInfo; flags: GuardFlags): bool =
+  ## d1: removable media, USB and SD pass; every other bus is fixed and needs
+  ## --allow-fixed.
+  t.removable or t.bus in {btUsb, btSd} or flags.allowFixed
+
+func verdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
+              flags: GuardFlags): GuardVerdict =
+  ## The classification of `t`: the first `GuardKind` that fires, in the RFC's
+  ## order (system, boot, pagefile, dump, host; unread; pool; spanned;
+  ## read-only; offline; fixed; ok). `windd list` calls it with default flags.
+  let hosts = hostsOf(t, sys)
+  for r in SystemRole:
+    if r in hosts:
+      let k = HostKind(GuardKind(ord(r)))
+      return GuardVerdict(kind: k, hosts: hosts)
+  let u = unreadOf(t, unmapped, sys)
+  if u.isSome: return GuardVerdict(kind: gkUnread, unread: u.get)
+  if t.pool.isSome and t.pool.get != pkNone: return GuardVerdict(kind: gkPool)
+  for v in t.volumes:
+    if spansOtherDisks(v, t.number): return GuardVerdict(kind: gkSpanned)
+  if t.attrs.isSome:
+    if t.attrs.get.readOnly: return GuardVerdict(kind: gkReadOnly)
+    if t.attrs.get.offline: return GuardVerdict(kind: gkOffline)
+  if not fixedPasses(t, flags): return GuardVerdict(kind: gkFixed)
+  GuardVerdict(kind: gkOk)
+
+func refused(why: Why): Result[Clearance, Refusal] = err(aboutSide(why, rDst))
+
+func guard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: SourcePlace;
+            sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] =
+  ## The one decision before a device write: refused, in this order, when the
+  ## probe's pin is not the row's (`wTargetChanged`), when a handle of the run
+  ## lives on the target (`wSourceOnTarget`), when a place was not read
+  ## (unread), then by `verdict`. A row with no pin falls through to the
+  ## verdict, which refuses it as unread. The clearance carries the probe's pin.
+  if t.pin.isSome and t.pin.get != probe: return refused(Why(kind: wTargetChanged))
+  let vs = volumeSet(t, unmapped)
+  if vs.isOk:
+    let hit = sourceOnTarget(src, vs.get)
+    if hit.isSome: return refused(Why(kind: wSourceOnTarget, what: hit.get))
+  for w in What:
+    if src[w].kind == spUnread:
+      return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
+                                                          unread: Unread(kind: ukPlace, what: w))))
+  let v = verdict(t, unmapped, sys, flags)
+  if v.kind != gkOk: return refused(Why(kind: wGuard, guard: v))
+  # The verdict fires on every reason volumeSet refuses, so this is never taken;
+  # it is kept so a drift between the two fails closed.
+  if vs.isErr: return err(vs.error)
+  ok(mint(t, probe, vs.get))

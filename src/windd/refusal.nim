@@ -1,13 +1,13 @@
 ## A pure layer's "no" as data: why it refused, and render, the one place a
-## reason becomes the words the user reads. A leaf: it imports only errors (for
-## Role, Cause and the line an open failure prints), and reaches nothing
-## of the OS.
+## reason becomes the words the user reads. Near a leaf: it imports errors (for
+## Role, Cause and the line an open failure prints) and sysfacts (for the
+## SystemRole a guard verdict names), and reaches nothing of the OS.
 
 include "warnings.inc"
 include "strict.inc"
 
 import std/strutils
-import errors
+import errors, sysfacts
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -62,27 +62,42 @@ type
     whImage = "windd.exe's own image"
 
   GuardKind* = enum
-    ## What the guard says of a disk; each member's word (`guardWord`) is both the
-    ## refusal's words and the GUARD column's. RFC-0002 s3a raises unread and spanned;
-    ## s2a adds the rest, in priority order ahead of these (the verdict is the first
-    ## that fires), so a member added there moves no word here.
+    ## What the guard says of a disk, in priority order: the verdict is the first
+    ## member that fires (guard.verdict), so the order here is the RFC-0002 s2a row's.
+    ## Each member's word (`guardWord`) is both the refusal's words and the GUARD
+    ## column's. The first five are one per `SystemRole`, in its order.
+    gkSystem    ## the disk hosts the system volume
+    gkBoot      ## the disk hosts the boot (firmware system) partition
+    gkPagefile  ## the disk hosts a pagefile
+    gkDump      ## the disk hosts the dedicated dump file
+    gkHost      ## the disk hosts the volume holding the booted VHD
     gkUnread    ## a fact that decides the disk was not read
+    gkPool      ## a Storage Spaces pool member or an LDM dynamic disk
     gkSpanned   ## a volume of the disk has extents on another disk
+    gkReadOnly  ## the disk is marked read-only
+    gkOffline   ## the disk is offline
+    gkFixed     ## not removable media, USB or SD, and --allow-fixed was not given
     gkOk        ## cleared; never a refusal
 
   UnreadKind* = enum
+    ukDisk      ## the disk's own descriptor, attributes or partition table
     ukVolume    ## a volume of the disk, or any volume that maps to no disk, was not read
+    ukFact      ## a system fact, which refuses every disk it could be about
+    ukPlace     ## where one of the run's handles lives
 
   Unread* = object
-    ## What was not read, as data: s2a adds the system facts and the places.
+    ## What was not read, as data.
     case kind*: UnreadKind
-    of ukVolume: discard
+    of ukFact: role*: SystemRole
+    of ukPlace: what*: What
+    of ukDisk, ukVolume: discard
 
   GuardVerdict* = object
     ## The one value the GUARD column and the refusal both read.
     case kind*: GuardKind
+    of gkSystem .. gkHost: hosts*: set[SystemRole]   ## every role the disk hosts; kind is the first
     of gkUnread: unread*: Unread
-    of gkSpanned, gkOk: discard
+    of gkPool, gkSpanned, gkReadOnly, gkOffline, gkFixed, gkOk: discard
 
   Why* = object
     ## A reason as data, with no operand's spelling in it: the spelling the user
@@ -136,7 +151,9 @@ when {UnsidedKind.low .. UnsidedKind.high} != unsidedKinds:
   {.error: "WhyKind has a member between wTransferTooSmall and wOverlap that is not unsided".}
 
 const guardWord*: array[GuardKind, string] = [
-  gkUnread: "unread", gkSpanned: "spanned", gkOk: "ok"]
+  gkSystem: "system", gkBoot: "boot", gkPagefile: "pagefile", gkDump: "dump", gkHost: "host",
+  gkUnread: "unread", gkPool: "pool", gkSpanned: "spanned", gkReadOnly: "read-only",
+  gkOffline: "offline", gkFixed: "fixed", gkOk: "ok"]
   ## The one table of guard words: the refusal quotes it and `windd list`'s GUARD
   ## column prints it, so the two cannot drift.
 
@@ -213,20 +230,61 @@ func invalidPathWords(why: Why; name: string): string =
     name & ": not a valid path: " & $why.cause
   else: ""
 
+func rolesWords(hosts: set[SystemRole]): string =
+  ## "the system, pagefile and host volumes" / "the boot volume", in role order.
+  var names: seq[string] = @[]
+  for r in SystemRole:
+    if r in hosts: names.add $r
+  if names.len == 0: return "no volume"
+  if names.len == 1: return "the " & names[0] & " volume"
+  "the " & names[0 .. ^2].join(", ") & " and " & names[^1] & " volumes"
+
+func unreadWords(u: Unread): string =
+  ## What was not read and what that leaves unknown.
+  case u.kind
+  of ukDisk:
+    "the disk's descriptor, attributes or partition table could not be read, so " &
+      "what it is and what it hosts are not known"
+  of ukVolume:
+    "a volume could not be read, so the volumes the write must lock are not known"
+  of ukFact:
+    case u.role
+    of srSystem: "the system volume could not be found, so no disk can be cleared"
+    of srBoot:
+      "the boot partition could not be found, so the system volume's disk cannot be cleared"
+    of srPagefile: "the pagefile list could not be read, so no disk can be cleared"
+    of srDump: "the dedicated dump file's volume could not be read, so no disk can be cleared"
+    of srHost: "the booted VHD's host volume could not be read, so no disk can be cleared"
+  of ukPlace:
+    "where " & $u.what & " lives could not be read, so it is not known to be off the target"
+
 func guardWords(why: Why; name: string): string =
-  ## The guard's refusal: the word the GUARD column prints, then the reason.
+  ## The guard's refusal: the word the GUARD column prints, then the reason, then
+  ## the target; a remedy where one exists.
   case why.kind
   of wGuard:
     let v = why.guard
+    let head = "refused (" & guardWord[v.kind] & "): "
     case v.kind
-    of gkUnread:
-      case v.unread.kind
-      of ukVolume:
-        named("refused (" & guardWord[gkUnread] & "): a volume could not be read, so the " &
-              "volumes the write must lock are not known", name)
+    of gkSystem .. gkHost:
+      named(head & "the disk hosts " & rolesWords(v.hosts) & ", which windd never writes", name)
+    of gkUnread: named(head & unreadWords(v.unread), name)
+    of gkPool:
+      named(head & "the disk is a Storage Spaces pool member or an LDM dynamic disk, whose " &
+            "volumes live outside its own partitions (--allow-fixed does not override this)",
+            name)
     of gkSpanned:
-      named("refused (" & guardWord[gkSpanned] & "): a volume of the disk has extents on " &
-            "another disk, which a write to this one would corrupt", name)
+      named(head & "a volume of the disk has extents on another disk, which a write to " &
+            "this one would corrupt", name)
+    of gkReadOnly:
+      named(head & "the disk is marked read-only (clear it with Set-Disk -IsReadOnly $false, " &
+            "or diskpart: attributes disk clear readonly)", name)
+    of gkOffline:
+      named(head & "the disk is offline (bring it online with Set-Disk -IsOffline $false, " &
+            "or diskpart: online disk)", name)
+    of gkFixed:
+      named(head & "the disk is not removable media, USB or SD; pass --allow-fixed to write it",
+            name)
     of gkOk: ""
   else: ""
 

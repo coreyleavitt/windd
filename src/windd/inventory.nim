@@ -11,8 +11,12 @@
 ##     two spaces between columns. Columns, in order: DISK (the pasteable
 ##     `disk:N`), SIZE (IEC, as the copy summary prints it), BYTES (exact),
 ##     BUS, REM (yes/no), LOG and PHYS (logical and physical sector bytes),
-##     MAXXFER (the adapter's largest single transfer, IEC), then the free
-##     text VENDOR, PRODUCT, SERIAL ("-" when empty).
+##     MAXXFER (the adapter's largest single transfer, IEC), GUARD (the word
+##     the write guard gives the disk with no source and no flags: system,
+##     boot, pagefile, dump, host, unread, pool, spanned, read-only, offline,
+##     fixed (needs --allow-fixed) or ok; it sits ahead of the free text so
+##     clipping keeps it), then the free text VENDOR, PRODUCT, SERIAL ("-"
+##     when empty).
 ##   * The volume lines are `  vol:SPELLING  off N  len N` (numbers aligned
 ##     over all volumes), then `  spanned with disk(s) A,B` when the volume
 ##     has extents on other disks, then its mount points, comma separated
@@ -271,7 +275,7 @@ func limitText(t: Option[TransferLimit]): string =
   of bkOpen: "unlimited"
 
 const
-  flexFirst = 8      # VENDOR, PRODUCT, SERIAL are columns 8..10
+  flexFirst = 9      # VENDOR, PRODUCT, SERIAL are columns 9..11
   flexMin = 4
   colSep = "  "
   indent = "  "
@@ -305,9 +309,9 @@ func openProblem*(step: string; cause: Cause; hint: string): string =
 type Align = enum aLeft, aRight
 
 const aligns = [aLeft, aRight, aRight, aLeft, aLeft, aRight, aRight, aRight,
-                aLeft, aLeft, aLeft]
+                aLeft, aLeft, aLeft, aLeft]
 const headers = ["DISK", "SIZE", "BYTES", "BUS", "REM", "LOG", "PHYS", "MAXXFER",
-                 "VENDOR", "PRODUCT", "SERIAL"]
+                 "GUARD", "VENDOR", "PRODUCT", "SERIAL"]
 
 func cell(s: string; w: int; a: Align): string =
   let t = cut(s, w)
@@ -316,13 +320,13 @@ func cell(s: string; w: int; a: Align): string =
   else:
     alignLeft(t, w)
 
-func diskCells(d: DiskInfo): array[11, string] =
+func diskCells(d: DiskInfo; guard: string): array[12, string] =
   let known = d.size > 0 or d.problem.len == 0
   [diskSpelling(d), (if known: sizeText(d.size) else: "-"),
    (if known: $d.size else: "-"), $d.bus,
    (if d.removable: "yes" else: "no"), unitText(d.logicalSector),
    unitText(d.physicalSector),
-   limitText(d.maxTransfer),
+   limitText(d.maxTransfer), guard,
    clean(d.vendor), clean(d.product), clean(d.serial)]
 
 func clip(line: string; width, keep: int): string =
@@ -368,14 +372,29 @@ func guids*(s: VolumeSet): seq[string] =
   for m in s.members: result.add m.guidPath
   result.sort()
 
+func unmappedUnread*(v: VolumeInfo): bool =
+  ## Whether an unmapped volume refuses every disk: its extents were not read
+  ## (a problem) and its device is not an optical or floppy drive's
+  ## (`\Device\CdRom*`, `\Device\Floppy*`), which is never disk-backed. An
+  ## unmapped volume with no problem is on no disk (a drive without media); one
+  ## whose device was not read is refused, since it could be anywhere. The one
+  ## predicate `volumeSet` and the guard's verdict share.
+  if v.problem.len == 0: return false
+  const notDisk = ["\\Device\\CdRom", "\\Device\\Floppy"]
+  for prefix in notDisk:
+    if v.device.len >= prefix.len and cmpIgnoreCase(v.device[0 ..< prefix.len], prefix) == 0:
+      return false
+  true
+
 func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal] =
   ## The volumes of `d`, or why there is no set. Refused as unread (about the
   ## target): a volume of the disk with no device name or a problem, and any
   ## unmapped volume with a problem (its extents could not be read, so it could
-  ## be on any disk); then a volume of the disk with extents on another disk. An
-  ## unmapped volume with no problem is on no disk (a drive without media).
+  ## be on any disk) unless its device is an optical or floppy drive's
+  ## (`unmappedUnread`); then a volume of the disk with extents on another disk.
+  ## An unmapped volume with no problem is on no disk (a drive without media).
   for v in unmapped:
-    if v.problem.len > 0:
+    if unmappedUnread(v):
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
                  unread: Unread(kind: ukVolume))).aboutSide(rDst))
   for v in d.volumes:
@@ -402,8 +421,12 @@ func otherDisks(v: VolumeInfo; disk: int): seq[int] =
     if e.disk != disk and e.disk notin result: result.add e.disk
   result.sort()
 
-func render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
+func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
+             unmapped: seq[VolumeInfo] = @[];
              unreadable: seq[Unreadable] = @[]): string =
+  ## `guards` is the GUARD column, one word per disk in `disks`' order (the
+  ## caller derives it from refusal.guardWord; inventory does not import guard).
+  doAssert guards.len == disks.len, "one guard word per disk"
   proc trailing(): string =
     result = ""
     if unmapped.len > 0:
@@ -424,25 +447,25 @@ func render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
     return "no disks found\n" & trailing()
 
   # ---- disk table ----
-  var rows: seq[array[11, string]] = @[]
-  for d in disks: rows.add diskCells(d)
-  var w = default(array[11, int])
-  for c in 0 .. 10:
+  var rows: seq[array[12, string]] = @[]
+  for i, d in disks: rows.add diskCells(d, guards[i])
+  var w = default(array[12, int])
+  for c in 0 .. 11:
     w[c] = headers[c].len
     for r in rows: w[c] = max(w[c], r[c].len)
   proc total(): int =
     result = 0
-    for c in 0 .. 10: result += w[c]
-    result += colSep.len * 10
+    for c in 0 .. 11: result += w[c]
+    result += colSep.len * 11
   while width > 0 and total() > width:
     var widest = -1
-    for c in flexFirst .. 10:
+    for c in flexFirst .. 11:
       if w[c] > flexMin and (widest < 0 or w[c] > w[widest]): widest = c
     if widest < 0: break
     dec w[widest]
   proc line(cells: openArray[string]): string =
     var parts: seq[string] = @[]
-    for c in 0 .. 10: parts.add cell(cells[c], w[c], aligns[c])
+    for c in 0 .. 11: parts.add cell(cells[c], w[c], aligns[c])
     parts.join(colSep).strip(leading = false)
 
   var spellW = w[0]

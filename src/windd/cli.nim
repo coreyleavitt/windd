@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/[monotimes, options, os]
 import elevation, errors, setback, wide
-import admit, engine, endpoint, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
+import admit, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
        refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory, win32system
 
 proc complain(e: WinddError; spelling: string; note = "") =
@@ -267,9 +267,14 @@ proc runCli*(args: seq[string]; phase: var Phase;
     # Partial information is still the answer: a disk or volume that could not
     # be read is listed with its reason (see inventory.nim), so the exit is 0.
     let inv = disks.get
-    # RFC-0002 s1b: the system facts the guard will consume (s2b) go to the trace.
-    tracerFromEnv().emit TraceEvent(kind: teSystem, facts: readSystemFacts())
-    emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), inv.unmapped,
+    # RFC-0002 s2b: the facts are read once, traced, and judged for each disk
+    # (no source, no flags), so the GUARD column and a refusal read one verdict.
+    let sys = readSystemFacts()
+    tracerFromEnv().emit TraceEvent(kind: teSystem, facts: sys)
+    var words: seq[string] = @[]
+    for d in inv.disks:
+      words.add guardWord[verdict(d, inv.unmapped, sys, GuardFlags()).kind]
+    emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), words, inv.unmapped,
                       inv.unreadable))
     exitCode(ecOk)
   of aCopy:

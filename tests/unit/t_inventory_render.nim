@@ -2,10 +2,10 @@
 ## every spelling it prints is accepted by the spelling layer as the disk or
 ## volume it names (pasteability is the contract).
 
-import std/[options, strutils, unittest]
+import std/[options, sequtils, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, errors, inventory, openinfo, spelling, units, wincodes]
+import windd/[devdesc, errors, guard, inventory, openinfo, refusal, spelling, sysfacts, units, wincodes]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -21,6 +21,11 @@ proc disk(n: int; size: int64; bus = btSata; removable = false; vendor = "ACME";
   DiskInfo(number: n, vendor: vendor, product: product, serial: serial, size: size,
            bus: bus, removable: removable, logicalSector: some(Unit(512)), physicalSector: some(Unit(4096)),
            maxTransfer: some(boundedBytes(1048576)), volumes: vols)
+
+proc rend(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
+          unreadable: seq[Unreadable] = @[]): string =
+  ## render with every disk's GUARD word "ok"; the GUARD suite calls render itself.
+  render(disks, width, newSeqWith(disks.len, "ok"), unmapped, unreadable)
 
 proc linesOf(s: string): seq[string] =
   result = s.splitLines
@@ -60,7 +65,7 @@ suite "BusType strings are the list words":
   test "every member prints its word and the row carries it":
     for b in BusType:
       check $b == busWords[b]
-      let row = rowLines(render(@[disk(1, 64'i64 * 1024 * 1024, bus = b)], 200)).disks[0]
+      let row = rowLines(rend(@[disk(1, 64'i64 * 1024 * 1024, bus = b)], 200)).disks[0]
       check busWords[b] in row.splitWhitespace
   test "the numeric order is the Windows STORAGE_BUS_TYPE order":
     check ord(btUsb) == 7
@@ -69,10 +74,10 @@ suite "BusType strings are the list words":
 
 suite "render: shapes":
   test "no disks says so":
-    check render(@[], 120) == "no disks found\n"
+    check rend(@[], 120) == "no disks found\n"
 
   test "one disk with no volumes: header and one row":
-    let t = render(@[disk(3, mib64)], 200)
+    let t = rend(@[disk(3, mib64)], 200)
     let ls = linesOf(t)
     check ls.len == 2
     check ls[0].startsWith("DISK")
@@ -86,7 +91,7 @@ suite "render: shapes":
     check not t.endsWith("\n\n")
 
   test "empty vendor, product and serial render as -":
-    let t = render(@[disk(1, mib64, bus = btUsb, removable = true, vendor = "",
+    let t = rend(@[disk(1, mib64, bus = btUsb, removable = true, vendor = "",
                           product = "", serial = "")], 200)
     let ls = linesOf(t)
     check ls[1].splitWhitespace[^3 .. ^1] == @["-", "-", "-"]
@@ -94,13 +99,13 @@ suite "render: shapes":
     check "yes" in ls[1]
 
   test "a removable USB disk with a product but no serial":
-    let t = render(@[disk(2, mib64, bus = btUsb, removable = true, vendor = "Kingston",
+    let t = rend(@[disk(2, mib64, bus = btUsb, removable = true, vendor = "Kingston",
                           product = "DataTraveler", serial = "")], 200)
     let l = linesOf(t)[1]
     check l.splitWhitespace[^3 .. ^1] == @["Kingston", "DataTraveler", "-"]
 
   test "disk columns are aligned across rows":
-    let t = render(@[disk(0, 500'i64 * 1000 * 1000 * 1000, bus = btNvme),
+    let t = rend(@[disk(0, 500'i64 * 1000 * 1000 * 1000, bus = btNvme),
                      disk(12, mib64)], 200)
     let rs = rowLines(t).disks
     check rs.len == 2
@@ -123,7 +128,7 @@ suite "render: volumes":
     let d = disk(1, mib64, vols = @[
       vol(guidA, @["E:\\"], @[(disk: 1, off: 1048576'i64, len: 66060288'i64)]),
       vol(guidB, @[], @[(disk: 1, off: 67108864'i64, len: 1048576'i64)])])
-    let t = render(@[d], 200)
+    let t = rend(@[d], 200)
     let r = rowLines(t)
     check r.disks.len == 1
     check r.vols.len == 2
@@ -141,7 +146,7 @@ suite "render: volumes":
     let d = disk(4, mib64, vols = @[
       vol(guidA, @["F:\\", "C:\\mnt\\fixture\\"],
           @[(disk: 4, off: 1048576'i64, len: 1048576'i64)])])
-    let r = rowLines(render(@[d], 200))
+    let r = rowLines(rend(@[d], 200))
     check r.vols.len == 1
     check r.vols[0].firstToken == "vol:F"
     check "F:\\" in r.vols[0]
@@ -150,13 +155,13 @@ suite "render: volumes":
   test "a folder-mounted volume without a letter is spelled by its GUID":
     let d = disk(4, mib64, vols = @[
       vol(guidC, @["C:\\mnt\\only\\"], @[(disk: 4, off: 0'i64, len: 1048576'i64)])])
-    let r = rowLines(render(@[d], 200))
+    let r = rowLines(rend(@[d], 200))
     check r.vols[0].firstToken == "vol:" & guidC
 
   test "a spanned volume appears under each disk it touches, marked":
     let sp = vol(guidA, @["S:\\"], @[(disk: 1, off: 1048576'i64, len: 1000'i64),
                                      (disk: 2, off: 0'i64, len: 2000'i64)])
-    let t = render(@[disk(1, mib64, vols = @[sp]), disk(2, mib64, vols = @[sp])], 200)
+    let t = rend(@[disk(1, mib64, vols = @[sp]), disk(2, mib64, vols = @[sp])], 200)
     let r = rowLines(t)
     check r.vols.len == 2
     check "spanned with disk 2" in r.vols[0]
@@ -168,7 +173,7 @@ suite "render: volumes":
   test "an unspanned volume carries no spanned marker":
     let d = disk(1, mib64, vols = @[
       vol(guidA, @["E:\\"], @[(disk: 1, off: 0'i64, len: 1000'i64)])])
-    check "spanned" notin render(@[d], 200)
+    check "spanned" notin rend(@[d], 200)
 
 suite "render: width":
   let wide = @[disk(0, mib64, vendor = "A very long vendor name",
@@ -178,24 +183,24 @@ suite "render: width":
                                  @[(disk: 0, off: 1048576'i64, len: 66060288'i64)])])]
 
   test "at 200 nothing is truncated":
-    let t = render(wide, 200)
+    let t = rend(wide, 200)
     check "~" notin t
     check "0123456789ABCDEF0123456789ABCDEF" in t
     for l in linesOf(t): check l.len <= 200
 
   test "at 60 no line exceeds the width and a visible marker shows the cut":
-    let t = render(wide, 60)
+    let t = rend(wide, 60)
     for l in linesOf(t): check l.len <= 60
     check "~" in t
 
   test "at 60 the spelling column is intact on every row":
-    let r = rowLines(render(wide, 60))
+    let r = rowLines(rend(wide, 60))
     check r.disks.len == 1 and r.vols.len == 1
     check r.disks[0].firstToken == "disk:0"
     check r.vols[0].firstToken == "vol:E"
 
   test "at 100 the long text fields are shortened, not the numbers":
-    let t = render(wide, 100)
+    let t = rend(wide, 100)
     for l in linesOf(t): check l.len <= 100
     check "67108864" in t
     check "~" in t
@@ -205,14 +210,14 @@ suite "render: width":
     let name = "\xC3\xA9".repeat(20)
     let d = disk(0, mib64, vols = @[
       vol(guidA, @["C:\\mnt\\" & name & "\\"], @[(disk: 0, off: 0'i64, len: 1000'i64)])])
-    let r = rowLines(render(@[d], 60))
+    let r = rowLines(rend(@[d], 60))
     check r.vols.len == 1
     check validateUtf8(r.vols[0]) == -1
     check r.vols[0].endsWith("~")
     check r.vols[0].runeLen == 60
 
   test "a text column byte above 0x7f is shown as ? and the output is valid UTF-8":
-    let t = render(@[disk(0, mib64, vendor = "AC\xC9ME", product = "\xFFDisk")], 200)
+    let t = rend(@[disk(0, mib64, vendor = "AC\xC9ME", product = "\xFFDisk")], 200)
     check validateUtf8(t) == -1
     check "AC?ME" in t
     check "?Disk" in t
@@ -220,11 +225,11 @@ suite "render: width":
   test "a spelling wider than the width is still printed whole":
     let d = disk(0, mib64, vols = @[
       vol(guidA, @[], @[(disk: 0, off: 0'i64, len: 1000'i64)])])
-    let r = rowLines(render(@[d], 10))
+    let r = rowLines(rend(@[d], 10))
     check r.vols[0].firstToken == "vol:" & guidA
 
   test "rows are never wrapped: one line per disk, one per extent, plus the header":
-    let t = render(wide, 60)
+    let t = rend(wide, 60)
     check linesOf(t).len == 3
 
 suite "pasteability":
@@ -240,7 +245,7 @@ suite "pasteability":
       disk(2, mib64, vols = @[sp]),
       disk(17, mib64, bus = btUsb, removable = true, serial = "")]
     for w in [10, 60, 120, 200]:
-      let r = rowLines(render(disks, w))
+      let r = rowLines(rend(disks, w))
       check r.disks.len == 4
       check r.vols.len == 4
       check isDiskSpelling(r.disks[0].firstToken, 0)
@@ -257,7 +262,7 @@ suite "pasteability":
     # map to the bare \\?\Volume{GUID} device name.
     let d = disk(0, mib64, vols = @[
       vol(guidB, @[], @[(disk: 0, off: 0'i64, len: 1000'i64)])])
-    let tok = rowLines(render(@[d], 200)).vols[0].firstToken
+    let tok = rowLines(rend(@[d], 200)).vols[0].firstToken
     check not tok.endsWith("\\")
     check qualify(classify(tok).get).path == "\\\\?\\Volume" & guidB
 
@@ -266,9 +271,9 @@ suite "render: golden":
     let d = disk(1, mib64, vols = @[
       vol(guidA, @["E:\\"], @[(disk: 1, off: 1048576'i64, len: 66060288'i64)]),
       vol(guidB, @[], @[(disk: 1, off: 67108864'i64, len: 1048576'i64)])])
-    check render(@[d], 200) ==
-      "DISK      SIZE     BYTES  BUS   REM  LOG  PHYS  MAXXFER  VENDOR  PRODUCT  SERIAL\n" &
-      "disk:1  64 MiB  67108864  SATA  no   512  4096  1.0 MiB  ACME    Disk     SN1\n" &
+    check rend(@[d], 200) ==
+      "DISK      SIZE     BYTES  BUS   REM  LOG  PHYS  MAXXFER  GUARD  VENDOR  PRODUCT  SERIAL\n" &
+      "disk:1  64 MiB  67108864  SATA  no   512  4096  1.0 MiB  ok     ACME    Disk     SN1\n" &
       "  vol:E                                       off  1048576  len 66060288  E:\\\n" &
       "  vol:" & guidB & "  off 67108864  len  1048576  -\n"
 
@@ -276,7 +281,7 @@ suite "render: failures are listed, never dropped":
   test "an unmapped volume with an error gets a trailing section and a pasteable spelling":
     let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\", mountPoints: @["E:\\"],
                          problem: "reading extents: Access is denied (error 5)")
-    let t = render(@[disk(1, mib64)], 200, @[bad])
+    let t = rend(@[disk(1, mib64)], 200, @[bad])
     let ls = linesOf(t)
     let at = ls.find("volumes not mapped to a disk:")
     check at > 0
@@ -289,22 +294,22 @@ suite "render: failures are listed, never dropped":
   test "an unmapped letterless volume is spelled by its GUID":
     let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\",
                          problem: "opening volume: Access is denied (error 5)")
-    let ls = linesOf(render(@[disk(1, mib64)], 200, @[bad]))
+    let ls = linesOf(rend(@[disk(1, mib64)], 200, @[bad]))
     check ls[^1] == "  vol:" & guidC & "  -  opening volume: Access is denied (error 5)"
     check isGuidSpelling(firstToken(ls[^1]), guidC)
 
   test "a volume that is simply not on a disk says so":
     let cd = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", mountPoints: @["D:\\"])
-    let ls = linesOf(render(@[disk(1, mib64)], 200, @[cd]))
+    let ls = linesOf(rend(@[disk(1, mib64)], 200, @[cd]))
     check ls[^1] == "  vol:D  D:\\  not on a disk"
 
   test "no section when nothing is unmapped":
-    check "not mapped" notin render(@[disk(1, mib64)], 200)
+    check "not mapped" notin rend(@[disk(1, mib64)], 200)
 
   test "a disk with an error keeps its row, dashes for the unknown, and the reason":
     let bad = DiskInfo(number: 7, problem: "opening PhysicalDrive7: Access is denied (error 5)")
-    let ls = linesOf(render(@[disk(1, mib64), bad], 200))
-    let r = rowLines(render(@[disk(1, mib64), bad], 200))
+    let ls = linesOf(rend(@[disk(1, mib64), bad], 200))
+    let r = rowLines(rend(@[disk(1, mib64), bad], 200))
     check r.disks.len == 2
     check r.disks[1].startsWith("disk:7 ")
     check isDiskSpelling(firstToken(r.disks[1]), 7)
@@ -315,7 +320,7 @@ suite "render: failures are listed, never dropped":
     # The state describeDisk reaches when only the device-descriptor query fails.
     var d = disk(3, mib64)
     d.problem = "querying the device descriptor: Access is denied (error 5)"
-    let t = render(@[d], 200)
+    let t = rend(@[d], 200)
     let ls = linesOf(t)
     let r = rowLines(t)
     check r.disks.len == 1
@@ -331,19 +336,19 @@ suite "render: failures are listed, never dropped":
     let v = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\",
                        extents: @[(disk: 1, off: 0'i64, len: 4096'i64)],
                        problem: "reading mount points: Access is denied (error 5)")
-    let r = rowLines(render(@[disk(1, mib64, vols = @[v])], 300))
+    let r = rowLines(rend(@[disk(1, mib64, vols = @[v])], 300))
     check r.vols.len == 1
     check r.vols[0].endsWith("! reading mount points: Access is denied (error 5)")
 
   test "an unreadable disk interface is listed with its path and reason":
     let u = Unreadable(name: "\\\\?\\scsi#disk&ven_x#1", problem: "opening: Access is denied (error 5)")
-    let ls = linesOf(render(@[disk(1, mib64)], 200, @[], @[u]))
+    let ls = linesOf(rend(@[disk(1, mib64)], 200, @[], @[u]))
     check "disk interfaces that could not be read:" in ls
     check ls[^1] == "  \\\\?\\scsi#disk&ven_x#1  opening: Access is denied (error 5)"
 
   test "failures alone still produce output, not 'no disks found' alone":
     let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", problem: "x (error 5)")
-    let t = render(@[], 120, @[bad])
+    let t = rend(@[], 120, @[bad])
     check t.startsWith("no disks found\n")
     check "volumes not mapped to a disk:" in t
 
@@ -379,7 +384,7 @@ suite "refusedProblem: why a volume that refused the open stays unmapped":
   test "the row renders under the unmapped header":
     let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\",
                          problem: refusedProblem(open, [], elevationHint))
-    check linesOf(render(@[], 200, @[bad]))[^1] ==
+    check linesOf(rend(@[], 200, @[bad]))[^1] ==
       "  vol:" & guidC & "  -  opening volume: Access is denied (error 5); " &
       "run from an elevated prompt"
 
@@ -413,7 +418,7 @@ suite "render: a corrupt driver extent":
     let size = parseGeometryEx(geo, geo.len).diskSize.get
     check size == high(int64)
     let v = vol(guidA, @["E:\\"], ex.extents)
-    let t = render(@[disk(0, size, vols = @[v])], 300)
+    let t = rend(@[disk(0, size, vols = @[v])], 300)
     check "9223372036854775807" in t
     check rowLines(t).vols.len == 1
 
@@ -570,3 +575,34 @@ suite "readDosTarget: the DOS device query over injected replies":
   test "a reply that fits after growing is the target":
     let (c, _) = wideCall(@[(0, win32Cause(errInsufficientBuffer), newSeq[uint16]()), (units.len, none, units)])
     check readDosTarget(c).get == @[uint16('a'), uint16('b')]
+
+suite "render: the GUARD column":
+  let mib64g = 64'i64 * 1024 * 1024
+
+  test "the header names GUARD after MAXXFER and before the free text":
+    let hdr = linesOf(render(@[disk(1, mib64g)], 200, ["fixed"]))[0]
+    check hdr.find("MAXXFER") < hdr.find("GUARD")
+    check hdr.find("GUARD") < hdr.find("VENDOR")
+
+  test "each disk carries its own word, in order":
+    let t = render(@[disk(0, mib64g), disk(1, mib64g), disk(2, mib64g)], 200,
+                   ["system", "read-only", "ok"])
+    let r = rowLines(t)
+    check "system" in r.disks[0]
+    check "read-only" in r.disks[1]
+    check "ok" in r.disks[2] and "system" notin r.disks[2]
+
+  test "right-clipping keeps the word and trims the free text first":
+    let d = disk(1, mib64g, vendor = "A very long vendor name",
+                 product = "A very long product name", serial = "S" & repeat('9', 40))
+    let t = render(@[d], 70, ["pagefile"])
+    let r = rowLines(t)
+    check "pagefile" in r.disks[0]
+    check "GUARD" in linesOf(t)[0]
+
+  test "a disk that could not be read renders unread, never ok":
+    let d = DiskInfo(number: 1, size: 0, problem: "reading device properties: Access is denied (error 5)")
+    let word = guardWord[verdict(d, [], SystemFacts(), GuardFlags()).kind]
+    check word == "unread"
+    check "unread" in rowLines(render(@[d], 200, [word])).disks[0]
+    check "ok" notin rowLines(render(@[d], 200, [word])).disks[0]

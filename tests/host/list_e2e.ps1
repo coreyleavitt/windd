@@ -75,16 +75,16 @@ function Get-ListRows([string] $text) {
   , $rows.ToArray()
 }
 
-# The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER then the
+# The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER GUARD then the
 # free text. SIZE and MAXXFER are IEC text ("64 MiB", "512 B"; MAXXFER "-" when
 # unknown). $null when the row does not have the shape.
 function Get-DiskColumns([string] $line) {
   $iec = '\d+(?:\.\d+)? [A-Za-z]+'
-  if ($line -notmatch ('^disk:(?<n>\d+)\s+(?<size>' + $iec + ')\s+(?<bytes>\d+)\s+(?<bus>\S+)\s+(?<rem>yes|no)\s+(?<log>\d+)\s+(?<phys>\d+)\s+(?<max>-|' + $iec + ')(\s|$)')) { return $null }
+  if ($line -notmatch ('^disk:(?<n>\d+)\s+(?<size>' + $iec + ')\s+(?<bytes>\d+)\s+(?<bus>\S+)\s+(?<rem>yes|no)\s+(?<log>\d+)\s+(?<phys>\d+)\s+(?<max>-|' + $iec + ')\s+(?<guard>[a-z-]+)(\s|$)')) { return $null }
   [pscustomobject]@{
     Number = [int] $Matches.n; Size = $Matches.size; Bytes = [uint64] $Matches.bytes
     Bus = $Matches.bus; Rem = $Matches.rem; Log = [int] $Matches.log
-    Phys = [int] $Matches.phys; MaxXfer = $Matches.max
+    Phys = [int] $Matches.phys; MaxXfer = $Matches.max; Guard = $Matches.guard
   }
 }
 
@@ -239,6 +239,28 @@ try {
   $ef = @($erows | Where-Object { $_.Kind -eq 'vol' -and $_.Disk -eq $fmtN -and $_.Line -match ('^  ' + [regex]::Escape($volSpell) + '\s') })
   Vector "elevated listing: $volSpell is under disk:$fmtN with offset $off" `
     ($ef.Count -eq 1 -and $ef[0].Line -match "\boff\s+$off\b") ($ef | ForEach-Object Line)
+
+  # ---------------- the GUARD column (RFC-0002 s2b) ----------------
+  # Read from the ELEVATED listing, where every property is readable. The
+  # fixtures are file-backed virtual disks, a bus the guard does not wave
+  # through, so each reads 'fixed' (the --allow-fixed word) unless Get-Disk
+  # says the attach made it read-only or offline, which the guard ranks ahead
+  # of 'fixed'; the oracle is Get-Disk, not windd. The Get-Disk IsSystem disk
+  # reads 'system'.
+  foreach ($fx in @(@{ Tag = 'raw'; N = $rawN }, @{ Tag = 'formatted'; N = $fmtN })) {
+    $gd = Get-Disk -Number $fx.N
+    $want = if ($gd.IsOffline) { 'offline' } elseif ($gd.IsReadOnly) { 'read-only' } else { 'fixed' }
+    $grow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $fx.N })
+    $gc = if ($grow.Count -eq 1) { Get-DiskColumns $grow[0].Line } else { $null }
+    Vector "$($fx.Tag) fixture: disk:$($fx.N) GUARD is $want (Get-Disk IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
+      ($null -ne $gc -and $gc.Guard -eq $want) ($grow | ForEach-Object Line)
+  }
+  foreach ($sd in @(Get-Disk | Where-Object IsSystem)) {
+    $srow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $sd.Number })
+    $sc = if ($srow.Count -eq 1) { Get-DiskColumns $srow[0].Line } else { $null }
+    Vector "system disk:$($sd.Number) (Get-Disk IsSystem) GUARD is system" `
+      ($null -ne $sc -and $sc.Guard -eq 'system') ($srow | ForEach-Object Line)
+  }
 
   # ---------------- the spellings are pasteable ----------------
   # Elevated, read-only: one block from each listed source into nul.

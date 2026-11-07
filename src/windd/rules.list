@@ -39,6 +39,8 @@ raises | sysfacts.nim | - | push | raise | can raise an unlisted exception: ref 
 tags | sysfacts.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+raises | guard.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | guard.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | spelling.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | spelling.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | trace.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -94,6 +96,7 @@ effect | devdesc.nim | - | push | effect | can have side effects
 effect | layout.nim | - | push | effect | can have side effects
 effect | sysfacts.nim | - | push | effect | can have side effects
 effect | inventory.nim | - | push | effect | can have side effects
+effect | guard.nim | - | push | effect | can have side effects
 effect | spelling.nim | - | push | effect | can have side effects
 effect | trace.nim | - | push | effect | can have side effects
 effect | openplan.nim | - | push | effect | can have side effects
@@ -123,6 +126,7 @@ poison | devdesc.nim | winddPure | pure | import | impure import in a pure modul
 poison | layout.nim | winddPure | pure | import | impure import in a pure module
 poison | sysfacts.nim | winddPure | pure | import | impure import in a pure module
 poison | inventory.nim | winddPure | pure | import | impure import in a pure module
+poison | guard.nim | winddPure | pure | import | impure import in a pure module
 poison | spelling.nim | winddPure | pure | import | impure import in a pure module
 poison | trace.nim | winddPure | pure | import | impure import in a pure module
 poison | openplan.nim | winddPure | pure | import | impure import in a pure module
@@ -131,6 +135,9 @@ poison | wincodes.nim | winddPure | pure | import | impure import in a pure modu
 poison | units.nim | winddPure | pure | import | impure import in a pure module
 poison | role.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
+# RFC-0002 s2a: a Clearance is minted only by guard.nim's private `mint` (its one field is
+# private too, so no other module can name it); a default one is refused.
+init | guard.nim | - | init:Clearance=mint(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
 # row per warning in that file. The exe and a unit test compile the module itself, so they agree;
@@ -199,6 +206,9 @@ strict | sysfacts.nim | - | strict:strictFuncs | strict | can have side effects
 strict | inventory.nim | - | strict:strictDefs | strict | [Uninit]
 strict | inventory.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | inventory.nim | - | strict:strictFuncs | strict | can have side effects
+strict | guard.nim | - | strict:strictDefs | strict | [Uninit]
+strict | guard.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | guard.nim | - | strict:strictFuncs | strict | can have side effects
 strict | spelling.nim | - | strict:strictDefs | strict | [Uninit]
 strict | spelling.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | spelling.nim | - | strict:strictFuncs | strict | can have side effects

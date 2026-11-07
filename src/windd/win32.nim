@@ -305,3 +305,13 @@ proc regGetValueW*(hkey: pointer; subKey, value: pointer; flags: DWORD; kind: pt
 {.pop.}
 
 {.pop.}
+
+proc getFinalPathNameByHandleW*(h: WinFileHandle; buf: pointer; bufLen: DWORD;
+                                flags: DWORD): DWORD
+  {.importc: "GetFinalPathNameByHandleW".}
+
+proc getCurrentDirectoryW*(bufLen: DWORD; buf: pointer): DWORD
+  {.importc: "GetCurrentDirectoryW".}
+
+proc getModuleFileNameW*(module: pointer; buf: pointer; size: DWORD): DWORD
+  {.importc: "GetModuleFileNameW".}

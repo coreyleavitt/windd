@@ -35,7 +35,7 @@ suite "enum strings are the trace words":
       check $s == sourceWords[s]
       let i = OpenInfo(role: rSrc, spelling: "a", kind: ekFile,
                        identity: known(FileIdentity(volume: 1, source: s)))
-      check render(openEv(i)).endsWith(" id=" & sourceWords[s])
+      check (" id=" & sourceWords[s] & " ") in render(openEv(i)) & " "
 
 proc fileId(source: IdSource): Identity =
   known(FileIdentity(volume: 1, source: source))
@@ -46,7 +46,7 @@ suite "open line from OpenInfo":
                      geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(4294966784'i64.int)),
                      mode: 0x08, attrs: 0x20, identity: fileId(idFileId))
     check render(openEv(i)) == "open role=src endpoint=a.bin kind=file unit=512 " &
-      "maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid"
+      "maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid place=unread"
   test "a buffered index-sourced target":
     let i = OpenInfo(role: rDst, spelling: "b", kind: ekFile,
                      geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(512)),
@@ -57,8 +57,22 @@ suite "open line from OpenInfo":
     let i = OpenInfo(role: rSrc, spelling: "vol:C", kind: ekVolume,
                      geo: Geometry(unit: Unit(4096), maxTransfer: boundedBytes(65536)),
                      evidence: some(evExtents))
-    check render(openEv(i)).endsWith(" buffered=0 id=none evidence=extents")
+    check render(openEv(i)).endsWith(" buffered=0 id=none place=unread evidence=extents")
     check " kind=volume " in render(openEv(i))
+
+suite "the source's place":
+  proc srcLine(p: Place): string =
+    render(openEv(OpenInfo(role: rSrc, spelling: "a", kind: ekFile, place: p)))
+  test "the source line carries place before evidence, in the words of Place":
+    check srcLine(Place(kind: spDisk, disk: 3)).endsWith(" id=none place=disk:3")
+    check srcLine(Place(kind: spNone)).endsWith(" place=none")
+    check srcLine(Place(kind: spFile, device: "dev")).endsWith(" place=dev")
+    check srcLine(Place()).endsWith(" place=unread")
+    let d = render(openEv(OpenInfo(role: rSrc, spelling: "v", kind: ekDisk,
+                                    place: Place(kind: spDisk, disk: 1), evidence: some(evHint))))
+    check d.endsWith(" place=disk:1 evidence=hint")
+  test "the target line has no place":
+    check "place=" notin render(openEv(OpenInfo(role: rDst, spelling: "b", kind: ekFile)))
 
 suite "endpoints describe themselves":
   test "nul reports kind=null, its spelling and no identity":

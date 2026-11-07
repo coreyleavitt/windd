@@ -13,7 +13,7 @@ import std/[options, strutils]
 import vendor/results
 import errors, inventory, layout, units, wincodes
 from win32types import sdkLayout, StorageProperty, spDevice, spAdapter, GetDiskAttributes,
-  DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY
+  DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY, Ioctl, IOCTL_STORAGE_GET_DEVICE_NUMBER
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -471,6 +471,8 @@ type
 sdkLayout(DeviceNumber, deviceType, 0, 4)
 sdkLayout(DeviceNumber, deviceNumber, 4, 4)
 sdkLayout(DeviceNumber, partitionNumber, 8, 4)
+
+const ioctlDeviceNumber* = Ioctl[void, DeviceNumber](IOCTL_STORAGE_GET_DEVICE_NUMBER)
 
 const dwordMax = 0xFFFFFFFF'i64
 

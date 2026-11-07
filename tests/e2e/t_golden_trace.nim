@@ -46,8 +46,19 @@ suite "trace goldens":
     for f in walkFiles(traceGoldenDir() / "*.txt"):
       check extractFilename(f).changeFileExt("") in names
 
+  test "the source's open line says which volume device it lives on, the target's says nothing":
+    # RFC-0002 s3b: place= is the NT device of the source's volume, from the held
+    # handle. It is masked in the goldens (the volume number is the machine's).
+    let r = runVector(exe, vectors()[0])
+    doAssert r.code == 0, r.output
+    let opens = r.trace.filterIt(it.startsWith("open role="))
+    check opens.len == 2
+    check field(opens[0], "place").startsWith("\\Device\\")
+    check field(opens[0], "place").len > "\\Device\\".len
+    check "place=" notin opens[1]
+
   test "the masked fields are exactly the machine-dependent ones":
-    check @maskedKeys == @["endpoint", "id", "mode", "attrs"]
+    check @maskedKeys == @["endpoint", "id", "mode", "attrs", "place"]
     check masked("open role=src endpoint=C:/t/a.bin unit=512 mode=0x00000008 attrs=0x20 id=fileid") ==
       "open role=src endpoint=* unit=512 mode=* attrs=* id=*"
 

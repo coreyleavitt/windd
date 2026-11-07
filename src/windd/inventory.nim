@@ -476,3 +476,23 @@ func render*(disks: seq[DiskInfo]; width: int; unmapped: seq[VolumeInfo] = @[];
         if v.problem.len > 0: l.add colSep & "! " & v.problem
         result.add clip(l, width, indent.len + spell.len) & "\n"
   result.add trailing()
+
+type SourcePlace* = array[What, Place]
+  ## Where each handle of the run lives, keyed by what it is. The default is
+  ## every place unread, which the guard refuses.
+
+func sourceOnTarget*(src: SourcePlace; s: VolumeSet): Option[What] =
+  ## The first handle (in `What` order) that lives on the target: a file on a
+  ## member's device, or on the disk itself. An unread place is not a hit here;
+  ## the guard refuses it as unread. Never keyed on a volume serial, which
+  ## clones share.
+  for w in What:
+    let p = src[w]
+    case p.kind
+    of spFile:
+      for m in s.members:
+        if cmpIgnoreCase(p.device, m.device) == 0: return some(w)
+    of spDisk:
+      if p.disk == s.disk: return some(w)
+    of spUnread, spNone: discard
+  none(What)

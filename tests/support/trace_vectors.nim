@@ -4,7 +4,8 @@
 ## A transcript is the trace file of one run, one line per event. It depends on
 ## the machine in a few fields only, and those are masked: `endpoint` (a temp
 ## path), `id` (where the identity came from, which depends on the filesystem),
-## `mode` and `attrs` (raw kernel DWORDs of the handle). Everything else is
+## `mode` and `attrs` (raw kernel DWORDs of the handle), `place` (the volume device
+## the source lives on). Everything else is
 ## compared exactly, key order included. A committed transcript holds `*` for a
 ## masked value; `masked` gives a live line the same form, so the two compare as
 ## decoded fields and never as raw text.
@@ -20,7 +21,7 @@ type TraceVector* = object
   args*: seq[string]
 
 const
-  maskedKeys* = ["endpoint", "id", "mode", "attrs"]
+  maskedKeys* = ["endpoint", "id", "mode", "attrs", "place"]
   K = 1024
 
 proc vectors*(): seq[TraceVector] =

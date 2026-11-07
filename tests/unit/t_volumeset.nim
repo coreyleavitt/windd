@@ -5,7 +5,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[errors, inventory, refusal]
+import windd/[errors, inventory, openinfo, refusal]
 
 proc vol(guid: string; device: string; extents: openArray[(int, int64, int64)];
          mounts: openArray[string] = []; problem = ""): VolumeInfo =
@@ -113,3 +113,80 @@ suite "the words":
   test "a clearance verdict cannot be a refusal":
     expect AssertionDefect:
       discard aboutSide(Why(kind: wGuard, guard: GuardVerdict(kind: gkOk)), rDst)
+
+# ---- RFC-0002 s3b: where the source lives ----
+
+const devA3 = "\\Device\\HarddiskVolume3"
+
+func fileAt(dev: string): Place = Place(kind: spFile, device: dev)
+func diskAt(n: int): Place = Place(kind: spDisk, disk: n)
+
+proc places(src, trace, cwd, image: Place): SourcePlace =
+  [whSource: src, whTrace: trace, whCwd: cwd, whImage: image]
+
+proc setOf(n: int): VolumeSet =
+  let d = disk(n, [vol("a", devA, [(n, 0'i64, 10'i64)]), vol("b", devB, [(n, 20'i64, 10'i64)])])
+  volumeSet(d, none0).get
+
+suite "Place":
+  test "a place nobody read is unread, the default":
+    check Place().kind == spUnread
+    check ord(spUnread) == 0
+    var p: SourcePlace
+    for w in What: check p[w].kind == spUnread
+  test "a place is worded for the trace":
+    check $fileAt(devA) == devA
+    check $diskAt(3) == "disk:3"
+    check $Place(kind: spNone) == "none"
+    check $Place() == "unread"
+  test "the volume device of an NT path is its first two components":
+    check ntVolumeDevice("\\Device\\HarddiskVolume3\\a\\b.txt") == devA3
+    check ntVolumeDevice("\\Device\\HarddiskVolume3") == devA3
+    check ntVolumeDevice("\\Device\\HarddiskVolume3\\") == devA3
+    check ntVolumeDevice("\\Device\\Mup\\srv\\share") == "\\Device\\Mup"
+    check ntVolumeDevice("") == ""
+    check ntVolumeDevice("\\Device") == ""
+    check ntVolumeDevice("\\Device\\") == ""
+    check ntVolumeDevice("C:\\x") == ""
+    check ntVolumeDevice("\\\\?\\C:\\x") == ""
+
+suite "sourceOnTarget":
+  let s = setOf(3)
+  test "nothing is a hit when every place is elsewhere, none or unread":
+    check sourceOnTarget(places(fileAt("\\Device\\HarddiskVolume9"), Place(kind: spNone),
+                                diskAt(4), Place()), s).isNone
+    check sourceOnTarget(default(SourcePlace), s).isNone
+  test "a file on any member's device is a hit, any case":
+    check sourceOnTarget(places(fileAt(devA), Place(), Place(), Place()), s) == some(whSource)
+    check sourceOnTarget(places(fileAt(devB.toUpperAscii), Place(), Place(), Place()), s) ==
+      some(whSource)
+  test "a disk place is a hit on the disk number only":
+    check sourceOnTarget(places(diskAt(3), Place(), Place(), Place()), s) == some(whSource)
+    check sourceOnTarget(places(diskAt(2), Place(), Place(), Place()), s).isNone
+  test "each What is found, and the first in order wins":
+    check sourceOnTarget(places(Place(), fileAt(devA), Place(), Place()), s) == some(whTrace)
+    check sourceOnTarget(places(Place(), Place(), fileAt(devA), Place()), s) == some(whCwd)
+    check sourceOnTarget(places(Place(), Place(), Place(), fileAt(devA)), s) == some(whImage)
+    check sourceOnTarget(places(Place(), Place(), diskAt(3), fileAt(devA)), s) == some(whCwd)
+  test "a disk with no volumes still has a disk place to hit":
+    let empty = volumeSet(disk(3, []), none0).get
+    check sourceOnTarget(places(fileAt(devA), Place(), Place(), Place()), empty).isNone
+    check sourceOnTarget(places(diskAt(3), Place(), Place(), Place()), empty) == some(whSource)
+
+suite "wSourceOnTarget":
+  test "each What has its own words, sided on the target":
+    var seen: seq[string]
+    for w in What:
+      let r = aboutSide(Why(kind: wSourceOnTarget, what: w), rDst)
+      let t = render(r, spelled("SRCNAME", "disk:3"))
+      check "disk:3" in t
+      check "SRCNAME" notin t
+      check t notin seen
+      seen.add t
+    check "the source" in render(aboutSide(Why(kind: wSourceOnTarget, what: whSource), rDst),
+                                  spelled("SRCNAME", "disk:3"))
+  test "the whats are named in order":
+    check $whSource == "the source"
+    check $whTrace == "the trace file"
+    check $whCwd == "the current directory"
+    check $whImage == "windd.exe's own image"

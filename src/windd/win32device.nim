@@ -76,6 +76,15 @@ const
   ioctlDiskLength = Ioctl[void, int64](IOCTL_DISK_GET_LENGTH_INFO)
   ioctlAllowDasd = Ioctl[void, void](FSCTL_ALLOW_EXTENDED_DASD_IO)
 
+proc devicePlace(h: WinFileHandle; stop: StopSignal): Answer[Place] =
+  ## Where a device source lives: the disk it is, or sits on (IOCTL_STORAGE_GET_DEVICE_NUMBER).
+  ## A device that is not a disk (a CD-ROM) is on none; an unanswered query is unread.
+  let q = ?call(h, ioctlDeviceNumber, stop)
+  if q.isErr: return ok(Place(kind: spUnread))
+  let dn = q.get
+  if isDiskType(dn.deviceType): ok(Place(kind: spDisk, disk: int(dn.deviceNumber)))
+  else: ok(Place(kind: spNone))
+
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
                stop: StopSignal): Asked[Win32Device] =
   let w = toWide(path)
@@ -117,6 +126,8 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   # The adapter's limits; where it does not answer, only the DWORD bound.
   let maxXfer = ?adapterMaxTransfer(h, unit, stop)
 
+  let place = ?devicePlace(h, stop)
+
   let infoQuery = ?queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
   # The NT form of an access denial (STATUS_ACCESS_DENIED) has no producer on a
   # host: an unelevated open is refused at CreateFileW with Win32 code 5, and
@@ -134,7 +145,8 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
           of dkCdrom: ekCdrom,
     geo: Geometry(length: knownExtent(length), unit: unit, maxTransfer: boundedBytes(maxXfer)),
     caps: {cRead}, mode: info.mode, attrs: info.attrs,
-    evidence: some(cls.evidence)))
+    evidence: some(cls.evidence),
+    place: place))
   answered(dev)
 
 proc openDevice*(path, spelling: string; stop: StopSignal; spec = esPath;

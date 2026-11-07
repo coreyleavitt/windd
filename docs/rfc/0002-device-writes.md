@@ -62,7 +62,7 @@ body  = "No new module. VolumeInfo gains device*: string, the NT device name, wh
 [[slice]]
 id    = "s3b"
 title = "Where the source lives: the places that must not be on the target"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_volumeset.nim"
 body  = "Place is a variant per handle: unread (the default, ordinal 0, which refuses, so a forgotten place fails closed), a file by its NT volume device, a disk by its number, and none for a non-file source such as RFC-0006's stdin or decoder. SourcePlace = array[What, Place] over the source, the WINDD_TRACE file, the current directory and windd.exe's image; each holds a handle that would defeat the lock. sourceOnTarget*(src: SourcePlace; s: VolumeSet): Option[What] returns the first hit; a hit is wSourceOnTarget(what), sided rDst (the target is what is refused), exit 1. One mechanism fills every file place: GetFinalPathNameByHandleW with VOLUME_NAME_NT on the held handle (the source's, the trace writer's), and for the current directory (GetCurrentDirectoryW) and the image (GetModuleFileNameW) a zero-access backup-semantics open of the path; a device source reads IOCTL_STORAGE_GET_DEVICE_NUMBER. The importcs go in win32.nim, the wrappers in win32file. OpenInfo carries the source's place. Never keyed on the volume serial, which clones share."
 

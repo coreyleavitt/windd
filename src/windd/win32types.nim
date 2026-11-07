@@ -245,6 +245,8 @@ const
   PAGE_READWRITE* = 0x04'u32
 
   NO_ACCESS* = Access(0)         ## attributes and identity only: no data access
+  FILE_NAME_NORMALIZED* = 0x0'u32      # GetFinalPathNameByHandleW dwFlags
+  VOLUME_NAME_NT* = 0x2'u32            # ... the NT device path, \Device\HarddiskVolumeN\...
   GENERIC_READ* = Access(0x80000000'u32)
   GENERIC_WRITE* = Access(0x40000000'u32)
   FILE_APPEND_DATA* = Access(0x4'u32)

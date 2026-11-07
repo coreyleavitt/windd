@@ -1,9 +1,9 @@
 ## The resolution of a path spelling: GetFullPathNameW is a string function
 ## but a Win32 call, so these vectors are not in the pure t_spelling.
 
-import std/[strutils, unittest]
+import std/[os, strutils, unittest]
 import vendor/results
-import windd/[errors, refusal, spelling, wide]
+import windd/[errors, openinfo, refusal, spelling, wide, win32file]
 
 proc path(s: string): string =
   let r = resolveOperand(s, rDst)
@@ -65,3 +65,26 @@ suite "resolve":
   test "device spellings resolve to their device paths":
     check path("disk:3") == "\\\\.\\PhysicalDrive3"
     check path("vol:c") == "\\\\.\\C:"
+
+suite "where a path lives (RFC-0002 s3b)":
+  const dev = "\\Device\\"
+  proc isDevice(p: Place): bool =
+    p.kind == spFile and p.device.startsWith(dev) and p.device.len > dev.len and
+      p.device.find('\\', dev.len) < 0
+
+  test "a directory and a file in it live on the same volume device":
+    let d = getTempDir()
+    let f = d / ("windd_place_" & $getCurrentProcessId() & ".txt")
+    writeFile(f, "x")
+    defer: removeFile(f)
+    let pd = placeOfPath(d)
+    check isDevice(pd)
+    check placeOfPath(f) == pd
+  test "the current directory and windd's image are on a volume device":
+    check isDevice(currentDirectoryPlace())
+    check isDevice(imagePlace())
+    check currentDirectoryPlace() == placeOfPath(getCurrentDir())
+    check imagePlace() == placeOfPath(getAppFilename())
+  test "a path that cannot be opened, or is empty, is unread":
+    check placeOfPath("").kind == spUnread
+    check placeOfPath(getTempDir() / "windd_no_such_dir_xyz" / "f").kind == spUnread

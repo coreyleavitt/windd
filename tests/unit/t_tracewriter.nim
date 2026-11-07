@@ -3,7 +3,7 @@
 ## target spelled in the device namespace.
 
 import std/[os, sequtils, strutils, unittest]
-import windd/[endpoint, trace, tracewriter, win32own]
+import windd/[endpoint, openinfo, trace, tracewriter, win32file, win32own]
 
 suite "tracer":
   test "no path is silent; a path is opened once and appended to":
@@ -113,3 +113,19 @@ suite "sink":
     sunk = @[]
     emit(collect, TraceEvent(kind: teXfer, size: 7))
     check sunk == @["xfer size=7"]
+
+suite "the tracer's place (RFC-0002 s3b)":
+  test "a tracer with no file has no place, one with a file lives where the file does":
+    check newTracer("").place == Place(kind: spNone)
+    let p = getTempDir() / ("windd_trace_place_" & $getCurrentProcessId() & ".txt")
+    removeFile(p)
+    let t = newTracer(p)
+    t.emit TraceEvent(kind: teXfer, size: 1)
+    check t.place.kind == spFile
+    check t.place.device.startsWith("\\Device\\")
+    check t.place == placeOfPath(getTempDir())
+    t.close()
+    removeFile(p)
+  test "a path that opened nothing is silent and has no place":
+    let dev = "\\\\.\\PhysicalDrive1"
+    check newTracer(dev).place == Place(kind: spNone)

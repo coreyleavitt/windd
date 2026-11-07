@@ -61,6 +61,20 @@ type
     evLayout = "layout"    ## partition-zero info spans the whole device
     evNone = "none"        ## neither signal: a volume by default
 
+  PlaceKind* = enum
+    ## Where a handle lives. `spUnread` is the first member, so a place nobody
+    ## read is the default and the guard refuses it: a forgotten place fails closed.
+    spUnread      ## not read, or unreadable
+    spFile        ## a file system object, by its volume's NT device
+    spDisk        ## a disk or a basic volume, by the disk's number
+    spNone        ## a source with no place on any disk (a pipe, a decoder)
+
+  Place* = object
+    case kind*: PlaceKind
+    of spFile: device*: string   ## \Device\HarddiskVolumeN
+    of spDisk: disk*: int
+    of spUnread, spNone: discard
+
   OpenInfo* = object
     ## Everything an endpoint is, as one value decided when it opened and held
     ## nowhere else: the planner's view (geo, caps, identity), the `open` trace
@@ -78,6 +92,7 @@ type
     bufferedWhy*: string     # the refusal that caused it; empty unless buffered
     evidence*: Option[Evidence]   # devices only
     created*: bool           # a file target this open made (CREATE_NEW succeeded, in either of its two opens)
+    place*: Place            # where the source lives (rSrc only); unread until the adapter reads it
 
 func knownExtent*(n: int64): Extent = Extent(kind: bkBytes, bytes: n)
 const unboundedExtent* = Extent(kind: bkOpen)
@@ -150,3 +165,34 @@ func `$`*(t: TransferLimit): string =
   case t.kind
   of bkBytes: $t.bytes
   of bkOpen: $high(int)
+
+func `$`*(p: Place): string =
+  ## The `place=` word of the source's open trace line.
+  case p.kind
+  of spUnread: "unread"
+  of spFile: p.device
+  of spDisk: "disk:" & $p.disk
+  of spNone: "none"
+
+func ntVolumeDevice*(ntPath: string): string =
+  ## The volume device of an NT path: `\Device\HarddiskVolume3\a\b` gives
+  ## `\Device\HarddiskVolume3`. Empty for anything that does not start with a
+  ## device name of two components (a DOS path, a bare `\Device`).
+  const prefix = "\\Device\\"
+  if ntPath.len <= prefix.len or ntPath[0 ..< prefix.len] != prefix: return ""
+  var e = prefix.len
+  while e < ntPath.len and ntPath[e] != '\\': inc e
+  if e == prefix.len: return ""
+  ntPath[0 ..< e]
+
+func `==`*(a, b: Place): bool =
+  case a.kind
+  of spFile:
+    case b.kind
+    of spFile: a.device == b.device
+    else: false
+  of spDisk:
+    case b.kind
+    of spDisk: a.disk == b.disk
+    else: false
+  of spUnread, spNone: a.kind == b.kind

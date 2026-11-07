@@ -51,6 +51,15 @@ type
     wDanglingLink         ## the leaf is a link to nothing, and windd does not create through a link
     wStreamOnLink         ## a new stream of a link, which windd does not create
     wGuard                ## the guard refused the disk: the verdict says why (never gkOk)
+    wSourceOnTarget       ## a handle of this run lives on the target, so the lock could not take the disk
+
+  What* = enum
+    ## The handles of a run that live somewhere and would defeat a lock of the
+    ## target's volumes, in the order the source check reports them.
+    whSource = "the source"
+    whTrace = "the trace file"
+    whCwd = "the current directory"
+    whImage = "windd.exe's own image"
 
   GuardKind* = enum
     ## What the guard says of a disk; each member's word (`guardWord`) is both the
@@ -87,6 +96,8 @@ type
       feature*: Feature
     of wGuard:
       guard*: GuardVerdict
+    of wSourceOnTarget:
+      what*: What
     of wNulSource, wSourceDirectory, wTargetDirectory,
        wBadDisk, wBadVolume, wDriveRelative, wTargetChanged, wIdentityUnreadable,
        wReopenUnpinned, wDanglingLink, wStreamOnLink,
@@ -219,6 +230,15 @@ func guardWords(why: Why; name: string): string =
     of gkOk: ""
   else: ""
 
+func sourceOnTargetWords(why: Why; name: string): string =
+  ## Which handle of the run is on the target. The refusal is about the target,
+  ## so the operand it ends with is the target's.
+  case why.kind
+  of wSourceOnTarget:
+    named("refused: " & $why.what & " is on the target disk, which the lock needs free",
+          name)
+  else: ""
+
 func `$`*(rf: Refusal): string {.error: "a refusal names its operand: render(rf, spellings)".}
   ## The generic object `$` would print the fields; a refusal has words only with the
   ## operands' spellings.
@@ -276,4 +296,5 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
       openingTarget(name, "the target names a new stream of a symbolic link or " &
                           "junction; windd does not create a stream on a link")
     of wGuard: guardWords(rf.why, name)
+    of wSourceOnTarget: sourceOnTargetWords(rf.why, name)
   if targetCreated: result.add emptyTargetNote(spellings[rDst])

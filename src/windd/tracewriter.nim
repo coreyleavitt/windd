@@ -8,7 +8,7 @@ include "warnings.inc"
 
 import std/[os, strutils]
 import vendor/results
-import errors, probe, spelling, stop, trace, wide, win32, win32own, wincodes
+import errors, openinfo, probe, spelling, stop, trace, wide, win32, win32file, win32own, wincodes
 
 {.push raises: [].}
 
@@ -92,15 +92,21 @@ type TraceSink* = proc (line: string) {.raises: [], gcsafe.}
 proc emit*(sink: TraceSink; ev: TraceEvent) =
   sink(render(ev))
 
+proc opened(t: Tracer): bool =
+  ## Whether the trace file is held, opening it on the first ask. A path that
+  ## opened nothing silences the tracer for the run.
+  if t.file.held: return true
+  if t.path.len == 0: return false
+  t.file = openTrace(t.path)
+  if not t.file.held:
+    t.path = ""
+  t.file.held
+
 proc write(t: Tracer; line: string) =
   ## A write that fails drops that line: the tracer does not raise into the
   ## copy. A path that opened nothing a trace may be appended to makes the
   ## tracer silent from then on, so the object is opened once, not once a line.
-  if not t.file.held:
-    t.file = openTrace(t.path)
-    if not t.file.held:
-      t.path = ""
-      return
+  if not t.opened: return
   discard appendLine(borrow(t.file), line)
 
 proc close*(t: Tracer) =
@@ -110,3 +116,10 @@ proc emit*(t: Tracer; ev: TraceEvent) =
   ## A silent tracer renders nothing: the event is built, never formatted.
   if t.path.len == 0: return
   emit(proc (line: string) {.raises: [], gcsafe.} = t.write(line), ev)
+
+proc place*(t: Tracer): Place =
+  ## Where the trace file lives, for the source-on-target check: the held handle's
+  ## volume device. A tracer with nothing to write has no place (`spNone`); one
+  ## whose handle cannot be placed is unread.
+  if not t.opened: return Place(kind: spNone)
+  placeOfHandle(borrow(t.file))

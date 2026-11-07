@@ -65,7 +65,6 @@ proc problemText(step: string; c: Cause): string =
   reason(ListFailure(step: step, cause: c))
 
 const
-  ioctlDeviceNumber = Ioctl[void, DeviceNumber](IOCTL_STORAGE_GET_DEVICE_NUMBER)
   ioctlDriveLayoutEx = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_LAYOUT_EX)
 
 static: doAssert sizeof(DeviceNumber) == 12   # STORAGE_DEVICE_NUMBER

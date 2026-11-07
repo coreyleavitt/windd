@@ -64,6 +64,8 @@ func render*(ev: TraceEvent): string =
   of teOpen:
     # `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
     # `id` names where the identity came from: fileid, index or none.
+    # `place` (the source only) is where it lives: a volume device, disk:N, none
+    # or unread; it comes before `evidence`.
     # `evidence` (device endpoints only) names the signal that decided the
     # device kind; it is the last key, absent on file and nul lines.
     "open role=" & $ev.info.role & " endpoint=" & traceValue(ev.info.spelling) &
@@ -72,6 +74,7 @@ func render*(ev: TraceEvent): string =
       " mode=" & hex8(ev.info.mode) & " attrs=" & hex8(ev.info.attrs) &
       " buffered=" & (if ev.info.buffered: "1" else: "0") &
       " id=" & sourceName(ev.info.identity) &
+      (if ev.info.role == rSrc: " place=" & $ev.info.place else: "") &
       (if ev.info.evidence.isSome: " evidence=" & $ev.info.evidence.get else: "")
   of teXfer: "xfer size=" & $ev.size
   of teFlush: "flush role=" & $ev.flushRole

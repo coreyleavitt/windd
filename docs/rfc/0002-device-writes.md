@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0002"
 title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
-state      = "ready"
+state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
@@ -13,7 +13,7 @@ blocked_by = ["0001", "0007"]
 [[slice]]
 id    = "s0a"
 title = "nelli as a test-only dependency: properties for plan and for operand parsing"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_plan_props.nim"
 body  = "Decided by Corey, 2026-11-02: coreyleavitt/nelli joins as a test-only dependency, pinned, reachable in the container, and never imported from src/. Properties before real disk writes: a plan's windows stay aligned and cover exactly the bytes asked for, whatever the offsets, count and unit; operands either parse or refuse, including at suffix and int64 limits. This slice does not import nelli's Z3 layer. The load-bearing property is still s11's: this slice hardens the logic it relies on and does not stand in for it. The container has no network fetch step (dev.ps1 bind-mounts the repo, and vendor/results.nim is checked in), so nelli is vendored under vendor/ at a pinned commit, the same way."
 

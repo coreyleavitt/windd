@@ -50,7 +50,7 @@ id    = "s1b"
 title = "System facts: the system, boot, pagefile and dump volumes"
 state = "pending"
 gate  = "tests/unit/t_system_facts.nim"
-body  = "New I/O module win32system.nim (a raises row in rules.list) produces SystemFacts. Each fact is an Option, and an unread fact is recorded as unread, never as absent. The facts:\n- System volume: the volume of GetSystemWindowsDirectoryW. hiberfil.sys only ever lives there, so it needs no separate probe.\n- Boot disk: HKLM\\SYSTEM\\Setup\\SystemPartition, a \\Device\\HarddiskVolumeN written by setup and read by bcdboot, resolved to a disk through the volume's NT device name (s3). It works unelevated, on BIOS and on UEFI.\n- Pagefile and swapfile volumes: from the live list (NtQuerySystemInformation SystemPageFileInformation, in the existing ntdll block), falling back to the Memory Management PagingFiles registry value when that query is refused.\n- Dump volume: the CrashControl DedicatedDumpFile volume.\nThe registry reads join the existing advapi32 block. Container gate: the container's own system volume is found, and each other fact is read or recorded unread."
+body  = "New I/O module win32system.nim (a raises row in rules.list) produces SystemFacts. Each fact is an Option, and an unread fact is recorded as unread, never as absent. The facts:\n- System volume: the volume of GetSystemWindowsDirectoryW, through GetVolumePathNameW, GetVolumeNameForVolumeMountPointW and QueryDosDeviceW (no handle). hiberfil.sys and swapfile.sys only ever live there, so they need no separate probe; swapfile.sys is not in the live pagefile list.\n- Boot disk: HKLM\\SYSTEM\\Setup\\SystemPartition, a \\Device\\HarddiskVolumeN the kernel rewrites at every boot and bcdboot reads, resolved to a disk through the volume's NT device name (s3). It works unelevated, on BIOS and on UEFI. When it is missing, FirmwareBootDevice's ARC name is resolved through \\ArcName with the existing NtQuerySymbolicLinkObject; otherwise unread.\n- Pagefile volumes: from the live list (NtQuerySystemInformation SystemPageFileInformation, class 18, in the existing ntdll block; unelevated), falling back to Memory Management ExistingPageFiles, then PagingFiles, where '?:' means the system volume. Each path maps to its volume by GetVolumePathNameW, never by its letter.\n- Dump volume: the CrashControl DedicatedDumpFile volume; an absent value is 'no dedicated dump', distinct from unread. DumpFile is not a fact: the crash writes go to the system volume's pagefile.\n- VHD host volume: when the system volume's disk is file-backed (native VHD boot), the volume holding the booted VHD, from GetStorageDependencyInformation (virtdisk.dll); unread when that query fails, which refuses every disk.\nEvery fact is keyed by NT volume device name, never by disk number; s2a joins it to the inventory. The registry reads join the existing advapi32 block. Container gate: the container's own system volume is found, and each other fact is read or recorded unread."
 
 [[slice]]
 id    = "s3"
@@ -64,7 +64,7 @@ id    = "s2a"
 title = "Guard: one pure decision over the target, the source place, the system facts and the flags"
 state = "pending"
 gate  = "tests/unit/t_guards.nim"
-body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nguard*(t: DiskInfo; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal]\nThe signature is exactly that. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nRefused, in this order, each a sided arm (all rDst except wSourceOnTarget):\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3's source-place hit;\n- a disk hosting the system, boot, pagefile or dump volume (wSystemDisk(hosts: SystemRole));\n- a disk with an unread fact that decides it: its descriptor, its bus, or one of its volumes' devices (wDiskUnread(what)). An unread global fact refuses only the disks it could be about: an unread pagefile list refuses every disk, and an unread boot partition refuses the system volume's disk;\n- a Storage Spaces pool member or an LDM dynamic disk (wPoolMember), which --allow-fixed does not override;\n- a volume with extents on another disk (wSpannedVolume);\n- a read-only or offline disk, with its remedy (wDiskReadOnly, wDiskOffline);\n- a fixed disk without --allow-fixed (wFixedDisk). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
+body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nguard*(t: DiskInfo; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal]\nThe signature is exactly that. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nRefused, in this order, each a sided arm (all rDst except wSourceOnTarget):\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3's source-place hit;\n- a disk hosting the system, boot, pagefile, dump or VHD host volume (wSystemDisk(hosts: SystemRole));\n- a disk with an unread fact that decides it: its descriptor, its bus, or one of its volumes' devices (wDiskUnread(what)). An unread global fact refuses only the disks it could be about: an unread pagefile list refuses every disk, and an unread boot partition refuses the system volume's disk;\n- a Storage Spaces pool member or an LDM dynamic disk (wPoolMember), which --allow-fixed does not override;\n- a volume with extents on another disk (wSpannedVolume);\n- a read-only or offline disk, with its remedy (wDiskReadOnly, wDiskOffline);\n- a fixed disk without --allow-fixed (wFixedDisk). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
 
 [[slice]]
 id    = "s2b"
@@ -351,7 +351,7 @@ a tool that can wipe disks owes its user.
      `ERROR_ACCESS_DENIED`.
    - **Gate:** s11.
 2. **windd never writes a byte to a disk that hosts the system, boot,
-   pagefile or dump volume.**
+   pagefile, dump or VHD host volume.**
    - **The ordinary case:** windd never opens such a disk for write, because
      the guard refuses it from the zero-access probe. Observable: exit 1, the
      guard's words, a `probe role=dst` line with `devnum=`, and no
@@ -603,6 +603,8 @@ held by win32types layout asserts.
 - `--eject` (`IOCTL_STORAGE_EJECT_MEDIA` after the unlock).
 - BitLocker To Go and ReFS volumes need no special case: they lock and
   dismount like NTFS.
+- The Windows Recovery Environment partition is not a guard fact: it is
+  unmounted, and overwriting it breaks recovery, not the running system.
 
 ## Slicing
 

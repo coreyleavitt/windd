@@ -64,7 +64,8 @@ include "strict.inc"
 
 import std/[algorithm, options, strutils]
 from std/unicode import runeLen, runeSubStr
-import errors, openinfo, summary, units
+import vendor/results
+import errors, openinfo, refusal, summary, units
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -84,6 +85,7 @@ type
     guidPath*: string                    ## \\?\Volume{GUID}\ as FindFirstVolumeW gives it
     mountPoints*: seq[string]            ## E:\ and folder mounts, as the OS reports them
     extents*: seq[tuple[disk: int, off, len: int64]]
+    device*: string                      ## the volume's NT device name, `\Device\HarddiskVolumeN` (QueryDosDeviceW of its link); "" = unread
     problem*: string                     ## the failing step, rendered ("" when none)
 
   Unreadable* = object
@@ -130,6 +132,14 @@ type
     ## GET_DISK_ATTRIBUTES, the two flags a write is refused on.
     readOnly*, offline*: bool
 
+  PoolKind* = enum
+    ## Whether a disk is owned by a volume manager that spreads volumes over disks
+    ## behind the file system's back. Decoded from the partition types, so a member
+    ## shows no volume of its own.
+    pkNone      ## not a member
+    pkLdm       ## a Windows dynamic disk (LDM)
+    pkSpaces    ## a Storage Spaces pool member
+
   DiskInfo* = object
     number*: int
     vendor*, product*, serial*: string
@@ -141,6 +151,7 @@ type
     volumes*: seq[VolumeInfo]
     pin*: Option[DiskPin]                ## none when the layout, descriptor or size was not read
     attrs*: Option[DiskAttrs]            ## none when the attributes were not read (never "false")
+    pool*: Option[PoolKind]              ## none when the layout was not read (never "pkNone")
     problem*: string                     ## the failing step, rendered ("" when none)
 
   PartitionEntry* = object
@@ -326,6 +337,59 @@ func clip(line: string; width, keep: int): string =
     line
   else:
     line.runeSubStr(0, at) & "~"
+
+func spansOtherDisks*(v: VolumeInfo; disk: int): bool =
+  ## Whether the volume has an extent on a disk other than `disk`.
+  for e in v.extents:
+    if e.disk != disk: return true
+  false
+
+type
+  VolumeMember* = object
+    ## One volume a write to the disk must lock (`VolumeRef` is spelling.nim's).
+    guidPath*: string                    ## \\?\Volume{GUID}\
+    device*: string                      ## the NT device name; never empty in a set
+    letter*: Option[char]                ## its first drive-letter mount point
+
+  VolumeSet* = object
+    ## The volumes of one disk, in the inventory's order: what a write locks.
+    disk*: int
+    members*: seq[VolumeMember]
+
+func driveLetter(v: VolumeInfo): Option[char] =
+  for m in v.mountPoints:
+    if m.len in 2 .. 3 and m[1] == ':' and (m.len == 2 or m[2] == '\\') and m[0] in {'A' .. 'Z', 'a' .. 'z'}:
+      return some(m[0].toUpperAscii)
+  none(char)
+
+func guids*(s: VolumeSet): seq[string] =
+  ## The members' GUID paths, sorted: what the re-check compares.
+  result = @[]
+  for m in s.members: result.add m.guidPath
+  result.sort()
+
+func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal] =
+  ## The volumes of `d`, or why there is no set. Refused as unread (about the
+  ## target): a volume of the disk with no device name or a problem, and any
+  ## unmapped volume with a problem (its extents could not be read, so it could
+  ## be on any disk); then a volume of the disk with extents on another disk. An
+  ## unmapped volume with no problem is on no disk (a drive without media).
+  for v in unmapped:
+    if v.problem.len > 0:
+      return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
+                 unread: Unread(kind: ukVolume))).aboutSide(rDst))
+  for v in d.volumes:
+    if v.device.len == 0 or v.problem.len > 0:
+      return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
+                 unread: Unread(kind: ukVolume))).aboutSide(rDst))
+  for v in d.volumes:
+    if spansOtherDisks(v, d.number):
+      return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)).aboutSide(rDst))
+  var s = VolumeSet(disk: d.number)
+  for v in d.volumes:
+    s.members.add VolumeMember(guidPath: v.guidPath, device: v.device,
+                               letter: driveLetter(v))
+  ok(s)
 
 func extentsOn(v: VolumeInfo; disk: int): seq[tuple[off, len: int64]] =
   result = @[]

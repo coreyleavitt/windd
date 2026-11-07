@@ -157,6 +157,7 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
   # descriptor was read) and the length. NOT_READY media never get here (the
   # geometry above refused), so they leave it none.
   let layout = layoutOf(n)
+  if layout.isOk: d.pool = layout.get.pool
   if layout.isOk and parsed.isSome:
     let identity = layout.get.identity
     if identity.isSome:
@@ -349,6 +350,12 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
     var bare = guidPath
     bare.removeSuffix('\\')                              # the device, not its root
     var v = VolumeInfo(guidPath: guidPath)
+    let dev = dosDeviceTarget(volumeLinkName(guidPath))
+    var deviceProblem = ""
+    if dev.isOk: v.device = dev.get
+    else: deviceProblem = reason(dev.error)
+    if v.device.len == 0 and deviceProblem.len == 0:
+      deviceProblem = "reading the DOS device: no such link"
     let mp = mountPoints(guidPath)
     v.mountPoints = mp.points
     let z = openZero(bare)
@@ -362,6 +369,9 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
       v.problem = ex.problem
     if v.problem.len == 0: v.problem = mp.problem
     elif mp.problem.len > 0: v.problem.add "; " & mp.problem
+    if deviceProblem.len > 0:
+      if v.problem.len == 0: v.problem = deviceProblem
+      else: v.problem.add "; " & deviceProblem
     vols.add v
     if findNextVolumeW(fh, addr name[0], DWORD(name.len)) == 0:
       let e = lastError()

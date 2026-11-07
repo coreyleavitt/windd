@@ -261,6 +261,51 @@ func parseDriveLayout*(b: openArray[byte]; returned: int): seq[PartitionSpan] =
     let p = partitionAt(b, o)
     if p.number != 0: result.add p
 
+const
+  mbrLdmType = 0x42'u8
+  # GPT partition type GUIDs as the kernel lays them out in memory (Data1..3
+  # little endian). LDM metadata 5808C8AA-7E8F-42E0-85D2-E1E90434CFB3, LDM
+  # data AF9B60A0-1431-4F62-BC68-3311714A69AD, Storage Spaces
+  # E75CAF8F-F680-4CEE-AFA3-B001E56EFC2D.
+  gptLdmMetadata = [0xAA'u8, 0xC8, 0x08, 0x58, 0x8F, 0x7E, 0xE0, 0x42,
+                    0x85, 0xD2, 0xE1, 0xE9, 0x04, 0x34, 0xCF, 0xB3]
+  gptLdmData = [0xA0'u8, 0x60, 0x9B, 0xAF, 0x31, 0x14, 0x62, 0x4F,
+                0xBC, 0x68, 0x33, 0x11, 0x71, 0x4A, 0x69, 0xAD]
+  gptSpaces = [0x8F'u8, 0xAF, 0x5C, 0xE7, 0x80, 0xF6, 0xEE, 0x4C,
+               0xAF, 0xA3, 0xB0, 0x01, 0xE5, 0x6E, 0xFC, 0x2D]
+
+func gptTypeIs(b: openArray[byte]; o: int; g: array[16, byte]): bool =
+  for k in 0 ..< 16:
+    if b[o + k] != g[k]: return false
+  true
+
+func parsePoolKind*(b: openArray[byte]; returned: int): Option[PoolKind] =
+  ## Whether the disk is a dynamic (LDM) disk or a Storage Spaces pool member,
+  ## from every entry's partition type (PARTITION_INFORMATION_EX: PartitionStyle
+  ## @0, then the union at @32: the MBR PartitionType byte, or the GPT
+  ## PartitionType GUID). Every declared entry must have been returned whole
+  ## and of a known style, or the answer is unread (none): a membership that
+  ## could not be seen is never "not a member". Unused slots are read too (an
+  ## unused MBR slot has type 0).
+  let n = validBytes(b, returned)
+  if n < layoutHeaderSize: return none(PoolKind)
+  let count = u32At(b, 4)
+  if count > 1024'u32: return none(PoolKind)
+  var found = pkNone
+  for i in 0 ..< int(count):
+    let o = layoutHeaderSize + partitionEntrySize * i
+    if o + partitionEntrySize > n: return none(PoolKind)
+    let style = u32At(b, o)
+    if style == 0'u32:  # PartitionStyleMBR
+      if b[o + 32] == mbrLdmType and found == pkNone: found = pkLdm
+    elif style == 1'u32:  # PartitionStyleGPT
+      if gptTypeIs(b, o + 32, gptSpaces): found = pkSpaces
+      elif (gptTypeIs(b, o + 32, gptLdmMetadata) or gptTypeIs(b, o + 32, gptLdmData)) and
+           found == pkNone: found = pkLdm
+    else:
+      return none(PoolKind)
+  some(found)
+
 # ---- the disk's identity: the head of DRIVE_LAYOUT_INFORMATION_EX ----
 
 type
@@ -382,6 +427,7 @@ type
     ## not returned or names no known style) and its used partitions.
     identity*: Option[DiskIdentity]
     parts*: seq[PartitionSpan]
+    pool*: Option[PoolKind]   ## none when an entry's type was not returned
 
 proc readLayout*(call: BytesCall): Result[DriveLayout, Cause] =
   ## IOCTL_DISK_GET_DRIVE_LAYOUT_EX into a buffer that doubles while the
@@ -391,7 +437,8 @@ proc readLayout*(call: BytesCall): Result[DriveLayout, Cause] =
     let q = call(buf)
     if q.isOk:
       return ok(DriveLayout(identity: parseDiskIdentity(buf, q.get),
-                            parts: parseDriveLayout(buf, q.get)))
+                            parts: parseDriveLayout(buf, q.get),
+                            pool: parsePoolKind(buf, q.get)))
     let e = q.error
     if not e.isWin32(errInsufficientBuffer) and not e.isWin32(errMoreData):
       return err(e)

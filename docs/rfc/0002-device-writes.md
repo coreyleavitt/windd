@@ -55,7 +55,7 @@ body  = "New I/O module win32system.nim (a raises row in rules.list) produces Sy
 [[slice]]
 id    = "s3a"
 title = "Volume set: the volumes to lock, and the disks that cannot be written"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_volumeset.nim"
 body  = "No new module. VolumeInfo gains device*: string, the NT device name, which enumerateVolumes reads for every volume with QueryDosDeviceW (today it is read only in mapRefused); an empty name is unread and makes that volume unknown. VolumeSet holds the disk number and its members (GUID path, NT device, letter) in the inventory's order, with a sorted GUID list for s8b's re-check.\nvolumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal]\nIt refuses, sided rDst: an unknown volume on the disk, and any unmapped volume (one whose extents could not be read, which could be on any disk), as unread; then a volume with extents on another disk (wSpannedVolume, owned here; s2a reuses the exported predicate). Storage Spaces and LDM membership come from the partition types already in the layout reply (PARTITION_INFORMATION_EX: MBR type 0x42, the LDM and Spaces GPT type GUIDs): devdesc decodes them and DiskInfo gains pool*: Option[PoolKind], filled by describeDisk; s2a refuses on it. GuardKind and guardWord start here in refusal.nim with the members this slice raises (unread, spanned, ok); s2a adds the rest."
 

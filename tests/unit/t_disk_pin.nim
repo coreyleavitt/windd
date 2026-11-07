@@ -122,6 +122,13 @@ suite "readLayout carries the identity with the partitions":
     check r.isOk
     check r.get.identity.get == DiskIdentity(kind: dikMbr, signature: 0xAB)
     check r.get.parts.len == 0
+    check r.get.pool == some(pkNone)
+  test "the same read carries the pool membership":
+    var b = mbrImage(0xAB, 1)
+    b[48 + 24] = 1                  # PartitionNumber
+    b[48 + 32] = 0x42               # MBR type: LDM
+    let r = readLayout(canned(b))
+    check r.get.pool == some(pkLdm)
   test "a layout with no readable identity is still a layout":
     var b = rawImage()
     put32(b, 0, 9)

@@ -190,6 +190,86 @@ suite "PARTITION_INFORMATION_EX and DRIVE_LAYOUT_INFORMATION_EX":
     put32(b, 4, 100_000)
     check parseDriveLayout(b, b.len).len == 2
 
+suite "pool membership from the partition types":
+  # PARTITION_INFORMATION_EX: PartitionStyle @0 (0 MBR, 1 GPT), the union at
+  # @32: MBR PartitionType (a byte), GPT PartitionType (a GUID, in memory
+  # order: Data1..3 little endian, then 8 bytes). Written out, not derived.
+  const
+    ldmMetadata = [0xAA'u8, 0xC8, 0x08, 0x58, 0x8F, 0x7E, 0xE0, 0x42,
+                   0x85, 0xD2, 0xE1, 0xE9, 0x04, 0x34, 0xCF, 0xB3]
+    ldmData = [0xA0'u8, 0x60, 0x9B, 0xAF, 0x31, 0x14, 0x62, 0x4F,
+               0xBC, 0x68, 0x33, 0x11, 0x71, 0x4A, 0x69, 0xAD]
+    spaces = [0x8F'u8, 0xAF, 0x5C, 0xE7, 0x80, 0xF6, 0xEE, 0x4C,
+              0xAF, 0xA3, 0xB0, 0x01, 0xE5, 0x6E, 0xFC, 0x2D]
+    basicData = [0xA2'u8, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
+                 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7]
+
+  proc image(entries: int): seq[byte] =
+    result = newSeq[byte](48 + 144 * entries)
+    put32(result, 4, uint32(entries))
+
+  proc mbrEntry(b: var seq[byte]; i: int; typ: byte; number: uint32 = 1) =
+    let o = 48 + 144 * i
+    put32(b, o, 0)
+    put32(b, o + 24, number)
+    b[o + 32] = typ
+
+  proc gptEntry(b: var seq[byte]; i: int; typ: openArray[byte]; number: uint32 = 1) =
+    let o = 48 + 144 * i
+    put32(b, o, 1)
+    put32(b, o + 24, number)
+    for k in 0 ..< 16: b[o + 32 + k] = typ[k]
+
+  test "an MBR NTFS disk and a GPT basic data disk are not members":
+    var m = image(2)
+    mbrEntry(m, 0, 0x07)
+    mbrEntry(m, 1, 0x0B, 2)
+    check parsePoolKind(m, m.len) == some(pkNone)
+    var g = image(1)
+    gptEntry(g, 0, basicData)
+    check parsePoolKind(g, g.len) == some(pkNone)
+  test "a blank disk with no entries is not a member":
+    let b = image(0)
+    check parsePoolKind(b, b.len) == some(pkNone)
+  test "MBR type 0x42 is a dynamic (LDM) disk, wherever the entry sits":
+    var m = image(3)
+    mbrEntry(m, 0, 0x07)
+    mbrEntry(m, 1, 0x00, 0)          # an unused slot
+    mbrEntry(m, 2, 0x42, 2)
+    check parsePoolKind(m, m.len) == some(pkLdm)
+  test "the LDM metadata and data GUIDs are a dynamic disk":
+    var a = image(1)
+    gptEntry(a, 0, ldmMetadata)
+    check parsePoolKind(a, a.len) == some(pkLdm)
+    var d = image(2)
+    gptEntry(d, 0, basicData)
+    gptEntry(d, 1, ldmData, 2)
+    check parsePoolKind(d, d.len) == some(pkLdm)
+  test "the Storage Spaces GUID is a pool member":
+    var b = image(2)
+    gptEntry(b, 0, spaces)
+    gptEntry(b, 1, spaces, 2)
+    check parsePoolKind(b, b.len) == some(pkSpaces)
+  test "GUID bytes under an MBR style entry are not read as a GUID":
+    var b = image(1)
+    mbrEntry(b, 0, 0x07)
+    for k in 0 ..< 16: b[48 + 32 + k] = spaces[k]    # beyond the one MBR byte
+    check parsePoolKind(b, b.len) == some(pkNone)
+  test "an entry the reply did not fully return leaves the answer unread":
+    var b = image(2)
+    gptEntry(b, 0, basicData)
+    check parsePoolKind(b, b.len - 1).isNone
+    check parsePoolKind(b, 47).isNone
+    check parsePoolKind(b, 0).isNone
+  test "an unknown partition style is unread, never not-a-member":
+    var b = image(1)
+    put32(b, 48, 7)
+    check parsePoolKind(b, b.len).isNone
+  test "a count beyond the buffer is unread, and does not read past it":
+    var b = image(1)
+    put32(b, 4, 100_000)
+    check parsePoolKind(b, b.len).isNone
+
 suite "VOLUME_DISK_EXTENTS":
   # NumberOfDiskExtents @0, DISK_EXTENT[] @8: DiskNumber @0, StartingOffset
   # @8, ExtentLength @16 (24 bytes).

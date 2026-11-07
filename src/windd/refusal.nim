@@ -50,6 +50,30 @@ type
     wReopenUnpinned       ## the identity of the file this run opened was never read, so a buffered reopen cannot be held to it
     wDanglingLink         ## the leaf is a link to nothing, and windd does not create through a link
     wStreamOnLink         ## a new stream of a link, which windd does not create
+    wGuard                ## the guard refused the disk: the verdict says why (never gkOk)
+
+  GuardKind* = enum
+    ## What the guard says of a disk; each member's word (`guardWord`) is both the
+    ## refusal's words and the GUARD column's. RFC-0002 s3a raises unread and spanned;
+    ## s2a adds the rest, in priority order ahead of these (the verdict is the first
+    ## that fires), so a member added there moves no word here.
+    gkUnread    ## a fact that decides the disk was not read
+    gkSpanned   ## a volume of the disk has extents on another disk
+    gkOk        ## cleared; never a refusal
+
+  UnreadKind* = enum
+    ukVolume    ## a volume of the disk, or any volume that maps to no disk, was not read
+
+  Unread* = object
+    ## What was not read, as data: s2a adds the system facts and the places.
+    case kind*: UnreadKind
+    of ukVolume: discard
+
+  GuardVerdict* = object
+    ## The one value the GUARD column and the refusal both read.
+    case kind*: GuardKind
+    of gkUnread: unread*: Unread
+    of gkSpanned, gkOk: discard
 
   Why* = object
     ## A reason as data, with no operand's spelling in it: the spelling the user
@@ -61,6 +85,8 @@ type
       cause*: Cause
     of wFeature:
       feature*: Feature
+    of wGuard:
+      guard*: GuardVerdict
     of wNulSource, wSourceDirectory, wTargetDirectory,
        wBadDisk, wBadVolume, wDriveRelative, wTargetChanged, wIdentityUnreadable,
        wReopenUnpinned, wDanglingLink, wStreamOnLink,
@@ -98,6 +124,11 @@ const unsidedKinds* = {wTransferTooSmall, wNoLength, wSameFile, wOverlap}
 when {UnsidedKind.low .. UnsidedKind.high} != unsidedKinds:
   {.error: "WhyKind has a member between wTransferTooSmall and wOverlap that is not unsided".}
 
+const guardWord*: array[GuardKind, string] = [
+  gkUnread: "unread", gkSpanned: "spanned", gkOk: "ok"]
+  ## The one table of guard words: the refusal quotes it and `windd list`'s GUARD
+  ## column prints it, so the two cannot drift.
+
 const plannedTopic*: array[PlannedRfc, string] = [
   rfc0002: "safe device writes",
   rfc0005: "rescue reads",
@@ -130,6 +161,9 @@ func aboutSide*(why: Why; role: Role): Refusal =
   ## A refusal about one side, which `render` names by the spelling given for it.
   ## A kind about no side is made by `refusal`, so here it is a Defect.
   doAssert why.kind notin unsidedKinds, "an unsided reason was given a side"
+  case why.kind
+  of wGuard: doAssert why.guard.kind != gkOk, "a cleared disk is not a refusal"
+  else: discard
   Refusal(why: why, sided: true, role: role)
 
 func spelled*(src, dst: string): Spellings =
@@ -166,6 +200,23 @@ func invalidPathWords(why: Why; name: string): string =
   case why.kind
   of wInvalidPath:
     name & ": not a valid path: " & $why.cause
+  else: ""
+
+func guardWords(why: Why; name: string): string =
+  ## The guard's refusal: the word the GUARD column prints, then the reason.
+  case why.kind
+  of wGuard:
+    let v = why.guard
+    case v.kind
+    of gkUnread:
+      case v.unread.kind
+      of ukVolume:
+        named("refused (" & guardWord[gkUnread] & "): a volume could not be read, so the " &
+              "volumes the write must lock are not known", name)
+    of gkSpanned:
+      named("refused (" & guardWord[gkSpanned] & "): a volume of the disk has extents on " &
+            "another disk, which a write to this one would corrupt", name)
+    of gkOk: ""
   else: ""
 
 func `$`*(rf: Refusal): string {.error: "a refusal names its operand: render(rf, spellings)".}
@@ -224,4 +275,5 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
     of wStreamOnLink:
       openingTarget(name, "the target names a new stream of a symbolic link or " &
                           "junction; windd does not create a stream on a link")
+    of wGuard: guardWords(rf.why, name)
   if targetCreated: result.add emptyTargetNote(spellings[rDst])

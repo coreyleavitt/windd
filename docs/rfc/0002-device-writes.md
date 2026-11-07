@@ -41,7 +41,7 @@ body  = "Decided by Corey, 2026-11-02: half a day, after s0b and s0c, run outsid
 [[slice]]
 id    = "s1a"
 title = "Disk pin and attributes in the inventory"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_disk_pin.nim"
 body  = "DiskInfo (inventory.nim) gains pin*: Option[DiskPin] and attrs*: Option[DiskAttrs]. DiskPin is the layout identity (the MBR signature, the GPT disk GUID, or 'raw: no signature' for a blank disk, which is allowed), the serial, and the length. The length is DISK_GEOMETRY_EX.DiskSize, which describeDisk already reads with caAny, because the probe and the inventory open with no access and IOCTL_DISK_GET_LENGTH_INFO needs read access. describeDisk reads IOCTL_DISK_GET_DRIVE_LAYOUT_EX eagerly for every disk (today it is read only after a volume refuses its open) and IOCTL_DISK_GET_DISK_ATTRIBUTES (read-only, offline). The pin parser is pure and lives in layout.nim. win32types adds the attributes IOCTL and its layout assert. Container gate: the pin parser on MBR, GPT and raw layout bytes, and the attributes parser."
 

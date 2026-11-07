@@ -30,8 +30,16 @@
 ## `Volume{GUID}` link gives its device object, the disks' partition tables
 ## (IOCTL_DISK_GET_DRIVE_LAYOUT_EX) give every partition's offset and length,
 ## and the `\Device\HarddiskN\PartitionM` links give the device object of the
-## volume on each; inventory.extentsByPartition joins the two. The tables are
-## read only once a volume has refused the open.
+## volume on each; inventory.extentsByPartition joins the two.
+##
+## The pin and the attributes (RFC-0002 Identity pin). Every disk's table is
+## read, once, by whoever asks first (`enumerate` memoises the read): the
+## fallback above takes the partitions from it, and describeDisk takes the
+## layout identity from it for the disk's pin, so a disk's table is never read
+## twice. IOCTL_DISK_GET_DRIVE_LAYOUT_EX and IOCTL_DISK_GET_DISK_ATTRIBUTES are
+## both FILE_ANY_ACCESS, so the zero-access handle asks them. The length is
+## the DiskSize describeDisk already read from the geometry. What could not be
+## read leaves its Option none: unread, never "blank" or "not read-only".
 
 include "warnings.inc"
 
@@ -73,7 +81,26 @@ proc wideAt(b: openArray[byte]; off: int): string =
     i += 2
   fromWide(w)
 
-proc describeDisk(n: int; elevated: Elevated): DiskInfo =
+type
+  DiskLayoutRead* = Result[DriveLayout, ListFailure]
+  LayoutReader* = proc (n: int): DiskLayoutRead
+    ## One disk's partition table. `enumerate` hands the same memoised reader
+    ## to the fallback and to describeDisk.
+
+proc readDiskLayout*(n: int): DiskLayoutRead =
+  ## Open PhysicalDrive`n` with no access and read its partition table.
+  let name = "PhysicalDrive" & $n
+  let z = openZero("\\\\.\\" & name)
+  if z.isErr:
+    return err(ListFailure(step: "opening " & name, cause: z.error))
+  let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
+    callBytes(borrow(z.get), ioctlDriveLayoutEx, b))
+  if layout.isErr:
+    return err(ListFailure(step: "reading the partition table of " & name,
+                           cause: layout.error))
+  ok(layout.get)
+
+proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo =
   var d = DiskInfo(number: n)
   let z = openZero("\\\\.\\PhysicalDrive" & $n)
   if z.isErr:
@@ -121,6 +148,19 @@ proc describeDisk(n: int; elevated: Elevated): DiskInfo =
       let u = toUnit(p.get)
       if u.isSome: d.physicalSector = u
   d.maxTransfer = some(boundedBytes(adapterMaxTransfer(h, d.logicalSector.get(Unit(512)))))
+
+  var at: array[16, byte]
+  let atQuery = callBytes(h, ioctlDiskAttributes, at)
+  if atQuery.isOk: d.attrs = parseDiskAttributes(at, atQuery.get)
+
+  # The pin needs all three parts: a layout identity, the serial (the
+  # descriptor was read) and the length. NOT_READY media never get here (the
+  # geometry above refused), so they leave it none.
+  let layout = layoutOf(n)
+  if layout.isOk and parsed.isSome:
+    let identity = layout.get.identity
+    if identity.isSome:
+      d.pin = some(DiskPin(identity: identity.get, serial: d.serial, size: d.size))
   d
 
 proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =
@@ -250,7 +290,7 @@ type
 
   Partitions* = proc (): PartitionTable
 
-proc partitionTable*(disks: openArray[int]): PartitionTable =
+proc partitionTable*(disks: openArray[int]; layoutOf: LayoutReader = readDiskLayout): PartitionTable =
   ## Every used partition of the given disks with the device its link names. A
   ## disk that cannot be opened or queried, or a link that cannot be read,
   ## contributes no partition and one failure: the volumes on it stay unmapped,
@@ -259,18 +299,11 @@ proc partitionTable*(disks: openArray[int]): PartitionTable =
   var order = @disks
   order.sort()
   for n in order:
-    let name = "PhysicalDrive" & $n
-    let z = openZero("\\\\.\\" & name)
-    if z.isErr:
-      result.failures.add ListFailure(step: "opening " & name, cause: z.error)
-      continue
-    let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
-      callBytes(borrow(z.get), ioctlDriveLayoutEx, b))
+    let layout = layoutOf(n)
     if layout.isErr:
-      result.failures.add ListFailure(step: "reading the partition table of " & name,
-                                      cause: layout.error)
+      result.failures.add layout.error
       continue
-    for p in layout.get:
+    for p in layout.get.parts:
       let link = symbolicLinkTarget(partitionLinkName(n, p.number))
       var device = ""
       if link.isOk: device = link.get
@@ -347,10 +380,17 @@ proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListF
   if setup.isErr: return err(setup.error)
   var table: PartitionTable
   var tableRead = false
+  var reads: seq[tuple[disk: int, read: DiskLayoutRead]]
+  let layoutOf: LayoutReader = proc (n: int): DiskLayoutRead =
+    for r in reads:
+      if r.disk == n: return r.read
+    let fresh = readDiskLayout(n)
+    reads.add (disk: n, read: fresh)
+    fresh
   let diskNumbers = setup.get.numbers
   let partitions: Partitions = proc (): PartitionTable =
     if not tableRead:
-      table = partitionTable(diskNumbers)
+      table = partitionTable(diskNumbers, layoutOf)
       tableRead = true
     table
   let vols = enumerateVolumes(partitions, elevated)
@@ -365,7 +405,7 @@ proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListF
   numbers.sort()
   for num in numbers:
     let n = num
-    var info = describeDisk(n, elevated)
+    var info = describeDisk(n, elevated, layoutOf)
     for v in vols.get:
       if firstOffset(v, n) != high(int64): info.volumes.add v
     info.volumes.sort(proc (a, b: VolumeInfo): int =

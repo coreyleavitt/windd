@@ -357,6 +357,10 @@ const
 
 const
   IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = ctlCode(dtDisk, 0x14, imBuffered, caAny)
+  IOCTL_DISK_GET_DISK_ATTRIBUTES* = ctlCode(dtDisk, 0x3C, imBuffered, caAny)  ## FILE_ANY_ACCESS: a zero-access handle may ask
+
+  DISK_ATTRIBUTE_OFFLINE* = 0x1'u64
+  DISK_ATTRIBUTE_READ_ONLY* = 0x2'u64
 
   # The variable-length codes shared by more than one module, typed.
   ioctlDriveGeometryEx* = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_GEOMETRY_EX)
@@ -396,6 +400,18 @@ const
   TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation
 
 const DUPLICATE_SAME_ACCESS* = 0x2'u32
+
+type
+  GetDiskAttributes* = object        # GET_DISK_ATTRIBUTES
+    version*, reserved1*: uint32
+    attributes*: uint64
+
+static: doAssert sizeof(GetDiskAttributes) == 16
+sdkLayout(GetDiskAttributes, version, 0, 4)       # Version
+sdkLayout(GetDiskAttributes, reserved1, 4, 4)     # Reserved1
+sdkLayout(GetDiskAttributes, attributes, 8, 8)    # Attributes
+
+const ioctlDiskAttributes* = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DISK_ATTRIBUTES)
 
 # ---- console control events (interrupt) ----
 

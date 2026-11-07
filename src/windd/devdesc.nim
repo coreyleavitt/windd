@@ -12,7 +12,8 @@ include "strict.inc"
 import std/[options, strutils]
 import vendor/results
 import errors, inventory, layout, units, wincodes
-from win32types import sdkLayout, StorageProperty, spDevice, spAdapter
+from win32types import sdkLayout, StorageProperty, spDevice, spAdapter, GetDiskAttributes,
+  DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -260,6 +261,54 @@ func parseDriveLayout*(b: openArray[byte]; returned: int): seq[PartitionSpan] =
     let p = partitionAt(b, o)
     if p.number != 0: result.add p
 
+# ---- the disk's identity: the head of DRIVE_LAYOUT_INFORMATION_EX ----
+
+type
+  DriveLayoutMbrRaw = object       # PartitionStyle, PartitionCount, Mbr.Signature
+    partitionStyle, partitionCount, signature: uint32
+  DriveLayoutGptRaw = object       # PartitionStyle, PartitionCount, Gpt.DiskId
+    partitionStyle, partitionCount: uint32
+    diskId: array[16, byte]
+
+sdkLayout(DriveLayoutMbrRaw, partitionStyle, 0, 4)   # PartitionStyle
+sdkLayout(DriveLayoutMbrRaw, partitionCount, 4, 4)   # PartitionCount
+sdkLayout(DriveLayoutMbrRaw, signature, 8, 4)        # Mbr.Signature
+sdkLayout(DriveLayoutGptRaw, diskId, 8, 16)          # Gpt.DiskId
+
+const
+  partitionStyleMbr = 0'u32
+  partitionStyleGpt = 1'u32
+  partitionStyleRaw = 2'u32
+
+func parseDiskIdentity*(b: openArray[byte]; returned: int): Option[DiskIdentity] =
+  ## The layout identity of the disk: its MBR signature, its GPT disk GUID, or
+  ## the raw arm for a disk with no table. None when the style, or the field
+  ## the style names, was not returned, and for a style this does not know:
+  ## unread is never read as raw.
+  let n = validBytes(b, returned)
+  if not present(n, DriveLayoutMbrRaw, partitionStyle): return none(DiskIdentity)
+  let style = read(b, DriveLayoutMbrRaw, partitionStyle)
+  if style == partitionStyleMbr:
+    if present(n, DriveLayoutMbrRaw, signature):
+      return some(DiskIdentity(kind: dikMbr, signature: read(b, DriveLayoutMbrRaw, signature)))
+  elif style == partitionStyleGpt:
+    if present(n, DriveLayoutGptRaw, diskId):
+      return some(DiskIdentity(kind: dikGpt, guid: read(b, DriveLayoutGptRaw, diskId)))
+  elif style == partitionStyleRaw:
+    return some(DiskIdentity(kind: dikRaw))
+  none(DiskIdentity)
+
+# ---- GET_DISK_ATTRIBUTES ----
+
+func parseDiskAttributes*(b: openArray[byte]; returned: int): Option[DiskAttrs] =
+  ## The read-only and offline flags; none unless the Attributes field was
+  ## returned whole, so a short reply is unread and never "neither flag".
+  let n = validBytes(b, returned)
+  if not present(n, GetDiskAttributes, attributes): return none(DiskAttrs)
+  let a = read(b, GetDiskAttributes, attributes)
+  some(DiskAttrs(readOnly: (a and DISK_ATTRIBUTE_READ_ONLY) != 0,
+                 offline: (a and DISK_ATTRIBUTE_OFFLINE) != 0))
+
 # ---- VOLUME_DISK_EXTENTS ----
 
 type
@@ -327,14 +376,22 @@ proc readExtents*(call: BytesCall): tuple[extents: Extents, problem: string] =
     buf = newSeq[byte](8 + 24 * n)
   result.problem = step & ": the extent count kept changing"
 
-proc readLayout*(call: BytesCall): Result[seq[PartitionSpan], Cause] =
+type
+  DriveLayout* = object
+    ## One read of the partition table: who the disk is (none when the head was
+    ## not returned or names no known style) and its used partitions.
+    identity*: Option[DiskIdentity]
+    parts*: seq[PartitionSpan]
+
+proc readLayout*(call: BytesCall): Result[DriveLayout, Cause] =
   ## IOCTL_DISK_GET_DRIVE_LAYOUT_EX into a buffer that doubles while the
   ## driver says it is too small, three asks at most.
   var buf = newSeq[byte](48 + 144 * 128)
   for attempt in 0 .. 2:
     let q = call(buf)
     if q.isOk:
-      return ok(parseDriveLayout(buf, q.get))
+      return ok(DriveLayout(identity: parseDiskIdentity(buf, q.get),
+                            parts: parseDriveLayout(buf, q.get)))
     let e = q.error
     if not e.isWin32(errInsufficientBuffer) and not e.isWin32(errMoreData):
       return err(e)

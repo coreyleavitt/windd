@@ -129,6 +129,8 @@ proc planVectors(): seq[Vector] =
   result.add refused("no-length", PlanRequest(transferSize: anyTransfer), side(rSrc, length = unboundedExtent),
                      side(rDst, identity = fileId(2)))
   result.add refused("same-file", base, side(rSrc), side(rDst))
+  result.add refused("target-too-small", base, side(rSrc),
+                     side(rDst, length = knownExtent(512), caps = {cRead, cWrite}, identity = fileId(2)))
   result.add refused("overlap", PlanRequest(eof: eofKeep, dstOff: Pos[rDst](512), count: some(2048'i64), transferSize: anyTransfer),
                      side(rSrc), side(rDst))
   result.add refused("target-cannot-read", PlanRequest(dstOff: Pos[rDst](100), eof: eofKeep,

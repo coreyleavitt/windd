@@ -50,6 +50,10 @@ suite "every plan refusal reads as it always has":
     check refusedText(PlanRequest(transferSize: anyTransfer), side(length = unboundedExtent), side(fileId(2))) ==
       "the source has no length, so a count is required"
 
+  test "a target that cannot grow and is too small carries both sizes":
+    check refusedText(base, side(), side(fileId(2), length = knownExtent(512), caps = {cRead, cWrite})) ==
+      "the write needs 1024 bytes of the target but it holds 512"
+
   test "the same file, and the overlap":
     check refusedText(base, side(), side()) ==
       "source and target are the same file (copying a file onto itself needs conv=notrunc)"

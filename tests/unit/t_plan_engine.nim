@@ -468,3 +468,53 @@ suite "the source read stays inside the source":
     let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check dst.contents.len == n
+
+suite "a target that cannot grow keeps its tail (RFC-0002 s4)":
+  test "an image 4095 bytes short of a unit leaves the disk's old tail":
+    # A device-like target: 4 KiB sectors, readable and writable, no cResize. The
+    # request is the default truncating copy; plan makes it eofKeep.
+    let image = pattern(4097)
+    let old = pattern(3 * 4096, 7)
+    let src = newMemEndpoint(image, 512, role = rSrc)
+    let dst = newMemEndpoint(old, 4096, role = rDst, caps = {cRead, cWrite})
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
+    check p.eof == eofKeep
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    check o.ending.kind != ekFailed
+    check o.bytesOut == 4097
+    var want = old
+    for i in 0 ..< image.len: want[i] = image[i]
+    check dst.contents == want              # [4097, 8192) is the old bytes, not zeros
+    check dst.contents[4097 ..< 8192] == old[4097 ..< 8192]
+    check dst.contents.len == old.len       # never resized
+
+  test "with seek, the head and the tail both keep the disk's bytes":
+    let image = pattern(1000)
+    let old = pattern(2 * 4096, 3)
+    let src = newMemEndpoint(image, 512, role = rSrc)
+    let dst = newMemEndpoint(old, 4096, role = rDst, caps = {cRead, cWrite})
+    let p = plan(PlanRequest(dstOff: Pos[rDst](100), transferSize: anyTransfer), src.info, dst.info).get
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    check o.ending.kind != ekFailed
+    var want = old
+    for i in 0 ..< image.len: want[100 + i] = image[i]
+    check dst.contents == want
+
+  test "a target too small is refused before any byte or read, as a usage refusal (exit 1)":
+    # cli runs `plan` once, after openOperands and before anything is copied; a
+    # refusal there returns usageFail (exit 1, "nothing was written"). The device
+    # branch (s9c) must lock only after this call. No device target is reachable
+    # from the container, so the ordering is held here at the planner: the
+    # refusal is a value, and the endpoint it was made for is never touched.
+    let src = newMemEndpoint(pattern(8193), 512, role = rSrc)
+    let dst = newMemEndpoint(pattern(4096, 5), 4096, role = rDst, caps = {cRead, cWrite})
+    var touched = 0
+    dst.onRead = proc (e: MemEndpoint; reads: int) = inc touched
+    dst.onWrite = proc (e: MemEndpoint; writes: int) = inc touched
+    let before = dst.contents
+    let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info)
+    check p.isErr
+    check touched == 0
+    check dst.writeLog.len == 0
+    check dst.contents == before
+    check exitCode(ecUsage) == 1

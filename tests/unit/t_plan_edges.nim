@@ -4,7 +4,7 @@
 ## -d:winddPure.
 
 import std/[options, unittest]
-import windd/[endpoint, plan]
+import windd/[endpoint, plan, refusal]
 import ../support/[window, memendpoint]
 
 proc pattern(n: int; seed = 0): seq[byte] =
@@ -190,3 +190,52 @@ suite "staging is the old four-field predicate, and target reads imply it":
       let p = plan(PlanRequest(dstOff: Pos[rDst](d), count: some(c), transferSize: anyTransfer), src.info, dst.info).get
       check p.eof == eofTruncate
       check finalEof(p, 0) == Pos[rDst](d)
+
+suite "a target that cannot grow (RFC-0002 s4)":
+  ## A device has no cResize: the write must fit the length it already has, and
+  ## the last sector's tail keeps the disk's old bytes.
+  proc device(len: int; unit = 4096): EndpointInfo =
+    newMemEndpoint(pattern(len), unit, role = rDst, caps = {cRead, cWrite}).info
+  proc tooSmall(r: PlanRequest; src, dst: EndpointInfo): string =
+    let p = plan(r, src, dst)
+    if p.isOk: return ""
+    render(p.error, spelled("in.bin", "disk:1"))
+  let src = newMemEndpoint(pattern(65536), 512, role = rSrc).info
+
+  test "too small is refused with both sizes, and no side is named":
+    check tooSmall(PlanRequest(count: some(8193'i64), transferSize: anyTransfer), src, device(8192)) ==
+      "the write needs 12288 bytes of the target but it holds 8192"
+
+  test "a write that exactly fits is accepted, and the rounded-up unit counts":
+    check plan(PlanRequest(count: some(8192'i64), transferSize: anyTransfer), src, device(8192)).isOk
+    # 4097 bytes round up to two 4 KiB units: a 4096-byte target is too small.
+    check tooSmall(PlanRequest(count: some(4097'i64), transferSize: anyTransfer), src, device(4096)) ==
+      "the write needs 8192 bytes of the target but it holds 4096"
+    check plan(PlanRequest(count: some(4097'i64), transferSize: anyTransfer), src, device(8192)).isOk
+
+  test "seek counts, and rounds up with the length":
+    let r = PlanRequest(dstOff: Pos[rDst](4000), count: some(100'i64), transferSize: anyTransfer)
+    check plan(r, src, device(4096)).isErr          # 4100 bytes reach the second unit
+    check plan(r, src, device(8192)).isOk
+    check plan(PlanRequest(dstOff: Pos[rDst](4000), count: some(96'i64), transferSize: anyTransfer),
+               src, device(4096)).isOk              # ends exactly on the unit
+    check plan(PlanRequest(dstOff: Pos[rDst](8192), count: some(1'i64), transferSize: anyTransfer),
+               src, device(8192)).isErr
+
+  test "a target that can resize is never refused for its size":
+    let file = newMemEndpoint(pattern(512), 512, role = rDst).info
+    check plan(PlanRequest(dstOff: Pos[rDst](1 shl 20), count: some(65536'i64), transferSize: anyTransfer),
+               src, file).isOk
+
+  test "a target with no length, or a copy of no bytes, is not refused":
+    var open = newMemEndpoint(@[], 512, role = rDst, caps = {cWrite}).info
+    open.geo.length = unboundedExtent
+    check plan(PlanRequest(transferSize: anyTransfer), src, open).isOk
+    check plan(PlanRequest(dstOff: Pos[rDst](1 shl 20), count: some(0'i64), transferSize: anyTransfer),
+               src, device(4096)).isOk
+
+  test "a target without cResize plans as eofKeep, and one with it keeps the request":
+    let dev = plan(PlanRequest(count: some(4097'i64), transferSize: anyTransfer), src, device(8192)).get
+    check dev.eof == eofKeep
+    let file = newMemEndpoint(pattern(8192), 4096, role = rDst).info
+    check plan(PlanRequest(count: some(4097'i64), transferSize: anyTransfer), src, file).get.eof == eofTruncate

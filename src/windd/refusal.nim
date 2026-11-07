@@ -34,6 +34,7 @@ type
     wCannotWrite          ## the target lacks the write capability
     wNoTargetRead         ## keeping the target's bytes needs a read the target lacks
     wTransferTooSmall     ## the endpoints' maximum transfer cannot carry one sector
+    wTargetTooSmall       ## the target cannot grow and is shorter than the write (carries both sizes)
     wNoLength             ## a source with no length and no count
     wSameFile             ## source and target are one file, without conv=notrunc
     wOverlap              ## one file, and a forward copy would overwrite unread bytes
@@ -111,6 +112,8 @@ type
       feature*: Feature
     of wGuard:
       guard*: GuardVerdict
+    of wTargetTooSmall:
+      have*, need*: int64   ## the target's length; what the write needs of it, rounded up to the unit
     of wSourceOnTarget:
       what*: What
     of wNulSource, wSourceDirectory, wTargetDirectory,
@@ -142,7 +145,7 @@ type
     ## What the user typed for each end, the one thing `render` needs besides the
     ## refusal.
 
-const unsidedKinds* = {wTransferTooSmall, wNoLength, wSameFile, wOverlap}
+const unsidedKinds* = {wTransferTooSmall, wTargetTooSmall, wNoLength, wSameFile, wOverlap}
   ## The unsided reasons, named: `UnsidedKind` is the span between two of them, so
   ## a kind inserted into the enum between them would be in the span without being
   ## named here, and the assert below refuses it.
@@ -182,8 +185,16 @@ func missingOperand*(f: Feature; operand: string): string =
     $featureInfo[f].rfc & ", " & plannedTopic[featureInfo[f].rfc] & ")"
 
 func refusal*(kind: static UnsidedKind): Refusal =
-  ## A refusal about no one side.
+  ## A refusal about no one side. A kind that carries evidence has its own
+  ## constructor (`targetTooSmall`).
+  when kind == wTargetTooSmall:
+    {.error: "wTargetTooSmall carries both sizes: use targetTooSmall".}
   Refusal(why: Why(kind: kind), sided: false)
+
+func targetTooSmall*(have, need: int64): Refusal =
+  ## The target cannot grow and holds `have` bytes, and the write needs `need`
+  ## of them (the end of the write rounded up to the unit). About no one side.
+  Refusal(why: Why(kind: wTargetTooSmall, have: have, need: need), sided: false)
 
 func aboutSide*(why: Why; role: Role): Refusal =
   ## A refusal about one side, which `render` names by the spelling given for it.
@@ -324,6 +335,8 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
             name)
     of wTransferTooSmall:
       "the endpoints' maximum transfer is too small for the sector size"
+    of wTargetTooSmall:
+      "the write needs " & $rf.why.need & " bytes of the target but it holds " & $rf.why.have
     of wNoLength: "the source has no length, so a count is required"
     of wSameFile:
       "source and target are the same file (copying a file onto itself needs conv=notrunc)"

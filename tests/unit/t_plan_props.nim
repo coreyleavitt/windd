@@ -151,6 +151,29 @@ suite "plan properties":
         # plan.nim, windowBytes: the largest window issued.
         doAssert windowBytes(p) >= 0)
 
+suite "plan properties: a target that cannot grow (RFC-0002 s4)":
+  test "a plan is eofKeep, never windows past the target's last unit, and tails are kept":
+    holds("plan-no-resize", planCases(), proc (c: PlanCase) =
+      let s = info(c.srcLen, c.srcUnit, c.maxXfer, {cRead})
+      let d = info(c.dstLen, c.dstUnit, c.maxXfer, {cRead, cWrite})
+      let req = PlanRequest(srcOff: Pos[rSrc](c.srcOff), dstOff: Pos[rDst](c.dstOff),
+                            count: c.count, transferSize: TransferSize(c.transferSize),
+                            eof: eofTruncate)
+      let r = plan(req, s, d)
+      if r.isErr: return
+      let p = r.get
+      doAssert p.eof == eofKeep
+      if p.len > 0:
+        # Accepted only when the write fits the target to its last unit.
+        doAssert int64(ceilTo(Pos[rDst](c.dstOff) + p.len, p.unit)) <= c.dstLen
+      var n = 0
+      for t in transfers(p):
+        inc n
+        # No window reaches past the target's own length rounded up to the unit:
+        # its last unit starts below the length.
+        doAssert int64(t.dstOff) + t.len - int64(p.unit) < c.dstLen
+        if n >= walkLimit: break)
+
 # ---- operands ---------------------------------------------------------------
 
 type Suffix = object

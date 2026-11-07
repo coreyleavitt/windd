@@ -83,7 +83,7 @@ body  = "render(inv, width, guards: openArray[string]) takes the words as a para
 [[slice]]
 id    = "s4"
 title = "Plan refuses a target too small for the write, and a device target keeps its tail"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_plan_edges.nim"
 body  = "wTargetTooSmall, a new unsided WhyKind arm:\n- It sits inside the UnsidedKind span and is named in unsidedKinds.\n- It is made by its own constructor, since it carries both sizes.\n- plan refuses when cResize is not in the target's caps and the target offset (seek) plus the length, rounded up to the unit, exceeds the target's length.\n- Exit 1, after the write-open and before any lock or byte.\nEOF mode:\n- Today eofKeep is set only by conv=notrunc (operands.nim), and without it compose zero-fills the last sector's tail.\n- So plan treats a target without cResize as eofKeep. The tail merge keeps the disk's old bytes, as GNU dd does on a device.\n- A vector: an image 4095 bytes short of a 4 KiB unit, written onto an in-memory device-like target, leaves the old tail."
 

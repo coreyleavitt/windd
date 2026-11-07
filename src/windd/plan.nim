@@ -258,9 +258,18 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     if overlapsAhead(r.srcOff, r.dstOff, len):
       return err(refusal(wOverlap))
 
+  # RFC-0002 "Write": a target that cannot grow (a device) must already hold the
+  # whole write, to the end of its last unit. Nothing is written past it, and the
+  # tail of the last unit keeps the target's old bytes, so it plans as eofKeep.
+  let growable = cResize in dst.caps
+  if not growable and len > 0 and dst.geo.length.kind == bkBytes:
+    let need = int64(ceilTo(r.dstOff + len, unit))
+    if need > dst.geo.length.heldBytes:
+      return err(targetTooSmall(dst.geo.length.heldBytes, need))
+
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,
-                   eof: r.eof,
+                   eof: if growable: r.eof else: eofKeep,
                    srcEnd: srcLength.roundedUp(src.geo.unit))
   let needs = scheduleNeeds(p)
   p.needsTargetRead = needs.targetRead

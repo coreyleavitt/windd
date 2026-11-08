@@ -3,6 +3,7 @@
 #
 #   Get-AdapterCap -Number n -Unit u    the RFC s8 transfer cap of PhysicalDriveN
 #   Get-DeviceRemovable -Number n       StorageDeviceProperty RemovableMedia
+#   Get-DiskAttributes -Number n        IOCTL_DISK_GET_DISK_ATTRIBUTES: Attributes, Offline, ReadOnly
 
 if (-not ('WinddTest.Adapter' -as [type])) {
   Add-Type -Namespace WinddTest -Name Adapter -MemberDefinition @'
@@ -55,4 +56,28 @@ function Get-DeviceRemovable([int] $Number) {
   $o[10] -ne 0
 }
 
-Export-ModuleMember -Function Get-AdapterCap, Get-DeviceRemovable
+# IOCTL_DISK_GET_DISK_ATTRIBUTES (0x700F0, FILE_ANY_ACCESS, so a zero-access
+# handle answers) on the physical drive: partmgr's attribute word, the fact
+# windd's guard reads as read-only and offline (RFC-0002 s1a, DiskAttrs).
+# GET_DISK_ATTRIBUTES is Version, Reserved1, then the 64-bit Attributes at
+# offset 8: offline is bit 0, read-only bit 1. This is not Get-Disk's
+# IsReadOnly, which also reports a write-protected medium (a VHD attached
+# read-only, diskpart's "Current Read-only State") while the attribute is
+# clear.
+function Get-DiskAttributes([int] $Number) {
+  $path = '\\.\PhysicalDrive' + $Number
+  $h = [WinddTest.Adapter]::CreateFileW($path, 0, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+  if ($h -eq [IntPtr](-1)) { throw "oracle: cannot open $path" }
+  try {
+    $o = New-Object byte[] 16
+    [uint32] $ret = 0
+    if (-not [WinddTest.Adapter]::DeviceIoControl($h, 0x700F0, $null, 0, $o, 16, [ref]$ret, [IntPtr]::Zero)) {
+      throw "oracle: IOCTL_DISK_GET_DISK_ATTRIBUTES failed on $path (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    }
+    if ($ret -lt 16) { throw "oracle: IOCTL_DISK_GET_DISK_ATTRIBUTES returned $ret bytes on $path" }
+  } finally { [void][WinddTest.Adapter]::CloseHandle($h) }
+  $a = [BitConverter]::ToUInt64($o, 8)
+  [pscustomobject]@{ Attributes = $a; Offline = ($a -band 1) -ne 0; ReadOnly = ($a -band 2) -ne 0 }
+}
+
+Export-ModuleMember -Function Get-AdapterCap, Get-DeviceRemovable, Get-DiskAttributes

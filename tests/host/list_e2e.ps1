@@ -243,17 +243,24 @@ try {
   # ---------------- the GUARD column (RFC-0002 s2b) ----------------
   # Read from the ELEVATED listing, where every property is readable. The
   # fixtures are file-backed virtual disks, a bus the guard does not wave
-  # through, so each reads 'fixed' (the --allow-fixed word) unless Get-Disk
-  # says the attach made it read-only or offline, which the guard ranks ahead
-  # of 'fixed'; the oracle is Get-Disk, not windd. The Get-Disk IsSystem disk
-  # reads 'system'.
+  # through, so each reads 'fixed' (the --allow-fixed word, the RFC's s2b row)
+  # unless partmgr's disk attributes carry offline or read-only, which the
+  # guard ranks ahead of 'fixed' (s2a). The oracle is that attribute word,
+  # IOCTL_DISK_GET_DISK_ATTRIBUTES through DiskOracle, the fact the guard reads
+  # (s1a): NOT Get-Disk's IsReadOnly, which is True for these fixtures because
+  # a read-only attach write-protects the medium (diskpart's "Current Read-only
+  # State"), with the attribute itself clear. Get-Disk's view is printed
+  # beside the attribute for the record. The Get-Disk IsSystem disk reads
+  # 'system'.
   foreach ($fx in @(@{ Tag = 'raw'; N = $rawN }, @{ Tag = 'formatted'; N = $fmtN })) {
     $gd = Get-Disk -Number $fx.N
-    $want = if ($gd.IsOffline) { 'offline' } elseif ($gd.IsReadOnly) { 'read-only' } else { 'fixed' }
+    $at = Get-DiskAttributes $fx.N
+    $want = if ($at.Offline) { 'offline' } elseif ($at.ReadOnly) { 'read-only' } else { 'fixed' }
     $grow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $fx.N })
     $gc = if ($grow.Count -eq 1) { Get-DiskColumns $grow[0].Line } else { $null }
-    Vector "$($fx.Tag) fixture: disk:$($fx.N) GUARD is $want (Get-Disk IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
+    Vector "$($fx.Tag) fixture: disk:$($fx.N) GUARD is $want (disk attributes 0x$($at.Attributes.ToString('X')): offline=$($at.Offline) read-only=$($at.ReadOnly); Get-Disk IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
       ($null -ne $gc -and $gc.Guard -eq $want) ($grow | ForEach-Object Line)
+    if ($want -ne 'fixed') { Write-Host "note: the read-only attach set the disk attribute on disk $($fx.N), so the RFC s2b row's 'fixed' does not apply to this fixture here" }
   }
   foreach ($sd in @(Get-Disk | Where-Object IsSystem)) {
     $srow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $sd.Number })

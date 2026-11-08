@@ -585,7 +585,13 @@ try {
     if ($null -eq $savedInterval) { Remove-Item Env:\WINDD_PROGRESS_INTERVAL_MS -ErrorAction SilentlyContinue } else { $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval }
   }
   $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
-  Vector 'Ctrl+C mid-copy: exit 4, interrupted' ($r.Code -eq 4 -and $r.Output.Contains('interrupted')) $detail
+  # A stop mid-copy prints only the summary (as t_interrupt's file vectors show:
+  # exit 4 carries the meaning, `windd: interrupted` is only for a stop before
+  # the copy starts), so the vector asks for exit 4 and a partial record count.
+  $outRecs = -1
+  if ($r.Output -match '(\d+)\+0 records out') { $outRecs = [long]$Matches[1] }
+  Vector 'Ctrl+C mid-copy: exit 4 with a partial copy in the summary' `
+    ($r.Code -eq 4 -and $outRecs -gt 0 -and $outRecs -lt ($fBytes / 512)) "records out=$outRecs $detail"
   $t = @($r.Trace)
   $iXfer = Get-TraceIndex $t 'xfer '
   $iLock = Get-TraceIndex $t 'lock '

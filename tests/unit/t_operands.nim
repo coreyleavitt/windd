@@ -26,9 +26,9 @@ proc `==`(a, b: CopyPolicy): bool =
 
 proc `==`(a, b: CopyOperands): bool =
   (a.src, a.dst, a.ibs, a.obs, a.skipGiven, a.srcOff, a.dstOff, a.count, a.eof,
-   a.transferSize, a.status) ==
+   a.transferSize, a.status, a.allowFixed, a.yes) ==
     (b.src, b.dst, b.ibs, b.obs, b.skipGiven, b.srcOff, b.dstOff, b.count, b.eof,
-     b.transferSize, b.status) and a.policy == b.policy
+     b.transferSize, b.status, b.allowFixed, b.yes) and a.policy == b.policy
 
 proc okOf(extra: varargs[string]): CopyOperands =
   let r = parse(copyArgs(extra))
@@ -188,6 +188,31 @@ suite "accepted operands":
     check okOf("conv=nocreat").policy.disposition == tdExisting
     check okOf("status=noxfer").status == some(stNoxfer)
     check okOf("status=none").status == some(stNone)
+
+  test "--allow-fixed and --yes are windd switches, off unless given":
+    check not okOf().allowFixed
+    check not okOf().yes
+    check okOf("--allow-fixed").allowFixed
+    check not okOf("--allow-fixed").yes
+    check okOf("--yes").yes
+    check not okOf("--yes").allowFixed
+    check okOf("--yes", "--allow-fixed", "--yes").yes
+
+  test "with a file target both switches are accepted and change nothing else":
+    let plain = okOf()
+    var both = okOf("--allow-fixed", "--yes")
+    check both.allowFixed and both.yes
+    both.allowFixed = false
+    both.yes = false
+    check both == plain
+
+  test "the two switches take no value":
+    check errOf(copyArgs("--yes=1")).msg == "unrecognized option '--yes=1'"
+    check errOf(copyArgs("--allow-fixed=1")).msg == "unrecognized option '--allow-fixed=1'"
+
+  test "the help lines for the two switches say they apply to device targets":
+    for sw in [swAllowFixed, swYes]:
+      check switchRows[sw].text.contains("device")
 
   test "--transfer-size":
     check okOf("--transfer-size=64K").transferSize == int(64 * KiB)
@@ -604,18 +629,20 @@ suite "operand tables (RFC-0007 s18a)":
     check usageSynopsis ==
       "usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]\n" &
       "             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]\n" &
-      "             [--transfer-size=N]\n" &
+      "             [--transfer-size=N] [--allow-fixed] [--yes]\n" &
       "       windd list\n" &
       "       windd --help | --version"
 
-  test "every operand and switch has a row, and the help lines are the 29 the help has always listed":
+  test "every operand and switch has a row, and the help lines are the 31 the help lists":
     check ord(high(Operand)) + 1 == 12
-    check ord(high(Switch)) + 1 == 3
-    check acceptedOperands.len == 29
+    check ord(high(Switch)) + 1 == 5
+    check acceptedOperands.len == 31
     check acceptedOperands[0].name == "if=SOURCE"
     check acceptedOperands[8].name == "iflag=skip_bytes"
     check acceptedOperands[26].name == "--transfer-size=N"
-    check acceptedOperands[28].name == "--version"
+    check acceptedOperands[27].name == "--allow-fixed"
+    check acceptedOperands[28].name == "--yes"
+    check acceptedOperands[30].name == "--version"
 
   test "every operand the help lists is accepted by the parser":
     ## Was an e2e test (27 spawns, each asserting exit 0 for `if= of= <example>`).
@@ -630,7 +657,7 @@ suite "operand tables (RFC-0007 s18a)":
       if r.isErr:
         rejected.add d.example & ": " & r.error.msg
     check rejected == newSeq[string]()
-    check tried == 27
+    check tried == 29
     # Each row's own example is among those tried: a row dropped from the
     # iteration is seen here, not only in the count.
     var seen = initHashSet[string]()

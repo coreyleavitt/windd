@@ -451,9 +451,9 @@ const
      "const operandRows*: array[Operand, OperandRow] = [", "array[0..11, OperandRow]",
      "      for s in r.get: status = some(s)", "    case op"),
     ("Switch",
-     "    swTransferSize = \"--transfer-size\", swHelp = \"--help\", swVersion = \"--version\"",
+     "    swTransferSize = \"--transfer-size\", swAllowFixed = \"--allow-fixed\", swYes = \"--yes\", swHelp = \"--help\", swVersion = \"--version\"",
      "swCfProbe", "  swVersion: SwitchRow(", "]", ", swCfProbe: SwitchRow()]",
-     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..2, SwitchRow]",
+     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..4, SwitchRow]",
      "        transferSize = some(n.get)", "      case sw.get")]
 
 type

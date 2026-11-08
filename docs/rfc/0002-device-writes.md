@@ -132,7 +132,7 @@ body  = "New module devicewrite.nim (a raises row):\nproc writeSession*(c: Confi
 [[slice]]
 id    = "s9a"
 title = "--allow-fixed and --yes as windd switches"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "Two Switch rows in operands.nim, as RFC-0001 d1 planned. Each has a help line that says it applies to device targets. With a file target both are accepted and have no effect, so a wrapper script can pass them always. They are consumed in s9c, two slices later; the help golden moves now."
 

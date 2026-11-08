@@ -1,6 +1,6 @@
 windd: number too large: bs=99999999999999999999
 usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]
              [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]
-             [--transfer-size=N]
+             [--transfer-size=N] [--allow-fixed] [--yes]
        windd list
        windd --help | --version

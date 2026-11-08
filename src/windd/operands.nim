@@ -53,7 +53,7 @@ type
   Switch* = enum
     ## Every option spelled with `--`. The parse takes a `case` over it and
     ## `switchRows` is indexed by it, so a new switch needs both.
-    swTransferSize = "--transfer-size", swHelp = "--help", swVersion = "--version"
+    swTransferSize = "--transfer-size", swAllowFixed = "--allow-fixed", swYes = "--yes", swHelp = "--help", swVersion = "--version"
 
   SupportKind* = enum supported, planned, outOfScope
   Support* = object
@@ -97,6 +97,7 @@ type
     transferSize*: TransferSize    # --transfer-size, else max(ibs, obs, 1 MiB)
     policy*: CopyPolicy
     status*: Option[Status]        # none: the operand was not given
+    allowFixed*, yes*: bool        # --allow-fixed / --yes: read for a device target only (RFC-0002 s9c)
 
   Operands* = object
     case action*: Action
@@ -317,6 +318,10 @@ const switchRows*: array[Switch, SwitchRow] = [
   swTransferSize: SwitchRow(usage: "[--transfer-size=N]", name: "--transfer-size=N",
                             example: "--transfer-size=65536", valued: true,
                             text: "I/O transfer size in bytes (rounded up to the sector size)"),
+  swAllowFixed: SwitchRow(usage: "[--allow-fixed]", name: "--allow-fixed", example: "--allow-fixed",
+                          text: "device targets: allow a fixed (non-removable) disk"),
+  swYes: SwitchRow(usage: "[--yes]", name: "--yes", example: "--yes",
+                   text: "device targets: write without asking for the typed confirmation"),
   swHelp: SwitchRow(name: "--help", example: "--help", text: "show this text"),
   swVersion: SwitchRow(name: "--version", example: "--version", text: "show the version")]
 
@@ -464,6 +469,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
   var oflag: set[OFlag] = {}
   var conv: set[Conv] = {}
   var status = none(Status)
+  var allowFixed, yes = false
 
   for arg in args:
     let eq = arg.find('=')
@@ -484,6 +490,8 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       case sw.get
       of swHelp: return ok(Operands(action: aHelp))
       of swVersion: return ok(Operands(action: aVersion))
+      of swAllowFixed: allowFixed = true
+      of swYes: yes = true
       of swTransferSize:
         let n = parseNumber(name, val, 1)
         if n.isErr: return err(n.error)
@@ -580,7 +588,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     src: src, dst: dst, ibs: inBlock, obs: outBlock, skipGiven: skip,
     srcOff: Pos[rSrc](so.get), dstOff: Pos[rDst](dof.get), count: bytes,
     eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: TransferSize(ts),
-    policy: pol, status: status)))
+    policy: pol, status: status, allowFixed: allowFixed, yes: yes)))
 
 func toPlanRequest*(c: CopyOperands): PlanRequest =
   ## The plan's view of a resolved copy.

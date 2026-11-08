@@ -1,6 +1,6 @@
 usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]
              [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]
-             [--transfer-size=N]
+             [--transfer-size=N] [--allow-fixed] [--yes]
        windd list
        windd --help | --version
 
@@ -32,6 +32,8 @@ Operands:
   status=noxfer        omit the final transfer line
   status=none          print nothing but errors
   --transfer-size=N    I/O transfer size in bytes (rounded up to the sector size)
+  --allow-fixed        device targets: allow a fixed (non-removable) disk
+  --yes                device targets: write without asking for the typed confirmation
   --help               show this text
   --version            show the version
 

@@ -6,8 +6,8 @@
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[devicewrite, devquery, endpoint, engine, errors, guard, inventory, lockplan, openplan,
-              operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
+import windd/[devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, lockplan,
+              openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
 import ../support/[confirmed, memendpoint, scratch, teststop]
 
@@ -38,6 +38,19 @@ type
     flushCode, updateCode, unlockCode: uint32
     failWriteAt: Option[int64]
     stopAfterWrite: int       ## trigger the stop after this many writes (0: never)
+    report: HoldersReport     ## what the holder walk answers (s14)
+
+const
+  ntDevA = "\\Device\\HarddiskVolume5"   # the confirmed volume's NT device (tests/support/confirmed.nim)
+  heldPath = ntDevA & "\\held.bin"
+
+func foundReport(): HoldersReport =
+  ## One holder with one path, one process that could not be inspected.
+  HoldersReport(snapshotOk: true, debugPrivilege: true,
+                holders: @[Holder(pid: 51000, image: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+                                  paths: @[heldPath])],
+                uninspectable: @[Uninspectable(pid: 4, image: "System")],
+                stalled: 1, visited: 300, named: 120)
 
 var
   sc: Script
@@ -46,6 +59,7 @@ var
   owner: Table[pointer, string]     # volume handle to its device
   scratchFile: string
   ts: TestStop
+  walkSkipped: uint32               # the skipPid the last walk was given
 
 proc code(c: uint32): Cause = systemCause(Win32Code(c))
 
@@ -162,6 +176,11 @@ const fakePort = LockPort(open: lockOpen, control: lockControl, wait: lockWait)
 proc fakeNotice(line: string) =
   log.add "notice " & line
 
+proc fakeWalk(devices: openArray[string]; stop: StopSignal; skipPid: uint32): HoldersReport =
+  log.add "walk " & devices.join(" ")
+  walkSkipped = skipPid
+  sc.report
+
 {.pop.}
 
 proc pattern(n: int; seed = 0): seq[byte] =
@@ -170,9 +189,10 @@ proc pattern(n: int; seed = 0): seq[byte] =
     result[i] = byte(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) mod 255 + 1)
 
 proc reset() =
-  sc = Script(devNum: 3, volumesNow: @[volA])
+  sc = Script(devNum: 3, volumesNow: @[volA], report: foundReport())
   log = @[]
   owner.clear()
+  walkSkipped = 0
 
 type Run = object
   res: Result[Finished, Setback]
@@ -202,10 +222,11 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
         log.add "verify bytes=" & $outcome.bytesOut & " locked=" & $(log.count("unlock " & devA) == 0)
   if sc.volumeTarget:
     result.res = writeSession(confirmedVolumeTarget(3), "vol:E", false, req, src.asEnd(rSrc), nil,
-                              ts.sig, tr, status, hook, fakeOpener, fakePort, fakeNotice)
+                              ts.sig, tr, status, hook, fakeOpener, fakePort, fakeNotice,
+                              walk = fakeWalk)
   else:
     result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), nil, ts.sig,
-                              tr, status, hook, fakeOpener, fakePort, fakeNotice)
+                              tr, status, hook, fakeOpener, fakePort, fakeNotice, walk = fakeWalk)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
@@ -317,12 +338,44 @@ suite "the device write session":
       want.add "vopen " & devA
       want.add "lock " & devA
       if k < maxAttempts: want.add "wait"
+    want.add "walk " & ntDevA
     want.add "close"
     check log == want
-    check r.trace.len == 2 + maxAttempts
+    check r.trace.len == 3 + maxAttempts
     for k in 1 .. maxAttempts:
       check r.trace[1 + k] == "lock vol=" & volA & " disk=3 attempt=" & $k
     check r.trace.filterIt(it.startsWith("dismount") or it.startsWith("unlock")).len == 0
+
+  test "lock busy (s14): the walk runs once after the last attempt, skipping this process, and its words are the hint":
+    sc.lockCode = 5
+    let r = run()
+    let e = failure(r)
+    check log.filterIt(it.startsWith("walk")).len == 1
+    check log.find("walk " & ntDevA) == log.len - 2            # after every lock, before the close
+    check walkSkipped == uint32(currentProcessId())
+    check e.hint == "E: is in use; held by: pwsh.exe (51000) " & heldPath &
+                    "; 1 process windd could not inspect (System); 1 handle could not be named in time"
+    check $e == "locking target " & volA & ": Access is denied (error 5); " & e.hint
+    check r.trace[^1] == "holders vol=" & volA & " found=1 uninspectable=1 stalled=1 visited=300 named=120"
+    check log.filterIt(it.startsWith("write")).len == 0
+    check target.contents == pattern(diskBytes, 7)
+
+  test "lock busy (s14): a walk that could not read the table falls back to Resource Monitor":
+    sc.lockCode = 5
+    sc.report = HoldersReport()
+    let r = run()
+    check failure(r).hint == "E: is in use; windd could not read the system handle table; " &
+                             "see Resource Monitor > CPU > Associated Handles for E:"
+    check r.trace[^1] == "holders vol=" & volA & " found=0 uninspectable=0 stalled=0 visited=0 named=0"
+
+  test "the walk runs on no other way out: a failed lock, a stop, a success":
+    for prep in [proc () = sc.lockCode = 87, proc () = sc.stopOnLock = true,
+                 proc () = (sc.lockCode = 5; sc.stopOnWait = true), proc () = discard]:
+      reset()
+      prep()
+      let r = run()
+      check log.filterIt(it.startsWith("walk")).len == 0
+      check r.trace.filterIt(it.startsWith("holders")).len == 0
 
   test "lock failed: one attempt, exit 2, the handle closed":
     sc.lockCode = 87
@@ -514,7 +567,9 @@ suite "a volume target (RFC-0002 s13a)":
     check log.filterIt(it.startsWith("vopen")).len == 0
     check log.filterIt(it == "lock write handle").len == maxAttempts
     check log.filterIt(it.startsWith("unlock")).len == 0
-    check log[^1] == "close"
+    check log[^2 .. ^1] == @["walk " & ntDevA, "close"]
+    check failure(r).hint.startsWith("E: is in use; held by: pwsh.exe (51000) ")
+    check r.trace[^1].startsWith("holders vol=" & volA & " found=1 ")
 
   test "the confirmed volume is no longer at its extent once the lock is held: wVolumesChanged, unlocked, nothing written":
     sc.volAMoved = true

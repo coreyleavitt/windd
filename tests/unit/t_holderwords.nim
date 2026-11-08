@@ -55,6 +55,13 @@ suite "holdersWords":
       holder(10004, "C:\\Windows\\explorer.exe", dev4, dev4)])
     check holdersWords("E:", r) ==
       "held by: pwsh.exe (51000) " & dev4 & "\\held.bin, explorer.exe (10004) " & dev4 & ", " & dev4
+  test "the hint vBusy carries: the volume is in use, then the holders words":
+    let r = HoldersReport(snapshotOk: true, holders: @[
+      holder(51000, "C:\\Program Files\\PowerShell\\7\\pwsh.exe", dev4 & "\\held.bin")])
+    check inUseWords("E:", r) == "E: is in use; held by: pwsh.exe (51000) " & dev4 & "\\held.bin"
+    check inUseWords("\\\\?\\Volume{c}\\", HoldersReport()) ==
+      "\\\\?\\Volume{c}\\ is in use; windd could not read the system handle table; " &
+      "see Resource Monitor > CPU > Associated Handles for \\\\?\\Volume{c}\\"
   test "a process with no image path, many paths and many holders are capped":
     var r = HoldersReport(snapshotOk: true)
     r.holders.add holder(7, "", dev4 & "\\a", dev4 & "\\b", dev4 & "\\c", dev4 & "\\d")

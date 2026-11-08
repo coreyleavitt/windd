@@ -103,3 +103,8 @@ func holdersWords*(volume: string; r: HoldersReport): string =
               " could not be named in time"
   if r.holders.len == 0: parts.add resourceMonitorHint & volume
   parts.join("; ")
+
+func inUseWords*(volume: string; r: HoldersReport): string =
+  ## The hint vBusy's error carries after its code: the volume is in use, then
+  ## `holdersWords`. "E: is in use; held by: pwsh.exe (51000) ...".
+  volume & " is in use; " & holdersWords(volume, r)

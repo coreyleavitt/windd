@@ -23,7 +23,7 @@
 
 include "warnings.inc"
 
-import std/strutils
+import std/[options, strutils]
 import vendor/results
 import devquery, errors, inventory, lockplan, setback, stop, stopwait, trace, wide, win32,
        win32own, wincodes
@@ -65,8 +65,12 @@ type
   LockRun* = object
     ## `held` is the product or the setback (sbStopped, or sbFailed with opLock or
     ## opDismount naming the volume). `events` is what was done, in order, either way.
+    ## `busy` is the member that stayed busy through the whole schedule (lockplan's
+    ## vBusy), the one verdict the session answers with the holder walk (RFC-0002
+    ## s14); none for any other way out.
     held*: Result[Held, Setback]
     events*: seq[TraceEvent]
+    busy*: Option[int]
 
 proc `=copy`*(dst: var Held; src: Held) {.error.}
   ## Said in words, so the refusal is Held's own and a test can name the hook.
@@ -147,6 +151,7 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
   var lastCause = ownCause("")      # the cause of the latest busy or failed call
   var step = start(n)
   var setbackOut = Setback(kind: sbStopped)
+  var busy = none(int)
   var finished = false
   while not finished:
     if step.kind == sNeed:
@@ -203,6 +208,7 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
         setbackOut = Setback(kind: sbStopped)
       of vBusy:
         setbackOut = lockFailure(opLock, s.members[v.busyVolume].guidPath, lastCause)
+        busy = some(v.busyVolume)
       of vFailed:
         # A lock that failed is a lock failure; a dismount failure leaves every
         # volume held, so the dismount is the one whose index is below the held count.
@@ -210,4 +216,4 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
         setbackOut = lockFailure(op, s.members[v.failedVolume].guidPath, v.failure)
       finished = true
   unlockAll(handles, volumes, on, port, events)
-  LockRun(held: Result[Held, Setback].err(setbackOut), events: events)
+  LockRun(held: Result[Held, Setback].err(setbackOut), events: events, busy: busy)

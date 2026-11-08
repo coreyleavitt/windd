@@ -35,7 +35,7 @@ const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trac
 
 type
   TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault, teSystem,
-                       teLock, teDismount, teVerify, teUpdate, teUnlock
+                       teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders
 
   TraceEvent* = object
     ## One event of the trace, as data. Each arm has its own field names, so a
@@ -66,6 +66,18 @@ type
       updateDisk*: int
     of teUnlock:
       unlockVol*: string
+    of teHolders:
+      ## RFC-0002 s14: the handle-table walk after the lock schedule was exhausted
+      ## busy, once. `found` holders, `uninspectable` processes that refused to be
+      ## opened, `stalled` handles abandoned mid-name, `visited` File handles the
+      ## walk reached and `named` disk files among them. All zero when the table
+      ## could not be read.
+      holdersVol*: string   ## the volume GUID path that stayed busy
+      found*: int
+      uninspectable*: int
+      stalled*: int
+      visited*: int
+      named*: int
 
 func devnumWord(p: Probed): string =
   ## `devnum=` of a device probe: the disk the object is, or sits on; none when
@@ -113,3 +125,7 @@ func render*(ev: TraceEvent): string =
   of teVerify: "verify"
   of teUpdate: "update disk=" & $ev.updateDisk
   of teUnlock: "unlock vol=" & traceValue(ev.unlockVol)
+  of teHolders:
+    "holders vol=" & traceValue(ev.holdersVol) & " found=" & $ev.found &
+      " uninspectable=" & $ev.uninspectable & " stalled=" & $ev.stalled &
+      " visited=" & $ev.visited & " named=" & $ev.named

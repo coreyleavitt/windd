@@ -16,7 +16,12 @@
 ##  3. plan (s4: the too-small refusal, `eofKeep` for a device);
 ##  4. lock and dismount the volume set (s7b), tracing every event it made; a
 ##     volume target's set is the one volume, locked on the write handle itself
-##     (win32lock's lent `LockOn`), so any other handle on it makes the lock fail;
+##     (win32lock's lent `LockOn`), so any other handle on it makes the lock fail.
+##     A set that stayed busy through the whole schedule (lockplan's vBusy) is
+##     answered once with the handle-table walk (s14, holders.nim) over every
+##     member's NT device, traced as `holders`, and its words go into the exit-2
+##     error's hint: the volume, who holds it, who could not be inspected, and
+##     Resource Monitor when the walk has no answer;
 ##  5. enumerate the volumes again by the write handle's device number: for a
 ##     disk, a GUID set other than the confirmed one is `wVolumesChanged`; for a
 ##     volume, the confirmed GUID must still sit at the confirmed extent;
@@ -62,18 +67,19 @@
 ## Seams, nimcall procs as win32lock's `LockPort`: `DeviceOpener` is the write
 ## handle and what is asked of it (open, pin, extent, the disk's pin by number,
 ## the handle itself for the lock, device number, the volumes by number, flush,
-## update, close), `LockPort` is win32lock's own, and `Notice` is the stderr
-## line. `realOpener` opens `\\.\PhysicalDriveN` for the disk of the plan, or
-## `\\?\Volume{G}` for its volume; its handle ops take the endpoint it returned
-## and no other.
+## update, close), `LockPort` is win32lock's own, `HolderWalk` is the
+## handle-table walk (holders.nim's `findHolders` in the product), and `Notice`
+## is the stderr line. `realOpener` opens `\\.\PhysicalDriveN` for the disk of
+## the plan, or `\\?\Volume{G}` for its volume; its handle ops take the endpoint
+## it returned and no other.
 
 include "warnings.inc"
 
-import std/[algorithm, options, strutils]
+import std/[algorithm, options, sequtils, strutils]
 import vendor/results
-import alignedbuf, devdesc, devquery, endpoint, engine, errors, guard, inventory, openplan, operands,
-       output, plan, refusal, setback, spelling, stop, trace, tracewriter, win32, win32device,
-       win32error, win32inventory, win32io, win32lock, win32own
+import alignedbuf, devdesc, devquery, endpoint, engine, errors, guard, holders, holderwords,
+       inventory, openplan, operands, output, plan, refusal, setback, spelling, stop, trace,
+       tracewriter, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
 
 {.push raises: [].}
 
@@ -93,6 +99,12 @@ type
 
   Notice* = proc (line: string) {.nimcall, raises: [].}
     ## Where the one stderr line of the session goes.
+
+  HolderWalk* = proc (devices: openArray[string]; stop: StopSignal;
+                      skipPid: uint32): HoldersReport {.nimcall, raises: [].}
+    ## holders.nim's `findHolders`: the processes holding handles on the NT
+    ## devices, but for `skipPid` (windd's own). Run once, after the lock
+    ## schedule was exhausted busy, and never on any other way out.
 
   DeviceOpener* = object
     ## The write handle and what is asked of it. Proc fields, not closures: a
@@ -205,14 +217,29 @@ func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
 
 # ---- the words -----------------------------------------------------------------
 
+func memberWord*(m: VolumeMember): string =
+  ## What a message calls a member: its drive letter (`E:`), or its GUID path
+  ## when it has none.
+  if m.letter.isSome: m.letter.get & ":" else: m.guidPath
+
 func lockedLine*(s: VolumeSet): string =
-  ## `locked and dismounted E:, F: on disk N`: each member by its drive letter,
-  ## or by its GUID path when it has none. Empty for a set with no member.
+  ## `locked and dismounted E:, F: on disk N`: each member by `memberWord`.
+  ## Empty for a set with no member.
   if s.members.len == 0: return ""
-  var names: seq[string] = @[]
-  for m in s.members:
-    names.add(if m.letter.isSome: m.letter.get & ":" else: m.guidPath)
-  "locked and dismounted " & names.join(", ") & " on disk " & $s.disk
+  "locked and dismounted " & s.members.mapIt(memberWord(it)).join(", ") & " on disk " & $s.disk
+
+func withHolders*(e: WinddError; busy: VolumeMember; r: HoldersReport): WinddError =
+  ## The busy-exhausted lock error with the walk's words as its hint (after the
+  ## code): `locking target \\?\Volume{G}\: Access is denied (error 5); E: is in
+  ## use; held by: pwsh.exe (51000) \Device\HarddiskVolume4\held.bin; ...`.
+  result = e
+  result.hint = inUseWords(memberWord(busy), r)
+
+func holdersEvent*(busy: VolumeMember; r: HoldersReport): TraceEvent =
+  ## The `holders` trace line of the walk's report, for the busy member.
+  TraceEvent(kind: teHolders, holdersVol: busy.guidPath, found: r.holders.len,
+             uninspectable: r.uninspectable.len, stalled: r.stalled, visited: r.visited,
+             named: r.named)
 
 func updateFailedLine*(disk: int; c: Cause): string =
   ## The warning after a good flush whose IOCTL_DISK_UPDATE_PROPERTIES failed
@@ -247,7 +274,7 @@ proc refused(why: Why): Setback =
 
 proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs: Observer;
            stop: StopSignal; tr: Tracer; status: Option[Status]; open: DeviceOpener;
-           locks: LockPort; notice: Notice; alloc: BufAlloc): Result[void, Setback] =
+           locks: LockPort; walk: HolderWalk; notice: Notice; alloc: BufAlloc): Result[void, Setback] =
   ## Steps 2 to 7, each a return on its own way out; the finally in `writeSession`
   ## reads `s` to know what to give back.
   # 2. The pin on the write handle, against the one the guard cleared. A volume
@@ -273,11 +300,23 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   tr.emit TraceEvent(kind: teXfer, size: s.plan.transfer)
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
-  # in its order; a failure or a stop has already given back what it held.
+  # in its order; a failure or a stop has already given back what it held. A set
+  # that stayed busy through the schedule is asked who holds it, once, outside
+  # the schedule's budget: the walk's words become the error's hint, and the
+  # walk is traced. The stop reaches the walk, so a Ctrl+C ends it with what it
+  # has; the exit stays 2, the lock's own.
   let on = if s.volume: LockOn(lent: true, handle: open.handle(s.dst)) else: LockOn(lent: false)
   var run = lockSet(c.clearance.volumes, stop, locks, on)
   for ev in run.events: tr.emit ev
-  if run.held.isErr: return err(run.held.error)
+  if run.held.isErr:
+    var setback = run.held.error
+    if run.busy.isSome and setback.kind == sbFailed:
+      let members = c.clearance.volumes.members
+      let busy = members[run.busy.get]
+      let report = walk(members.mapIt(it.device), stop, uint32(currentProcessId()))
+      tr.emit holdersEvent(busy, report)
+      setback.err = withHolders(setback.err, busy, report)
+    return err(setback)
   s.held = move(run.held.get)
   s.holding = true
 
@@ -331,15 +370,16 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
                    src: Ended[rSrc]; obs: Observer; stop: StopSignal; tr: Tracer;
                    status: Option[Status]; afterFlush: AfterFlush = nil;
                    open: DeviceOpener = realOpener; locks: LockPort = realPort;
-                   notice: Notice = sayErr; alloc: BufAlloc = newAlignedBuf
-                   ): Result[Finished, Setback] =
+                   notice: Notice = sayErr; alloc: BufAlloc = newAlignedBuf;
+                   walk: HolderWalk = findHolders): Result[Finished, Setback] =
   ## The session (the module doc has the steps and the table). `spelling` is
   ## what the user typed for the target, for the errors and the `open` trace
   ## line; `writeThrough` is oflag=sync, which the plan carries and nothing
   ## forces; `status` decides the stderr line; `alloc` is the engine's buffer
-  ## allocator (the seam build's fault allocator, else the real one). An err is
-  ## a setback before the copy: nothing was written. An ok is a copy that was
-  ## entered, however it ended: the outcome, the flush and the update say how.
+  ## allocator (the seam build's fault allocator, else the real one); `walk` is
+  ## the holder walk a busy-exhausted lock is answered with. An err is a setback
+  ## before the copy: nothing was written. An ok is a copy that was entered,
+  ## however it ended: the outcome, the flush and the update say how.
   let dplan = deviceWritePlan(c, writeThrough)
   # A write plan is built from `c`, so its disk is always the confirmed one; the
   # default is unreachable and only keeps the read total.
@@ -350,7 +390,7 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]
   try:
-    early = steps(s, c, req, src, obs, stop, tr, status, open, locks, notice, alloc)
+    early = steps(s, c, req, src, obs, stop, tr, status, open, locks, walk, notice, alloc)
   finally:
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.

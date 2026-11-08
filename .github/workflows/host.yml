@@ -55,10 +55,11 @@ jobs:
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
       # 13 scripts x 300 s (4x the slowest recorded run) = 65 min < the 70 min
-      # step limit: the 12 scripts listed, plus the one RFC-0002 budget still
-      # open: device_contention_e2e (s14). The budget was set at s10 for the
-      # three device-write scripts at once, so adding s12's row moved nothing
-      # and s14's will not either. Output is
+      # step limit: the 13 scripts listed. The budget was set at s10 for the
+      # three device-write scripts at once with one row held open for
+      # device_contention_e2e (s14), so adding s12's row moved nothing and
+      # s14's row (two contended runs of about 15 s of backoff each) closes
+      # the budget without moving it. Output is
       # captured to testresults\transcripts (uploaded even on failure, timeout
       # or cancel) and echoed into this log.
       - name: Host gates
@@ -66,6 +67,7 @@ jobs:
         run: |
           $expected = [ordered]@{
             ci_probe            = 'CI-PROBE token='
+            device_contention_e2e = 'DEVICE-CONTENTION-E2E: PASS'
             device_e2e          = 'DEVICE-E2E: PASS'
             device_guard_e2e    = 'DEVICE-GUARD-E2E: PASS'
             device_write_e2e    = 'DEVICE-WRITE-E2E: PASS'

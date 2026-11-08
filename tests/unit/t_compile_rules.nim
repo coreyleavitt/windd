@@ -77,8 +77,7 @@ const
   # slice that wires the caller removes the entry. An entry names a pending slice, and
   # every other row of the module (own root, unit root, removed, raises, tags, poison)
   # still runs.
-  awaitingCaller = [("holders.nim", "0002 s14b"),       # s14b wires it: devicewrite, after lockSet's busy-exhausted
-                    ("holderwords.nim", "0002 s14b")]   # s14b wires it: the words into vBusy's message
+  awaitingCaller: array[0, (string, string)] = []   # empty since RFC-0002 s14b wired the holder walk into devicewrite
   # The vendored entries of `exempt` are the README's to explain (vendorProblems);
   # the other two are the RFC's: the shell and the entry point.
   vendorDir = "vendor/"

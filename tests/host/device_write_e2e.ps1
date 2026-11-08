@@ -22,7 +22,13 @@
 #        first write); Windows re-read the table in place (the WINDDNEW volume
 #        mounts on the same disk, image.bin reads back, the partition starts
 #        at the image's offset, and the WINDDFIX volume and known.bin are
-#        gone); then, after detach, a byte-exact Read-VhdSlice of the image.
+#        gone); then, after detach, Read-VhdSlice reads the disk back and
+#        every byte a mount cannot touch is asserted equal to the image: the
+#        bytes ahead of the partition (the table), the bytes past its end, and
+#        image.bin's data extents (40 MiB of the 64, at the clusters fsutil
+#        recorded when the image was made). The whole-disk hash is printed,
+#        not asserted: Windows mounted WINDDNEW the moment the table was
+#        re-read, and NTFS rewrites its own metadata on a mount.
 #   s13a the s11 VHD attached again: its WINDDNEW volume written as a VOLUME
 #        target (vol:X, or the GUID path) with a random pattern the size of the
 #        partition, through ptyrun (the wrong token first, whose prompt names
@@ -373,11 +379,15 @@ try {
   # ---------------- s11: the property on a disk with a mounted NTFS volume ----------------
   $tgtBytes = 64MB
   $tgt = New-FormattedVhd -Path $tgtVhd -SizeBytes $tgtBytes
-  $imgKnown = New-Object byte[] 65536
-  for ($i = 0; $i -lt $imgKnown.Length; $i++) { $imgKnown[$i] = [byte](($i * 11 + 5) -band 0xFF) }
+  # image.bin is large (40 MiB of the 61 MiB volume) so that its data extents,
+  # the bytes the readback below can assert after a mount, cover most of the
+  # disk; a random pattern, so no sector of it repeats another.
+  $imgKnown = New-Object byte[] 40MB
+  [Random]::new(1111).NextBytes($imgKnown)
   $img = New-FormattedVhd -Path $imgVhd -SizeBytes $tgtBytes -PartitionOffset 2MB -Label 'WINDDNEW' -KnownFile 'image.bin' -KnownBytes $imgKnown
   Write-Host "s11 target: partition offset $($tgt.PartitionOffset) size $($tgt.PartitionSize), label $($tgt.Label)"
-  Write-Host "s11 image: partition offset $($img.PartitionOffset) size $($img.PartitionSize), label $($img.Label)"
+  Write-Host "s11 image: partition offset $($img.PartitionOffset) size $($img.PartitionSize), label $($img.Label), cluster $($img.ClusterBytes), image.bin in $(@($img.KnownExtents).Count) extent(s)"
+  if (@($img.KnownExtents).Count -eq 0) { throw "s11: fsutil file queryExtents gave no extents for image.bin: $($img.KnownExtentsText -join ' | ')" }
   Vector 's11: the image''s partition offset differs from the target''s' ($img.PartitionOffset -ne $tgt.PartitionOffset) "image=$($img.PartitionOffset) target=$($tgt.PartitionOffset)"
   # The image: the second VHD's raw bytes, which is the file less its footer.
   $image = Read-VhdSlice -Path $imgVhd -Offset 0 -Length $tgtBytes
@@ -522,10 +532,41 @@ try {
   }
 
   # Byte-exact, through the VHD file after detach: the oracle shares nothing
-  # with the disk stack the write went through.
+  # with the disk stack the write went through. The whole disk cannot be
+  # compared: Windows mounted WINDDNEW as soon as windd's update made it
+  # re-read the table, and an NTFS mount writes its own metadata ($LogFile's
+  # restart area, the $Volume record, access times, System Volume Information
+  # on a fresh volume). What a mount can never touch is asserted instead: the
+  # bytes ahead of the partition (the table and the gap), the bytes past the
+  # partition's end, and image.bin's data clusters, whose places fsutil
+  # recorded when the image was made and which NTFS does not move. Together
+  # they are most of the disk; the coverage is printed, the whole-disk hash
+  # too, as a note.
   Dismount-TestVhd -Path $tgtVhd
   $back = Read-VhdSlice -Path $tgtVhd -Offset 0 -Length $tgtBytes
-  Vector 's11: byte-exact readback of the image through Read-VhdSlice after detach' ((Get-Hash $back) -eq $imageHash) "bytes=$($back.Length)"
+  $headLen = [int] $img.PartitionOffset
+  $partEnd = [int] ($img.PartitionOffset + $img.PartitionSize)
+  Vector "s11: byte-exact readback ahead of the partition (the table, bytes 0..$headLen)" `
+    (Test-BytesEqual $back 0 $image 0 $headLen) "bytes=$headLen"
+  Vector "s11: byte-exact readback past the partition's end (bytes $partEnd..$tgtBytes)" `
+    (Test-BytesEqual $back $partEnd $image $partEnd ($tgtBytes - $partEnd)) "bytes=$($tgtBytes - $partEnd)"
+  $extents = @($img.KnownExtents)
+  [long] $covered = 0
+  $extentsInside = $true
+  $extentsEqual = $true
+  foreach ($e in $extents) {
+    if ($e.Offset -lt $img.PartitionOffset -or $e.Offset + $e.Length -gt [uint64] $partEnd) { $extentsInside = $false; continue }
+    if (-not (Test-BytesEqual $back ([int] $e.Offset) $image ([int] $e.Offset) ([int] $e.Length))) { $extentsEqual = $false }
+    $covered += [long] $e.Length
+  }
+  $extentWords = @($extents | ForEach-Object { "$($_.Offset)+$($_.Length)" }) -join ', '
+  Vector "s11: image.bin's data extents lie inside the partition and cover its $($imgKnown.Length) bytes" `
+    ($extents.Count -gt 0 -and $extentsInside -and $covered -ge $imgKnown.Length) "extents=$extentWords fsutil=$($img.KnownExtentsText -join ' | ')"
+  Vector "s11: byte-exact readback of image.bin's data extents ($covered bytes at the clusters the image put them)" `
+    ($extents.Count -gt 0 -and $extentsEqual) "extents=$extentWords"
+  $asserted = $headLen + ($tgtBytes - $partEnd) + $covered
+  Write-Host ("s11 byte-exact coverage: {0} of {1} bytes ({2:P1}); the rest is the file system's own clusters, which the mount rewrote" -f $asserted, $tgtBytes, ($asserted / $tgtBytes))
+  Write-Host ('s11 note: whole-disk hash equal to the image: ' + ((Get-Hash $back) -eq $imageHash) + ' (not asserted: NTFS writes $LogFile, $Volume and System Volume Information when Windows mounts the new volume)')
 
   # ---------------- s13a: a volume target, byte-exact over the whole partition ----------------
   # The s11 target VHD now carries the image's WINDDNEW volume at 2 MiB. It is

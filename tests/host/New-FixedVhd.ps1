@@ -18,7 +18,11 @@
 #                                               (known.bin) with b (a fixed 64 KiB pattern); the
 #                                               defaults give the fixture every gate shares, the
 #                                               parameters a second one that differs from it
-#                                               (RFC-0002 s11's image).
+#                                               (RFC-0002 s11's image). The result also carries
+#                                               ClusterBytes and KnownExtents, the known file's
+#                                               data as absolute byte ranges on the disk (fsutil
+#                                               file queryExtents), for a byte-exact check that
+#                                               survives a mount.
 #   Mount-TestVhd -Path p [-ReadWrite] [-WaitForVolume]
 #       returns [pscustomobject]@{ Number; Volume } where Volume is
 #       @{ Path; DriveLetter } or $null
@@ -315,7 +319,26 @@ function New-FormattedVhd {
     Format-Volume -Partition $part -FileSystem $FileSystem -NewFileSystemLabel $Label -Confirm:$false -Force | Out-Null
     $part = Get-Partition -DiskNumber $n -PartitionNumber $part.PartitionNumber
     if (-not $part.DriveLetter) { throw 'formatted partition has no drive letter' }
-    [IO.File]::WriteAllBytes("$($part.DriveLetter):\$KnownFile", $known)
+    $knownPath = "$($part.DriveLetter):\$KnownFile"
+    [IO.File]::WriteAllBytes($knownPath, $known)
+    # Where the known file's data lies on the disk, as absolute byte ranges:
+    # fsutil's retrieval pointers (FSCTL_GET_RETRIEVAL_POINTERS, one line per
+    # extent, `VCN: 0x.. Clusters: 0x.. LCN: 0x..`) times the cluster size, from
+    # the partition's start. A gate that images this volume onto a disk can
+    # then compare those bytes alone, since a mount rewrites NTFS's own
+    # metadata but never a file's allocated clusters (RFC-0002 s11). Empty when
+    # fsutil printed nothing the pattern reads; the raw text is kept beside it.
+    $clusterBytes = [uint64] (Get-Volume -DriveLetter $part.DriveLetter).AllocationUnitSize
+    $extentText = @(& fsutil.exe file queryExtents $knownPath 2>&1 | ForEach-Object { "$_" })
+    $extents = @()
+    foreach ($l in $extentText) {
+      if ($l -match 'VCN:\s*0x(?<vcn>[0-9a-fA-F]+)\s+Clusters:\s*0x(?<n>[0-9a-fA-F]+)\s+LCN:\s*0x(?<lcn>[0-9a-fA-F]+)') {
+        $extents += [pscustomobject]@{
+          Offset = [uint64] $part.Offset + [Convert]::ToUInt64($Matches.lcn, 16) * $clusterBytes
+          Length = [Convert]::ToUInt64($Matches.n, 16) * $clusterBytes
+        }
+      }
+    }
     [pscustomobject]@{
       Path = (Resolve-FullPath $Path)
       PartitionOffset = [uint64] $part.Offset
@@ -323,6 +346,9 @@ function New-FormattedVhd {
       Label = $Label
       KnownFile = $KnownFile
       KnownBytes = $known
+      ClusterBytes = $clusterBytes
+      KnownExtents = $extents
+      KnownExtentsText = $extentText
     }
   } finally {
     Dismount-TestVhd -Path $Path

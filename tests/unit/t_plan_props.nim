@@ -382,3 +382,85 @@ suite "operand line properties":
       else:
         doAssert r.isOk, "refused an offset at or under 2^62"
         doAssert int64(r.get.copy.srcOff) == skip * (1'i64 shl a))
+
+# ---- boundaries (RFC-0002 s0d) ----------------------------------------------
+# The Z3 spike's complement, enumerated rather than drawn: every corner of the
+# accepted operand space (offsets and count at 0, 2^62 - 1 and 2^62; the
+# smallest and largest unit and window) against endpoint lengths at 0, the
+# 2^62 ceiling, and int64's own top, through the plan and the window arithmetic
+# of its first three windows. On this build's checks an overflow is a Defect
+# (exit 6), so the test's own completion is the claim.
+
+suite "plan boundaries (RFC-0002 s0d)":
+  test "every corner of the operand space plans or refuses, never a defect":
+    const offs = [0'i64, (1'i64 shl 62) - 1, 1'i64 shl 62]
+    const lens = [0'i64, (1'i64 shl 62) - 1, 1'i64 shl 62, high(int64) - 1, high(int64)]
+    const counts = [none(int64), some(0'i64), some(1'i64), some(1'i64 shl 62)]
+    const units = [512, 65536]
+    const windows = [1, int(maxTransferSize)]
+    var cases = 0
+    var planned = 0
+    for so in offs:
+      for dof in offs:
+        for sl in lens:
+          for dl in lens:
+            for c in counts:
+              for su in units:
+                for du in units:
+                  for ts in windows:
+                    for keep in [false, true]:
+                      for resize in [false, true]:
+                        inc cases
+                        let s = info(sl, su, none(int), {cRead})
+                        let d = info(dl, du, none(int),
+                                     if resize: {cRead, cWrite, cResize} else: {cRead, cWrite})
+                        let req = PlanRequest(srcOff: Pos[rSrc](so), dstOff: Pos[rDst](dof),
+                                              count: c, transferSize: TransferSize(ts),
+                                              eof: if keep: eofKeep else: eofTruncate)
+                        let r = plan(req, s, d)
+                        if r.isErr: continue
+                        inc planned
+                        let p = r.get
+                        doAssert p.len >= 0 and p.len <= maxCopyBytes
+                        doAssert windowBytes(p) <= p.transfer
+                        # plan.nim, finalEof: the end after the whole copy; under notrunc
+                        # with nothing to write the target is untouched, whatever dstOff.
+                        let e = int64(finalEof(p, p.len))
+                        if p.eof == eofTruncate or p.len > 0:
+                          doAssert e >= int64(p.dstOff) + p.len
+                        else:
+                          doAssert e == int64(p.oldLen)
+                        discard scheduleNeeds(p)       # the first, second and last windows
+                        var k = 0
+                        for t in transfers(p):
+                          doAssert t.dstSkip + t.payload + t.tailMerge <= t.len
+                          doAssert t.srcSkip + t.payload <= t.srcLen
+                          inc k
+                          if k == 3: break
+    doAssert cases == 3 * 3 * 5 * 5 * 4 * 2 * 2 * 2 * 2 * 2
+    doAssert planned > 0
+
+  test "bs at int64's top and 2^62: the offset product is held, never wrapped":
+    const top = $high(int64)
+    # bs = high(int64): skip=0 is 0 bytes; skip=1 would be high(int64), past 2^62.
+    doAssert parse(["if=a", "of=b", "bs=" & top, "skip=0"]).isOk
+    doAssert parse(["if=a", "of=b", "bs=" & top, "skip=1"]).isErr
+    doAssert parse(["if=a", "of=b", "bs=" & top, "seek=1"]).isErr
+    # bs = 2^62: one block is the ceiling itself, two are past it.
+    let two62 = $(1'i64 shl 62)
+    let one = parse(["if=a", "of=b", "bs=" & two62, "skip=1", "seek=1"])
+    doAssert one.isOk and int64(one.get.copy.srcOff) == 1'i64 shl 62 and
+             int64(one.get.copy.dstOff) == 1'i64 shl 62
+    doAssert parse(["if=a", "of=b", "bs=" & two62, "skip=2"]).isErr
+    # A count whose product passes 2^62 is clamped there, not refused, and a
+    # count of high(int64) blocks of one byte is the same clamp.
+    doAssert parse(["if=a", "of=b", "bs=" & two62, "count=2"]).get.copy.count ==
+             some(1'i64 shl 62)
+    doAssert parse(["if=a", "of=b", "bs=1", "count=" & top]).get.copy.count ==
+             some(1'i64 shl 62)
+    # Every operand at its ceiling at once plans against a source at int64's top.
+    let all = parse(["if=a", "of=b", "bs=1", "skip=" & two62, "seek=" & two62,
+                     "count=" & two62, "conv=notrunc"]).get.copy
+    let p = plan(toPlanRequest(all), info(high(int64), 512, none(int), {cRead}),
+                 info(high(int64), 65536, none(int), {cRead, cWrite, cResize}))
+    doAssert p.isOk and p.get.len == 0      # the source's 2^61 cap lies below skip

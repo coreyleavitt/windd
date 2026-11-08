@@ -27,7 +27,7 @@ body  = "Decided by Corey, 2026-11-02. A nelli coverage-guided target chooses sh
 [[slice]]
 id    = "s0c"
 title = "Differential against GNU dd on ordinary files"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_dd_differential.nim"
 body  = "Decided by Corey, 2026-11-02. The same operands go through windd and GNU dd on temporary files; the output bytes and whether each succeeded are compared. Each difference is a bug or a deviation the docs state. The servercore image has no dd, and Git for Windows ships one on the host and on the windows-2025 runner, so the slice has two halves: a host script that runs both tools and writes the cases and their outcomes to a corpus file, and the container gate, which replays that corpus against windd alone. Off the critical path: after s0a, it runs in its own worktree beside the product slices."
 

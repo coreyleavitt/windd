@@ -54,19 +54,22 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 13 scripts x 300 s (4x the slowest recorded run) = 65 min < the 70 min
-      # step limit: the 13 scripts listed. The budget was set at s10 for the
+      # 14 scripts x 300 s (4x the slowest recorded run) = 70 min < the 75 min
+      # step limit: the 14 scripts listed. The budget was set at s10 for the
       # three device-write scripts at once with one row held open for
       # device_contention_e2e (s14), so adding s12's row moved nothing and
-      # s14's row (two contended runs of about 15 s of backoff each) closes
-      # the budget without moving it. Output is
+      # s14's row (two contended runs of about 15 s of backoff each) closed
+      # the 70 min budget; s0c's dd_differential (320 cases through GNU dd and
+      # windd, about 2 min, unelevated) added a row, so the step limit moved
+      # to 75. Output is
       # captured to testresults\transcripts (uploaded even on failure, timeout
       # or cancel) and echoed into this log.
       - name: Host gates
-        timeout-minutes: 70
+        timeout-minutes: 75
         run: |
           $expected = [ordered]@{
             ci_probe            = 'CI-PROBE token='
+            dd_differential     = 'DD-DIFFERENTIAL: PASS'
             device_contention_e2e = 'DEVICE-CONTENTION-E2E: PASS'
             device_e2e          = 'DEVICE-E2E: PASS'
             device_guard_e2e    = 'DEVICE-GUARD-E2E: PASS'

@@ -1,0 +1,324 @@
+# windd dd differential corpus (RFC-0002 s0c): GNU dd's outcomes, replayed against windd by tests/e2e/t_dd_differential.nim
+# regenerate: pwsh -NoProfile -File tests/host/dd_differential.ps1 -Write -Cases 320 -Seed 1
+# dd: dd (coreutils) 8.32
+# prng-check: size=4096 seed=7 sha1=f6f767672e23c24f3ecd17954e918b4863341863
+id=1	src=70000:1	dst=-	args=ibs=64K obs=1k skip=100 seek=512B	gnu=fail	exit=1	out=-
+id=2	src=1000:2	dst=-	args=bs=100 obs=8K conv=notrunc,fsync status=none	gnu=ok	exit=0	out=1000:2d063bafd34cac44c0e757ca61c3e1ecaac7014f
+id=3	src=65536:3	dst=-	args=count=1 iflag=fullblock	gnu=ok	exit=0	out=512:5046d61cc66910d300e5c51fef7e676fd615db69
+id=4	src=1:4	dst=65536:1004	args=bs=3 seek=512B conv=fdatasync conv=sparse	gnu=fail	exit=1	out=65536:adb1e5a40e62739083c40a9a4b428f073da167e6
+id=5	src=1000:5	dst=1024:1005	args=ibs=1kB obs=1x512 skip=512B seek=10 count=0 conv=notrunc,fsync	gnu=fail	exit=1	out=1024:216a29d757f860fd975e07e596a15e024971bbc8
+id=6	src=1024:6	dst=-	args=skip=10 seek=0 count=2 iflag=fullblock oflag=seek_bytes,sync conv=notrunc,nocreat conv=noerror	gnu=fail	exit=1	out=-
+id=7	src=513:7	dst=1000:1007	args=ibs=1000 obs=1K count=1	gnu=ok	exit=0	out=513:c1c20f8c87b17d14db77cd98967cf0efc363aabe
+id=8	src=8192:8	dst=4095:1008	args=skip=2K count=1 conv=notrunc,nocreat	gnu=ok	exit=0	out=4095:82bee8c4a523088617bb4d7e2d2529a25d1194e6
+id=9	src=8192:9	dst=-	args=ibs=64K obs=100 count=2 iflag=count_bytes conv=notrunc	gnu=ok	exit=0	out=2:4a2e774fedd50af8ff4f535b7e5fbb55a8eafc96
+id=10	src=1024:10	dst=4097:1010	args=ibs=3 obs=64K seek=2 conv=notrunc	gnu=ok	exit=0	out=132096:b04a92bd8676947db8599b3c9bf5fb34736699b3
+id=11	src=8192:11	dst=4095:1011	args=count=3K iflag=count_bytes status=noxfer	gnu=ok	exit=0	out=3072:0db9568d56ab10cff091d2606b7e1d4b52d79b19
+id=12	src=512:12	dst=8192:1012	args=bs=2b obs=7 seek=1 oflag=seek_bytes,sync	gnu=ok	exit=0	out=513:71a0923292e3c48bbb2cb820d722bd33d7f3ac1f
+id=13	src=512:13	dst=512:1013	args=count=1kB conv=ibm	gnu=ok	exit=0	out=512:7dc936b4b52ff6ddc1c0d79153f7c42e470ac5a0
+id=14	src=4096:14	dst=1:1014	args=ibs=100 obs=2b skip=0 seek=0 count=5	gnu=ok	exit=0	out=500:d6a651afcee946fe8bd9887777958814f9f8d02e
+id=15	src=4095:15	dst=4096:1015	args=bs=1KiB obs=1KiB seek=1 conv=notrunc,nocreat status=noxfer	gnu=ok	exit=0	out=5119:67d3324ebaeff238191103e06b3355edd3d15370
+id=16	src=4095:16	dst=511:1016	args=ibs=3 obs=3 skip=1 seek=0 count=2 iflag=count_bytes oflag=sync	gnu=ok	exit=0	out=2:3511e14ceff3b3a5fc72dd46d95b14691279200d
+id=17	src=0:17	dst=-	args=bs=513 seek=512B oflag=seek_bytes,sync	gnu=fail	exit=1	out=-
+id=18	src=3:18	dst=0:1018	args=ibs=1 obs=1K skip=3 seek=2K count=100 conv=notrunc	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=19	src=4095:19	dst=-	args=bs=3 obs=8K oflag=sync	gnu=ok	exit=0	out=4095:48c7ecca43e8cc4d541ae291023bd2bf770507b6
+id=20	src=4095:20	dst=10000:1020	args=bs=513 skip=100	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=21	src=0:21	dst=-	args=bs=1k obs=1k seek=512B count=1k	gnu=fail	exit=1	out=-
+id=22	src=1024:22	dst=-	args=ibs=7 obs=64K skip=10 seek=10	gnu=ok	exit=0	out=656314:b17a73482a383058c8849c539198f9d4bb11bf70
+id=23	src=1:23	dst=1536:1023	args=ibs=3 obs=1 skip=512B conv=excl status=none	gnu=fail	exit=1	out=1536:73c98018316d8530beb842d140f2ae3a8ecbd023
+id=24	src=8192:24	dst=-	args=bs=100 obs=513 count=3K	gnu=ok	exit=0	out=8192:36851500f1173509bc72591f58b09d7728d75a3e
+id=25	src=3:25	dst=1000:1025	args=bs=4K seek=1 oflag=seek_bytes conv=notrunc,nocreat	gnu=ok	exit=0	out=1000:bc7605e1b36deefdc927ba8a439252b3168849e5
+id=26	src=1536:26	dst=4095:1026	args=skip=0 seek=100 conv=nocreat	gnu=ok	exit=0	out=52736:515806fc1a44526997b71709a4194568872aac3e
+id=27	src=513:27	dst=-	args=seek=1k oflag=seek_bytes,sync conv=fdatasync status=progress	gnu=ok	exit=0	out=1537:d6c3f675ddd712625e02dfda2b037862a0b04c58
+id=28	src=512:28	dst=-	args=skip=1 seek=3 count=1k iflag=count_bytes oflag=seek_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=29	src=4097:29	dst=4096:1029	args=bs=1000 skip=0 seek=1k count=3K iflag=count_bytes,fullblock oflag=sync conv=excl	gnu=fail	exit=1	out=4096:527feb7be2f5a213e2e2168b357f592c9d22ce10
+id=30	src=4096:30	dst=-	args=bs=1K seek=10 count=100 iflag=count_bytes oflag=sync conv=unblock	gnu=ok	exit=0	out=10340:34c1efdf5e2e8f4a3ff7d466411eada73f0bdbe2
+id=31	src=4097:31	dst=512:1031	args=ibs=1 obs=513 seek=100 count=1k iflag=count_bytes oflag=seek_bytes status=noxfer	gnu=ok	exit=0	out=1124:774def9d26fd6affc4dc4ec6ee2ff4cbb50aa665
+id=32	src=65536:32	dst=-	args=bs=64K obs=3	gnu=ok	exit=0	out=65536:72e8fb88b8e0085305abafe440c125f71e5e8ad1
+id=33	src=10000:33	dst=-	args=ibs=1kB obs=512 seek=2K count=100 iflag=count_bytes conv=ebcdic status=noxfer	gnu=ok	exit=0	out=1048676:3761fb9b5fdac5be4f0e4b2584c52969e8cdbb5d
+id=34	src=3:34	dst=-	args=ibs=3 obs=1 seek=10 conv=fsync	gnu=ok	exit=0	out=13:bd41ba8813f0f808b3e8299e1c44015a42c56797
+id=35	src=70000:35	dst=-	args=skip=10	gnu=ok	exit=0	out=64880:1e375532b992eecbc76261f93c77e48e5a230589
+id=36	src=1:36	dst=-	args=ibs=2b obs=1 seek=100 count=5 oflag=seek_bytes conv=sparse status=none	gnu=ok	exit=0	out=101:6c66ad07596189db054b48a8f9b5f38c573b086d
+id=37	src=1:37	dst=65536:1037	args=skip=10 seek=0 iflag=fullblock oflag=seek_bytes status=none	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=38	src=1024:38	dst=1536:1038	args=oflag=dsync conv=notrunc,fsync	gnu=ok	exit=0	out=1536:354ce6f6646598618fa9a8ab98382170d0375f2c
+id=39	src=3:39	dst=-	args=bs=3 conv=nocreat	gnu=fail	exit=1	out=-
+id=40	src=4096:40	dst=3:1040	args=bs=1000 skip=3 seek=10 oflag=seek_bytes conv=notrunc status=noxfer	gnu=ok	exit=0	out=1106:814890d7cf64773dbb1ba649bb666f7216188723
+id=41	src=511:41	dst=3:1041	args=bs=7 skip=1k seek=1k count=0 iflag=count_bytes,fullblock	gnu=ok	exit=0	out=7168:978d04ace1e8f679df74e50ad1d9e4e994f4e666
+id=42	src=10000:42	dst=10000:1042	args=bs=512 skip=1kB count=5	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=43	src=65536:43	dst=-	args=ibs=512 obs=1kB seek=10 conv=notrunc,nocreat conv=noerror	gnu=fail	exit=1	out=-
+id=44	src=1024:44	dst=-	args=bs=1000 conv=fsync	gnu=ok	exit=0	out=1024:d91a82958a3655513867bd200eed8758f3b9b152
+id=45	src=513:45	dst=8192:1045	args=bs=512 obs=8K count=0 oflag=dsync conv=fdatasync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=46	src=-	dst=513:1046	args=seek=2 status=noxfer	gnu=fail	exit=1	out=513:dd9685e50da380887390f2738dd0db1861c77f96
+id=47	src=1024:47	dst=-	args=bs=1x512 obs=7 skip=1 seek=1k oflag=seek_bytes,dsync	gnu=ok	exit=0	out=1536:87692cee1e761bddc59c8ac0bc0a21849079d19d
+id=48	src=0:48	dst=-	args=bs=100 obs=1 seek=100 iflag=fullblock conv=notrunc,fsync status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=49	src=513:49	dst=1000:1049	args=ibs=1x512 obs=1KiB skip=2 seek=2 count=2 iflag=count_bytes status=progress	gnu=ok	exit=0	out=2048:64f9571ad0e8a4267a82bf973569923075bf01a3
+id=50	src=4096:50	dst=1024:1050	args=bs=1K obs=512 skip=1k seek=100 count=3K conv=notrunc,nocreat status=none	gnu=ok	exit=0	out=1024:2aaaa1407279e0d421138954b980542488b87f0a
+id=51	src=65536:51	dst=70000:1051	args=bs=1x512 skip=0 seek=100 conv=excl status=noxfer	gnu=fail	exit=1	out=70000:f10227b5032e9bba665d86e265952f4403bcadae
+id=52	src=1:52	dst=511:1052	args=bs=512 obs=7 skip=512B count=1kB iflag=fullblock conv=lcase	gnu=fail	exit=1	out=511:b269304fa5ed0ca7705866611be504abe03590d1
+id=53	src=70000:53	dst=-	args=bs=8K obs=2b skip=512B count=100 iflag=count_bytes	gnu=fail	exit=1	out=-
+id=54	src=1024:54	dst=8192:1054	args=bs=8K obs=1k seek=2K oflag=seek_bytes conv=notrunc	gnu=ok	exit=0	out=8192:95054e015dda8f1abc927aa5e6a8a41f2b78cefc
+id=55	src=70000:55	dst=-	args=bs=512 skip=3 seek=1k oflag=seek_bytes	gnu=ok	exit=0	out=69488:245ff038af0595f06e9277502c0a8665edfce551
+id=56	src=513:56	dst=-	args=bs=512 obs=2b seek=2 count=0 oflag=seek_bytes status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=57	src=4097:57	dst=1536:1057	args=ibs=7 obs=64K seek=1kB iflag=fullblock oflag=dsync status=noxfer	gnu=ok	exit=0	out=65540097:f749f7418a8f19c3849011c4461249ed0578988d
+id=58	src=10000:58	dst=-	args=bs=1K obs=1 iflag=fullblock conv=notrunc conv=lcase status=progress	gnu=ok	exit=0	out=10000:6830e87537600f5dd95074efcf4b6e053725e36b
+id=59	src=4095:59	dst=512:1059	args=seek=0 conv=fsync conv=sparse status=progress	gnu=ok	exit=0	out=4095:f56a50a551d49d011d4e290eebb0320f4f5211bb
+id=60	src=8192:60	dst=-	args=bs=512 count=5 conv=fsync status=noxfer	gnu=ok	exit=0	out=2560:c415748e0cdb5a58ca8e23bc101ec9dae328bfc8
+id=61	src=1000:61	dst=4097:1061	args=bs=2b	gnu=ok	exit=0	out=1000:016e392e2eed722b6cf836cea0648d7139fd6efc
+id=62	src=1024:62	dst=8192:1062	args=bs=1 skip=2K	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=63	src=4097:63	dst=-	args=skip=2K seek=0 count=3K oflag=seek_bytes,dsync conv=notrunc,nocreat	gnu=fail	exit=1	out=-
+id=64	src=0:64	dst=65536:1064	args=skip=0 iflag=fullblock	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=65	src=4095:65	dst=-	args=ibs=1x512 obs=4K skip=1kB iflag=skip_bytes conv=nocreat status=none	gnu=fail	exit=1	out=-
+id=66	src=4096:66	dst=-	args=bs=3 obs=1K count=1 conv=notrunc,nocreat	gnu=fail	exit=1	out=-
+id=67	src=65536:67	dst=-	args=bs=1k obs=100 skip=1kB seek=1k count=5 oflag=seek_bytes	gnu=ok	exit=0	out=1024:60cacbf3d72e1e7834203da608037b1bf83b40e8
+id=68	src=512:68	dst=4097:1068	args=bs=3 obs=1x512 skip=2 seek=512B count=0 iflag=skip_bytes,count_bytes status=noxfer	gnu=fail	exit=1	out=4097:2505a833bb98009f206a67c6e89092c3ed81bbdd
+id=69	src=10000:69	dst=4097:1069	args=ibs=2b obs=2b skip=0 count=1kB iflag=count_bytes,fullblock	gnu=ok	exit=0	out=1000:c0087b080b0daeb3876857646788ff3b84e089a1
+id=70	src=8192:70	dst=-	args=ibs=3 obs=513 count=5 iflag=count_bytes oflag=sync status=progress	gnu=ok	exit=0	out=5:557ae1b8b34655069c8884685e1af79566b31406
+id=71	src=0:71	dst=-	args=bs=512 obs=3 seek=0 status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=72	src=65536:72	dst=-	args=bs=8K seek=0 oflag=seek_bytes	gnu=ok	exit=0	out=65536:47aa2d14c07ef2a1e29949e5425df194dbe9753d
+id=73	src=4095:73	dst=-	args=seek=1k count=5	gnu=ok	exit=0	out=526848:db2cd4ddbc227865fc7e8594f18014758755816c
+id=74	src=1536:74	dst=-	args=bs=1KiB obs=3 skip=2 conv=excl status=none	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=75	src=511:75	dst=10000:1075	args=ibs=513 obs=1x512 seek=1k iflag=fullblock	gnu=ok	exit=0	out=524799:0f80ea146ad32dede281ab07a27c321d5e4702fb
+id=76	src=1536:76	dst=1:1076	args=skip=1kB seek=1kB iflag=skip_bytes	gnu=ok	exit=0	out=512536:f05459b2417eb263113e9929babce3a2705365c9
+id=77	src=4095:77	dst=4096:1077	args=bs=1K seek=1kB count=1kB oflag=sync	gnu=ok	exit=0	out=1028095:734cce11320258fff4df64e2978388d0c858a6cf
+id=78	src=511:78	dst=1:1078	args=conv=fdatasync	gnu=ok	exit=0	out=511:1b2969554eaf5ec773bd6e3d857840cb5336b7f8
+id=79	src=0:79	dst=8192:1079	args=bs=100 obs=7 skip=10 iflag=skip_bytes conv=excl status=none	gnu=fail	exit=1	out=8192:84d80ff3d7ad25b112629fb2e474ea7876f3ee00
+id=80	src=513:80	dst=-	args=bs=1000 obs=512 seek=512B	gnu=fail	exit=1	out=-
+id=81	src=4095:81	dst=4096:1081	args=bs=2b obs=1k seek=512B count=0 iflag=count_bytes oflag=dsync	gnu=fail	exit=1	out=4096:587bf85e7688965e315236716391b0d3b12b1deb
+id=82	src=512:82	dst=3:1082	args=bs=1000 obs=3 skip=2 seek=1 count=5 iflag=fullblock oflag=seek_bytes conv=notrunc status=noxfer	gnu=ok	exit=0	out=3:7bbf64ed05a511e070353f2676d451d7ab0ede38
+id=83	src=1:83	dst=513:1083	args=bs=1KiB obs=1x512 skip=1kB	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=84	src=513:84	dst=8192:1084	args=bs=513 obs=1KiB skip=0 count=1k	gnu=ok	exit=0	out=513:15e202fde1b46cc18daa8084e29f8df7c696d711
+id=85	src=1024:85	dst=0:1085	args=bs=512 obs=1kB seek=2K	gnu=ok	exit=0	out=1049600:64a64b1f78362c1f15f8c8f1d1074c07d70f9061
+id=86	src=3:86	dst=1024:1086	args=ibs=3 obs=1 skip=100 conv=fdatasync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=87	src=1:87	dst=4097:1087	args=bs=1k skip=2K count=1kB iflag=skip_bytes,fullblock conv=fsync conv=ibm	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=88	src=1000:88	dst=-	args=skip=1 status=none	gnu=ok	exit=0	out=488:c5a0b00a223256e02d58747f30d03e78ea7aaa3e
+id=89	src=1536:89	dst=-	args=skip=2 conv=notrunc	gnu=ok	exit=0	out=512:732a01fe468289a9a2232313d88727fe5d83ecac
+id=90	src=1024:90	dst=-	args=ibs=3 obs=100 skip=512B seek=1k iflag=skip_bytes conv=lcase	gnu=fail	exit=1	out=-
+id=91	src=70000:91	dst=1024:1091	args=bs=1000 obs=1k skip=512B count=100 conv=fsync	gnu=fail	exit=1	out=1024:124137d5d3fc1f0561f7fc2d61386d70cd331ed4
+id=92	src=1024:92	dst=4095:1092	args=ibs=1k obs=1000 count=3K iflag=count_bytes	gnu=ok	exit=0	out=1024:993211053f30e0613eff4259b63361f039e0fb1c
+id=93	src=8192:93	dst=-	args=skip=1k seek=0 oflag=seek_bytes,sync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=94	src=511:94	dst=-	args=bs=1kB obs=1 skip=10 seek=512B oflag=seek_bytes conv=notrunc,nocreat status=noxfer	gnu=fail	exit=1	out=-
+id=95	src=513:95	dst=-	args=bs=1 skip=3 count=5 iflag=skip_bytes	gnu=ok	exit=0	out=5:dfc09b2d0e7e4a198eedb5f5bc7be63326eda4d4
+id=96	src=3:96	dst=3:1096	args=bs=1kB obs=64K	gnu=ok	exit=0	out=3:266676b9627d85db750a1602441ca50298ed0eca
+id=97	src=513:97	dst=8192:1097	args=seek=0 count=100 iflag=count_bytes,fullblock oflag=seek_bytes conv=excl conv=ascii	gnu=fail	exit=1	out=8192:8c90eef6ec2adf6b2aae9518569104bda37fb7fd
+id=98	src=0:98	dst=511:1098	args=bs=1	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=99	src=3:99	dst=-	args=bs=1 obs=3 skip=2K seek=100 count=0 iflag=count_bytes oflag=seek_bytes	gnu=ok	exit=0	out=100:ed4a77d1b56a118938788fc53037759b6c501e3d
+id=100	src=513:100	dst=1024:1100	args=bs=2b obs=1KiB skip=512B seek=2K conv=noerror	gnu=fail	exit=1	out=1024:fd51eb2f5398319495e2ba1fae46148c1ac98a57
+id=101	src=10000:101	dst=-	args=ibs=513 obs=100 skip=0 conv=ibm	gnu=ok	exit=0	out=10000:5e9c998824fa73f17cc2cc2e25eda3c73f65eff3
+id=102	src=1536:102	dst=-	args=ibs=3 obs=8K skip=3 count=5 iflag=count_bytes	gnu=ok	exit=0	out=5:c27824814867bf5a2afe196effa8cacb277d911b
+id=103	src=65536:103	dst=1:1103	args=skip=10 seek=1k count=1kB iflag=skip_bytes,count_bytes	gnu=ok	exit=0	out=525288:67bac0fcfb28b6f2de428058aa9d7af47b295238
+id=104	src=10000:104	dst=-	args=ibs=3 obs=1kB skip=2 seek=0 oflag=sync	gnu=ok	exit=0	out=9994:08e088bafba078f0a9f09246b7c01ae962252454
+id=105	src=3:105	dst=-	args=ibs=2b obs=64K skip=1kB iflag=skip_bytes conv=fsync status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=106	src=1024:106	dst=1024:1106	args=seek=0 oflag=seek_bytes,sync status=none	gnu=ok	exit=0	out=1024:7cb8b6eb55faacc27f46fda5c6ad8e528f75d2a4
+id=107	src=70000:107	dst=-	args=bs=64K obs=8K skip=2 status=noxfer	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=108	src=8192:108	dst=4095:1108	args=ibs=1000 obs=4K skip=1 status=noxfer	gnu=ok	exit=0	out=7192:590ea3cbf4a5eeb7d72bc8c8ae89a4019e32d57c
+id=109	src=513:109	dst=-	args=ibs=3 obs=1K skip=2K conv=fsync conv=ibm	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=110	src=8192:110	dst=3:1110	args=bs=7 oflag=sync	gnu=ok	exit=0	out=8192:86955e1765098870c0d1fe51fe6890ae2bf30c46
+id=111	src=8192:111	dst=1536:1111	args=seek=1 status=progress	gnu=ok	exit=0	out=8704:29d12ec55be8991a864da802c7dd5472f8090b8e
+id=112	src=65536:112	dst=4095:1112	args=skip=2 conv=nocreat conv=ibm	gnu=ok	exit=0	out=64512:df057edecb0da7f758e90d7fab550ec3d2c5527d
+id=113	src=70000:113	dst=1:1113	args=oflag=dsync conv=noerror status=noxfer	gnu=ok	exit=0	out=70000:50c67ee1cc754317e3e95fd1a30a7866253229d2
+id=114	src=65536:114	dst=4095:1114	args=seek=1kB oflag=seek_bytes conv=nocreat conv=unblock status=none	gnu=ok	exit=0	out=66536:7119ff82f98ce12ae4e2fc257655ce47b557242e
+id=115	src=4096:115	dst=3:1115	args=ibs=2b obs=1 conv=fsync conv=lcase status=noxfer	gnu=ok	exit=0	out=4096:2e54ccfd7b25525ec3af7b356c3eadfdcabce3e7
+id=116	src=65536:116	dst=3:1116	args=ibs=1k obs=1kB count=0 iflag=count_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=117	src=0:117	dst=4097:1117	args=count=3K conv=excl status=progress	gnu=fail	exit=1	out=4097:a3dd52d7461ea2d82c919885f2bcb84c89b6c7b3
+id=118	src=1536:118	dst=1024:1118	args=bs=3 seek=2 count=0 iflag=count_bytes	gnu=ok	exit=0	out=6:bb060fdbb8e58cff9d51b9dcd06ce2caf9052397
+id=119	src=65536:119	dst=-	args=bs=64K skip=2 seek=100 count=1 conv=notrunc	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=120	src=1536:120	dst=8192:1120	args=bs=512 obs=4K skip=1 count=3K	gnu=ok	exit=0	out=1024:89a3341c83cf98a62c104d4575068f1dc4dd77c8
+id=121	src=0:121	dst=-	args=count=1 conv=nocreat	gnu=fail	exit=1	out=-
+id=122	src=4096:122	dst=1000:1122	args=bs=1x512 seek=0 conv=noerror	gnu=ok	exit=0	out=4096:7b9292f9d643663b0a953497aca25f7260333840
+id=123	src=511:123	dst=-	args=bs=1000 seek=100 count=0 conv=notrunc,fsync status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=124	src=1000:124	dst=-	args=skip=2 count=2 iflag=skip_bytes,count_bytes conv=notrunc,nocreat	gnu=fail	exit=1	out=-
+id=125	src=4095:125	dst=-	args=bs=4K obs=1K skip=1kB count=1kB conv=sync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=126	src=1536:126	dst=-	args=bs=4K obs=100 conv=notrunc	gnu=ok	exit=0	out=1536:ed286bd0bc82d82dcc8a7d33f2d595edbe52b06b
+id=127	src=65536:127	dst=-	args=bs=2b count=1 conv=nocreat	gnu=fail	exit=1	out=-
+id=128	src=70000:128	dst=-	args=bs=3 obs=7 seek=2 count=1kB iflag=count_bytes conv=excl	gnu=ok	exit=0	out=1006:46ef8c5577d6b370d9c05db4d7be4627b21e1207
+id=129	src=10000:129	dst=-	args=count=0 iflag=count_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=130	src=513:130	dst=70000:1130	args=ibs=512 obs=64K seek=10 count=1 iflag=count_bytes conv=notrunc	gnu=ok	exit=0	out=655361:af64a55047f53fae6ab010ad1f083f9c47f3314e
+id=131	src=1:131	dst=65536:1131	args=skip=10 conv=fsync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=132	src=4097:132	dst=511:1132	args=bs=1 skip=2 count=3K iflag=skip_bytes conv=excl conv=sync	gnu=fail	exit=1	out=511:cb470a58bd5c3c86161f499502d2218ae405802f
+id=133	src=1536:133	dst=65536:1133	args=bs=513 status=none	gnu=ok	exit=0	out=1536:cc0755ea571e9e6248dd511d0a21ef62bf3319eb
+id=134	src=0:134	dst=-	args=bs=1000 obs=1KiB seek=1kB count=1kB conv=notrunc,nocreat conv=swab	gnu=fail	exit=1	out=-
+id=135	src=1:135	dst=-	args=bs=8K obs=2b iflag=fullblock status=noxfer	gnu=ok	exit=0	out=1:7a38d8cbd20d9932ba948efaa364bb62651d5ad4
+id=136	src=1000:136	dst=-	args=bs=1x512 obs=100 skip=2K seek=3 iflag=skip_bytes oflag=dsync conv=notrunc,fsync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=137	src=4097:137	dst=-	args=bs=513 skip=100 conv=swab	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=138	src=1000:138	dst=8192:1138	args=ibs=512 obs=513 count=1k conv=fdatasync status=progress	gnu=ok	exit=0	out=1000:5cbb5353a6d791fec5cdca242bc7243ca03cd059
+id=139	src=513:139	dst=-	args=bs=1x512 skip=512B conv=excl	gnu=fail	exit=1	out=-
+id=140	src=65536:140	dst=-	args=skip=1k conv=notrunc status=noxfer	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=141	src=1536:141	dst=4096:1141	args=bs=64K skip=100 count=100 iflag=skip_bytes conv=nocreat	gnu=ok	exit=0	out=1436:ced920837b770712e23f4412d206c6a41eb24ced
+id=142	src=4096:142	dst=-	args=bs=1k seek=1kB oflag=seek_bytes	gnu=ok	exit=0	out=5096:c2ecf7294b3300e3c71685249dc9cb3da19f7c30
+id=143	src=3:143	dst=1024:1143	args=bs=1 obs=1K skip=100 count=2 iflag=count_bytes,fullblock	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=144	src=65536:144	dst=4095:1144	args=skip=512B seek=512B count=100 iflag=count_bytes conv=excl	gnu=fail	exit=1	out=4095:2b2ff575542052786fd840c715364294225fbdee
+id=145	src=1000:145	dst=3:1145	args=ibs=4K obs=512 seek=512B count=5	gnu=fail	exit=1	out=3:20ab69f59bffc2bcd499dcee14d89b6f04a04ae2
+id=146	src=512:146	dst=-	args=skip=1kB seek=3 conv=notrunc	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=147	src=511:147	dst=-	args=ibs=7 obs=8K skip=10 count=1 iflag=skip_bytes conv=noerror status=progress	gnu=ok	exit=0	out=7:9e14142815ea7a40b07b61be0e880a93509348e5
+id=148	src=1000:148	dst=0:1148	args=bs=1k obs=100 skip=512B seek=10 count=0 iflag=skip_bytes conv=notrunc,fsync conv=ucase	gnu=fail	exit=1	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=149	src=1000:149	dst=70000:1149	args=bs=1000 obs=1kB seek=2K count=1k conv=sync	gnu=ok	exit=0	out=2049000:8564c289ad4e602732eab46385097a2de9e43b73
+id=150	src=65536:150	dst=4095:1150	args=bs=513 skip=1k seek=10 conv=notrunc	gnu=ok	exit=0	out=4095:4361f56f0b74a4d66742962cd283f1930d1f2b3d
+id=151	src=1000:151	dst=65536:1151	args=count=100 status=none	gnu=ok	exit=0	out=1000:da068c6b443ff460095a1b9bb08b2e7970ffbeea
+id=152	src=1024:152	dst=511:1152	args=bs=4K obs=1x512 skip=1kB seek=1k conv=excl	gnu=fail	exit=1	out=511:ed406d7c05f7b6dff9a944ab78e4c59be0a69096
+id=153	src=4097:153	dst=-	args=bs=100 skip=512B seek=1k iflag=fullblock oflag=sync conv=notrunc,fsync status=noxfer	gnu=fail	exit=1	out=-
+id=154	src=0:154	dst=512:1154	args=bs=2b seek=100 count=2 conv=nocreat	gnu=ok	exit=0	out=102400:7cee4e653eff83dc4126cd74f5d5d69eb9fb04da
+id=155	src=4097:155	dst=4096:1155	args=skip=1k seek=0 iflag=skip_bytes status=none	gnu=ok	exit=0	out=3073:b0fccf3d5a204cf8650e832883006de303a7c220
+id=156	src=70000:156	dst=-	args=conv=fdatasync	gnu=ok	exit=0	out=70000:afe31e5a806838b610784b0c6f7468c83ce0ce89
+id=157	src=70000:157	dst=513:1157	args=seek=512B count=0 status=none	gnu=fail	exit=1	out=513:de4c221605ed445ae9bfe60a832a05f1058c08aa
+id=158	src=1000:158	dst=513:1158	args=ibs=100 obs=2b skip=10 conv=ebcdic status=none	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=159	src=10000:159	dst=1024:1159	args=skip=1 count=1k iflag=count_bytes	gnu=ok	exit=0	out=1024:b29ebcc55dc1eb6bba6b264f709dae02a605864d
+id=160	src=3:160	dst=1024:1160	args=count=1 status=none	gnu=ok	exit=0	out=3:1fe6dcc92c39660ac6d219297d6810568ac7c684
+id=161	src=0:161	dst=512:1161	args=bs=1x512 obs=513 skip=1 iflag=skip_bytes,fullblock conv=notrunc status=none	gnu=ok	exit=0	out=512:b8deb5318dd5ab725fb960bad484a56e16162c5e
+id=162	src=65536:162	dst=-	args=bs=512 obs=8K skip=1kB seek=0 count=5	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=163	src=512:163	dst=-	args=bs=3 skip=100 iflag=skip_bytes	gnu=ok	exit=0	out=412:eb9a0015ca911afef427368263319c4c4fcddbb9
+id=164	src=0:164	dst=513:1164	args=bs=513 skip=2K seek=3 count=3K oflag=sync conv=fdatasync conv=noerror,sync	gnu=ok	exit=0	out=1539:f46fa54d75152beafb336e6ea8760c108cd5ae98
+id=165	src=1:165	dst=-	args=ibs=1x512 obs=512 skip=2K seek=1kB iflag=skip_bytes conv=ascii	gnu=ok	exit=0	out=512000:51050a66fd9170c94d3fbc9c4f60da8e6715b482
+id=166	src=511:166	dst=8192:1166	args=bs=512 oflag=dsync conv=notrunc status=noxfer	gnu=ok	exit=0	out=8192:cd1075e720eab609cf11ee3236765ee1c0068066
+id=167	src=10000:167	dst=10000:1167	args=ibs=1K obs=100 skip=2 iflag=skip_bytes,fullblock oflag=dsync conv=notrunc,fsync	gnu=ok	exit=0	out=10000:e336b0d587971e2d863d84abdbdfcf103bba6124
+id=168	src=4096:168	dst=511:1168	args=bs=64K seek=100 count=5	gnu=ok	exit=0	out=6557696:b56356791986eb8aa3b2db1b414e1fab76a8b9fd
+id=169	src=1024:169	dst=-	args=bs=8K skip=3 conv=notrunc	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=170	src=65536:170	dst=-	args=ibs=7 obs=513 seek=10 count=3K oflag=seek_bytes conv=notrunc,fsync status=none	gnu=ok	exit=0	out=21514:b21aebfd2f77f81854f923faae8e8d5615c9f3e6
+id=171	src=65536:171	dst=512:1171	args=ibs=1000 obs=1k seek=10 oflag=seek_bytes status=none	gnu=ok	exit=0	out=65546:a781f632dcf321f8d8e603d13cea37ece6391896
+id=172	src=4097:172	dst=70000:1172	args=bs=513 obs=100 skip=2K seek=1kB count=5 oflag=seek_bytes conv=swab	gnu=ok	exit=0	out=1000:eec803ebc55a8f5987794bc6fda7ed6659ff298e
+id=173	src=511:173	dst=10000:1173	args=bs=7 seek=2K count=100 iflag=fullblock oflag=sync	gnu=ok	exit=0	out=14847:d4009fd4c318e8bf86d95ead2bb95953199b74e2
+id=174	src=1:174	dst=-	args=bs=1K skip=1k seek=100 count=3K iflag=count_bytes conv=notrunc,fsync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=175	src=3:175	dst=511:1175	args=bs=2b obs=1kB count=2 conv=notrunc,nocreat	gnu=ok	exit=0	out=511:b5529fdbe075b3e00aa8b8847779da3ced454d3c
+id=176	src=70000:176	dst=4096:1176	args=skip=1 count=1kB iflag=count_bytes	gnu=ok	exit=0	out=1000:80666bf22840d7dd1db5255194a5ae505065d553
+id=177	src=0:177	dst=4095:1177	args=ibs=2b obs=7 skip=2 seek=2 oflag=seek_bytes,sync conv=noerror	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=178	src=511:178	dst=1536:1178	args=skip=10 iflag=fullblock conv=notrunc oflag=append	gnu=ok	exit=0	out=1536:b991a49044995f03f22bde561f36df63d21102fa
+id=179	src=10000:179	dst=4096:1179	args=ibs=1000 obs=7 skip=1k seek=2 count=2 iflag=skip_bytes conv=notrunc conv=sync	gnu=ok	exit=0	out=4096:44b20ba1811acb11491e65c7a0c705d34418ae90
+id=180	src=-	dst=1536:1180	args=bs=1 obs=1 seek=2K oflag=sync conv=notrunc,fsync status=noxfer	gnu=fail	exit=1	out=1536:8e99526c0274550da2979bccc6dc7504f02366c6
+id=181	src=3:181	dst=-	args=bs=1kB skip=1	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=182	src=4095:182	dst=-	args=bs=512 obs=100 conv=notrunc,nocreat	gnu=fail	exit=1	out=-
+id=183	src=0:183	dst=-	args=bs=3 seek=1kB count=0 conv=notrunc,nocreat conv=ibm	gnu=fail	exit=1	out=-
+id=184	src=1536:184	dst=-	args=bs=7 skip=3 count=1k oflag=dsync status=noxfer	gnu=ok	exit=0	out=1515:0f1b367e4e1f68070d189cb74bdb587e62d6841d
+id=185	src=4097:185	dst=0:1185	args=bs=1000 skip=1 status=noxfer	gnu=ok	exit=0	out=3097:0b134cc87bcd84152fa563a311562a72dcdd4bc7
+id=186	src=512:186	dst=4095:1186	args=bs=7 skip=0 count=0	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=187	src=65536:187	dst=0:1187	args=bs=1000 skip=3 seek=2 count=1kB oflag=seek_bytes conv=noerror,sync	gnu=ok	exit=0	out=63002:181f53a35cd8b941befd3b983372ec8bde80c9bd
+id=188	src=70000:188	dst=1024:1188	args=ibs=100 obs=1k seek=1 count=2 iflag=count_bytes conv=notrunc,nocreat	gnu=ok	exit=0	out=1026:e8b182f410e1500f3f9a9a00d0d0f9e800a665b8
+id=189	src=511:189	dst=-	args=skip=1 conv=notrunc	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=190	src=70000:190	dst=-	args=bs=1k obs=1x512 seek=1k count=1kB conv=notrunc,nocreat status=none	gnu=fail	exit=1	out=-
+id=191	src=10000:191	dst=1536:1191	args=ibs=1k obs=100 count=1kB iflag=count_bytes status=progress	gnu=ok	exit=0	out=1000:a18fe2c31b60d81a242c5ee084ed21b9e41207e8
+id=192	src=1024:192	dst=-	args=bs=513 obs=1000 skip=2K status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=193	src=0:193	dst=1024:1193	args=bs=1 count=2 iflag=count_bytes conv=notrunc,fsync	gnu=ok	exit=0	out=1024:f61b907a844bb554afe5114eb1f04a513d5aed25
+id=194	src=511:194	dst=70000:1194	args=bs=3 obs=100 count=5 oflag=dsync	gnu=ok	exit=0	out=15:8196af333cb5e8f1152ed0c199e6537d79e606f6
+id=195	src=10000:195	dst=-	args=bs=3 obs=1KiB skip=10 iflag=skip_bytes conv=notrunc	gnu=ok	exit=0	out=9990:0d1c62f3252986d730d427c3e3e285fd3766d1df
+id=196	src=512:196	dst=3:1196	args=bs=64K obs=512 skip=100 seek=3	gnu=ok	exit=0	out=196608:c5b1b28ef1b49209b2d2f7c60f681c47cae3ea2e
+id=197	src=0:197	dst=1:1197	args=bs=64K obs=1 skip=10 seek=3 count=0 iflag=count_bytes conv=notrunc,fsync	gnu=ok	exit=0	out=1:7fd88c329b63b57572a0032cf14e3e9ec861ce5f
+id=198	src=4096:198	dst=1024:1198	args=bs=1k skip=1kB seek=0	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=199	src=1000:199	dst=513:1199	args=ibs=513 obs=512 skip=10	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=200	src=512:200	dst=-	args=bs=1KiB obs=100 count=5 conv=notrunc	gnu=ok	exit=0	out=512:8e2a699957fe6a3b5ab24ce3402072629add2bbd
+id=201	src=8192:201	dst=511:1201	args=ibs=7 obs=512 seek=1 count=100 iflag=count_bytes	gnu=ok	exit=0	out=612:3688668549ac4c06894d8c193517ec1e2c5dc599
+id=202	src=0:202	dst=1024:1202	args=bs=1000 skip=1 seek=100 count=5 status=progress	gnu=ok	exit=0	out=100000:7df94d3044dd8a5c04553df2c3d8734a90341534
+id=203	src=4096:203	dst=-	args=bs=7 obs=512 skip=2K seek=100 oflag=seek_bytes conv=nocreat	gnu=fail	exit=1	out=-
+id=204	src=0:204	dst=-	args=bs=3 obs=513 skip=1k count=1kB iflag=count_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=205	src=8192:205	dst=511:1205	args=skip=512B status=progress	gnu=fail	exit=1	out=511:625ba80bb09dab16180153abf9381c9ecf1a4015
+id=206	src=512:206	dst=0:1206	args=ibs=7 obs=64K seek=100 count=1 iflag=count_bytes conv=fdatasync	gnu=ok	exit=0	out=6553601:41d8cb97192b12b9783bc0a272912c897dabdf50
+id=207	src=10000:207	dst=1:1207	args=bs=8K skip=2K count=1 iflag=skip_bytes	gnu=ok	exit=0	out=7952:bd18345284f2f89a8ce6647ae19ec163a8b657f5
+id=208	src=4095:208	dst=-	args=ibs=64K obs=3 skip=10 count=5 iflag=skip_bytes,count_bytes,fullblock status=noxfer	gnu=ok	exit=0	out=5:e310fd4f7934d8c5b5da8c88845ce23ec86f3a3f
+id=209	src=1000:209	dst=3:1209	args=bs=1000 obs=100 conv=nocreat	gnu=ok	exit=0	out=1000:85a5fd00279a709c848f66dce13a9c951dea3006
+id=210	src=3:210	dst=513:1210	args=bs=100 obs=4K seek=1 status=progress	gnu=ok	exit=0	out=103:109bd4be145e3f6d52f20654a79c9b4f9a40c94c
+id=211	src=10000:211	dst=4096:1211	args=ibs=1k obs=1000 oflag=dsync	gnu=ok	exit=0	out=10000:f264b495be46d4488e0b6769fcb2826ecc65b67a
+id=212	src=512:212	dst=8192:1212	args=skip=2 count=5	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=213	src=1536:213	dst=0:1213	args=skip=512B seek=1 iflag=skip_bytes oflag=seek_bytes conv=ibm	gnu=fail	exit=1	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=214	src=4097:214	dst=-	args=ibs=8K obs=3 skip=100 count=0 iflag=skip_bytes,count_bytes conv=fdatasync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=215	src=1024:215	dst=1000:1215	args=skip=10 count=2 iflag=count_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=216	src=1536:216	dst=-	args=bs=7 seek=100 count=1kB oflag=seek_bytes status=noxfer	gnu=ok	exit=0	out=1636:ee6781b77ebb62331aa8d8772ddc39ca710c667e
+id=217	src=4097:217	dst=513:1217	args=bs=7 obs=1000 skip=512B count=100 iflag=count_bytes	gnu=fail	exit=1	out=513:a61b1d1f4977570634a3b243f80d2329ac11d185
+id=218	src=4095:218	dst=1000:1218	args=bs=1KiB obs=64K iflag=fullblock	gnu=ok	exit=0	out=4095:b61f3c176e437271bd115d624119c425406e4e71
+id=219	src=511:219	dst=1536:1219	args=ibs=4K obs=3 seek=10 conv=notrunc,nocreat status=progress	gnu=ok	exit=0	out=1536:87134ef7e4bea289980c496e804949a0327754d2
+id=220	src=65536:220	dst=-	args=bs=4K count=0 iflag=count_bytes oflag=dsync conv=notrunc status=none	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=221	src=10000:221	dst=1024:1221	args=ibs=513 obs=8K seek=1 oflag=seek_bytes status=progress	gnu=ok	exit=0	out=10001:93b1ec269a357c8f0b30fcadd9cde2990a43ae47
+id=222	src=511:222	dst=4096:1222	args=skip=1kB iflag=fullblock	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=223	src=0:223	dst=512:1223	args=conv=fdatasync status=noxfer	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=224	src=4096:224	dst=4096:1224	args=ibs=513 obs=100 seek=1 count=1 conv=nocreat status=noxfer	gnu=ok	exit=0	out=613:c5c2c7e08003d28e8ae6507333708aa55785a5ca
+id=225	src=8192:225	dst=4097:1225	args=bs=1KiB obs=1kB skip=1k count=3K iflag=count_bytes conv=notrunc,fsync conv=sync status=progress	gnu=ok	exit=0	out=4097:58ff87323cbf1b4cae1f998f3eadf7a2a1ab4594
+id=226	src=513:226	dst=-	args=skip=2 count=0 status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=227	src=4095:227	dst=3:1227	args=bs=3 count=0	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=228	src=1024:228	dst=10000:1228	args=bs=512 conv=notrunc,nocreat	gnu=ok	exit=0	out=10000:165df186ef2ef47bbd26359337b856e8893f2366
+id=229	src=8192:229	dst=-	args=bs=512 obs=1K seek=100 count=100 iflag=count_bytes oflag=seek_bytes conv=fsync conv=ebcdic	gnu=ok	exit=0	out=200:faa0a9b37a236856fa8196f7a1588a16e49b6bdc
+id=230	src=512:230	dst=10000:1230	args=seek=100 count=100 iflag=count_bytes,fullblock oflag=seek_bytes status=progress	gnu=ok	exit=0	out=200:8d0cfdf1a63a6dfd1848ea00b4c44fab1301131e
+id=231	src=1024:231	dst=-	args=bs=1K obs=1x512 oflag=dsync conv=fdatasync	gnu=ok	exit=0	out=1024:ba49bd0d8b5d527462a7f4c92905c56c85f01c14
+id=232	src=1536:232	dst=1:1232	args=skip=3 seek=3 count=100	gnu=ok	exit=0	out=1536:488ac21196557ac3907fe347f0299f82402cae38
+id=233	src=512:233	dst=-	args=bs=1kB count=0 conv=notrunc,fsync status=progress	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=234	src=4095:234	dst=0:1234	args=ibs=8K obs=1k skip=1k iflag=skip_bytes	gnu=ok	exit=0	out=3071:729456b86fac0c22bf3319be486ebb1c3d7734ac
+id=235	src=4095:235	dst=65536:1235	args=bs=3 obs=1K seek=1k conv=nocreat	gnu=ok	exit=0	out=7167:167538069b8a6ff91fedfde4a69022f0855d7540
+id=236	src=1000:236	dst=-	args=bs=1 seek=100 conv=notrunc	gnu=ok	exit=0	out=1100:06855dec7d119db4adda1e536f10d2e7eeb7522f
+id=237	src=1:237	dst=3:1237	args=bs=1k seek=2 count=0	gnu=ok	exit=0	out=2048:cbc1912ea50ffe695cdb612319ec3d73c969f000
+id=238	src=1000:238	dst=3:1238	args=bs=3 status=progress	gnu=ok	exit=0	out=1000:960967b9d558d6c771e3f3e8ea41fca15d95073e
+id=239	src=4096:239	dst=8192:1239	args=ibs=1k obs=1KiB skip=1k seek=2K count=0 iflag=skip_bytes,count_bytes oflag=dsync	gnu=ok	exit=0	out=2097152:582645332f46b5951b32ea518af787af50e44699
+id=240	src=511:240	dst=-	args=	gnu=ok	exit=0	out=511:ad5f04bb2c2b98f5792f9436491ecf22466298eb
+id=241	src=3:241	dst=1000:1241	args=ibs=64K obs=3 seek=1k oflag=seek_bytes conv=notrunc	gnu=ok	exit=0	out=1027:84dbd75a6a199614d2ea7e4a83d17b44c3616e4e
+id=242	src=513:242	dst=0:1242	args=bs=513 skip=1 seek=10 count=1kB oflag=seek_bytes conv=notrunc,nocreat status=noxfer	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=243	src=10000:243	dst=-	args=bs=3 obs=1000 skip=2K conv=sparse status=noxfer	gnu=ok	exit=0	out=3856:eb0f2851442a8278e4426881ba75dd4459178478
+id=244	src=65536:244	dst=0:1244	args=bs=2b obs=512 skip=10 seek=2K count=2	gnu=ok	exit=0	out=2099200:0bca518b49934be79ab0ff1f96fda5f2d0aed109
+id=245	src=65536:245	dst=8192:1245	args=skip=0 seek=3 iflag=skip_bytes	gnu=ok	exit=0	out=67072:ebf35959fd2c5fd143f4d136d98e02f1711d360e
+id=246	src=0:246	dst=-	args=bs=513 obs=1000 seek=100 oflag=seek_bytes status=noxfer	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=247	src=1536:247	dst=-	args=seek=3 iflag=fullblock conv=excl status=progress	gnu=ok	exit=0	out=3072:2e6adcd92453ea21741b082384c65c5219453b90
+id=248	src=1536:248	dst=0:1248	args=ibs=64K obs=1K count=100 status=noxfer	gnu=ok	exit=0	out=1536:5692526d35e374194dd1313577b6d375003487b4
+id=249	src=1024:249	dst=4097:1249	args=bs=1KiB count=1k conv=notrunc,nocreat	gnu=ok	exit=0	out=4097:b462cc1b89be888d43bc29ddc5e1827f2f56435e
+id=250	src=8192:250	dst=-	args=bs=1x512 obs=64K seek=3 count=1kB	gnu=ok	exit=0	out=9728:d560ccb2aa2ae12929bdffebcf7e4c8db1f9430e
+id=251	src=511:251	dst=513:1251	args=ibs=513 obs=1 count=100 iflag=count_bytes oflag=sync	gnu=ok	exit=0	out=100:5ea49d82aa0e19d43c5d5a4ea8b1a84cecd810e0
+id=252	src=511:252	dst=511:1252	args=count=1kB	gnu=ok	exit=0	out=511:3abc5ea3274e983cd4970dcf2765ba9275cd5f46
+id=253	src=1:253	dst=1536:1253	args=ibs=4K obs=1KiB seek=2K count=1kB	gnu=ok	exit=0	out=2097153:d47f9f11d392ef36c02b7786344d43c6f2a93f7d
+id=254	src=4097:254	dst=-	args=bs=1KiB obs=7 seek=100 count=1 conv=excl status=none	gnu=ok	exit=0	out=103424:5564c178e16b65b649f060d39b1099a84416b771
+id=255	src=4097:255	dst=1536:1255	args=skip=100 count=0 iflag=count_bytes,fullblock conv=notrunc status=none	gnu=ok	exit=0	out=1536:efb5127a92d7af0f6d7f035686b9efa395b6e213
+id=256	src=512:256	dst=-	args=bs=2b obs=7 skip=512B seek=1 iflag=skip_bytes conv=excl	gnu=fail	exit=1	out=-
+id=257	src=1536:257	dst=4095:1257	args=bs=1KiB seek=100 count=5 oflag=seek_bytes conv=noerror,sync	gnu=ok	exit=0	out=2148:047f3791f60d85173a4e805cfe4fd073c1e54175
+id=258	src=513:258	dst=4097:1258	args=bs=4K obs=3 skip=10 seek=1k oflag=seek_bytes conv=fsync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=259	src=1536:259	dst=513:1259	args=ibs=1k obs=64K conv=notrunc,nocreat status=progress	gnu=ok	exit=0	out=1536:835cdc2666bbd8e2412be7677b017d2cfaa2794f
+id=260	src=4096:260	dst=-	args=bs=4K obs=4K seek=1 count=1	gnu=ok	exit=0	out=8192:9eed96f1674a20db9486bc269096f05731b0fef7
+id=261	src=1:261	dst=3:1261	args=ibs=1kB obs=512 status=none	gnu=ok	exit=0	out=1:39527c59247a39d18ad48b9947ea738396a3bc47
+id=262	src=1536:262	dst=-	args=count=1kB conv=notrunc,nocreat conv=unblock	gnu=fail	exit=1	out=-
+id=263	src=10000:263	dst=1000:1263	args=seek=1kB count=3K iflag=count_bytes conv=fsync conv=unblock	gnu=ok	exit=0	out=515072:6177407c3e368772d57b311cf185e095e9825364
+id=264	src=1000:264	dst=-	args=ibs=2b obs=100 count=0 iflag=count_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=265	src=511:265	dst=1000:1265	args=bs=1kB seek=2 oflag=seek_bytes conv=notrunc oflag=append	gnu=ok	exit=0	out=1511:b80c2d62ce5f0d641ff0fce40bd8bc22b8b70e75
+id=266	src=10000:266	dst=70000:1266	args=bs=8K skip=2K	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=267	src=1024:267	dst=511:1267	args=ibs=513 obs=64K seek=1 count=100 status=noxfer	gnu=ok	exit=0	out=66560:b964dc4b2d60c4ecb679b3f6f6b17dcfaa225168
+id=268	src=8192:268	dst=70000:1268	args=skip=512B	gnu=fail	exit=1	out=70000:9b9d1d6b2492928c4fd95ab193eaa76be68ef9d0
+id=269	src=1024:269	dst=513:1269	args=bs=8K skip=1k seek=2 conv=fdatasync	gnu=ok	exit=0	out=16384:7224085a225f458e8cf8812b15e003fc257e6147
+id=270	src=512:270	dst=1:1270	args=bs=2b skip=100 seek=3	gnu=ok	exit=0	out=3072:e956c2b339af052846621711c921f120d46f691e
+id=271	src=1:271	dst=4096:1271	args=ibs=1k obs=2b skip=2 seek=2K iflag=fullblock conv=sparse	gnu=ok	exit=0	out=2097152:1213c7775c4f68588fccb25d3f781170d1c0a80c
+id=272	src=70000:272	dst=-	args=skip=2 count=1 iflag=skip_bytes	gnu=ok	exit=0	out=512:0ee5482bbdca089ec9bdfa076f69720610082131
+id=273	src=4095:273	dst=-	args=bs=2b skip=3 seek=2K count=5 iflag=count_bytes status=progress	gnu=ok	exit=0	out=2097157:1320462788f9e61c09baafd7489b32410fc9d5cb
+id=274	src=1536:274	dst=1024:1274	args=ibs=1K obs=1K skip=1k seek=10 iflag=skip_bytes oflag=seek_bytes	gnu=ok	exit=0	out=522:a2b183748594997fbdfcf7c6e223ba86a7afa532
+id=275	src=-	dst=4097:1275	args=bs=1kB obs=100 seek=100 count=2 iflag=fullblock	gnu=fail	exit=1	out=4097:fe773e8f889468e81a5509bd65652f4add41dd55
+id=276	src=65536:276	dst=-	args=ibs=64K obs=513 seek=100 count=1kB iflag=count_bytes oflag=dsync	gnu=ok	exit=0	out=52300:ecf40e9d71e501e2aeb7c92b4761c3d2c8dfcdbc
+id=277	src=512:277	dst=1:1277	args=bs=8K skip=3 seek=1k count=3K conv=notrunc	gnu=ok	exit=0	out=1:a70fb6a9415d3c34a9ea5510ba7e3a055d88aef9
+id=278	src=3:278	dst=511:1278	args=ibs=512 obs=512 seek=1k conv=block	gnu=ok	exit=0	out=524291:dbf747f351ee0001ff5b2caa0a2413bb5dec5f2d
+id=279	src=512:279	dst=-	args=ibs=8K obs=1K seek=1k count=100	gnu=ok	exit=0	out=1049088:5dc9759eeae75135d8fa92efaf0f9fc98079fa76
+id=280	src=4096:280	dst=-	args=ibs=64K obs=3 skip=10 count=100	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=281	src=1024:281	dst=513:1281	args=bs=1K seek=1kB count=1kB conv=nocreat	gnu=ok	exit=0	out=1025024:7bf65a006bd1b784527ee5ce8f1a5a10175b2946
+id=282	src=512:282	dst=-	args=skip=10 seek=10 oflag=seek_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=283	src=1536:283	dst=-	args=ibs=1k obs=3	gnu=ok	exit=0	out=1536:aa60e11d9741543723635e9abd7f0351b07d3484
+id=284	src=4096:284	dst=4097:1284	args=bs=3 count=2 iflag=fullblock	gnu=ok	exit=0	out=6:40ab059ad0ba1cf6b40687ea78baff8810c2f8e1
+id=285	src=1536:285	dst=-	args=ibs=1kB obs=1000 skip=100 seek=1 count=1kB iflag=skip_bytes,count_bytes oflag=sync conv=notrunc,fsync status=progress	gnu=ok	exit=0	out=2000:56fe301888d03928f83e7d3fca21c11ca3e90548
+id=286	src=65536:286	dst=0:1286	args=ibs=64K obs=1KiB skip=2K seek=3 count=1kB iflag=count_bytes oflag=seek_bytes conv=notrunc,nocreat	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=287	src=1536:287	dst=-	args=seek=3 count=3K iflag=count_bytes conv=nocreat	gnu=fail	exit=1	out=-
+id=288	src=1024:288	dst=70000:1288	args=skip=1 count=1 iflag=count_bytes,fullblock conv=notrunc	gnu=ok	exit=0	out=70000:eccb120feea908ea76ece78b46307e4decd81ee5
+id=289	src=1000:289	dst=-	args=ibs=512 obs=8K skip=0 conv=notrunc,nocreat	gnu=fail	exit=1	out=-
+id=290	src=4095:290	dst=0:1290	args=skip=1kB seek=2 count=2 iflag=skip_bytes,count_bytes conv=fdatasync conv=noerror status=progress	gnu=ok	exit=0	out=1026:694619eb5c3882954ecdb6fa49c77fc3894baf6e
+id=291	src=1000:291	dst=-	args=status=progress	gnu=ok	exit=0	out=1000:89a8e1d323ff5df2e49dee07803fc43c99c4fdda
+id=292	src=512:292	dst=1000:1292	args=bs=1KiB obs=1KiB skip=100 conv=fsync	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=293	src=511:293	dst=-	args=seek=1kB status=noxfer	gnu=ok	exit=0	out=512511:6a87389719e1f10de22c90b1761074eadcb218d2
+id=294	src=1:294	dst=1:1294	args=bs=1000 skip=1 seek=1 count=100 iflag=count_bytes,fullblock conv=fsync conv=ebcdic	gnu=ok	exit=0	out=1000:c711e302a1e8232572ff3a72619a65e2bd5149ce
+id=295	src=65536:295	dst=-	args=bs=512 obs=8K seek=3 count=1 iflag=count_bytes	gnu=ok	exit=0	out=1537:1cbc47a0f2d9dee424fe8f64a963a7ee44f2f4e2
+id=296	src=4096:296	dst=511:1296	args=bs=3 seek=1kB conv=notrunc,nocreat	gnu=ok	exit=0	out=7096:c5d4fffbf805b232a84f458eeed94eb53c0a13da
+id=297	src=1:297	dst=1:1297	args=bs=1x512 skip=10 seek=100	gnu=ok	exit=0	out=51200:c3218af3112c868ddb2eb21c6606fd63df063158
+id=298	src=4095:298	dst=-	args=ibs=513 obs=8K count=100 status=progress	gnu=ok	exit=0	out=4095:24cfc2e0a831952aaf699a3868519d3385a22d1e
+id=299	src=1:299	dst=-	args=bs=513	gnu=ok	exit=0	out=1:5ba93c9db0cff93f52b521d7420e43f6eda2784f
+id=300	src=0:300	dst=70000:1300	args=seek=100	gnu=ok	exit=0	out=51200:00fb8cf67216c999e7415e6933948bfc474bac23
+id=301	src=10000:301	dst=0:1301	args=ibs=2b obs=1kB seek=1k count=5 status=none	gnu=ok	exit=0	out=1029120:84f5cd9af64e351c2c388a8977a9be8f6e7af425
+id=302	src=1024:302	dst=4097:1302	args=skip=1k seek=1 iflag=skip_bytes conv=fdatasync status=noxfer	gnu=ok	exit=0	out=512:250d68439b7e66ee38be1371d079ccea2fbb2913
+id=303	src=1:303	dst=-	args=bs=513 obs=1000	gnu=ok	exit=0	out=1:999a0a8cad102eb519ca788d6e0cd48ee9e6ca3e
+id=304	src=4097:304	dst=-	args=bs=1000 skip=2K seek=1 count=1k conv=notrunc	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=305	src=0:305	dst=1000:1305	args=seek=3 count=2 iflag=count_bytes oflag=seek_bytes	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=306	src=70000:306	dst=-	args=skip=10 seek=3 count=5 oflag=seek_bytes conv=fdatasync status=progress	gnu=ok	exit=0	out=2563:cdc4eb97c6b8043bbd9b6731ec374b3b1e4c9de9
+id=307	src=4095:307	dst=-	args=bs=64K obs=8K skip=1kB seek=10 count=1k	gnu=ok	exit=0	out=655360:0f60bfe50f3744b4a6653e5a85af4d3ec0991927
+id=308	src=70000:308	dst=-	args=count=1k status=none	gnu=ok	exit=0	out=70000:27fd885d3d8fd8b21dab323ec9b45eabd3eb0cbc
+id=309	src=4097:309	dst=8192:1309	args=ibs=3 obs=1KiB skip=1k seek=10 count=1k iflag=count_bytes,fullblock oflag=seek_bytes	gnu=ok	exit=0	out=1034:a80b9e77df46a2c4a3563aede1524518a5cb53b4
+id=310	src=4096:310	dst=513:1310	args=bs=1KiB obs=512 skip=1kB count=100 iflag=skip_bytes,count_bytes,fullblock	gnu=ok	exit=0	out=100:c4f045f83c3116e123d91badd1c36b4915bcf19b
+id=311	src=8192:311	dst=3:1311	args=bs=4K obs=1x512 seek=2 count=1kB conv=notrunc,nocreat status=none	gnu=ok	exit=0	out=16384:8de274cd26a1f369f8d3ad5309c7a94fe3dfddcb
+id=312	src=0:312	dst=1000:1312	args=bs=1KiB obs=3 count=100	gnu=ok	exit=0	out=0:da39a3ee5e6b4b0d3255bfef95601890afd80709
+id=313	src=1536:313	dst=8192:1313	args=bs=1kB obs=1k seek=1 status=noxfer	gnu=ok	exit=0	out=2536:f89d488d9b145667e4c2a19e8926e21c5b5fc035
+id=314	src=70000:314	dst=4097:1314	args=bs=512 obs=513 skip=0 seek=1kB count=100	gnu=ok	exit=0	out=563200:ba7cd622369f34c955f37d9b1a32f79020481bc2
+id=315	src=65536:315	dst=8192:1315	args=bs=7 seek=1kB conv=excl	gnu=fail	exit=1	out=8192:6ecb7582576cce0742034544de30786716723183
+id=316	src=10000:316	dst=-	args=bs=8K obs=1 skip=100 seek=512B conv=excl	gnu=fail	exit=1	out=-
+id=317	src=65536:317	dst=-	args=bs=1k seek=1k count=2	gnu=ok	exit=0	out=1050624:bf6ada23cbcf947017ac04e052e84ab9c68429bc
+id=318	src=10000:318	dst=70000:1318	args=ibs=513 obs=64K skip=1k seek=1k conv=fdatasync	gnu=ok	exit=0	out=67108864:516353f4f98783f5b4e47623dd4aa1dde5a0aa79
+id=319	src=65536:319	dst=4097:1319	args=bs=3	gnu=ok	exit=0	out=65536:e4b681141452e4b19f2fd5f491c82726c5025ea9
+id=320	src=10000:320	dst=-	args=bs=1K obs=2b seek=0 conv=notrunc	gnu=ok	exit=0	out=10000:8a73f42b64da23f87c83c828a99400372c064719

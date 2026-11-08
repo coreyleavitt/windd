@@ -10,8 +10,15 @@
 #   New-VhdFooter -SizeBytes n [-UniqueId b[16]] [-Timestamp u32]
 #   New-FixedVhd -Path p -Payload b[] | -PayloadFile f | -ZeroBytes n
 #   New-FormattedVhd -Path p -SizeBytes n [-FileSystem NTFS|FAT32|exFAT]
+#                    [-PartitionOffset o] [-Label s] [-KnownFile f] [-KnownBytes b[]]
 #                                               formatted volume (NTFS by default); needs elevation
-#                                               (FAT32 needs a volume of at least ~33 MiB)
+#                                               (FAT32 needs a volume of at least ~33 MiB).
+#                                               The partition starts at o (0: Windows' default),
+#                                               the label is s (WINDDFIX) and the volume holds f
+#                                               (known.bin) with b (a fixed 64 KiB pattern); the
+#                                               defaults give the fixture every gate shares, the
+#                                               parameters a second one that differs from it
+#                                               (RFC-0002 s11's image).
 #   Mount-TestVhd -Path p [-ReadWrite] [-WaitForVolume]
 #       returns [pscustomobject]@{ Number; Volume } where Volume is
 #       @{ Path; DriveLetter } or $null
@@ -274,11 +281,19 @@ function New-FormattedVhd {
   param(
     [Parameter(Mandatory)][string] $Path,
     [Parameter(Mandatory)][uint64] $SizeBytes,
-    [ValidateSet('NTFS', 'FAT32', 'exFAT')][string] $FileSystem = 'NTFS'
+    [ValidateSet('NTFS', 'FAT32', 'exFAT')][string] $FileSystem = 'NTFS',
+    # 0: New-Partition's default alignment. Anything else is passed as -Offset.
+    [uint64] $PartitionOffset = 0,
+    [string] $Label = 'WINDDFIX',
+    [string] $KnownFile = 'known.bin',
+    [byte[]] $KnownBytes
   )
   New-FixedVhd -Path $Path -ZeroBytes $SizeBytes | Out-Null
-  $known = New-Object byte[] 65536
-  for ($i = 0; $i -lt $known.Length; $i++) { $known[$i] = [byte](($i * 7 + 13) -band 0xFF) }
+  $known = $KnownBytes
+  if (-not $known) {
+    $known = New-Object byte[] 65536
+    for ($i = 0; $i -lt $known.Length; $i++) { $known[$i] = [byte](($i * 7 + 13) -band 0xFF) }
+  }
 
   $m = Mount-TestVhd -Path $Path -ReadWrite
   try {
@@ -290,18 +305,23 @@ function New-FormattedVhd {
     Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
     Initialize-Disk -Number $n -PartitionStyle MBR
     Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
-    $part = New-Partition -DiskNumber $n -UseMaximumSize -AssignDriveLetter
+    $part = if ($PartitionOffset -eq 0) {
+      New-Partition -DiskNumber $n -UseMaximumSize -AssignDriveLetter
+    } else {
+      New-Partition -DiskNumber $n -Offset $PartitionOffset -UseMaximumSize -AssignDriveLetter
+    }
     if ($part.DiskNumber -ne $n) { throw "new partition is on disk $($part.DiskNumber), not the VHD disk $n; not formatting it" }
     Assert-VhdDisk -Path $Path -DiskNumber $n -SizeBytes $SizeBytes
-    Format-Volume -Partition $part -FileSystem $FileSystem -NewFileSystemLabel 'WINDDFIX' -Confirm:$false -Force | Out-Null
+    Format-Volume -Partition $part -FileSystem $FileSystem -NewFileSystemLabel $Label -Confirm:$false -Force | Out-Null
     $part = Get-Partition -DiskNumber $n -PartitionNumber $part.PartitionNumber
     if (-not $part.DriveLetter) { throw 'formatted partition has no drive letter' }
-    [IO.File]::WriteAllBytes("$($part.DriveLetter):\known.bin", $known)
+    [IO.File]::WriteAllBytes("$($part.DriveLetter):\$KnownFile", $known)
     [pscustomobject]@{
       Path = (Resolve-FullPath $Path)
       PartitionOffset = [uint64] $part.Offset
       PartitionSize = [uint64] $part.Size
-      KnownFile = 'known.bin'
+      Label = $Label
+      KnownFile = $KnownFile
       KnownBytes = $known
     }
   } finally {

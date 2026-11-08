@@ -167,7 +167,7 @@ body  = "Host scripts cannot use tests/e2e/conpty.nim, and the CTRL_BREAK sender
 [[slice]]
 id    = "s10"
 title = "The confirmation through windd.exe on the host"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_write_e2e.ps1"
 body  = "Created in this slice. host.yml gets its exact-set row now, and the Host gates step and the job get a new time budget, with the arithmetic in host.yml's comment: three new scripts at 300 s each. The vectors run on the fixture VHD through ptyrun.\n- A wrong token exits 1: nothing locked, the VHD's bytes unchanged.\n- The right token proceeds.\n- Redirected stdin without --yes exits 1 before any write-open.\n- With --yes, the prompt block appears on stderr.\nThe fixture's bus is BusTypeFileBackedVirtual, so it is a fixed disk. Without --allow-fixed it is refused (exit 1); every other vector passes --allow-fixed."
 

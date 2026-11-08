@@ -160,7 +160,7 @@ body  = "Three hint rows beside elevationHint in errors.nim:\n- A device write-o
 [[slice]]
 id    = "s10a"
 title = "A host driver for console and Ctrl+Break: ptyrun.exe"
-state = "pending"
+state = "done"
 gate  = "tests/host/fixture_selftest.ps1"
 body  = "Host scripts cannot use tests/e2e/conpty.nim, and the CTRL_BREAK sender of RFC-0001 s18 is Nim too. dev.ps1 build adds bin\\ptyrun.exe, built from conpty.nim with its hang fix. It runs windd in a pseudo-console, types the given answer when the prompt appears, optionally sends CTRL_BREAK after N bytes of progress, and passes through the exit code and output. Assert-WinddBuild checks it beside windd.exe. fixture_selftest gains a row: ptyrun drives windd's help and returns its exit code."
 

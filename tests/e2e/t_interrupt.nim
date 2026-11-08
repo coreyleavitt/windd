@@ -3,7 +3,7 @@
 ## windd runs in a ConPTY pseudo console, created with CREATE_NEW_PROCESS_GROUP
 ## (so it is its own group leader and the group id is its pid). The test
 ## process detaches from any console it has, attaches to the child's pseudo
-## console with AttachConsole(pid), sends the event with GenerateConsoleCtrlEvent
+## console with AttachConsole(pid), sends the event with GenerateConsoleCtrlEvent (conpty.ptySendCtrl)
 ## and detaches again before the pseudo console is closed (a client attached to
 ## it would block the teardown).
 ##
@@ -29,14 +29,6 @@ import ../support/[bigfile, scratch]
 import conpty
 
 let exe = getEnv("WINDD_EXE")
-
-{.push stdcall, dynlib: "kernel32.dll".}
-proc AttachConsole(pid: uint32): int32 {.importc.}
-proc FreeConsole(): int32 {.importc.}
-proc GenerateConsoleCtrlEvent(event, group: uint32): int32 {.importc.}
-proc SetConsoleCtrlHandler(handler: pointer; add: int32): int32 {.importc.}
-proc GetLastError(): uint32 {.importc.}
-{.pop.}
 
 const
   xfer = 4096
@@ -93,24 +85,8 @@ proc fileHas(path: string; off, size: int; pattern: proc (i: int): byte): bool =
     k += n
   true
 
-proc sendEvent(pid: uint32; event: uint32): string =
-  ## "" on success, else what failed. Detaches again before returning.
-  discard FreeConsole()
-  if AttachConsole(pid) == 0:
-    return "AttachConsole(" & $pid & ") failed, error " & $GetLastError() &
-           " (no console to send a ctrl event through)"
-  # The test process must not be killed by the CTRL_C it sends to group 0.
-  discard SetConsoleCtrlHandler(nil, 1)
-  let group = if event == ctrlC: 0'u32 else: pid
-  let sent = GenerateConsoleCtrlEvent(event, group)
-  let err = GetLastError()
-  discard FreeConsole()
-  # Ctrl+C stays ignored for the life of the test process: delivery to group 0 is
-  # asynchronous and re-enabling it here raced the event (the test died with
-  # STATUS_CONTROL_C_EXIT in about one run in four).
-  if sent == 0:
-    "GenerateConsoleCtrlEvent(" & $event & ", " & $group & ") failed, error " & $err
-  else: ""
+proc sendEvent(pid: uint32; event: uint32): string = ptySendCtrl(pid, event)
+  ## conpty.nim owns the sender (ptyrun.exe uses it too): "" on success, else what failed.
 
 type Interrupted = object
   ok: bool                # the vector ran to a clean teardown

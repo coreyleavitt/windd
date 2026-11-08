@@ -153,6 +153,6 @@ if ($code -ne 0) { exit $code }
 # its version (the F16 worktree case) or a stale binary fails here. A dirty
 # build is allowed (this is the developer loop); the commit must still match.
 Import-Module (Join-Path $PSScriptRoot 'tests\host\WinddBuild.psm1') -Force
-try { Assert-WinddBuild -Exe (Join-Path $repo 'bin\windd.exe') -Repo $repo -AllowDirty | Out-Null }
+try { Assert-WinddBuild -Exe (Join-Path $repo 'bin\windd.exe') -Repo $repo -AllowDirty -Ptyrun | Out-Null }
 catch { Fail $_.Exception.Message }
 exit 0

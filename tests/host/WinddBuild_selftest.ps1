@@ -33,9 +33,14 @@ try {
   Check 'user-set WINDD_ALLOW_DIRTY=1 still accepted' (Try-Assert @{}) 'accepted'
   $env:WINDD_ALLOW_DIRTY = $null
 
+  # -Ptyrun (s10a): ptyrun.exe must sit beside the exe, and name the same build.
+  Check '-Ptyrun refuses a build with no ptyrun.exe beside it' (Try-Assert @{ AllowDirty = $true; Ptyrun = $true }) 'refused'
+  Check 'without -Ptyrun a missing ptyrun.exe is no matter' (Try-Assert @{ AllowDirty = $true }) 'accepted'
+
   $dev = Get-Content -Raw -LiteralPath (Join-Path $repo 'dev.ps1')
   Check 'dev.ps1 does not set WINDD_ALLOW_DIRTY' ($dev -match '(?m)^\s*\$env:WINDD_ALLOW_DIRTY\s*=') $false
   Check 'dev.ps1 passes -AllowDirty' ($dev -match 'Assert-WinddBuild[^\r\n]*-AllowDirty') $true
+  Check 'dev.ps1 passes -Ptyrun' ($dev -match 'Assert-WinddBuild[^\r\n]*-Ptyrun') $true
 } finally {
   $env:WINDD_ALLOW_DIRTY = $saved
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

@@ -65,6 +65,17 @@ if ($reported -ne "windd $($version.Str)") {
   Write-Host "VERSION MISMATCH: built exe reports '$reported', expected 'windd $($version.Str)'"
   exit 1
 }
+# bin\ptyrun.exe (RFC-0002 s10a): the host scripts' pseudo-console driver, built
+# from tools\ptyrun.nim and tests\e2e\conpty.nim beside windd.exe. It is a test
+# tool, so it carries the version but none of windd's resources.
+$ptyrun = 'C:\app\bin\ptyrun.exe'
+& nim c @buildFlags --nimcache:C:\nc\ptyrun "-o:$ptyrun" tools\ptyrun.nim
+if ($LASTEXITCODE -ne 0) { Write-Host 'PTYRUN BUILD FAILED'; exit 1 }
+$reportedPty = (& $ptyrun --version | Out-String).Trim()
+if ($reportedPty -ne "ptyrun $($version.Str)") {
+  Write-Host "VERSION MISMATCH: built ptyrun reports '$reportedPty', expected 'ptyrun $($version.Str)'"
+  exit 1
+}
 if ($Command -eq 'build') { exit 0 }
 
 # The seam build (bin\seam\windd.exe, apart from the release exe): the same exe

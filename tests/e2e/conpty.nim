@@ -40,6 +40,11 @@ proc CloseHandle(h: pointer): int32 {.importc.}
 proc CancelIoEx(h: pointer; ov: pointer): int32 {.importc.}
 proc TerminateProcess(h: pointer; code: uint32): int32 {.importc.}
 proc GetLastError(): uint32 {.importc.}
+proc WriteFile(h: pointer; buf: pointer; n: uint32; written: ptr uint32; ov: pointer): int32 {.importc.}
+proc AttachConsole(pid: uint32): int32 {.importc.}
+proc FreeConsole(): int32 {.importc.}
+proc GenerateConsoleCtrlEvent(event, group: uint32): int32 {.importc.}
+proc SetConsoleCtrlHandler(handler: pointer; add: int32): int32 {.importc.}
 {.pop.}
 
 const
@@ -47,7 +52,7 @@ const
 
 var
   readerPipe: pointer
-  inputWrite: pointer     # our end of the pseudo console's input pipe; never written
+  inputWrite: pointer     # our end of the pseudo console's input pipe; ptyWrite types into it
   readerBuf: string
   readerLock: Lock
   readerEnded: bool
@@ -208,3 +213,34 @@ proc ptyExitCode*(s: PtySession): int =
   var code: uint32
   discard GetExitCodeProcess(s.hProcess, addr code)
   int(code)
+
+proc ptyWrite*(text: string): bool =
+  ## Type `text` into the child's console (the pseudo console's input pipe). A
+  ## line is read by the child on "\r". False when the session has no input pipe
+  ## or the write failed.
+  if inputWrite == nil or text.len == 0: return false
+  var wrote: uint32
+  WriteFile(inputWrite, unsafeAddr text[0], uint32(text.len), addr wrote, nil) != 0 and
+    int(wrote) == text.len
+
+proc ptySendCtrl*(pid: uint32; event: uint32): string =
+  ## Send CTRL_C (0) or CTRL_BREAK (1) to the child of a session started with
+  ## `createNewProcessGroup` (RFC-0001 s18). "" on success, else what failed.
+  ## Detaches this process from any console, attaches to the child's pseudo
+  ## console, sends, and detaches again before the pseudo console is closed.
+  discard FreeConsole()
+  if AttachConsole(pid) == 0:
+    return "AttachConsole(" & $pid & ") failed, error " & $GetLastError() &
+           " (no console to send a ctrl event through)"
+  # This process must not be killed by the CTRL_C it sends to group 0.
+  discard SetConsoleCtrlHandler(nil, 1)
+  let group = if event == 0'u32: 0'u32 else: pid
+  let sent = GenerateConsoleCtrlEvent(event, group)
+  let err = GetLastError()
+  discard FreeConsole()
+  # Ctrl+C stays ignored for the life of the process: delivery to group 0 is
+  # asynchronous and re-enabling it here raced the event (the test died with
+  # STATUS_CONTROL_C_EXIT in about one run in four).
+  if sent == 0:
+    "GenerateConsoleCtrlEvent(" & $event & ", " & $group & ") failed, error " & $err
+  else: ""

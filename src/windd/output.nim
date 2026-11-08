@@ -7,7 +7,9 @@
 
 include "warnings.inc"
 
-import wide, win32
+import std/options
+import vendor/results
+import stop, wide, win32
 
 {.push raises: [].}
 
@@ -16,6 +18,7 @@ type Stream* = enum sOut, sErr
 const
   stdOutputHandle = 0xFFFFFFF5'u32    # STD_OUTPUT_HANDLE, (DWORD)-11
   stdErrorHandle = 0xFFFFFFF4'u32     # STD_ERROR_HANDLE, (DWORD)-12
+  stdInputHandle = 0xFFFFFFF6'u32     # STD_INPUT_HANDLE, (DWORD)-10
 
 proc writeAllBytes(h: StdHandle; p: pointer; len: int) =
   var done = 0
@@ -76,3 +79,35 @@ proc consoleWidthOr*(s: Stream; fallback: int): int =
 proc say*(s: Stream; text: string) =
   ## One line: text and a newline in a single write.
   emit(s, text & "\n")
+
+const answerUnits = 512
+  ## UTF-16 units one prompt read takes. A longer line cannot be the token, so
+  ## what is left in the console's buffer is not read.
+
+func answerLine*(w: openArray[uint16]): string =
+  ## The text of one ReadConsoleW result: the units read, less the line end the
+  ## console's line mode appends (CR LF, or a lone LF).
+  var n = w.len
+  if n > 0 and w[n - 1] == 10: dec n
+  if n > 0 and w[n - 1] == 13: dec n
+  if n == 0: "" else: fromWide(w.toOpenArray(0, n - 1))
+
+proc readAnswer*(stop: StopSignal): Answer[Option[string]] =
+  ## The line the user types at the confirmation prompt. None when stdin is not a
+  ## console (a pipe or a file: GetConsoleMode fails), so nothing was asked and the
+  ## caller decides what no answer means. Some(line) from ReadConsoleW, less its
+  ## line end; a read of no units (Ctrl+Z) is some(""). A read that fails is the
+  ## stop when one is set (a press cancels the read: Ctrl+C aborts it, and the
+  ## handler's CancelSynchronousIo reaches the console driver), else some("").
+  ## One blocking call: run it as the cancellable region of a `blockingStep`.
+  let h = getStdHandle(stdInputHandle)
+  if pointer(h) == nil or pointer(h) == invalidHandleValue: return ok(none(string))
+  var mode: DWORD
+  if getConsoleMode(h, addr mode) == 0: return ok(none(string))
+  var buf: array[answerUnits, uint16]
+  var n: DWORD
+  if readConsoleW(h, addr buf[0], DWORD(answerUnits), addr n, nil) == 0:
+    if stop.stopped: return err(Stopped())
+    return ok(some(""))
+  if stop.stopped: return err(Stopped())
+  ok(some(answerLine(buf.toOpenArray(0, min(int(n), answerUnits) - 1))))

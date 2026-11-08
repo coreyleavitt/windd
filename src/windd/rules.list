@@ -138,6 +138,8 @@ init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct |
 # RFC-0002 s2a: a Clearance is minted only by guard.nim's private `mint` (its one field is
 # private too, so no other module can name it); a default one is refused.
 init | guard.nim | - | init:Clearance=mint(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()) | construct | requires the following fields to be initialized
+# RFC-0002 s5: a Confirmed is minted only by guard.nim's private `mintConfirmed`, which `answer` calls.
+init | guard.nim | - | init:Confirmed=mintConfirmed(mint(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()), chYes) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
 # row per warning in that file. The exe and a unit test compile the module itself, so they agree;

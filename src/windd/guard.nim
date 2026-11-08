@@ -18,7 +18,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import inventory, openinfo, refusal, sysfacts
+import inventory, openinfo, operands, refusal, sysfacts
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -152,3 +152,71 @@ func guard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: S
   # it is kept so a drift between the two fails closed.
   if vs.isErr: return err(vs.error)
   ok(mint(t, probe, vs.get))
+
+# ---- confirmation (RFC-0002 s5) -------------------------------------------------
+
+type
+  ConfirmHow* = enum
+    chYes     ## --yes
+    chTyped   ## the user typed the token
+
+  ConfirmedBody = object
+    c: Clearance
+    how: ConfirmHow
+
+  Confirmed0 = distinct ConfirmedBody
+    ## The body behind a distinct type, for the reason `Cleared` is one: a
+    ## `requiresInit` object whose fields mix kinds cannot sit in a `Result`.
+
+type Confirmed* {.requiresInit.} = object
+  ## A clearance the user confirmed (or waived with --yes). Minted by `answer`
+  ## here and nowhere else; the device write plan takes one.
+  body: Confirmed0
+
+func mintConfirmed(c: Clearance; how: ConfirmHow): Confirmed =
+  ## The one constructor of a Confirmed; private. The rules.list init row's positive control.
+  Confirmed(body: Confirmed0(ConfirmedBody(c: c, how: how)))
+
+func clearance*(x: Confirmed): lent Clearance = ConfirmedBody(x.body).c
+func how*(x: Confirmed): ConfirmHow = ConfirmedBody(x.body).how
+
+const tokenLen = 4
+
+func token*(c: Clearance): string =
+  ## What the user types: the last four characters of the SERIAL cell as
+  ## `windd list` prints it (all of it when shorter), or the SIZE cell when the
+  ## serial is unread ("-"). Cut from the unclipped cell `render` itself uses,
+  ## so a narrow table that clips the serial does not change it.
+  let serial = cellText(c.disk, dcSerial)
+  if serial == "-": cellText(c.disk, dcSize)
+  elif serial.len <= tokenLen: serial
+  else: serial[serial.len - tokenLen .. ^1]
+
+func promptText*(c: Clearance; width: int): string =
+  ## The disk's list block with its volumes, then the instruction. The block
+  ## says "ok", the word of the verdict a clearance exists for.
+  render(@[c.disk], width, [guardWord[gkOk]]) & "Type " & token(c) & " to write disk " &
+    $c.disk.number & ":\n"
+
+func promptToStderr*(yes: bool; status: Option[Status]): bool =
+  ## Whether the prompt block is printed without being answered: under --yes it
+  ## goes to stderr, unless status=none. A typed confirmation always shows it.
+  yes and status != some(stNone)
+
+func fold(s: string): string =
+  ## Trimmed, inner runs of whitespace as one space, without case.
+  var parts: seq[string] = @[]
+  for w in s.splitWhitespace: parts.add w
+  parts.join(" ").toLowerAscii
+
+func answer*(c: Clearance; yes: bool; typed: Option[string]): Result[Confirmed, Refusal] =
+  ## --yes confirms. Otherwise `typed` is the console's line: none (no console)
+  ## is `wNoTerminal`; some(s) must fold to the token's fold, else `wNotConfirmed`
+  ## (an empty answer included).
+  if yes:
+    return ok(mintConfirmed(c, chYes))
+  if typed.isNone: return err(aboutSide(Why(kind: wNoTerminal), rDst))
+  let t = fold(typed.get)
+  if t.len == 0 or t != fold(token(c)):
+    return err(aboutSide(Why(kind: wNotConfirmed), rDst))
+  ok(mintConfirmed(c, chTyped))

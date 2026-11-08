@@ -119,7 +119,7 @@ const
                "t_layout.nim", "t_open_plan.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_plan_refusal_text.nim",
                "t_progress.nim", "t_refusal_text.nim",
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
-               "t_guards.nim"]
+               "t_guards.nim", "t_confirm.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
@@ -529,7 +529,8 @@ proc parseRows(text: string; rows: var seq[Row]): seq[string] =
       if row.mutation notin ["raise", "getenv", "effect", "global", "import", "construct", "warn", "strict"]:
         result.add at & "unknown mutation '" & row.mutation & "'"
       if row.expected.len == 0: result.add at & "a real row names its expected message"
-    let key = row.rule & " " & row.module & (if row.pragma.len > 0: " " & row.pragma else: "")
+    let key = row.rule & " " & row.module & (if row.pragma.len > 0: " " & row.pragma else: "") &
+              (if row.initType.len > 0: " " & row.initType else: "")
     if key in seen: result.add at & "duplicate row: " & key
     seen.incl key
     rows.add row
@@ -947,7 +948,7 @@ proc mutate(source: string; rows: seq[Row]; mutants: var seq[Mutant]): string =
   ## one nim check able to prove them all: each message names its own mutant.
   var lines = source.splitLines
   for r in rows:
-    let stem = mutantMark & capitalizeAscii(r.rule)
+    let stem = mutantMark & capitalizeAscii(r.rule) & r.initType   # one init row per type
     case r.mutation
     of "raise":
       let id = stem & "Appended"
@@ -1784,7 +1785,7 @@ suite "the init rows":
     check mutants.len == 1
     check lines[mutants[0].first - 1] == "  discard Box()"
     check mutants[0].named == "The Box type"
-    check lines[^1] == "proc cfMutantInitControl*(): Box = initBox(1)"
+    check lines[^1] == "proc cfMutantInitBoxControl*(): Box = initBox(1)"
 
   test "no module but the owners' closes a handle":
     # closeHandle stays exported because a generic owner must reach it, and Nim has no

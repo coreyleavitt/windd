@@ -29,6 +29,9 @@ proc getStdHandle*(which: DWORD): StdHandle {.importc: "GetStdHandle".}
 proc getConsoleMode*(h: StdHandle; mode: ptr DWORD): int32
   {.importc: "GetConsoleMode".}
 
+proc readConsoleW*(h: StdHandle; buf: pointer; toRead: DWORD; read: ptr DWORD;
+                   inputControl: pointer): int32 {.importc: "ReadConsoleW".}
+
 proc writeConsoleW*(h: StdHandle; buf: pointer; chars: DWORD; written: ptr DWORD;
                     reserved: pointer): int32 {.importc: "WriteConsoleW".}
 

@@ -53,6 +53,8 @@ type
     wStreamOnLink         ## a new stream of a link, which windd does not create
     wGuard                ## the guard refused the disk: the verdict says why (never gkOk)
     wSourceOnTarget       ## a handle of this run lives on the target, so the lock could not take the disk
+    wNoTerminal           ## a device write needs the user to type the token, and there is no console to type at
+    wNotConfirmed         ## the typed answer was empty or was not the token
 
   What* = enum
     ## The handles of a run that live somewhere and would defeat a lock of the
@@ -121,6 +123,7 @@ type
        wReopenUnpinned, wDanglingLink, wStreamOnLink,
        wSourceIdentityUnverifiable, wTargetIdentityUnverifiable, wCannotRead,
        wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile,
+       wNoTerminal, wNotConfirmed,
        wOverlap:
       discard
 
@@ -368,4 +371,9 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
                           "junction; windd does not create a stream on a link")
     of wGuard: guardWords(rf.why, name)
     of wSourceOnTarget: sourceOnTargetWords(rf.why, name)
+    of wNoTerminal:
+      named("refused: confirming a write needs a console to type at (pass --yes to write without asking)",
+            name)
+    of wNotConfirmed:
+      named("not confirmed: the answer was not the token shown, so nothing was written", name)
   if targetCreated: result.add emptyTargetNote(spellings[rDst])

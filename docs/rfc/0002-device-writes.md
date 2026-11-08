@@ -90,7 +90,7 @@ body  = "wTargetTooSmall, a new unsided WhyKind arm:\n- It sits inside the Unsid
 [[slice]]
 id    = "s5"
 title = "Confirmation: the token, the answer, --yes, and the console read"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_confirm.nim"
 body  = "Pure half in guard.nim, beside Clearance, so no fields are exported between the two steps:\n- token(c: Clearance): string. Under d3 it is the last four characters of the SERIAL cell as inventory prints it (inventory exports its unclipped cell text, so the token is cut from the same function render uses), or the whole serial when it is shorter; when the serial is '-', it is the SIZE cell's text. So the user repeats exactly what windd printed.\n- promptText(c: Clearance; width: int): string is the disk's list block with its volumes, then 'Type <token> to write disk N:'.\n- answer(c: Clearance; yes: bool; typed: Option[string]): Result[Confirmed, Refusal], with three arms. --yes gives Confirmed. No console and no --yes gives wNoTerminal. A wrong or empty answer gives wNotConfirmed. Matching is case-insensitive, trims whitespace and collapses inner runs of it (a SIZE token such as '64 MiB' has a space).\n- Confirmed is requiresInit, minted only here, and read through accessors.\nI/O half in output.nim (a raises row): the console reader. GetConsoleMode on STD_INPUT_HANDLE decides whether stdin is a console; ReadConsoleW reads the answer as one blockingStep, so a press at the prompt exits 4.\nUnder --yes the prompt block goes to stderr unless status=none."
 

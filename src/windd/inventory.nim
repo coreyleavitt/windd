@@ -320,14 +320,34 @@ func cell(s: string; w: int; a: Align): string =
   else:
     alignLeft(t, w)
 
-func diskCells(d: DiskInfo; guard: string): array[12, string] =
+type DiskColumn* = enum
+  ## The disk table's columns, in print order (`headers` and `aligns` follow it).
+  dcDisk, dcSize, dcBytes, dcBus, dcRem, dcLog, dcPhys, dcMaxXfer, dcGuard,
+  dcVendor, dcProduct, dcSerial
+
+func cellText*(d: DiskInfo; c: DiskColumn; guard = ""): string =
+  ## The unclipped text of one cell of `d`'s row, exactly as the table prints it
+  ## before a narrow width cuts it. `render` builds its rows from this, so the
+  ## confirmation token, cut from the SERIAL or SIZE cell here, is what the table
+  ## shows.
   let known = d.size > 0 or d.problem.len == 0
-  [diskSpelling(d), (if known: sizeText(d.size) else: "-"),
-   (if known: $d.size else: "-"), $d.bus,
-   (if d.removable: "yes" else: "no"), unitText(d.logicalSector),
-   unitText(d.physicalSector),
-   limitText(d.maxTransfer), guard,
-   clean(d.vendor), clean(d.product), clean(d.serial)]
+  case c
+  of dcDisk: diskSpelling(d)
+  of dcSize: (if known: sizeText(d.size) else: "-")
+  of dcBytes: (if known: $d.size else: "-")
+  of dcBus: $d.bus
+  of dcRem: (if d.removable: "yes" else: "no")
+  of dcLog: unitText(d.logicalSector)
+  of dcPhys: unitText(d.physicalSector)
+  of dcMaxXfer: limitText(d.maxTransfer)
+  of dcGuard: guard
+  of dcVendor: clean(d.vendor)
+  of dcProduct: clean(d.product)
+  of dcSerial: clean(d.serial)
+
+func diskCells(d: DiskInfo; guard: string): array[12, string] =
+  result = default(array[12, string])
+  for c in DiskColumn: result[ord(c)] = cellText(d, c, guard)
 
 func clip(line: string; width, keep: int): string =
   ## Cuts a line that is wider than `width` and marks the cut, but never

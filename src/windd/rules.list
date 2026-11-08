@@ -22,7 +22,9 @@ raises | setback.nim | - | push | raise | can raise an unlisted exception: ref I
 raises | errors.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | errors.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | identity.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | diskpin.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | identity.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | diskpin.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | outcome.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | outcome.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | summary.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -92,6 +94,7 @@ effect | openinfo.nim | - | push | effect | can have side effects
 effect | operands.nim | - | push | effect | can have side effects
 effect | errors.nim | - | push | effect | can have side effects
 effect | identity.nim | - | push | effect | can have side effects
+effect | diskpin.nim | - | push | effect | can have side effects
 effect | outcome.nim | - | push | effect | can have side effects
 effect | summary.nim | - | push | effect | can have side effects
 effect | progress.nim | - | push | effect | can have side effects
@@ -123,6 +126,7 @@ poison | openinfo.nim | winddPure | pure | import | impure import in a pure modu
 poison | operands.nim | winddPure | pure | import | impure import in a pure module
 poison | errors.nim | winddPure | pure | import | impure import in a pure module
 poison | identity.nim | winddPure | pure | import | impure import in a pure module
+poison | diskpin.nim | winddPure | pure | import | impure import in a pure module
 poison | outcome.nim | winddPure | pure | import | impure import in a pure module
 poison | summary.nim | winddPure | pure | import | impure import in a pure module
 poison | progress.nim | winddPure | pure | import | impure import in a pure module
@@ -190,8 +194,11 @@ strict | errors.nim | - | strict:strictDefs | strict | [Uninit]
 strict | errors.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | errors.nim | - | strict:strictFuncs | strict | can have side effects
 strict | identity.nim | - | strict:strictDefs | strict | [Uninit]
+strict | diskpin.nim | - | strict:strictDefs | strict | [Uninit]
 strict | identity.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | diskpin.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | identity.nim | - | strict:strictFuncs | strict | can have side effects
+strict | diskpin.nim | - | strict:strictFuncs | strict | can have side effects
 strict | outcome.nim | - | strict:strictDefs | strict | [Uninit]
 strict | outcome.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | outcome.nim | - | strict:strictFuncs | strict | can have side effects

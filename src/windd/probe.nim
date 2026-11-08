@@ -4,9 +4,10 @@
 
 include "warnings.inc"
 
+import std/options
 import vendor/results
 from openplan import probePlan, openFlags
-import devdesc, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
+import devdesc, devquery, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
 
 {.push raises: [].}
 
@@ -82,6 +83,15 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
   var p = r.get
   if p.kind == obFile:
     p.id = ?queryIdentity(h, stop)    # the one identity query of the probe handle
+  if p.kind == obStorageDevice:
+    # Zero-access reads (caAny): a failed one is none, never a refusal here; the
+    # guard refuses a disk whose number or pin is unread.
+    let dn = ?call(h, ioctlDeviceNumber, stop)
+    if dn.isOk:
+      p.deviceNumber = some(dn.get)
+      if isDiskType(dn.get.deviceType):
+        let pin = ?readDiskPin(h, stop)
+        if pin.isOk: p.pin = some(pin.get)
   answered(p)
 
 proc probe*(path: string; role: Role; stop: StopSignal): Result[Probed, Setback] =

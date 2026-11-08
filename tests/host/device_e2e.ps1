@@ -148,13 +148,17 @@ function Test-Image([string] $name, [string[]] $WinddArgs, [byte[]] $want, [stri
 
 # A refusal: exit 1, the zero-access probe saw a device, nothing opened it as
 # a target.
-function Test-Refused([string] $name, [string] $target, [string] $srcFile) {
+function Test-Refused([string] $name, [string] $target, [string] $srcFile, $disk = $null) {
   $r = Invoke-Windd $name @("if=$srcFile", "of=$target")
   $probe = Get-TraceLine $r 'probe role=dst '
   $kindOk = $probe.Count -eq 1 -and (Get-Field $probe[0] 'kind') -eq 'device'
   $noOpen = (Get-TraceLine $r 'open role=dst').Count -eq 0
-  Vector $name ($r.Code -eq 1 -and $kindOk -and $noOpen) `
-    "code=$($r.Code) probeDevice=$kindOk noDstOpen=$noOpen output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  # RFC-0002 s9b: the probe line carries devnum=, the disk number the guard joins on; a disk
+  # target names $disk, a volume target any decimal number.
+  $dn = if ($probe.Count -eq 1) { Get-Field $probe[0] 'devnum' } else { '' }
+  $devnumOk = if ($null -ne $disk) { $dn -eq [string]$disk } else { $dn -match '^[0-9]+$' }
+  Vector $name ($r.Code -eq 1 -and $kindOk -and $noOpen -and $devnumOk) `
+    "code=$($r.Code) probeDevice=$kindOk devnum=$dn noDstOpen=$noOpen output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
 }
 
 Add-Type -Namespace WinddTest -Name Dos -MemberDefinition @'
@@ -261,9 +265,9 @@ try {
          else { "\Device\Harddisk$n\DR$n" }
   Write-Host "PhysicalDrive$n is $dos"
 
-  Test-Refused "of=\\.\PhysicalDrive$n is refused" "\\.\PhysicalDrive$n" $srcFile
-  Test-Refused "of=\\.\GLOBALROOT$dos is refused" "\\.\GLOBALROOT$dos" $srcFile
-  Test-Refused "of=disk:$n is refused" "disk:$n" $srcFile
+  Test-Refused "of=\\.\PhysicalDrive$n is refused" "\\.\PhysicalDrive$n" $srcFile $n
+  Test-Refused "of=\\.\GLOBALROOT$dos is refused" "\\.\GLOBALROOT$dos" $srcFile $n
+  Test-Refused "of=disk:$n is refused" "disk:$n" $srcFile $n
   Test-Refused "of=$volSpell is refused" $volSpell $srcFile
   Test-Refused "of=$dotSpell is refused" $dotSpell $srcFile
 

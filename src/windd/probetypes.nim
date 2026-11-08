@@ -7,7 +7,8 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/options
-import identity
+import diskpin, identity
+from win32types import DeviceNumber
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -30,6 +31,10 @@ type
     id*: Option[FileIdentity]    ## probe() on obFile only; none when neither query
                                  ## answers. reclassify leaves it none: the caller
                                  ## has the handle's identity from queryHandleInfo.
+    deviceNumber*: Option[DeviceNumber]  ## obStorageDevice only (IOCTL_STORAGE_GET_DEVICE_NUMBER, caAny on the
+                                 ## probe handle); none when unread, never a refusal here: the guard refuses.
+    pin*: Option[DiskPin]        ## obStorageDevice on a disk only, read as the write session reads it
+                                 ## (devquery.readDiskPin); none when any part was unread.
 
   TargetDisposition* = enum
     tdAlways      ## the default and conv=notrunc

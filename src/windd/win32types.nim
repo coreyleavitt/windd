@@ -476,3 +476,13 @@ const
   MAXIMUM_WAIT_OBJECTS* = 64
   WAIT_TIMEOUT* = 0x102'u32
   WAIT_FAILED* = 0xFFFFFFFF'u32
+
+type
+  DeviceNumber* = object
+    ## STORAGE_DEVICE_NUMBER, the reply of IOCTL_STORAGE_GET_DEVICE_NUMBER. Here,
+    ## not in devdesc, so probetypes (pure, below the inventory) can carry one.
+    deviceType*, deviceNumber*, partitionNumber*: uint32
+
+sdkLayout(DeviceNumber, deviceType, 0, 4)
+sdkLayout(DeviceNumber, deviceNumber, 4, 4)
+sdkLayout(DeviceNumber, partitionNumber, 8, 4)

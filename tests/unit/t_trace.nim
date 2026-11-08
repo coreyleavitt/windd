@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[endpoint, errors, nullendpoint, openinfo, probetypes, sysfacts, trace]
+import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, probetypes, sysfacts, trace]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -19,12 +19,30 @@ func probeEv(role: Role; p: Probed): TraceEvent =
   TraceEvent(kind: teProbe, probeRole: role, probed: p)
 func openEv(i: OpenInfo): TraceEvent = TraceEvent(kind: teOpen, info: i)
 
+suite "the probe line's device number":
+  func devEv(dn: Option[DeviceNumber]): TraceEvent =
+    probeEv(rDst, Probed(kind: obStorageDevice, deviceType: 7, deviceNumber: dn))
+  test "a device probe carries devnum= after devtype=, the disk number the guard joins on":
+    check render(devEv(some(DeviceNumber(deviceType: 7, deviceNumber: 3)))) ==
+      "probe role=dst kind=device devtype=0x07 devnum=3"
+  test "a device number that was not read, or is not a disk's, is devnum=none":
+    check render(devEv(none(DeviceNumber))).endsWith(" devnum=none")
+    check render(devEv(some(DeviceNumber(deviceType: 2, deviceNumber: 3)))).endsWith(" devnum=none")
+  test "only a device probe has the key":
+    for k in ObjectKind:
+      if k != obStorageDevice:
+        check "devnum" notin render(probeEv(rSrc, Probed(kind: k)))
+  test "the pin is not on the line":
+    let p = Probed(kind: obStorageDevice, deviceType: 7,
+                   pin: some(DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "S", size: 1)))
+    check "pin" notin render(probeEv(rDst, p)) and "raw" notin render(probeEv(rDst, p))
+
 suite "enum strings are the trace words":
   test "every ObjectKind prints its probe kind word":
     for k in ObjectKind:
       check $k == kindWords[k]
-      check render(probeEv(rSrc, Probed(kind: k))) ==
-        "probe role=src kind=" & kindWords[k] & " devtype=0x00"
+      check render(probeEv(rSrc, Probed(kind: k))).startsWith(
+        "probe role=src kind=" & kindWords[k] & " devtype=0x00")
   test "every Role prints its trace word and has a prose noun":
     for r in Role:
       check $r == roleWords[r]

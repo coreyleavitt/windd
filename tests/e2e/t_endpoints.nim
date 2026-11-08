@@ -90,7 +90,28 @@ suite "device targets are refused by the probe":
     let r = run(@["if=" & src, "of=\\\\.\\C:"])
     check expectDeviceRefusal(r)
     check "devtype=0x" in r.linesOf("probe")[0]
+    # RFC-0002 s9b: the device probe line carries devnum= after devtype=, with the
+    # disk number when the query answered and `none` when it did not (a
+    # container's volume may refuse it). The pin is not on the line.
+    let pl = r.linesOf("probe role=dst")[0]
+    check pl.contains(" devtype=0x") and pl.contains(" devnum=")
+    check pl.find(" devnum=") > pl.find(" devtype=0x")
+    let dn = field(pl, "devnum")
+    check dn == "none" or dn.allCharsInSet({'0'..'9'})
+    check "pin" notin pl
     echo "\\\\.\\C: -> ", r.linesOf("probe")
+    removeFile(src)
+
+  test "the probe of a disk that is not there is kind=absent: exit 2, no devnum":
+    # RFC-0002 s9b: the container has no physical disk, so the number and pin
+    # reads are reached only on a host (device_e2e.ps1's Test-Refused).
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    let r = run(@["if=" & src, "of=\\\\.\\PhysicalDrive999"])
+    echo "PhysicalDrive999 -> code ", r.code, ": ", r.output.strip, " | ", r.trace
+    check r.code == 2
+    check r.linesOf("probe role=dst") == @["probe role=dst kind=absent devtype=0x00"]
+    check "devnum" notin r.output
     removeFile(src)
 
   test "of=\\\\?\\Volume{GUID} without the trailing backslash is a device":

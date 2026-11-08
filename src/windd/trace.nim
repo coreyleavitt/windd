@@ -9,7 +9,8 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import errors, openinfo, probetypes, sysfacts
+import devdesc, errors, openinfo, probetypes, sysfacts
+from win32types import DeviceNumber
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -66,13 +67,21 @@ type
     of teUnlock:
       unlockVol*: string
 
+func devnumWord(p: Probed): string =
+  ## `devnum=` of a device probe: the disk the object is, or sits on; none when
+  ## the query was not answered or the object is not a disk's (a CD-ROM).
+  if p.deviceNumber.isSome and isDiskType(p.deviceNumber.get.deviceType):
+    $p.deviceNumber.get.deviceNumber
+  else: "none"
+
 func render*(ev: TraceEvent): string =
   ## The event's line. No `else`: a new arm without a line does not compile.
   case ev.kind
   of teProbe:
     # Always precedes the `open` line of the same role.
     "probe role=" & $ev.probeRole & " kind=" & $ev.probed.kind & " devtype=0x" &
-      toHex(BiggestInt(ev.probed.deviceType), 2)
+      toHex(BiggestInt(ev.probed.deviceType), 2) &
+      (if ev.probed.kind == obStorageDevice: " devnum=" & devnumWord(ev.probed) else: "")
   of teOpen:
     # `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
     # `id` names where the identity came from: fileid, index or none.

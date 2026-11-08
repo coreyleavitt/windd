@@ -112,29 +112,8 @@ proc realOpen(dplan: DevicePlan; disk: int; spelling: string;
   if d.isErr: return err(d.error)
   ok(Endpoint(d.get).asEnd(rDst))
 
-const ioctlDriveLayoutEx = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_LAYOUT_EX)
-
 proc realPin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
-  ## The three parts of the pin, read as describeDisk reads them (s1a): the
-  ## length from DISK_GEOMETRY_EX, the serial from the device descriptor and the
-  ## identity from the partition table. A part that was not read is the failure,
-  ## never a pin that happens to compare unequal.
-  let h = handleOf(dst)
-  var geo: array[256, byte]
-  let g = ?callBytes(h, ioctlDriveGeometryEx, geo, stop)
-  if g.isErr: return failed(g.error)
-  let size = parseGeometryEx(geo, g.get).diskSize
-  if size.isNone: return failed(truncatedReply())
-  var desc: array[2048, byte]
-  let dq = ?queryProperty(h, spDevice, desc, stop)
-  if dq.isErr: return failed(dq.error)
-  if dq.get.isNone: return failed(truncatedReply())
-  let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
-    callBytes(h, ioctlDriveLayoutEx, b))
-  if layout.isErr: return failed(layout.error)
-  if layout.get.identity.isNone:
-    return failed(ownCause("the partition table names no disk identity"))
-  answered(DiskPin(identity: layout.get.identity.get, serial: dq.get.get.serial, size: size.get))
+  readDiskPin(handleOf(dst), stop)
 
 proc realDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
   let q = ?call(handleOf(dst), ioctlDeviceNumber, stop)

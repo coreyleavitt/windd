@@ -7,7 +7,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, endpoint, errors, layout, stop, stopwait, units, win32, win32error, win32handle, win32own
+import devdesc, diskpin, endpoint, errors, layout, stop, stopwait, units, win32, win32error, win32handle, win32own
 # Nothing here names win32io: it is imported for the `pending` and `wake` overloads
 # that stopwait's generic awaitOrStop resolves where it is instantiated, which the
 # compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
@@ -196,3 +196,27 @@ proc sectorSize*(h: WinFileHandle): Option[Unit] =
 
 proc adapterMaxTransfer*(h: WinFileHandle; unit: Unit): int =
   unstoppable(adapterMaxTransfer(h, unit, noStop()))
+
+const ioctlDriveLayoutEx = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_LAYOUT_EX)
+
+proc readDiskPin*(h: WinFileHandle; stop: StopSignal): Called[DiskPin] =
+  ## The three parts of the pin, read as describeDisk reads them (s1a): the
+  ## length from DISK_GEOMETRY_EX, the serial from the device descriptor and the
+  ## identity from the partition table. All three are FILE_ANY_ACCESS, so the
+  ## zero-access probe handle and the write handle both ask it. A part that was
+  ## not read is the failure, never a pin that happens to compare unequal.
+  var geo: array[256, byte]
+  let g = ?callBytes(h, ioctlDriveGeometryEx, geo, stop)
+  if g.isErr: return failed(g.error)
+  let size = parseGeometryEx(geo, g.get).diskSize
+  if size.isNone: return failed(truncatedReply())
+  var desc: array[2048, byte]
+  let dq = ?queryProperty(h, spDevice, desc, stop)
+  if dq.isErr: return failed(dq.error)
+  if dq.get.isNone: return failed(truncatedReply())
+  let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
+    callBytes(h, ioctlDriveLayoutEx, b))
+  if layout.isErr: return failed(layout.error)
+  if layout.get.identity.isNone:
+    return failed(ownCause("the partition table names no disk identity"))
+  answered(DiskPin(identity: layout.get.identity.get, serial: dq.get.get.serial, size: size.get))

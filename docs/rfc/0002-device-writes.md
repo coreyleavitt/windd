@@ -139,7 +139,7 @@ body  = "Two Switch rows in operands.nim, as RFC-0001 d1 planned. Each has a hel
 [[slice]]
 id    = "s9b"
 title = "The probe reads the device number and the pin"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_endpoints.nim"
 body  = "For obStorageDevice, Probed gains deviceNumber: Option[DeviceNumber] (IOCTL_STORAGE_GET_DEVICE_NUMBER) and pin: Option[DiskPin], both read with caAny on the zero-access probe handle. The guard joins the probe to the inventory row by device number and compares the two pins, so a renumber between the inventory and the probe is caught there. The probe trace line gains devnum=. Asserted in t_endpoints and in device_e2e.ps1's Test-Refused."
 

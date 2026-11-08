@@ -12,8 +12,10 @@ include "strict.inc"
 import std/[options, strutils]
 import vendor/results
 import errors, inventory, layout, units, wincodes
-from win32types import sdkLayout, StorageProperty, spDevice, spAdapter, GetDiskAttributes,
+from win32types import DeviceNumber, sdkLayout, StorageProperty, spDevice, spAdapter, GetDiskAttributes,
   DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY, Ioctl, IOCTL_STORAGE_GET_DEVICE_NUMBER
+
+export DeviceNumber
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -462,15 +464,6 @@ proc readDosTarget*(call: WideCall): Result[seq[uint16], Cause] =
   err(ownCause("the target did not fit the buffer"))
 
 # ---- STORAGE_DEVICE_NUMBER ----
-
-type
-  DeviceNumber* = object
-    deviceType*, deviceNumber*, partitionNumber*: uint32
-
-# STORAGE_DEVICE_NUMBER, the reply itself (win32inventory holds its size).
-sdkLayout(DeviceNumber, deviceType, 0, 4)
-sdkLayout(DeviceNumber, deviceNumber, 4, 4)
-sdkLayout(DeviceNumber, partitionNumber, 8, 4)
 
 const ioctlDeviceNumber* = Ioctl[void, DeviceNumber](IOCTL_STORAGE_GET_DEVICE_NUMBER)
 

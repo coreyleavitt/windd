@@ -68,7 +68,15 @@ proc cDevicePath(): string =
   wideBuf(buf)
 
 proc expectDeviceRefusal(r: ChildRun; role = "dst"): bool =
-  result = r.code == 1 and "RFC-0002" in r.output and
+  ## A volume device is refused as a volume target when the probe read its
+  ## device number. A runner whose volume refuses that query (devnum=none, seen
+  ## on the GitHub windows-2025 container) cannot tell a volume from a disk, so
+  ## the target goes to the guard as unread (RFC-0002 s9c) and is refused there.
+  ## Either way: exit 1, a device probe, and no open role=dst.
+  let pl = r.linesOf("probe role=" & role)
+  let unknown = pl.len > 0 and field(pl[0], "devnum") == "none"
+  let words = if unknown: "refused (unread)" else: "RFC-0002"
+  result = r.code == 1 and words in r.output and
            r.probeKind(role) == "device" and r.neverOpenedDst()
   if not result:
     echo "expected a device refusal, got code ", r.code, ": ", r.output.strip,

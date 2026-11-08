@@ -6,7 +6,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[devdesc, errors, inventory]
+import windd/[devdesc, errors, inventory, wincodes]
 
 proc put32(b: var seq[byte]; off: int; v: uint32) =
   for i in 0 ..< 4: b[off + i] = byte((v shr (8 * i)) and 0xFF)
@@ -96,6 +96,12 @@ suite "DiskPin":
     check $gpt == "gpt:{00112233-4455-6677-8899-aabbccddeeff}"
     check $raw == "raw"
     check $DiskPin(identity: mbr, serial: "SN1", size: 1000) == "mbr:00000005/SN1/1000"
+
+suite "writableFrom":
+  test "success is writable, error 19 is protected, any other error is unread":
+    check writableFrom(Result[void, Cause].ok()) == some(true)
+    check writableFrom(Result[void, Cause].err(win32Cause(errWriteProtect))) == some(false)
+    check writableFrom(Result[void, Cause].err(win32Cause(Win32Code(5)))) == none(bool)
 
 suite "parseDiskAttributes":
   test "neither flag":

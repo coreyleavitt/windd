@@ -35,7 +35,7 @@ const
 proc cleanDisk(): DiskInfo =
   ## A USB stick with one volume, every fact read: the base that passes.
   DiskInfo(number: target, bus: btUsb, removable: false, volumes: @[onTarget("a", devA)],
-           pin: some(rawPin), attrs: some(DiskAttrs()), pool: some(pkNone))
+           pin: some(rawPin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 
 proc readFacts(): SystemFacts =
   ## Every fact read, none on the target.
@@ -132,7 +132,9 @@ proc oracle(t: DiskInfo; unmapped: seq[VolumeInfo]; sys: SystemFacts;
   if srDump in roles: return GuardVerdict(kind: gkDump, hosts: roles)
   if srHost in roles: return GuardVerdict(kind: gkHost, hosts: roles)
   # an unread fact that decides it: the disk's own, its volumes', then the system's
-  if t.problem.len > 0 or t.pin.isNone or t.attrs.isNone or t.pool.isNone:
+  let refusedAnyway = t.attrs.isSome and (t.attrs.get.readOnly or t.attrs.get.offline)
+  if t.problem.len > 0 or t.pin.isNone or t.attrs.isNone or t.pool.isNone or
+     (t.writable.isNone and not refusedAnyway):
     return unreadV(Unread(kind: ukDisk))
   for v in t.volumes:
     if v.device.len == 0 or v.problem.len > 0: return unreadV(Unread(kind: ukVolume))
@@ -152,6 +154,7 @@ proc oracle(t: DiskInfo; unmapped: seq[VolumeInfo]; sys: SystemFacts;
       if e.disk != t.number: return GuardVerdict(kind: gkSpanned)
   # read-only, offline
   if t.attrs.get.readOnly: return GuardVerdict(kind: gkReadOnly)
+  if t.writable == some(false): return GuardVerdict(kind: gkReadOnly, protectedMedium: true)
   if t.attrs.get.offline: return GuardVerdict(kind: gkOffline)
   # a fixed disk without --allow-fixed (d1: removable media, USB and SD pass)
   let passes = t.removable or t.bus == btUsb or t.bus == btSd
@@ -168,7 +171,8 @@ proc same(a, b: GuardVerdict): bool =
     of ukFact: a.unread.role == b.unread.role
     of ukPlace: a.unread.what == b.unread.what
     of ukDisk, ukVolume: true
-  of gkPool, gkSpanned, gkReadOnly, gkOffline, gkFixed, gkOk: true
+  of gkReadOnly: a.protectedMedium == b.protectedMedium
+  of gkPool, gkSpanned, gkOffline, gkFixed, gkOk: true
 
 proc text(v: GuardVerdict): string =
   result = guardWord[v.kind]
@@ -180,6 +184,7 @@ proc text(v: GuardVerdict): string =
     of ukFact: result.add " " & $v.unread.role
     of ukPlace: result.add " " & $v.unread.what
     of ukDisk, ukVolume: discard
+  of gkReadOnly: result.add (if v.protectedMedium: " medium" else: " attribute")
   else: discard
 
 # ---- every combination --------------------------------------------------------
@@ -202,10 +207,10 @@ proc volumesOf(s: VolShape): seq[VolumeInfo] =
   of vsSpanned: @[vol("a", devA, [(target, 0'i64, 10'i64), (4, 0'i64, 10'i64)])]
   of vsTwo: @[onTarget("a", devA), onTarget("b", devB)]
 
-proc diskOf(shape: DiskShape; attrs: Option[DiskAttrs]; pool: Option[PoolKind];
-            fx: Fixedness; vols: VolShape): DiskInfo =
-  result = DiskInfo(number: target, volumes: volumesOf(vols), attrs: attrs, pool: pool,
-                    pin: some(rawPin))
+proc diskOf(shape: DiskShape; attrs: Option[DiskAttrs]; writable: Option[bool];
+            pool: Option[PoolKind]; fx: Fixedness; vols: VolShape): DiskInfo =
+  result = DiskInfo(number: target, volumes: volumesOf(vols), attrs: attrs, writable: writable,
+                    pool: pool, pin: some(rawPin))
   case shape
   of dsRead: discard
   of dsProblem: result.problem = "querying the descriptor: x (error 1)"
@@ -245,6 +250,7 @@ proc unmappedOf(s: UnmappedShape): seq[VolumeInfo] =
 # pagefile list naming only another disk is the target arm's first entry.
 const attrsArms = [none(DiskAttrs), some(DiskAttrs()), some(DiskAttrs(readOnly: true)),
                    some(DiskAttrs(offline: true))]
+const writableArms = [none(bool), some(true), some(false)]
 const poolArms = [none(PoolKind), some(pkNone), some(pkLdm), some(pkSpaces)]
 
 suite "every combination":
@@ -262,10 +268,11 @@ suite "every combination":
     var disks: seq[DiskInfo]
     for shape in DiskShape:
       for attrs in attrsArms:
-        for pool in poolArms:
-          for fx in Fixedness:
-            for vols in VolShape:
-              disks.add diskOf(shape, attrs, pool, fx, vols)
+        for writable in writableArms:
+          for pool in poolArms:
+            for fx in Fixedness:
+              for vols in VolShape:
+                disks.add diskOf(shape, attrs, writable, pool, fx, vols)
     var tuples = 0
     var mismatches = 0
     var first = ""
@@ -295,7 +302,7 @@ suite "every combination":
   test "a verdict of ok implies the volume set exists, over every volume and unmapped shape":
     for vols in VolShape:
       for um in UnmappedShape:
-        let t = diskOf(dsRead, some(DiskAttrs()), some(pkNone), fxUsb, vols)
+        let t = diskOf(dsRead, some(DiskAttrs()), some(true), some(pkNone), fxUsb, vols)
         let v = verdict(t, unmappedOf(um), readFacts(), GuardFlags())
         if volumeSet(t, unmappedOf(um)).isErr: check v.kind != gkOk
         if v.kind == gkOk: check volumeSet(t, unmappedOf(um)).isOk
@@ -375,6 +382,26 @@ suite "the priority order":
     for k in GuardKind: all.add k
     check all == @[gkSystem, gkBoot, gkPagefile, gkDump, gkHost, gkUnread, gkPool, gkSpanned,
                    gkReadOnly, gkOffline, gkFixed, gkOk]
+  test "a write-protected medium is read-only, the attribute names itself first, and unread refuses":
+    var s = clean()
+    s.t.writable = some(false)
+    let v = verdict(s.t, s.unmapped, s.sys, s.flags)
+    check v.kind == gkReadOnly
+    check v.protectedMedium
+    s.t.attrs = some(DiskAttrs(readOnly: true))
+    check not verdict(s.t, s.unmapped, s.sys, s.flags).protectedMedium
+    var u = clean()
+    u.t.writable = none(bool)
+    check verdict(u.t, u.unmapped, u.sys, u.flags).kind == gkUnread
+    u.t.attrs = some(DiskAttrs(offline: true))
+    check verdict(u.t, u.unmapped, u.sys, u.flags).kind == gkOffline
+  test "the two read-only sources are worded apart, both under the refused (read-only) head":
+    let a = words(refusalOf(GuardVerdict(kind: gkReadOnly)))
+    let m = words(refusalOf(GuardVerdict(kind: gkReadOnly, protectedMedium: true)))
+    check a.startsWith("refused (read-only): ") and m.startsWith("refused (read-only): ")
+    check "marked read-only" in a and "write-protected" notin a
+    check "write-protected" in m and "marked read-only" notin m
+    check a != m
   test "--allow-fixed clears a fixed disk and nothing else":
     var s = clean()
     s.fire(gkFixed)

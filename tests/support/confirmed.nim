@@ -27,7 +27,7 @@ proc theDisk(number: int): DiskInfo =
                                  mountPoints: @["E:\\"],
                                  extents: @[(disk: number, off: confirmedExtent.off,
                                              len: confirmedExtent.len)])],
-           pin: some(pin), attrs: some(DiskAttrs()), pool: some(pkNone))
+           pin: some(pin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 
 let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
                         dump: some(none(string)), host: some(none(string)))

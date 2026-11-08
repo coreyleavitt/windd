@@ -240,27 +240,25 @@ try {
   Vector "elevated listing: $volSpell is under disk:$fmtN with offset $off" `
     ($ef.Count -eq 1 -and $ef[0].Line -match "\boff\s+$off\b") ($ef | ForEach-Object Line)
 
-  # ---------------- the GUARD column (RFC-0002 s2b) ----------------
+  # ---------------- the GUARD column (RFC-0002 s2b, s2c) ----------------
   # Read from the ELEVATED listing, where every property is readable. The
-  # fixtures are file-backed virtual disks, a bus the guard does not wave
-  # through, so each reads 'fixed' (the --allow-fixed word, the RFC's s2b row)
-  # unless partmgr's disk attributes carry offline or read-only, which the
-  # guard ranks ahead of 'fixed' (s2a). The oracle is that attribute word,
-  # IOCTL_DISK_GET_DISK_ATTRIBUTES through DiskOracle, the fact the guard reads
-  # (s1a): NOT Get-Disk's IsReadOnly, which is True for these fixtures because
-  # a read-only attach write-protects the medium (diskpart's "Current Read-only
-  # State"), with the attribute itself clear. Get-Disk's view is printed
-  # beside the attribute for the record. The Get-Disk IsSystem disk reads
-  # 'system'.
+  # fixtures are file-backed virtual disks, attached read-only, so the medium is
+  # write-protected: vhdmp answers IOCTL_DISK_IS_WRITABLE with error 19, which
+  # the guard reads as read-only (s2c) whether or not partmgr's attribute is
+  # set. The oracle is that disjunction, the attribute word (IOCTL_DISK_GET_
+  # DISK_ATTRIBUTES through DiskOracle) or Get-Disk's IsReadOnly (which
+  # reports a write-protected medium): read-only ranks first, then offline,
+  # then 'fixed' (the --allow-fixed word). Both inputs are printed. The
+  # Get-Disk IsSystem disk reads 'system'.
   foreach ($fx in @(@{ Tag = 'raw'; N = $rawN }, @{ Tag = 'formatted'; N = $fmtN })) {
     $gd = Get-Disk -Number $fx.N
     $at = Get-DiskAttributes $fx.N
-    $want = if ($at.Offline) { 'offline' } elseif ($at.ReadOnly) { 'read-only' } else { 'fixed' }
+    $ro = $at.ReadOnly -or $gd.IsReadOnly
+    $want = if ($ro) { 'read-only' } elseif ($at.Offline) { 'offline' } else { 'fixed' }
     $grow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $fx.N })
     $gc = if ($grow.Count -eq 1) { Get-DiskColumns $grow[0].Line } else { $null }
     Vector "$($fx.Tag) fixture: disk:$($fx.N) GUARD is $want (disk attributes 0x$($at.Attributes.ToString('X')): offline=$($at.Offline) read-only=$($at.ReadOnly); Get-Disk IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
       ($null -ne $gc -and $gc.Guard -eq $want) ($grow | ForEach-Object Line)
-    if ($want -ne 'fixed') { Write-Host "note: the read-only attach set the disk attribute on disk $($fx.N), so the RFC s2b row's 'fixed' does not apply to this fixture here" }
   }
   foreach ($sd in @(Get-Disk | Where-Object IsSystem)) {
     $srow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $sd.Number })

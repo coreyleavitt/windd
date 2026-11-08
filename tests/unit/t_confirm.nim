@@ -19,7 +19,7 @@ proc diskWith(serial: string; size = 64'i64 * 1024 * 1024): DiskInfo =
            volumes: @[VolumeInfo(guidPath: "\\\\?\\Volume{a}\\", device: devA,
                                  mountPoints: @["E:\\"],
                                  extents: @[(disk: 3, off: 0'i64, len: size)])],
-           pin: some(pin), attrs: some(DiskAttrs()), pool: some(pkNone))
+           pin: some(pin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 
 proc cleared(d: DiskInfo): Clearance =
   let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),

@@ -135,6 +135,7 @@ type
     volumes*: seq[VolumeInfo]
     pin*: Option[DiskPin]                ## none when the layout, descriptor or size was not read
     attrs*: Option[DiskAttrs]            ## none when the attributes were not read (never "false")
+    writable*: Option[bool]              ## IOCTL_DISK_IS_WRITABLE: some(false) is a write-protected medium; none when not read (never "true")
     pool*: Option[PoolKind]              ## none when the layout was not read (never "pkNone")
     problem*: string                     ## the failing step, rendered ("" when none)
 

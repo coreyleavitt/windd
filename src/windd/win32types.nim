@@ -363,6 +363,7 @@ const
 
 const
   IOCTL_DISK_GET_DRIVE_LAYOUT_EX* = ctlCode(dtDisk, 0x14, imBuffered, caAny)
+  IOCTL_DISK_IS_WRITABLE* = ctlCode(dtDisk, 0x09, imBuffered, caAny)  ## 0x00070024; ERROR_WRITE_PROTECT on a write-protected medium
   IOCTL_DISK_GET_DISK_ATTRIBUTES* = ctlCode(dtDisk, 0x3C, imBuffered, caAny)  ## FILE_ANY_ACCESS: a zero-access handle may ask
 
   DISK_ATTRIBUTE_OFFLINE* = 0x1'u64
@@ -455,6 +456,7 @@ sdkLayout(GetDiskAttributes, version, 0, 4)       # Version
 sdkLayout(GetDiskAttributes, reserved1, 4, 4)     # Reserved1
 sdkLayout(GetDiskAttributes, attributes, 8, 8)    # Attributes
 
+const ioctlDiskIsWritable* = Ioctl[void, void](IOCTL_DISK_IS_WRITABLE)
 const ioctlDiskAttributes* = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DISK_ATTRIBUTES)
 
 # ---- console control events (interrupt) ----

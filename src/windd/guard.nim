@@ -92,11 +92,17 @@ func hostsOf(t: DiskInfo; sys: SystemFacts): set[SystemRole] =
   if sys.host.isSome and sys.host.get.isSome and hostsDevice(t, sys.host.get.get):
     result.incl srHost
 
+func writableUnread(t: DiskInfo): bool =
+  ## IS_WRITABLE was not read and nothing else already refuses the disk for it:
+  ## a disk marked read-only or offline is refused as that either way, and an
+  ## offline disk may answer the ioctl with an error that says nothing.
+  t.writable.isNone and not (t.attrs.isSome and (t.attrs.get.readOnly or t.attrs.get.offline))
+
 func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): Option[Unread] =
   ## What was not read that decides `t`: the disk's own facts, then its volumes
   ## (and any unmapped volume that could be on it), then the system's, in role
   ## order. None when everything that decides the disk was read.
-  if t.problem.len > 0 or t.pin.isNone or t.attrs.isNone or t.pool.isNone:
+  if t.problem.len > 0 or t.pin.isNone or t.attrs.isNone or writableUnread(t) or t.pool.isNone:
     return some(Unread(kind: ukDisk))
   for v in t.volumes:
     if v.device.len == 0 or v.problem.len > 0: return some(Unread(kind: ukVolume))
@@ -132,6 +138,7 @@ func verdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
     if spansOtherDisks(v, t.number): return GuardVerdict(kind: gkSpanned)
   if t.attrs.isSome:
     if t.attrs.get.readOnly: return GuardVerdict(kind: gkReadOnly)
+    if t.writable == some(false): return GuardVerdict(kind: gkReadOnly, protectedMedium: true)
     if t.attrs.get.offline: return GuardVerdict(kind: gkOffline)
   if not fixedPasses(t, flags): return GuardVerdict(kind: gkFixed)
   GuardVerdict(kind: gkOk)

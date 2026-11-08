@@ -369,6 +369,15 @@ func parseDiskAttributes*(b: openArray[byte]; returned: int): Option[DiskAttrs] 
   some(DiskAttrs(readOnly: (a and DISK_ATTRIBUTE_READ_ONLY) != 0,
                  offline: (a and DISK_ATTRIBUTE_OFFLINE) != 0))
 
+# ---- IS_WRITABLE ----
+
+func writableFrom*(r: Result[void, Cause]): Option[bool] =
+  ## IOCTL_DISK_IS_WRITABLE's answer: success is writable, ERROR_WRITE_PROTECT
+  ## is a write-protected medium, and any other error is unread, never writable.
+  if r.isOk: some(true)
+  elif r.error.isWin32(errWriteProtect): some(false)
+  else: none(bool)
+
 # ---- VOLUME_DISK_EXTENTS ----
 
 type

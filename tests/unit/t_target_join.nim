@@ -23,7 +23,7 @@ proc disk(number: int): DiskInfo =
            volumes: @[VolumeInfo(guidPath: "\\\\?\\Volume{a}\\", device: devA,
                                  mountPoints: @["E:\\"],
                                  extents: @[(disk: number, off: 0'i64, len: 10'i64)])],
-           pin: some(rowPin), attrs: some(DiskAttrs()), pool: some(pkNone))
+           pin: some(rowPin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 
 let disks = @[disk(1), disk(target), disk(5)]
 

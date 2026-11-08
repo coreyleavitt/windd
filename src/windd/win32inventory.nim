@@ -151,6 +151,7 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
   var at: array[16, byte]
   let atQuery = callBytes(h, ioctlDiskAttributes, at)
   if atQuery.isOk: d.attrs = parseDiskAttributes(at, atQuery.get)
+  d.writable = writableFrom(call(h, ioctlDiskIsWritable))
 
   # The pin needs all three parts: a layout identity, the serial (the
   # descriptor was read) and the length. NOT_READY media never get here (the

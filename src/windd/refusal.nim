@@ -100,7 +100,8 @@ type
     case kind*: GuardKind
     of gkSystem .. gkHost: hosts*: set[SystemRole]   ## every role the disk hosts; kind is the first
     of gkUnread: unread*: Unread
-    of gkPool, gkSpanned, gkReadOnly, gkOffline, gkFixed, gkOk: discard
+    of gkReadOnly: protectedMedium*: bool   ## the medium is write-protected; the disk attribute is not set
+    of gkPool, gkSpanned, gkOffline, gkFixed, gkOk: discard
 
   Why* = object
     ## A reason as data, with no operand's spelling in it: the spelling the user
@@ -290,8 +291,12 @@ func guardWords(why: Why; name: string): string =
       named(head & "a volume of the disk has extents on another disk, which a write to " &
             "this one would corrupt", name)
     of gkReadOnly:
-      named(head & "the disk is marked read-only (clear it with Set-Disk -IsReadOnly $false, " &
-            "or diskpart: attributes disk clear readonly)", name)
+      if v.protectedMedium:
+        named(head & "the medium is write-protected (a hardware switch, or a disk attached " &
+              "read-only; remove the protection and rescan)", name)
+      else:
+        named(head & "the disk is marked read-only (clear it with Set-Disk -IsReadOnly $false, " &
+              "or diskpart: attributes disk clear readonly)", name)
     of gkOffline:
       named(head & "the disk is offline (bring it online with Set-Disk -IsOffline $false, " &
             "or diskpart: online disk)", name)

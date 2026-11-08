@@ -131,13 +131,16 @@ suite "windd file copy, aligned":
     removeFile(dst)
 
 suite "windd interim argv and interlock":
-  test "a vol: target exits 1 naming RFC-0002 and opens nothing; a disk: target the container lacks exits 2 (s9c)":
+  test "a vol: target the guard refuses exits 1 and is never opened; a disk: target the container lacks exits 2 (s13a)":
+    # s13a: a volume target goes through the guard on its disk. The container's
+    # C: holds the scratch source, so the guard refuses it (the source's place),
+    # having opened the source to learn that place; the target is never opened.
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
     let v = run(@["if=" & src, "of=vol:C"])
     check v.code == 1
-    check "RFC-0002" in v.output
-    check v.trace.filterIt(it.startsWith("open")).len == 0
+    check "refused" in v.output
+    check v.trace.filterIt(it.startsWith("open role=dst")).len == 0
     let d = run(@["if=" & src, "of=disk:0"])
     check d.code == 2
     check d.trace.filterIt(it.startsWith("open")).len == 0

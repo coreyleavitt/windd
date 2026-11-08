@@ -25,7 +25,6 @@ import inventory, sysfacts, wide, win32, win32inventory, win32own, wincodes
 
 const
   errVirtdiskNotVirtualDisk = Win32Code(0xC03A0015'u32)  # the volume is not a VHD's
-  statusInfoLengthMismatch = NtStatus(0xC0000004'u32)
   pathUnits = 1024
 
 # ---- volumes ----
@@ -140,7 +139,7 @@ proc livePagefiles(): Option[seq[string]] =
     var returned: uint32
     let st = ntQuerySystemInformation(systemPageFileInformationClass, addr buf[0],
                                       uint32(buf.len), addr returned)
-    if st == statusInfoLengthMismatch:
+    if st == STATUS_INFO_LENGTH_MISMATCH:
       buf = newSeq[byte](max(buf.len * 2, int(returned) + 4096))
       continue
     if ntFailed(st): return none(seq[string])

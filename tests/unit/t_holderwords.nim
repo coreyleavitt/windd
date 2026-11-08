@@ -1,0 +1,80 @@
+## RFC-0002 s14: the pure half of holder naming. The member-device boundary
+## (HarddiskVolume4 is not HarddiskVolume40), over chars and over the UTF-16
+## units the worker compares, and every shape of the words. Pure.
+
+import std/[strutils, unittest]
+import windd/holderwords
+
+proc units(s: string): seq[uint16] =
+  for c in s: result.add uint16(c)
+
+const dev4 = "\\Device\\HarddiskVolume4"
+
+suite "onVolume":
+  test "the device itself and a path under it match":
+    check onVolume(dev4, dev4)
+    check onVolume(dev4 & "\\", dev4)
+    check onVolume(dev4 & "\\dir\\held.bin", dev4)
+  test "a longer volume number is another volume":
+    check not onVolume("\\Device\\HarddiskVolume40", dev4)
+    check not onVolume("\\Device\\HarddiskVolume40\\x", dev4)
+    check not onVolume("\\Device\\HarddiskVolume4063\\x", dev4)
+  test "a shorter name, another device and an empty device never match":
+    check not onVolume("\\Device\\HarddiskVolume", dev4)
+    check not onVolume("\\Device\\HarddiskVolume3\\x", dev4)
+    check not onVolume("\\Device\\Mup\\server\\share", dev4)
+    check not onVolume(dev4, "")
+    check not onVolume("", dev4)
+  test "ASCII case does not matter":
+    check onVolume("\\DEVICE\\harddiskvolume4\\X", dev4)
+  test "the same over UTF-16 units, as the worker compares":
+    check onVolume(units(dev4 & "\\held.bin"), units(dev4))
+    check not onVolume(units("\\Device\\HarddiskVolume40"), units(dev4))
+
+proc holder(pid: uint32; image: string; paths: varargs[string]): Holder =
+  Holder(pid: pid, image: image, paths: @paths)
+
+suite "holdersWords":
+  test "a failed snapshot is the Resource Monitor sentence":
+    let w = holdersWords("E:", HoldersReport())
+    check w == "windd could not read the system handle table; " &
+               "see Resource Monitor > CPU > Associated Handles for E:"
+  test "nothing found names the fallback, and who could not be asked":
+    let r = HoldersReport(snapshotOk: true)
+    check holdersWords("E:", r) == "no holder among the processes windd could inspect; " &
+                                   "see Resource Monitor > CPU > Associated Handles for E:"
+    var u = r
+    u.uninspectable = @[Uninspectable(pid: 4, image: "System"),
+                        Uninspectable(pid: 900, image: "MsMpEng.exe")]
+    check holdersWords("E:", u) == "no holder among the processes windd could inspect; " &
+                                   "2 processes windd could not inspect (System, MsMpEng.exe); " &
+                                   "see Resource Monitor > CPU > Associated Handles for E:"
+  test "holders are the image file name, the pid and the paths":
+    let r = HoldersReport(snapshotOk: true, holders: @[
+      holder(51000, "C:\\Program Files\\PowerShell\\7\\pwsh.exe", dev4 & "\\held.bin"),
+      holder(10004, "C:\\Windows\\explorer.exe", dev4, dev4)])
+    check holdersWords("E:", r) ==
+      "held by: pwsh.exe (51000) " & dev4 & "\\held.bin, explorer.exe (10004) " & dev4 & ", " & dev4
+  test "a process with no image path, many paths and many holders are capped":
+    var r = HoldersReport(snapshotOk: true)
+    r.holders.add holder(7, "", dev4 & "\\a", dev4 & "\\b", dev4 & "\\c", dev4 & "\\d")
+    for i in 1 .. 6: r.holders.add holder(uint32(100 + i), "x\\p" & $i & ".exe", dev4)
+    let w = holdersWords("E:", r)
+    check w.startsWith("held by: ? (7) " & dev4 & "\\a, " & dev4 & "\\b +2 more, p1.exe (101) ")
+    check w.contains("p4.exe (104) " & dev4 & " and 2 more")
+    check not w.contains("p5.exe")
+    check not w.contains("Resource Monitor")
+  test "uninspectable names are distinct, in order, capped, with the count":
+    var r = HoldersReport(snapshotOk: true, holders: @[holder(1, "a.exe", dev4)])
+    for i in 1 .. 20: r.uninspectable.add Uninspectable(pid: uint32(i), image: "svchost.exe")
+    for n in ["System", "csrss.exe", "lsass.exe", "MsMpEng.exe", "dwm.exe"]:
+      r.uninspectable.add Uninspectable(pid: 99, image: n)
+    r.uninspectable.add Uninspectable(pid: 5, image: "")
+    let w = holdersWords("E:", r)
+    check w.endsWith("; 26 processes windd could not inspect (svchost.exe, System, csrss.exe, lsass.exe, ...)")
+  test "one stalled handle is reported, in the singular":
+    let r = HoldersReport(snapshotOk: true, holders: @[holder(1, "a.exe", dev4)], stalled: 1)
+    check holdersWords("E:", r) == "held by: a.exe (1) " & dev4 & "; 1 handle could not be named in time"
+    var two = r
+    two.stalled = 2
+    check holdersWords("E:", two).endsWith("; 2 handles could not be named in time")

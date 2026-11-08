@@ -49,7 +49,8 @@ proc createFile*(name: pointer; access: Access; share: ShareMode;
 
 proc closeKernelObject(h: pointer): int32 {.importc: "CloseHandle".}
 
-proc closeHandle*[K: EventHandle | ThreadHandle | TokenHandle | WinFileHandle | LinkHandle](h: K): int32 =
+proc closeHandle*[K: EventHandle | ThreadHandle | TokenHandle | WinFileHandle | LinkHandle |
+                     OpenedProcess](h: K): int32 =
   ## CloseHandle, for the kinds it closes: the owners' `release`, and a test's raw
   ## handle. A standard or pseudo handle is nobody's to close, and a find handle or
   ## device list has its own call, so none of those reach here.
@@ -172,10 +173,39 @@ proc getCurrentThread*(): ThreadHandle {.importc: "GetCurrentThread".}
   ## A pseudo-handle, meaningful on the calling thread alone: another thread needs
   ## the duplicate `duplicateHandle` makes of it.
 
+proc currentProcessId*(): DWORD {.importc: "GetCurrentProcessId".}
+  ## Named apart from std/os's getCurrentProcessId, which returns an int.
+
+proc openProcess*(access: DWORD; inherit: int32; pid: DWORD): OpenedProcess
+  {.importc: "OpenProcess".}
+
+proc queryFullProcessImageNameW*(p: OpenedProcess; flags: DWORD; name: pointer;
+                                 size: ptr DWORD): int32
+  {.importc: "QueryFullProcessImageNameW".}
+
+proc getFileType*(h: WinFileHandle): DWORD {.importc: "GetFileType".}
+  ## FILE_TYPE_DISK, _CHAR, _PIPE or _UNKNOWN. Answered by the I/O manager without
+  ## the file object's lock, so it never blocks on a handle with an I/O in flight.
+
+proc duplicateHandleRaw(srcProcess, src, dstProcess: pointer; dst: ptr pointer;
+                        access: DWORD; inherit: int32; options: DWORD): int32
+  {.importc: "DuplicateHandle".}
+
 proc duplicateHandle*(srcProcess: ProcessHandle; src: ThreadHandle;
                       dstProcess: ProcessHandle; dst: ptr ThreadHandle;
-                      access: DWORD; inherit: int32; options: DWORD): int32
-  {.importc: "DuplicateHandle".}
+                      access: DWORD; inherit: int32; options: DWORD): int32 =
+  ## A thread handle of this process (the interrupt's main-thread handle).
+  duplicateHandleRaw(pointer(srcProcess), pointer(src), pointer(dstProcess),
+                     cast[ptr pointer](dst), access, inherit, options)
+
+proc duplicateForeignHandle*(srcProcess: OpenedProcess; src: uint; dst: ptr WinFileHandle;
+                             access: DWORD; options: DWORD): int32 =
+  ## Another process's handle, by the value the system handle table lists for it,
+  ## duplicated into this process as a file handle (holders.nim names it). The
+  ## caller has checked the entry is a File; a duplicate of anything else is
+  ## still only a handle, which GetFileType then calls unknown.
+  duplicateHandleRaw(pointer(srcProcess), cast[pointer](src), pointer(getCurrentProcess()),
+                     cast[ptr pointer](dst), access, 0, options)
 
 # The handler runs on a thread the system creates and has side effects, so the type lives
 # here and not in the pure win32types, whose noSideEffect push would make it a noSideEffect proc type.
@@ -237,6 +267,10 @@ proc ntQuerySystemInformationRaw(cls: int32; info: pointer; length: uint32;
                                  returned: ptr uint32): int32
   {.importc: "NtQuerySystemInformation".}
 
+proc ntQueryObjectRaw(h: WinFileHandle; cls: int32; info: pointer; length: uint32;
+                      returned: ptr uint32): int32
+  {.importc: "NtQueryObject".}
+
 {.pop.}
 
 proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
@@ -258,6 +292,13 @@ proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
 proc ntQuerySystemInformation*(cls: int32; info: pointer; length: uint32;
                                returned: ptr uint32): NtStatus =
   NtStatus(cast[uint32](ntQuerySystemInformationRaw(cls, info, length, returned)))
+
+proc ntQueryObject*(h: WinFileHandle; cls: int32; info: pointer; length: uint32;
+                    returned: ptr uint32): NtStatus =
+  ## ObjectNameInformation blocks for as long as a synchronous I/O on the handle
+  ## is in flight (the file object's lock): call it only on a worker the caller
+  ## can abandon (holders.nim), and only after GetFileType said disk.
+  NtStatus(cast[uint32](ntQueryObjectRaw(h, cls, info, length, returned)))
 
 {.push dynlib: "virtdisk".}
 
@@ -302,6 +343,15 @@ proc openProcessToken*(process: ProcessHandle; access: DWORD; token: ptr TokenHa
 proc getTokenInformation*(token: TokenHandle; infoClass: uint32; info: pointer;
                           infoLen: DWORD; returned: ptr DWORD): int32
   {.importc: "GetTokenInformation".}
+
+proc lookupPrivilegeValueW*(systemName, name: pointer; luid: ptr Luid): int32
+  {.importc: "LookupPrivilegeValueW".}
+
+proc adjustTokenPrivileges*(token: TokenHandle; disableAll: int32; newState: ptr TokenPrivileges;
+                            bufLen: DWORD; previous: pointer; returned: ptr DWORD): int32
+  {.importc: "AdjustTokenPrivileges".}
+  ## Succeeds with ERROR_NOT_ALL_ASSIGNED as the last error when the token does not
+  ## hold a privilege asked for, so the last error is part of the answer.
 
 proc regGetValueW*(hkey: pointer; subKey, value: pointer; flags: DWORD; kind: ptr DWORD;
                    data: pointer; size: ptr DWORD): int32

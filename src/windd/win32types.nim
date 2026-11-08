@@ -23,6 +23,8 @@ type
   ProcessHandle* = distinct pointer
     ## GetCurrentProcess's pseudo-handle. Borrowed: it names the caller and closes
     ## nothing, so it has no `release` and no owner.
+  OpenedProcess* = distinct pointer
+    ## OpenProcess's, a real handle to another process; fails with NULL. Owned.
   StdHandle* = distinct pointer
     ## GetStdHandle's. Borrowed: the process owns it, so it has no `release` and
     ## no owner, and cannot reach the close.
@@ -488,3 +490,82 @@ type
 sdkLayout(DeviceNumber, deviceType, 0, 4)
 sdkLayout(DeviceNumber, deviceNumber, 4, 4)
 sdkLayout(DeviceNumber, partitionNumber, 8, 4)
+
+# ---- the handle-table walk (RFC-0002 s14) ----
+# NT structures the SDK does not ship, laid out as winternl.h and the s14 spike
+# (which read them off the live kernel) state for x64. windd builds x64 only;
+# the pointer-sized members below are 8 bytes, which the first assert holds.
+
+static: doAssert sizeof(pointer) == 8 and sizeof(uint) == 8, "the NT layouts here are x64's"
+
+type
+  SystemHandleInformationEx* = object   # SYSTEM_HANDLE_INFORMATION_EX, the header
+    numberOfHandles*, reserved*: uint   # ULONG_PTR each; the entries follow at 16
+
+  SystemHandleTableEntryInfoEx* = object  # SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX
+    obj*: pointer                         # the kernel object; not read
+    uniqueProcessId*, handleValue*: uint  # ULONG_PTR each
+    grantedAccess*: uint32
+    creatorBackTraceIndex*, objectTypeIndex*: uint16
+    handleAttributes*, reserved*: uint32
+
+  ObjectNameInformation* = object       # OBJECT_NAME_INFORMATION: the characters follow
+    name*: UnicodeString                # Buffer points into the same reply
+
+  SystemProcessInformationHead* = object
+    ## SYSTEM_PROCESS_INFORMATION to the last member read (96 of its 256 bytes):
+    ## the chain offset, the image name and the pid.
+    nextEntryOffset*, numberOfThreads*: uint32
+    workingSetPrivateSize*: int64
+    hardFaultCount*, numberOfThreadsHighWatermark*: uint32
+    cycleTime*: uint64
+    createTime*, userTime*, kernelTime*: int64
+    imageName*: UnicodeString           # Buffer points into the same reply; nil for Idle and System
+    basePriority*: int32
+    pad: uint32
+    uniqueProcessId*, inheritedFromUniqueProcessId*: pointer   # HANDLE-typed pids
+
+  Luid* = object                        # LUID
+    lowPart*: uint32
+    highPart*: int32
+
+  LuidAndAttributes* = object           # LUID_AND_ATTRIBUTES
+    luid*: Luid
+    attributes*: uint32
+
+  TokenPrivileges* = object             # TOKEN_PRIVILEGES with its one privilege
+    privilegeCount*: uint32
+    privileges*: array[1, LuidAndAttributes]
+
+static:
+  doAssert sizeof(SystemHandleInformationEx) == 16
+  doAssert sizeof(SystemHandleTableEntryInfoEx) == 40
+  doAssert sizeof(ObjectNameInformation) == 16
+  doAssert sizeof(SystemProcessInformationHead) == 96
+  doAssert sizeof(Luid) == 8
+  doAssert sizeof(LuidAndAttributes) == 12
+  doAssert sizeof(TokenPrivileges) == 16
+
+sdkLayout(SystemHandleInformationEx, numberOfHandles, 0, 8)      # NumberOfHandles
+sdkLayout(SystemHandleTableEntryInfoEx, uniqueProcessId, 8, 8)   # UniqueProcessId
+sdkLayout(SystemHandleTableEntryInfoEx, handleValue, 16, 8)      # HandleValue
+sdkLayout(SystemHandleTableEntryInfoEx, grantedAccess, 24, 4)    # GrantedAccess
+sdkLayout(SystemHandleTableEntryInfoEx, objectTypeIndex, 30, 2)  # ObjectTypeIndex
+sdkLayout(ObjectNameInformation, name, 0, 16)                    # Name
+sdkLayout(SystemProcessInformationHead, nextEntryOffset, 0, 4)   # NextEntryOffset
+sdkLayout(SystemProcessInformationHead, imageName, 0x38, 16)     # ImageName
+sdkLayout(SystemProcessInformationHead, uniqueProcessId, 0x50, 8)  # UniqueProcessId
+sdkLayout(LuidAndAttributes, luid, 0, 8)                         # Luid
+sdkLayout(LuidAndAttributes, attributes, 8, 4)                   # Attributes
+sdkLayout(TokenPrivileges, privilegeCount, 0, 4)                 # PrivilegeCount
+sdkLayout(TokenPrivileges, privileges, 4, 12)                    # Privileges[1]
+
+const
+  systemProcessInformationClass* = 5'i32           # SystemProcessInformation
+  systemExtendedHandleInformationClass* = 64'i32   # SystemExtendedHandleInformation
+  objectNameInformationClass* = 1'i32              # OBJECT_INFORMATION_CLASS ObjectNameInformation
+  PROCESS_DUP_HANDLE* = 0x0040'u32
+  PROCESS_QUERY_LIMITED_INFORMATION* = 0x1000'u32
+  FILE_TYPE_DISK* = 0x0001'u32                     # GetFileType: a disk file or directory
+  TOKEN_ADJUST_PRIVILEGES* = 0x0020'u32
+  SE_PRIVILEGE_ENABLED* = 0x00000002'u32

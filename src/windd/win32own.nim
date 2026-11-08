@@ -42,6 +42,9 @@ proc release*(h: WinFileHandle) =
 proc release*(h: LinkHandle) =
   discard closeHandle(h)
 
+proc release*(h: OpenedProcess) =
+  discard closeHandle(h)
+
 proc failure*(_: typedesc[EventHandle]): EventHandle = EventHandle(nil)
 
 proc failure*(_: typedesc[ThreadHandle]): ThreadHandle = ThreadHandle(nil)
@@ -49,6 +52,14 @@ proc failure*(_: typedesc[ThreadHandle]): ThreadHandle = ThreadHandle(nil)
 proc failure*(_: typedesc[TokenHandle]): TokenHandle = TokenHandle(nil)
 
 proc failure*(_: typedesc[LinkHandle]): LinkHandle = LinkHandle(nil)
+
+proc failure*(_: typedesc[OpenedProcess]): OpenedProcess = OpenedProcess(nil)
+
+# A duplicate of another process's handle (holders.nim) is a WinFileHandle and is
+# owned like any other, with one stated exception: the duplicate a stalled worker
+# thread holds is never released. The thread is abandoned in a kernel call that
+# may never return, nothing can run its destructor, and the process exits soon
+# after; the handle goes with the process.
 
 proc failure*(_: typedesc[WinFileHandle]): WinFileHandle = WinFileHandle(invalidHandleValue)
 

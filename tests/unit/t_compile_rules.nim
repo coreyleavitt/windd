@@ -77,7 +77,8 @@ const
   # slice that wires the caller removes the entry. An entry names a pending slice, and
   # every other row of the module (own root, unit root, removed, raises, tags, poison)
   # still runs.
-  awaitingCaller: array[0, (string, string)] = []   # empty since RFC-0002 s9c wired cli to the session
+  awaitingCaller = [("holders.nim", "0002 s14b"),       # s14b wires it: devicewrite, after lockSet's busy-exhausted
+                    ("holderwords.nim", "0002 s14b")]   # s14b wires it: the words into vBusy's message
   # The vendored entries of `exempt` are the README's to explain (vendorProblems);
   # the other two are the RFC's: the shell and the entry point.
   vendorDir = "vendor/"
@@ -129,7 +130,8 @@ const
                "t_layout.nim", "t_open_plan.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_plan_refusal_text.nim",
                "t_progress.nim", "t_refusal_text.nim",
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
-               "t_guards.nim", "t_confirm.nim", "t_lockplan.nim", "t_target_join.nim"]
+               "t_guards.nim", "t_confirm.nim", "t_lockplan.nim", "t_target_join.nim",
+               "t_holderwords.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 

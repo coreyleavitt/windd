@@ -85,6 +85,9 @@ raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref I
 raises | win32own.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32lock.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | devicewrite.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | holders.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | holderwords.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | holderwords.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 
 effect | plan.nim | - | push | effect | can have side effects
 effect | admit.nim | - | push | effect | can have side effects
@@ -112,6 +115,7 @@ effect | win32types.nim | - | push | effect | can have side effects
 effect | wincodes.nim | - | push | effect | can have side effects
 effect | units.nim | - | push | effect | can have side effects
 effect | role.nim | - | push | effect | can have side effects
+effect | holderwords.nim | - | push | effect | can have side effects
 # One global row, not one per pure module: the compiler refusal of a global read is the
 # same noSideEffect push the effect rows hold on every pure module (pushProblem checks the
 # push on each), so this row proves the compiler holds the rule, and the push applies it.
@@ -144,6 +148,7 @@ poison | win32types.nim | winddPure | pure | import | impure import in a pure mo
 poison | wincodes.nim | winddPure | pure | import | impure import in a pure module
 poison | units.nim | winddPure | pure | import | impure import in a pure module
 poison | role.nim | winddPure | pure | import | impure import in a pure module
+poison | holderwords.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
 # RFC-0002 s2a: a Clearance is minted only by guard.nim's private `mint` (its one field is
 # private too, so no other module can name it); a default one is refused.
@@ -250,3 +255,6 @@ strict | units.nim | - | strict:strictFuncs | strict | can have side effects
 strict | role.nim | - | strict:strictDefs | strict | [Uninit]
 strict | role.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | role.nim | - | strict:strictFuncs | strict | can have side effects
+strict | holderwords.nim | - | strict:strictDefs | strict | [Uninit]
+strict | holderwords.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | holderwords.nim | - | strict:strictFuncs | strict | can have side effects

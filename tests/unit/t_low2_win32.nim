@@ -185,3 +185,27 @@ suite "the hand-laid headers are read by name":
     let p = pageSize()
     check p >= 4096
     check (p and (p - 1)) == 0
+
+proc askedYes(): bool {.nimcall, raises: [].} = true
+proc askedNo(): bool {.nimcall, raises: [].} = false
+proc askedNever(): bool {.nimcall, raises: [].} = raise newException(Defect, "token asked")
+
+suite "withWriteHint (s9d)":
+  let denied = win32Cause(errAccessDenied, "Access is denied")
+  let open = WinddError(op: opOpen, role: rDst, cause: denied)
+
+  test "an elevated refused open gains the policy hint; a non-elevated one is left to the elevation hint":
+    check withWriteHint(open, true, true, askedYes).hint == removableWritePolicyHint
+    check withWriteHint(open, true, true, askedNo).hint == ""
+
+  test "an existing hint is kept":
+    var h = open
+    h.hint = elevationHint
+    check withWriteHint(h, true, true, askedYes).hint == elevationHint
+
+  test "the token is asked only for an access-denied open":
+    let w = WinddError(op: opWrite, role: rDst, cause: denied)
+    check withWriteHint(w, true, true, askedNever).hint == controlledFolderAccessHint
+    let p = WinddError(op: opWrite, role: rDst, cause: win32Cause(errWriteProtect))
+    check withWriteHint(p, true, false, askedNever).hint == writeProtectHint
+    check withWriteHint(w, false, true, askedNever).hint == ""

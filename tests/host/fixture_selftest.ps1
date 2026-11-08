@@ -76,6 +76,12 @@ if (-not (Test-Path -LiteralPath $ptyrun)) {
                          'bs=4096', '--transfer-size=4096', 'status=progress')
     Check 'ptyrun: CTRL_BREAK stops windd, exit 4' $k.Code 4
     Check 'ptyrun: the progress it waited for is in the output' ($k.Out -match '[0-9]+ bytes \(') $true
+    # --ctrl-c-after: the same with CTRL_C (RFC-0002 s12's mid-copy vector).
+    $c = Invoke-Ptyrun @('--ctrl-c-after', '1048576', '--timeout', '120', '--', $windd, "if=$srcFile", 'of=nul',
+                         'bs=4096', '--transfer-size=4096', 'status=progress')
+    Check 'ptyrun: CTRL_C stops windd, exit 4' $c.Code 4
+    $both = Invoke-Ptyrun @('--ctrl-c-after', '1', '--break-after', '1', '--', $windd, '--help')
+    Check 'ptyrun: --break-after and --ctrl-c-after together are a usage error (125)' $both.Code 125
   } finally {
     $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval
     Remove-Item -Force $srcFile -ErrorAction SilentlyContinue

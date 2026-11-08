@@ -181,7 +181,7 @@ body  = "The gate of property 1.\nSetup:\n- The target is New-FixedVhd's NTFS VH
 [[slice]]
 id    = "s12"
 title = "Guards, the renumber race and Ctrl+C on the host"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_guard_e2e.ps1"
 body  = "A new script with its own host.yml row; the gate of property 2 through the exe.\nThe real system disk, as disk:N, \\\\.\\PhysicalDriveN and GLOBALROOT: each exits 1 with the guard's words, a probe role=dst line with devnum=, no open role=dst line, and no lock line.\nThe renumber race:\n- ptyrun pauses at the prompt for fixture A.\n- The script detaches A and attaches fixture B, so B takes A's number.\n- The script answers with A's token.\n- Asserted: exit 1 wTargetChanged, no lock line, B's bytes unchanged.\nThen:\n- a source file on the fixture's own volume exits 1;\n- WINDD_TRACE on that volume exits 1;\n- a current directory on that volume exits 1;\n- an image larger than the VHD exits 1, with no lock line;\n- Set-Disk -IsReadOnly exits 1 before the prompt;\n- a second windd --yes writing the raw no-volume VHD during a first copy exits 2 (the sharing violation);\n- Ctrl+C mid-copy through ptyrun exits 4, with the trace order flush, update, unlock and the volume table re-read.\nOpt-in, printed as skipped in CI and run locally before a release: WINDD_E2E_USB_DISK=N writes a real USB stick without --allow-fixed (d1's default-allow branch).\nMutation rows, measured here: the guard call removed (the system-disk vectors go red), the pin compare deleted (the race vector goes red), the flush made conditional again (the trace order goes red)."
 
@@ -685,6 +685,6 @@ recorded here when it lands.
 | Mutation | Expected | Slice | Measured |
 |---|---|---|---|
 | Lock set removed | the first write inside the volume fails with 5, exit 3 | s11 | not yet measured: needs an elevated host. The procedure (a throwaway branch with `devicewrite.steps` step 4 deleted, `dev.ps1 build`, `tests/host/device_write_e2e.ps1` elevated; the `s11: exit 0` FAIL line carries the code, the `(error 5)` and the trace) is in the script's header |
-| Guard call removed | the system-disk vectors write or reach `open role=dst`: red | s12 | |
-| Pin compare on the write handle removed | the race vector writes B: red | s12 | |
-| Flush made conditional on `conv=fsync` | the trace order goes red | s12 | |
+| Guard call removed | the system-disk vectors write or reach `open role=dst`: red | s12 | not yet measured: needs an elevated host. The procedure (a throwaway branch with guard.nim's `guard` returning the clearance before the verdict, `dev.ps1 build`, `tests/host/device_guard_e2e.ps1` elevated) is in the script's header. The red is the prompt block appearing with the guard's words gone: the vectors never pass `--yes` on the system disk, so the mutant is never let reach `open role=dst` there |
+| Pin compare on the write handle removed | the race vector writes B: red | s12 | not yet measured: needs an elevated host, and a run in which B takes A's number (the script prints "race not reproduced" otherwise). The procedure (the `wTargetChanged` return deleted from devicewrite.nim's `steps`) is in the script's header; the red is exit 0 and B holding A's image |
+| Flush made conditional on `conv=fsync` | the trace order goes red | s12 | not yet measured: needs an elevated host. The procedure (devicewrite.nim's `cleanup` flushing only under a flag the vectors do not pass) is in the script's header; the red is the Ctrl+C vector's trace with no `flush role=dst` before `update` |

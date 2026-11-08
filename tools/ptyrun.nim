@@ -12,7 +12,7 @@ import ../src/windd/version
 proc setmode(fd, mode: cint): cint {.importc: "_setmode", header: "<io.h>".}
 
 const helpText = """
-ptyrun - run a command in a pseudo console; type an answer, pause, or send CTRL_BREAK
+ptyrun - run a command in a pseudo console; type an answer, pause, or send CTRL_BREAK or CTRL_C
 
 usage: ptyrun.exe [options] -- command [args...]
 
@@ -22,6 +22,7 @@ options:
                        (a literal, not a regex; default: "to write disk")
   --break-after BYTES  send CTRL_BREAK once a progress line ("N bytes (") shows N >= BYTES
                        (the child must print progress, e.g. windd status=progress)
+  --ctrl-c-after BYTES the same, sending CTRL_C (one of the two, not both)
   --pause-at TEXT      when TEXT has appeared in the output, create <resume-file>.paused
                        and hold (no answer is typed) until --resume-file exists
   --resume-file PATH   the file whose existence ends the pause (required with --pause-at);
@@ -105,6 +106,8 @@ type Opts = object
   haveAnswer: bool
   answerOn: string
   breakAfter: int64
+  ctrlEvent: uint32          # CTRL_BREAK (1) for --break-after, CTRL_C (0) for --ctrl-c-after
+  ctrlFlags: int             # how many of the two were given
   pauseAt, resumeFile: string
   timeoutSec: int
   cols: int
@@ -122,9 +125,12 @@ proc parse(args: seq[string]; o: var Opts): string =
     of "--": o.command = args[i + 1 .. ^1]; break
     of "--answer": o.answer = value("--answer"); o.haveAnswer = true
     of "--answer-on": o.answerOn = value("--answer-on")
-    of "--break-after":
-      try: o.breakAfter = parseBiggestInt(value("--break-after"))
-      except ValueError: return "--break-after needs a number of bytes"
+    of "--break-after", "--ctrl-c-after":
+      let name = args[i]
+      try: o.breakAfter = parseBiggestInt(value(name))
+      except ValueError: return name & " needs a number of bytes"
+      o.ctrlEvent = (if name == "--break-after": 1'u32 else: 0'u32)
+      inc o.ctrlFlags
     of "--pause-at": o.pauseAt = value("--pause-at")
     of "--resume-file": o.resumeFile = value("--resume-file")
     of "--timeout":
@@ -139,6 +145,7 @@ proc parse(args: seq[string]; o: var Opts): string =
   if (o.pauseAt.len > 0) != (o.resumeFile.len > 0):
     return "--pause-at and --resume-file go together"
   if o.answerOn.len == 0: return "--answer-on needs text"
+  if o.ctrlFlags > 1: return "--break-after and --ctrl-c-after: pass one of them"
 
 proc run(o: Opts): int =
   var cmd = ""
@@ -171,7 +178,7 @@ proc run(o: Opts): int =
           break
       if o.breakAfter >= 0 and not broke and progressBytes(text) >= o.breakAfter:
         broke = true
-        let sent = ptySendCtrl(s.pid, 1)
+        let sent = ptySendCtrl(s.pid, o.ctrlEvent)
         if sent.len > 0:
           failure = sent
           ptyKill(s)
@@ -194,7 +201,7 @@ proc main(): int =
   if args[0] == "--version":
     echo "ptyrun " & winddVersion
     return 0
-  var o = Opts(answerOn: "to write disk", breakAfter: -1, timeoutSec: 120, cols: 200)
+  var o = Opts(answerOn: "to write disk", breakAfter: -1, ctrlEvent: 1, timeoutSec: 120, cols: 200)
   let bad = parse(args, o)
   if bad.len > 0: return die(bad)
   run(o)

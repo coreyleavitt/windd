@@ -540,7 +540,10 @@ try {
   Vector "race: B's bytes are unchanged (the VHD file after detach)" ((Get-Hash (Read-VhdSlice -Path $bVhd -Offset 0 -Length $bBytes)) -eq $pbHash)
 
   # ---------------- a second writer during a copy: C ----------------
-  $cBytes = 64MB
+  # 16 MiB at 512-byte writes runs about 40-60 s on a hosted runner (64 MiB took
+  # 157-243 s across four runs, past the 240 s wait), still far longer than the
+  # second writer's refusal needs.
+  $cBytes = 16MB
   New-FixedVhd -Path $cVhd -ZeroBytes $cBytes | Out-Null
   $zeros = Join-Path $tmp 'zeros.bin'
   New-ZeroFile $zeros $cBytes

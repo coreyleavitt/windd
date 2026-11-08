@@ -68,6 +68,16 @@ const
   # The modules that are not in the table, each with its reason in the RFC: the
   # shell, the entry point, and code this project does not own.
   exempt = ["windd/cli.nim", "windd.nim", "vendor/results.nim"]
+  # The scheduled-caller ledger (the no-dormant-substrate rule allows exactly this): a
+  # module that is classified and has all its rows, but whose first product caller is a
+  # slice not yet landed. (module, the RFC slice that wires it), e.g. ("lockplan.nim",
+  # "0002 s9c"). The rows that need an exe caller cannot see such a module, so for an
+  # entry the "exe build" strict job is replaced by one asserting that the exe does NOT
+  # reach it; the entry goes stale, and the run fails, the moment a caller lands. The
+  # slice that wires the caller removes the entry. An entry names a pending slice, and
+  # every other row of the module (own root, unit root, removed, raises, tags, poison)
+  # still runs.
+  awaitingCaller = [("lockplan.nim", "0002 s9c")]
   # The vendored entries of `exempt` are the README's to explain (vendorProblems);
   # the other two are the RFC's: the shell and the entry point.
   vendorDir = "vendor/"
@@ -119,7 +129,7 @@ const
                "t_layout.nim", "t_open_plan.nim", "t_operands.nim", "t_plan_edges.nim", "t_plan_needs.nim", "t_plan_refusal_text.nim",
                "t_progress.nim", "t_refusal_text.nim",
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
-               "t_guards.nim", "t_confirm.nim"]
+               "t_guards.nim", "t_confirm.nim", "t_lockplan.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
@@ -551,6 +561,29 @@ proc completenessProblems(rows: seq[Row]; sources: seq[string]): seq[string] =
       result.add s & " has no raises row: every classified module holds raises: []"
   for e in exempt:
     if e notin sources: result.add "exempt but gone: " & e
+
+proc awaitingProblems(awaiting: openArray[(string, string)]; rows: seq[Row]): seq[string] =
+  ## The ledger's own rules: an entry names a classified module once, and a slice.
+  var classified, seen = initHashSet[string]()
+  for r in rows: classified.incl r.module
+  for (module, slice) in awaiting:
+    if module in seen: result.add "awaiting: duplicate entry: " & module
+    seen.incl module
+    if module notin classified:
+      result.add "awaiting: " & module & " is not classified: an entry is for a module with rows"
+    if slice.splitWhitespace.len != 2 or not slice.splitWhitespace[1].startsWith("s"):
+      result.add "awaiting: " & module & " must name the slice that wires it, like \"0002 s9c\""
+
+proc awaitingSlice(module: string): string =
+  for (m, slice) in awaitingCaller:
+    if m == module: return slice
+
+proc awaitingReachProblem(module, slice: string; exeAccepted: bool): string =
+  ## `exeAccepted`: the exe's check, with the module mutated so that compiling it fails,
+  ## passed, so the exe does not reach the module. When it failed, the exe reaches it.
+  if not exeAccepted:
+    result = module & " is awaiting its caller (" & slice & ") but the exe reaches it now: " &
+             "remove its entry from awaitingCaller in t_compile_rules.nim"
 
 proc vendorProblems(exemptPaths, vendorFiles: seq[string]; readme: string): seq[string] =
   ## The vendored files, the exempt list's `vendor/` entries and the README's
@@ -1559,6 +1592,28 @@ suite "the completeness lint":
     check completenessProblems(@[Row(rule: "warning", module: "plan.nim")], sources).len == 1
     check completenessProblems(@[planRow, Row(rule: "tags", module: "plan.nim")], sources).len == 0
 
+suite "the awaiting-caller ledger":
+  let rows = @[Row(rule: "raises", module: "plan.nim")]
+
+  test "an entry for a classified module naming a slice holds":
+    check awaitingProblems([("plan.nim", "0002 s9c")], rows).len == 0
+    check awaitingProblems(newSeq[(string, string)](), rows).len == 0
+
+  test "an entry for an unclassified module fails":
+    check awaitingProblems([("gone.nim", "0002 s9c")], rows).len == 1
+
+  test "a duplicate entry fails":
+    check awaitingProblems([("plan.nim", "0002 s9c"), ("plan.nim", "0002 s9c")], rows).len == 1
+
+  test "an entry that names no slice fails":
+    check awaitingProblems([("plan.nim", "")], rows).len == 1
+    check awaitingProblems([("plan.nim", "later")], rows).len == 1
+
+  test "an entry for a module the exe reaches fails, and says to remove it":
+    let why = awaitingReachProblem("plan.nim", "0002 s9c", exeAccepted = false)
+    check "remove its entry" in why and "plan.nim" in why
+    check awaitingReachProblem("plan.nim", "0002 s9c", exeAccepted = true) == ""
+
 suite "the vendor lint":
   const readme = "# Vendored code\n\n## results.nim\n\n- Upstream: x\n\nImported as `import vendor/results`; exempt from the per-module rules.\n"
   let files = @["results.nim"]
@@ -2234,6 +2289,7 @@ suite "the rules hold on the real sources":
     let strictRows = group.filterIt(it.rule in ["warning", "strict"])
     if strictRows.len > 0:
       for root in ["exe", "unit"]:
+        if root == "exe" and awaitingSlice(module).len > 0: continue   # the ledger's job, below
         let tree = copyTree(root)
         var mutants: seq[Mutant]
         writeFile(tree / "src" / "windd" / module, mutate(source, strictRows, mutants))
@@ -2676,7 +2732,32 @@ suite "the rules hold on the real sources":
     jobs.add exeRoot("the shipped mutants compile once errors.nim's pushes are stripped",
                      shippedTree("shippedRemoved", true))
 
+  # The ledger's modules: the exe's check with the module mutated so that compiling it
+  # fails must pass, because the exe does not reach it. Every such row of the module, not
+  # only the chosen ones, so a stale entry fails in the gate run as well as the sweep.
+  var awaitingJobs: seq[(int, string, string)]
+  for (module, slice) in awaitingCaller:
+    let strictRows = rows.filterIt(it.module == module and it.rule in ["warning", "strict"])
+    if strictRows.len == 0: continue
+    let tree = copyTree("awaiting")
+    var mutants: seq[Mutant]
+    writeFile(tree / "src" / "windd" / module,
+              mutate(readFile(repo / "src" / "windd" / module), strictRows, mutants))
+    var job = checkJob("awaiting caller: " & module & " (" & slice & ")", tree, module, @[])
+    job.args[^1] = tree / "src" / "windd.nim"
+    awaitingJobs.add (jobs.len, module, slice)
+    jobs.add job
+
   let runs = runAll(jobs)
+
+  test "the real ledger holds":
+    check awaitingProblems(awaitingCaller, rows).len == 0
+
+  test "a module awaiting its caller is not reached by the exe":
+    for (i, module, slice) in awaitingJobs:
+      let why = awaitingReachProblem(module, slice, not runs[i].timedOut and runs[i].code == 0)
+      if why.len > 0: echo why, "\n", runs[i].outp
+      check why.len == 0
 
   test "every unmutated module and fact fixture passes, and every mutant passes once its rule is gone":
     for i in 0 ..< jobs.len:

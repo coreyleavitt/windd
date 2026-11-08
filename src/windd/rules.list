@@ -57,7 +57,9 @@ raises | devquery.nim | - | push | raise | can raise an unlisted exception: ref 
 raises | faults.nim | winddNobufSeam | push | raise | can raise an unlisted exception: ref IOError
 raises | interrupt.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | openplan.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | lockplan.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | openplan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | lockplan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | output.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | probe.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | wide.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -100,6 +102,7 @@ effect | guard.nim | - | push | effect | can have side effects
 effect | spelling.nim | - | push | effect | can have side effects
 effect | trace.nim | - | push | effect | can have side effects
 effect | openplan.nim | - | push | effect | can have side effects
+effect | lockplan.nim | - | push | effect | can have side effects
 effect | win32types.nim | - | push | effect | can have side effects
 effect | wincodes.nim | - | push | effect | can have side effects
 effect | units.nim | - | push | effect | can have side effects
@@ -130,6 +133,7 @@ poison | guard.nim | winddPure | pure | import | impure import in a pure module
 poison | spelling.nim | winddPure | pure | import | impure import in a pure module
 poison | trace.nim | winddPure | pure | import | impure import in a pure module
 poison | openplan.nim | winddPure | pure | import | impure import in a pure module
+poison | lockplan.nim | winddPure | pure | import | impure import in a pure module
 poison | win32types.nim | winddPure | pure | import | impure import in a pure module
 poison | wincodes.nim | winddPure | pure | import | impure import in a pure module
 poison | units.nim | winddPure | pure | import | impure import in a pure module
@@ -218,8 +222,11 @@ strict | trace.nim | - | strict:strictDefs | strict | [Uninit]
 strict | trace.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | trace.nim | - | strict:strictFuncs | strict | can have side effects
 strict | openplan.nim | - | strict:strictDefs | strict | [Uninit]
+strict | lockplan.nim | - | strict:strictDefs | strict | [Uninit]
 strict | openplan.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | lockplan.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | openplan.nim | - | strict:strictFuncs | strict | can have side effects
+strict | lockplan.nim | - | strict:strictFuncs | strict | can have side effects
 strict | win32types.nim | - | strict:strictDefs | strict | [Uninit]
 strict | win32types.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | win32types.nim | - | strict:strictFuncs | strict | can have side effects

@@ -97,7 +97,7 @@ body  = "Pure half in guard.nim, beside Clearance, so no fields are exported bet
 [[slice]]
 id    = "s6"
 title = "Lock plan: the lock, retry and dismount sequence as a pure Need/answer machine"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_lockplan.nim"
 body  = "New pure module lockplan.nim, shaped like openplan.nim: start(n), afterLock(i, attempt, outcome), afterDismount(i, outcome), with Needs nLock(i), nDismount(i), nWait(ms) and a Verdict of vHeld, vBusy(i) or vFailed(i, cause). The backoff schedule is a const table whose total is stated and kept under 30 s, so the contention script fits its 300 s cap. Every path, including a stop between attempts, is tested in the container."
 

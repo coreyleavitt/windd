@@ -10,10 +10,11 @@ export role, wincodes
 {.push raises: [], tags: [], noSideEffect.}
 
 type
-  IoOp* = enum opOpen, opRead, opWrite, opSetEof, opTruncate, opFlush, opAlloc
+  IoOp* = enum opOpen, opRead, opWrite, opSetEof, opTruncate, opFlush, opAlloc,
+           opLock, opDismount
 
 const
-  setupOps* = {opOpen, opAlloc, opTruncate}  ## before the first byte moves: exit 2, not 3
+  setupOps* = {opOpen, opAlloc, opTruncate, opLock, opDismount}  ## before the first byte moves: exit 2, not 3
   offsetOps* = {opRead, opWrite, opSetEof, opTruncate}  ## the operations that happen at an offset
 
 type
@@ -243,6 +244,8 @@ func `$`*(e: WinddError): string =
     of opTruncate: "truncating"
     of opFlush: "flushing"
     of opAlloc: "allocating the transfer buffers"
+    of opLock: "locking"
+    of opDismount: "dismounting"
   if e.op != opAlloc:
     result.add " " & roleNoun[e.role]
     if e.endpoint.len > 0:

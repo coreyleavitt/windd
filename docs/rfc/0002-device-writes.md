@@ -104,7 +104,7 @@ body  = "New pure module lockplan.nim, shaped like openplan.nim: start(n), after
 [[slice]]
 id    = "s7a"
 title = "The new operations named: IoOp and trace arms, and the control codes"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_trace.nim"
 body  = "errors.nim adds IoOp arms opLock and opDismount, both in setupOps, so their failures exit 2. Only those two: the update and the unlock never become a WinddError (see s8b).\ntrace.nim adds the event arms:\n- lock vol=<guid path> disk=N attempt=K;\n- dismount vol=;\n- verify;\n- update disk=N;\n- unlock vol=.\nThey use the existing key=value grammar and have golden vectors.\nwin32types adds FSCTL_LOCK_VOLUME, FSCTL_DISMOUNT_VOLUME, FSCTL_UNLOCK_VOLUME and IOCTL_DISK_UPDATE_PROPERTIES.\nThe producers are s7b and s8b, which follow directly."
 

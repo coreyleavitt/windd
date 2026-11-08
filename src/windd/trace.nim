@@ -33,7 +33,8 @@ func traceValue*(v: string): string =
 const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trace file
 
 type
-  TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault, teSystem
+  TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault, teSystem,
+                       teLock, teDismount, teVerify, teUpdate, teUnlock
 
   TraceEvent* = object
     ## One event of the trace, as data. Each arm has its own field names, so a
@@ -53,6 +54,17 @@ type
       state*: string   ## what it announces, e.g. `pending`
     of teSystem:
       facts*: SystemFacts
+    of teLock:
+      lockVol*: string    ## the volume GUID path
+      lockDisk*: int      ## the disk number
+      attempt*: int       ## 1-based, lockplan's nLock attempt
+    of teDismount:
+      dismountVol*: string
+    of teVerify: discard
+    of teUpdate:
+      updateDisk*: int
+    of teUnlock:
+      unlockVol*: string
 
 func render*(ev: TraceEvent): string =
   ## The event's line. No `else`: a new arm without a line does not compile.
@@ -84,3 +96,11 @@ func render*(ev: TraceEvent): string =
   of teSystem:
     # RFC-0002 s1b: one line per `windd list`, each key a device, `none` or `unread`.
     "system " & factWords(ev.facts)
+  of teLock:
+    # RFC-0002 s7a: the lock sequence; the session (s8b) writes these.
+    "lock vol=" & traceValue(ev.lockVol) & " disk=" & $ev.lockDisk &
+      " attempt=" & $ev.attempt
+  of teDismount: "dismount vol=" & traceValue(ev.dismountVol)
+  of teVerify: "verify"
+  of teUpdate: "update disk=" & $ev.updateDisk
+  of teUnlock: "unlock vol=" & traceValue(ev.unlockVol)

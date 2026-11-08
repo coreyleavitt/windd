@@ -304,6 +304,10 @@ const
   IOCTL_DISK_GET_LENGTH_INFO* = ctlCode(dtDisk, 0x17, imBuffered, caRead)
   IOCTL_STORAGE_QUERY_PROPERTY* = ctlCode(dtStorage, 0x500, imBuffered, caAny)
   FSCTL_ALLOW_EXTENDED_DASD_IO* = ctlCode(dtFileSystem, 0x20, imNeither, caAny)
+  FSCTL_LOCK_VOLUME* = ctlCode(dtFileSystem, 6, imBuffered, caAny)
+  FSCTL_UNLOCK_VOLUME* = ctlCode(dtFileSystem, 7, imBuffered, caAny)
+  FSCTL_DISMOUNT_VOLUME* = ctlCode(dtFileSystem, 8, imBuffered, caAny)
+  IOCTL_DISK_UPDATE_PROPERTIES* = ctlCode(dtDisk, 0x50, imBuffered, caAny)
 
   PropertyStandardQuery* = 0'u32
 

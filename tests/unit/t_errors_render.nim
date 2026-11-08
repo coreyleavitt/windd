@@ -147,10 +147,18 @@ suite "exit classes":
     check $WinddError(op: opTruncate, role: rDst, endpoint: "o", at: 10,
                       cause: win32Cause(Win32Code(87), "x")) == "truncating target o at offset 10: x (error 87)"
 
+  test "the lock and dismount name what was asked of the volume":
+    check $WinddError(op: opLock, role: rDst, endpoint: r"\\.\E:",
+                      cause: win32Cause(Win32Code(5), "Access is denied.")) ==
+      r"locking target \\.\E:: Access is denied. (error 5)"
+    check ($WinddError(op: opDismount, role: rDst, endpoint: "E:")).startsWith("dismounting target E:")
+
   test "an error value's class follows its operation":
     check failureClass(WinddError(op: opOpen)) == ecOpen
     check failureClass(WinddError(op: opAlloc)) == ecOpen
     check failureClass(WinddError(op: opTruncate)) == ecOpen
+    check failureClass(WinddError(op: opLock)) == ecOpen
+    check failureClass(WinddError(op: opDismount)) == ecOpen
     for op in [opRead, opWrite, opSetEof, opFlush]:
       check failureClass(WinddError(op: op)) == ecCopy
 

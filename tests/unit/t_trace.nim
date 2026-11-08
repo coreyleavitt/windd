@@ -105,6 +105,18 @@ suite "the other events":
       "fault hang pending"
     check render(TraceEvent(kind: teFault, fault: "overflowdefect",
                             state: "wrapped to -5")) == "fault overflowdefect wrapped to -5"
+  test "the lock-sequence lines: key=value, the volume GUID path bare":
+    const v = r"\\?\Volume{8f3a1c2e-0000-4000-8000-000000000001}\"
+    check render(TraceEvent(kind: teLock, lockVol: v, lockDisk: 3, attempt: 2)) ==
+      "lock vol=" & v & " disk=3 attempt=2"
+    check render(TraceEvent(kind: teDismount, dismountVol: v)) == "dismount vol=" & v
+    check render(TraceEvent(kind: teVerify)) == "verify"
+    check render(TraceEvent(kind: teUpdate, updateDisk: 3)) == "update disk=3"
+    check render(TraceEvent(kind: teUnlock, unlockVol: v)) == "unlock vol=" & v
+    let r = parseTraceLine(render(TraceEvent(kind: teLock, lockVol: v, lockDisk: 3, attempt: 2)))
+    check r.event == "lock"
+    check r.keys == @["vol", "disk", "attempt"]
+    check r.get("vol") == v
   test "the system line: the facts in a fixed key order, parsed by the one reader":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),
                         pagefiles: some(@["\\Device\\HarddiskVolume3"]), dump: some(none(string)))

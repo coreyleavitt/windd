@@ -146,10 +146,14 @@ function Complete-Run($t, [int] $code, [string] $output, [string] $stderr) {
 # arrives on, never a console: a prompt that is reached is refused (wNoTerminal),
 # so no vector can block waiting for a typist. -Exe runs another copy of the
 # exe, -Cwd runs it from that directory, -TraceDir puts the trace file there.
+# PowerShell variable names are case-insensitive, so inside this function $exe
+# IS the parameter $Exe: the default must name the script scope explicitly.
 function Invoke-Windd([string] $label, [string[]] $WinddArgs, [string] $Exe = '', [string] $Cwd = '', [string] $TraceDir = '') {
-  if (-not $Exe) { $Exe = $exe }
+  if (-not $Exe) { $Exe = $script:exe }
   $t = New-TracePath $label $TraceDir
   if ($Cwd) { Push-Location -LiteralPath $Cwd }
+  $out = ''
+  $code = -1
   try {
     $out = '' | & $Exe @WinddArgs 2>&1 | Out-String
     $code = $LASTEXITCODE
@@ -198,6 +202,8 @@ function Wait-Run($h, [int] $seconds = $runSeconds) {
 # console merges the two streams; Output is that stream.
 function Invoke-WinddPty([string] $label, [string[]] $PtyArgs, [string[]] $WinddArgs) {
   $t = New-TracePath $label
+  $out = ''
+  $code = -1
   try {
     $out = & $ptyrun @PtyArgs '--timeout' "$runSeconds" '--' $exe @WinddArgs | Out-String
     $code = $LASTEXITCODE

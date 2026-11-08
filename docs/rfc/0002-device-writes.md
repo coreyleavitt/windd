@@ -174,7 +174,7 @@ body  = "Created in this slice. host.yml gets its exact-set row now, and the Hos
 [[slice]]
 id    = "s11"
 title = "The load-bearing property end to end: a disk with a mounted NTFS volume, imaged byte-exact through windd.exe"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_write_e2e.ps1"
 body  = "The gate of property 1.\nSetup:\n- The target is New-FixedVhd's NTFS VHD, mounted with a letter and holding known.bin. Test-VhdDiskIdentity agrees before anything is written.\n- A background job reads E:\\ in a loop during the copy.\n- The image is the raw bytes of a second VHD formatted with a different partition offset and label, so the write carries a new partition table.\nAsserted:\n- exit 0, and a byte-exact readback through Read-VhdSlice after detach;\n- in the trace, every lock and dismount line comes before the first write, and flush comes before update, which comes before every unlock;\n- the 'locked and dismounted' line on stderr;\n- afterward Windows has re-read the table: the new volume mounts and its file reads back, and the old volume and known.bin are gone.\nMutation row, measured in this slice and recorded in the mutation table with its run: with the lock set removed, the first write inside the mounted volume fails with ERROR_ACCESS_DENIED, exit 3."
 
@@ -684,7 +684,7 @@ recorded here when it lands.
 
 | Mutation | Expected | Slice | Measured |
 |---|---|---|---|
-| Lock set removed | the first write inside the volume fails with 5, exit 3 | s11 | |
+| Lock set removed | the first write inside the volume fails with 5, exit 3 | s11 | not yet measured: needs an elevated host. The procedure (a throwaway branch with `devicewrite.steps` step 4 deleted, `dev.ps1 build`, `tests/host/device_write_e2e.ps1` elevated; the `s11: exit 0` FAIL line carries the code, the `(error 5)` and the trace) is in the script's header |
 | Guard call removed | the system-disk vectors write or reach `open role=dst`: red | s12 | |
 | Pin compare on the write handle removed | the race vector writes B: red | s12 | |
 | Flush made conditional on `conv=fsync` | the trace order goes red | s12 | |

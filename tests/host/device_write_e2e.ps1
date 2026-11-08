@@ -1,16 +1,30 @@
-# device_write_e2e.ps1 - RFC-0002 s10 gate: the confirmation through windd.exe
-# on the host. Requires elevation, bin\windd.exe and bin\ptyrun.exe (dev.ps1
-# build).
+# device_write_e2e.ps1 - RFC-0002 s10 and s11 gate: the confirmation through
+# windd.exe on the host (s10), and the load-bearing property end to end: a disk
+# with a mounted NTFS volume, imaged byte-exact (s11). Requires elevation,
+# bin\windd.exe and bin\ptyrun.exe (dev.ps1 build).
 #
-# The fixture is a raw fixed VHD (no partition table, no volume) attached
-# READ-WRITE: the one disk in this repository's tests that windd writes. Its bus
-# is BusTypeFileBackedVirtual, so the guard ranks it a fixed disk (decision d1):
-# without --allow-fixed it is refused, and every other vector passes the flag.
-# The console vectors run through ptyrun.exe, which types the answer into the
-# pseudo console once the prompt appears; the --yes vector runs the exe
-# directly with stderr captured apart from stdout, since the block must be on
-# stderr. Every fixture is detached in `finally`. One line per vector; ends
-# with DEVICE-WRITE-E2E: PASS.
+# The fixtures are fixed VHDs attached READ-WRITE: the only disks in this
+# repository's tests that windd writes. Their bus is BusTypeFileBackedVirtual,
+# so the guard ranks them fixed disks (decision d1): without --allow-fixed the
+# write is refused, and every other vector passes the flag.
+#   s10  a raw 5 MiB VHD (no partition table, no volume). The console vectors
+#        run through ptyrun.exe, which types the answer into the pseudo console
+#        once the prompt appears; the --yes vector runs the exe directly with
+#        stderr captured apart from stdout, since the block must be on stderr.
+#   s11  New-FormattedVhd's 64 MiB NTFS VHD (label WINDDFIX, known.bin),
+#        mounted with a letter, a background job reading known.bin in a loop
+#        while windd (--yes, stderr apart) writes the raw bytes of a second
+#        64 MiB VHD formatted at a different partition offset with the label
+#        WINDDNEW and image.bin. Asserted: exit 0; the `locked and dismounted`
+#        line on stderr; the trace order (xfer, then every lock, then the
+#        dismount, then flush, update, unlock: the writes happen between the
+#        dismount and the flush, so every lock and dismount line precedes the
+#        first write); Windows re-read the table in place (the WINDDNEW volume
+#        mounts on the same disk, image.bin reads back, the partition starts
+#        at the image's offset, and the WINDDFIX volume and known.bin are
+#        gone); then, after detach, a byte-exact Read-VhdSlice of the image.
+# Every fixture is detached in `finally`. One line per vector; ends with
+# DEVICE-WRITE-E2E: PASS.
 #
 # The token: windd prints `Type <token> to write disk N:` and the token is the
 # last four characters of the disk's SERIAL cell as `windd list` prints it, or
@@ -30,6 +44,17 @@
 #     --yes vector goes red.
 #   * the guard's fixed verdict waved through without --allow-fixed: the
 #     refusal vector goes red (exit 0, `open role=dst` present).
+#   * the lock set removed (RFC-0002 mutation table, s11 row; the cause behind
+#     property 1): Windows refuses a direct write inside a mounted volume, so
+#     the first write that lands inside the partition fails with
+#     ERROR_ACCESS_DENIED and windd exits 3 with `(error 5)`. Measured against
+#     a mutant exe from a throwaway branch: in src/windd/devicewrite.nim
+#     `steps`, delete step 4 (the `lockSet` call through `s.holding = true`),
+#     commit, `dev.ps1 build`, run this script elevated. The s11 vectors go
+#     red; the `s11: exit 0` FAIL line prints the code, stderr and trace that
+#     are the measurement (code=3, `(error 5)`, no `lock` or `dismount` line).
+#     Record the run in the RFC's table and delete the branch. Not yet
+#     measured: this needs an elevated host.
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -225,7 +250,17 @@ function New-RandomImage([string] $path, [int] $seed, [int] $length) {
   , $b
 }
 
+# The index of the first trace line with the prefix, or -1; and every index.
+function Get-TraceIndex([string[]] $trace, [string] $prefix) {
+  $all = @()
+  for ($i = 0; $i -lt $trace.Count; $i++) { if ($trace[$i].StartsWith($prefix)) { $all += $i } }
+  , $all
+}
+
 $rawVhd = Join-Path $tmp 'raw.vhd'
+$tgtVhd = Join-Path $tmp 'target.vhd'
+$imgVhd = Join-Path $tmp 'image.vhd'
+$reader = $null
 try {
   # ---------------- s10: the confirmation on a raw fixture ----------------
   $rawBytes = 5MB
@@ -312,13 +347,176 @@ try {
     ((Test-DstDiskOpen $r) -and (Get-TraceLine $r 'xfer ').Count -eq 1 -and (Get-TraceLine $r 'flush role=dst').Count -eq 1 -and
      (Get-TraceLine $r "update disk=$n").Count -eq 1 -and (Get-TraceLine $r 'lock ').Count -eq 0) "trace=$($r.Trace -join ' | ')"
   Vector 'right token: the disk holds the second image' ((Get-Hash (Read-PhysicalDisk $n $rawBytes)) -eq (Get-Hash $img2))
+
+  # The raw fixture is done; s11 wants only its own disk attached.
+  Dismount-TestVhd -Path $rawVhd
+
+  # ---------------- s11: the property on a disk with a mounted NTFS volume ----------------
+  $tgtBytes = 64MB
+  $tgt = New-FormattedVhd -Path $tgtVhd -SizeBytes $tgtBytes
+  $imgKnown = New-Object byte[] 65536
+  for ($i = 0; $i -lt $imgKnown.Length; $i++) { $imgKnown[$i] = [byte](($i * 11 + 5) -band 0xFF) }
+  $img = New-FormattedVhd -Path $imgVhd -SizeBytes $tgtBytes -PartitionOffset 2MB -Label 'WINDDNEW' -KnownFile 'image.bin' -KnownBytes $imgKnown
+  Write-Host "s11 target: partition offset $($tgt.PartitionOffset) size $($tgt.PartitionSize), label $($tgt.Label)"
+  Write-Host "s11 image: partition offset $($img.PartitionOffset) size $($img.PartitionSize), label $($img.Label)"
+  Vector 's11: the image''s partition offset differs from the target''s' ($img.PartitionOffset -ne $tgt.PartitionOffset) "image=$($img.PartitionOffset) target=$($tgt.PartitionOffset)"
+  # The image: the second VHD's raw bytes, which is the file less its footer.
+  $image = Read-VhdSlice -Path $imgVhd -Offset 0 -Length $tgtBytes
+  $imagePath = Join-Path $tmp 'image.bin'
+  [IO.File]::WriteAllBytes($imagePath, $image)
+  $imageHash = Get-Hash $image
+
+  # Attached read-write, made online and writable first (a volume cannot mount
+  # on an offline disk), then the volume is waited for.
+  $mt = Mount-TestVhd -Path $tgtVhd -ReadWrite
+  $tn = $mt.Number
+  Set-FixtureWritable -Path $tgtVhd -Number $tn -SizeBytes $tgtBytes
+  $letter = $null
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $v = Get-Partition -DiskNumber $tn -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path } | Select-Object -First 1
+    if ($v) { if ($v.DriveLetter) { $letter = "$($v.DriveLetter):" }; break }
+    Start-Sleep -Milliseconds 250
+  }
+  if (-not $v) { throw "timed out waiting for a volume on disk $tn" }
+  if (-not $letter) {
+    # An attach can come up without the letter the format used (list_e2e).
+    try {
+      Get-Partition -DiskNumber $tn | Where-Object { $_.Type -ne 'Reserved' } |
+        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
+    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
+    $v = Get-Partition -DiskNumber $tn | Get-Volume | Where-Object { $_.DriveLetter } | Select-Object -First 1
+    if ($v) { $letter = "$($v.DriveLetter):" }
+  }
+  $oldVol = Get-Partition -DiskNumber $tn | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
+  $oldPath = $oldVol.Path
+  $oldGuid = [regex]::Match($oldPath, '\{[0-9a-fA-F-]+\}').Value
+  $oldRoot = if ($letter) { "$letter\" } else { $oldPath }
+  Write-Host "s11 target: PhysicalDrive$tn, volume $oldPath letter '$letter' label '$($oldVol.FileSystemLabel)'"
+  Vector 's11: the target volume is mounted with a drive letter' ([bool] $letter) "volume=$oldPath"
+  $before = [IO.File]::ReadAllBytes(($oldRoot + $tgt.KnownFile))
+  Vector 's11: known.bin reads back before the write' `
+    ($before.Length -eq $tgt.KnownBytes.Length -and (Test-BytesEqual $before 0 ([byte[]]$tgt.KnownBytes) 0 $before.Length) -and $oldVol.FileSystemLabel -eq $tgt.Label)
+  # Test-VhdDiskIdentity: disk $tn is the VHD just attached, before anything is written.
+  $dimg = Get-DiskImage -ImagePath $tgtVhd
+  $bad = @(Test-VhdDiskIdentity -Disk (Get-Disk -Number $tn) -ImageNumber $dimg.Number -DiskNumber $tn -SizeBytes $tgtBytes)
+  Vector "s11: Test-VhdDiskIdentity agrees disk $tn is the target VHD" ($bad.Count -eq 0) ($bad -join '; ')
+  if ($bad.Count -gt 0) { throw "disk $tn is not the target VHD; not writing it" }
+
+  # A reader on the volume for the whole copy: known.bin, opened and closed on
+  # every pass (an open handle held across the lock is s14's contention case).
+  # It reports its counts when the stop file appears.
+  $readerFile = $oldRoot + $tgt.KnownFile
+  $readerStarted = Join-Path $tmp 'reader.started'
+  $readerStop = Join-Path $tmp 'reader.stop'
+  $reader = Start-Job -ScriptBlock {
+    param($file, $started, $stop)
+    $ok = 0; $failed = 0
+    while (-not (Test-Path -LiteralPath $stop)) {
+      try {
+        $null = [IO.File]::ReadAllBytes($file)
+        $ok++
+        if ($ok -eq 1) { New-Item -ItemType File -Path $started -Force | Out-Null }
+      } catch { $failed++ }
+      Start-Sleep -Milliseconds 10
+    }
+    [pscustomobject]@{ Ok = $ok; Failed = $failed }
+  } -ArgumentList $readerFile, $readerStarted, $readerStop
+  $deadline = [DateTime]::UtcNow.AddSeconds(60)
+  while (-not (Test-Path -LiteralPath $readerStarted) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+  Vector 's11: the background reader is reading known.bin' (Test-Path -LiteralPath $readerStarted) "job state $($reader.State)"
+
+  Assert-VhdDisk -Path $tgtVhd -DiskNumber $tn -SizeBytes $tgtBytes
+  $r = Invoke-WinddSplit 's11 image onto the mounted volume' @("if=$imagePath", "of=disk:$tn", '--allow-fixed', '--yes')
+  New-Item -ItemType File -Path $readerStop -Force | Out-Null
+  $null = Wait-Job $reader -Timeout 60
+  $counts = Receive-Job $reader | Select-Object -Last 1
+  Remove-Job $reader -Force -ErrorAction SilentlyContinue
+  $reader = $null
+  Write-Host "s11 background reader: $($counts.Ok) reads succeeded, $($counts.Failed) failed"
+  $detail = "code=$($r.Code) stderr=$($r.StdErr.Trim()) trace=$($r.Trace -join ' | ')"
+
+  Vector 's11: exit 0' ($r.Code -eq 0) $detail
+  Vector 's11: nothing on stdout' ($r.StdOut.Trim().Length -eq 0) "stdout=$($r.StdOut.Trim())"
+  $lockedRe = if ($letter) { "locked and dismounted $([regex]::Escape($letter)) on disk $tn" }
+              else { "locked and dismounted \S*$([regex]::Escape($oldGuid))\S* on disk $tn" }
+  Vector "s11: the 'locked and dismounted' line is on stderr" ($r.StdErr -match $lockedRe) "want /$lockedRe/ stderr=$($r.StdErr.Trim())"
+
+  # The trace order. There is no per-write line: the writes happen after the
+  # dismount and before the flush, so "every lock and dismount before the first
+  # write" is every lock and dismount line between xfer and flush, with every
+  # lock before the dismount (s6: lock all, then dismount all).
+  $t = @($r.Trace)
+  $iOpen = Get-TraceIndex $t 'open role=dst '
+  $iXfer = Get-TraceIndex $t 'xfer '
+  $iLock = Get-TraceIndex $t 'lock '
+  $iDis = Get-TraceIndex $t 'dismount '
+  $iFlush = Get-TraceIndex $t 'flush role=dst'
+  $iUpd = Get-TraceIndex $t "update disk=$tn"
+  $iUnl = Get-TraceIndex $t 'unlock '
+  Vector 's11: trace has one open role=dst, one xfer, a lock, one dismount, one flush, one update and one unlock' `
+    ($iOpen.Count -eq 1 -and $iXfer.Count -eq 1 -and $iLock.Count -ge 1 -and $iDis.Count -eq 1 -and $iFlush.Count -eq 1 -and $iUpd.Count -eq 1 -and $iUnl.Count -eq 1) $detail
+  if ($iOpen.Count -eq 1 -and $iXfer.Count -eq 1 -and $iLock.Count -ge 1 -and $iDis.Count -eq 1 -and $iFlush.Count -eq 1 -and $iUpd.Count -eq 1 -and $iUnl.Count -eq 1) {
+    $lockMax = ($iLock | Measure-Object -Maximum).Maximum
+    Vector 's11: every lock and dismount line comes after xfer and before flush (before the first write)' `
+      ($iOpen[0] -lt $iXfer[0] -and $iXfer[0] -lt $iLock[0] -and $lockMax -lt $iDis[0] -and $iDis[0] -lt $iFlush[0]) $detail
+    Vector 's11: flush comes before update, which comes before every unlock' ($iFlush[0] -lt $iUpd[0] -and $iUpd[0] -lt $iUnl[0]) $detail
+    $volsOk = $true
+    foreach ($i in @($iLock + $iDis + $iUnl)) { if ((Get-Field $t[$i] 'vol') -notmatch [regex]::Escape($oldGuid)) { $volsOk = $false } }
+    foreach ($i in $iLock) { if ((Get-Field $t[$i] 'disk') -ne [string]$tn) { $volsOk = $false } }
+    Vector "s11: the lock, dismount and unlock lines name the mounted volume on disk $tn" $volsOk $detail
+    Write-Host "s11 lock attempts: $($iLock.Count)"
+    Vector 's11: dst opened as an unbuffered disk' (Test-DstDiskOpen $r) $detail
+  }
+
+  # Afterward, in place: Windows re-read the table the IOCTL told it about. The
+  # kernel-level evidence is the file read through the new volume's path; the
+  # storage provider's cache is refreshed so Get-Partition and Get-Volume can
+  # show what the kernel already has.
+  $new = $null
+  $deadline = [DateTime]::UtcNow.AddSeconds(90)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try { Update-HostStorageCache } catch { Write-Host "note: Update-HostStorageCache: $($_.Exception.Message)" }
+    $vols = @(Get-Partition -DiskNumber $tn -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue)
+    $new = $vols | Where-Object { $_.FileSystemLabel -eq $img.Label -and $_.Path } | Select-Object -First 1
+    if ($new) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  Vector "s11: afterward the new volume ($($img.Label)) is mounted on disk $tn" ($null -ne $new) "volumes: $(@(Get-Partition -DiskNumber $tn -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Path) '$($_.FileSystemLabel)'" }) -join ', ')"
+  if ($new) {
+    $newRoot = if ($new.DriveLetter) { "$($new.DriveLetter):\" } else { $new.Path }
+    Write-Host "s11 new volume: $($new.Path) letter '$($new.DriveLetter)'"
+    $got = [IO.File]::ReadAllBytes(($newRoot + $img.KnownFile))
+    Vector "s11: the new volume's $($img.KnownFile) reads back" `
+      ($got.Length -eq $imgKnown.Length -and (Test-BytesEqual $got 0 $imgKnown 0 $got.Length)) "bytes=$($got.Length)"
+    Vector "s11: $($tgt.KnownFile) is gone from the new volume" (-not (Test-Path -LiteralPath ($newRoot + $tgt.KnownFile)))
+    $part = @(Get-Partition -DiskNumber $tn | Where-Object { $_.Type -ne 'Reserved' })
+    Vector "s11: the partition now starts at the image's offset $($img.PartitionOffset)" `
+      ($part.Count -eq 1 -and [uint64]$part[0].Offset -eq $img.PartitionOffset) "partitions: $(@($part | ForEach-Object { $_.Offset }) -join ', ')"
+  }
+  $oldLeft = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $oldPath }) +
+    @(Get-Partition -DiskNumber $tn -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemLabel -eq $tgt.Label })
+  Vector "s11: the old volume ($($tgt.Label), $oldGuid) is gone" ($oldLeft.Count -eq 0) "left: $(@($oldLeft | ForEach-Object { "$($_.Path) '$($_.FileSystemLabel)'" }) -join ', ')"
+  if ($letter) {
+    Vector "s11: $letter\$($tgt.KnownFile) no longer exists" (-not (Test-Path -LiteralPath ("$letter\" + $tgt.KnownFile)))
+  }
+
+  # Byte-exact, through the VHD file after detach: the oracle shares nothing
+  # with the disk stack the write went through.
+  Dismount-TestVhd -Path $tgtVhd
+  $back = Read-VhdSlice -Path $tgtVhd -Offset 0 -Length $tgtBytes
+  Vector 's11: byte-exact readback of the image through Read-VhdSlice after detach' ((Get-Hash $back) -eq $imageHash) "bytes=$($back.Length)"
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace
   $failures++
 } finally {
   Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
-  foreach ($v in @($rawVhd)) {
+  if ($reader) {
+    try { Stop-Job $reader -ErrorAction SilentlyContinue; Remove-Job $reader -Force -ErrorAction SilentlyContinue } catch { }
+  }
+  foreach ($v in @($rawVhd, $tgtVhd, $imgVhd)) {
     try { Dismount-TestVhd -Path $v } catch { Write-Host "warning: could not detach ${v}: $($_.Exception.Message)" }
   }
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

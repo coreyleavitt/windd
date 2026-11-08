@@ -194,6 +194,8 @@ proc resetEvent*(h: EventHandle): int32 {.importc: "ResetEvent".}
 proc waitForSingleObject*(h: Waitable; ms: DWORD): DWORD
   {.importc: "WaitForSingleObject".}
 
+proc sleepMs*(ms: DWORD) {.importc: "Sleep".}
+
 proc getTickCount64*(): uint64 {.importc: "GetTickCount64".}
   ## Milliseconds since boot; allocates nothing, so a console handler may use it.
 

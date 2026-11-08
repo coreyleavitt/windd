@@ -77,7 +77,7 @@ const
   # slice that wires the caller removes the entry. An entry names a pending slice, and
   # every other row of the module (own root, unit root, removed, raises, tags, poison)
   # still runs.
-  awaitingCaller = [("lockplan.nim", "0002 s9c")]
+  awaitingCaller = [("lockplan.nim", "0002 s9c"), ("win32lock.nim", "0002 s9c")]
   # The vendored entries of `exempt` are the README's to explain (vendorProblems);
   # the other two are the RFC's: the shell and the entry point.
   vendorDir = "vendor/"

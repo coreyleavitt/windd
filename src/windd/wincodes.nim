@@ -27,6 +27,7 @@ const
   errHandleEof* = Win32Code(38)
   errNotEnoughMemory* = Win32Code(8)
   errNoMoreFiles* = Win32Code(18)
+  errSharingViolation* = Win32Code(32)
   errLockViolation* = Win32Code(33)
   errNotSupported* = Win32Code(50)
   errFileExists* = Win32Code(80)

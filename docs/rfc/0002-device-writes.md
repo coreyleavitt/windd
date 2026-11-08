@@ -111,7 +111,7 @@ body  = "errors.nim adds IoOp arms opLock and opDismount, both in setupOps, so t
 [[slice]]
 id    = "s7b"
 title = "Volume lock adapter: lock, dismount, hold, release"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_win32lock.nim"
 body  = "New I/O module win32lock.nim drives lockplan:\n- Opens each volume of the set with GENERIC_READ and GENERIC_WRITE, sharing read and write.\n- Sends FSCTL_LOCK_VOLUME, then FSCTL_DISMOUNT_VOLUME.\n- Holds the handles in Held, an object holding seq[Owned[WinFileHandle]], so =copy is an error by construction.\n- release(h: var Held) sends FSCTL_UNLOCK_VOLUME to each volume and closes it. It is idempotent; a failed unlock is recorded but is never an error, because IOCTL_DISK_UPDATE_PROPERTIES may have removed the device.\n- It returns its events as data; the session (s8b) traces them, since the trace is written by its owner.\nContainer gate: a failed lock, of any cause, maps to an exit-2 failure that names the volume. The container's volume is wcifs-backed, so the cause is not asserted. The success path is s11's."
 

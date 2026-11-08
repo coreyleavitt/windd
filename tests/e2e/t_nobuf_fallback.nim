@@ -305,7 +305,8 @@ suite "iflag=direct / oflag=direct forbid the fallback (s22)":
     check "require unbuffered I/O on the source (fail rather than fall back)" in r.output
     check "require unbuffered I/O on the target (fail rather than fall back)" in r.output
     check "accepted, no effect (I/O is always unbuffered)" notin r.output
-    check "usage error or refusal; nothing was written" in r.output
+    check "usage error or refusal (" in r.output
+    check "nothing was written" in r.output
 
 suite "a target shorter than one unit is probed too (s23)":
   # ".ioref." models a redirector that accepts the unbuffered open and then

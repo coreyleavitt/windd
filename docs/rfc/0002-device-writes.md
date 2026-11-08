@@ -153,7 +153,7 @@ body  = "One commit, as RFC-0007 w12 required.\ncli's device branch, in order:\n
 [[slice]]
 id    = "s9d"
 title = "Hints for the write failures a policy or the media causes"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "Three hint rows beside elevationHint in errors.nim:\n- A device write-open refused with ERROR_ACCESS_DENIED while elevated names the removable-storage write policy.\n- ERROR_ACCESS_DENIED at the first write of a device names Controlled Folder Access.\n- ERROR_WRITE_PROTECT names the media's write-protect switch.\nPure, over the error and the elevation fact."
 

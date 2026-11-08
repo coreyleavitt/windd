@@ -222,3 +222,58 @@ suite "withText":
     let n = ntCause("x", NtStatus(7)).withText("y")
     check (n.origin, n.status, n.text) == (oNt, NtStatus(7), "y")
     check ownCause("a").withText("b").origin == oOwn
+
+suite "the hints for a device write refused by policy or by the media (s9d)":
+  # writeFailureHint(e, deviceTarget, elevated, nothingWritten)
+  let denied = win32Cause(errAccessDenied, "Access is denied")
+  proc openDst(c: Cause): WinddError =
+    WinddError(op: opOpen, role: rDst, endpoint: "disk:2", cause: c)
+  proc writeDst(c: Cause; at: int64 = 0): WinddError =
+    WinddError(op: opWrite, role: rDst, endpoint: "disk:2", at: at, cause: c)
+  proc hint(e: WinddError; device = true; elevated = true; nothingWritten = true): string =
+    writeFailureHint(e, device, elevated, nothingWritten).get("")
+
+  test "the write-open refused while elevated names the removable-storage policy":
+    check hint(openDst(denied)) == removableWritePolicyHint
+    check "Removable Disks: Deny write access" in removableWritePolicyHint
+    check "Removable Storage Access" in removableWritePolicyHint
+
+  test "the write-open refused while not elevated is the elevation hint's, not this one":
+    check hint(openDst(denied), elevated = false) == ""
+
+  test "the first write refused with access denied names Controlled Folder Access":
+    check hint(writeDst(denied)) == controlledFolderAccessHint
+    check "Controlled Folder Access" in controlledFolderAccessHint
+
+  test "the first write is the one with nothing confirmed, wherever it lands":
+    check hint(writeDst(denied, at = 1048576)) == controlledFolderAccessHint
+    check hint(writeDst(denied, at = 0), nothingWritten = false) == ""
+
+  test "a write-protected medium names its switch, elevated or not, at any write":
+    let wp = win32Cause(errWriteProtect, "The media is write protected")
+    check hint(writeDst(wp)) == writeProtectHint
+    check hint(writeDst(wp), elevated = false) == writeProtectHint
+    check hint(writeDst(wp), nothingWritten = false) == writeProtectHint
+    check hint(openDst(wp)) == writeProtectHint
+    check "write-protect switch" in writeProtectHint
+
+  test "none applies to a file target":
+    check hint(openDst(denied), device = false) == ""
+    check hint(writeDst(denied), device = false) == ""
+    check hint(writeDst(win32Cause(errWriteProtect)), device = false) == ""
+
+  test "none applies to the source, a different code, or a different op":
+    check hint(WinddError(op: opOpen, role: rSrc, cause: denied)) == ""
+    check hint(WinddError(op: opRead, role: rSrc, cause: denied)) == ""
+    check hint(openDst(win32Cause(errSharingViolation))) == ""
+    check hint(writeDst(win32Cause(errIoDevice))) == ""
+    check hint(WinddError(op: opFlush, role: rDst, cause: denied)) == ""
+    check hint(WinddError(op: opLock, role: rDst, cause: denied)) == ""
+    check hint(openDst(ntCause("NtCreateFile", STATUS_ACCESS_DENIED))) == ""
+    check hint(openDst(ownCause("access denied"))) == ""
+
+  test "the hint renders through the one rendering, after the code":
+    var e = writeDst(denied)
+    e.hint = hint(e)
+    check $e == "writing target disk:2 at offset 0: Access is denied (error 5); " &
+                controlledFolderAccessHint

@@ -48,3 +48,29 @@ suite "rendering the hint":
     let e = WinddError(op: opOpen, role: rSrc, endpoint: "x",
                        cause: win32Cause(Win32Code(5), "Access is denied"))
     check $e == "opening source x: Access is denied (error 5)"
+
+import windd/elevation
+
+proc yes(): bool {.nimcall, raises: [].} = true
+proc no(): bool {.nimcall, raises: [].} = false
+proc neverAsked(): bool {.nimcall, raises: [].} = raise newException(Defect, "token asked")
+
+suite "withWriteHint (s9d)":
+  let denied = win32Cause(errAccessDenied, "Access is denied")
+  let open = WinddError(op: opOpen, role: rDst, cause: denied)
+
+  test "an elevated refused open gains the policy hint; a non-elevated one is left to the elevation hint":
+    check withWriteHint(open, true, true, yes).hint == removableWritePolicyHint
+    check withWriteHint(open, true, true, no).hint == ""
+
+  test "an existing hint is kept":
+    var h = open
+    h.hint = elevationHint
+    check withWriteHint(h, true, true, yes).hint == elevationHint
+
+  test "the token is asked only for an access-denied open":
+    let w = WinddError(op: opWrite, role: rDst, cause: denied)
+    check withWriteHint(w, true, true, neverAsked).hint == controlledFolderAccessHint
+    let p = WinddError(op: opWrite, role: rDst, cause: win32Cause(errWriteProtect))
+    check withWriteHint(p, true, false, neverAsked).hint == writeProtectHint
+    check withWriteHint(w, false, true, neverAsked).hint == ""

@@ -193,6 +193,37 @@ func elevationHintApplies*(c: Cause; deviceEndpoint: bool): bool =
   of oWin32: c.code == errAccessDenied
   of oNt: c.status == STATUS_ACCESS_DENIED
 
+const
+  removableWritePolicyHint* =
+    "a Group Policy may deny writes to removable media: Computer Configuration > " &
+    "Administrative Templates > System > Removable Storage Access > " &
+    "\"Removable Disks: Deny write access\""
+  controlledFolderAccessHint* =
+    "Controlled Folder Access in Windows Security may be blocking writes to the disk; " &
+    "allow windd.exe through it, or turn it off for this run"
+  writeProtectHint* =
+    "the medium is write-protected; check its write-protect switch"
+
+func writeFailureHint*(e: WinddError; deviceTarget, elevated, nothingWritten: bool
+                      ): Option[string] =
+  ## The advice for a device target's write that something other than the user's
+  ## token refused. Three rows, each over the error and the facts:
+  ## - the write-open refused with ERROR_ACCESS_DENIED while elevated: the
+  ##   removable-storage write policy (not elevated is `elevationHint`'s);
+  ## - the first write refused with ERROR_ACCESS_DENIED: Controlled Folder Access.
+  ##   "First" means nothing confirmed yet (`nothingWritten`, the outcome's
+  ##   confirmed prefix being empty), not offset 0, since seek= starts elsewhere;
+  ##   a denial after bytes landed is not a policy that was in force at the start;
+  ## - ERROR_WRITE_PROTECT on the target, opening or writing: the switch.
+  ## Win32 origin only: an Nt status or windd's own words never match.
+  if not deviceTarget or e.role != rDst: return none(string)
+  if e.cause.isWin32(errWriteProtect) and e.op in {opOpen, opWrite}:
+    return some(writeProtectHint)
+  if e.cause.isWin32(errAccessDenied):
+    if e.op == opOpen and elevated: return some(removableWritePolicyHint)
+    if e.op == opWrite and nothingWritten: return some(controlledFolderAccessHint)
+  none(string)
+
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
 
 func tidyMessage*(raw: string): string =

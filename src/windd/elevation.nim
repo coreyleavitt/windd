@@ -56,3 +56,15 @@ proc hintedOnDevice*(e: WinddError; elevated: Elevated = processIsElevated): Win
 proc deviceOpenFailure*(role: Role; spelling: string; cause: Cause): WinddError =
   ## CreateFileW refused a device endpoint.
   hintedOnDevice(inContext(cause, opOpen, role, 0, spelling))
+
+proc withWriteHint*(e: WinddError; deviceTarget, nothingWritten: bool;
+                    elevated: Elevated = processIsElevated): WinddError =
+  ## A failure of a device target's write, with the hint `writeFailureHint` gives
+  ## it, unless it already carries one (the elevation hint of a refused open
+  ## stays). The token is asked only for an access denial, the one row that
+  ## depends on it.
+  result = e
+  if e.hint.len > 0: return
+  let asked = e.cause.isWin32(errAccessDenied) and e.op == opOpen
+  let hint = writeFailureHint(e, deviceTarget, asked and elevated(), nothingWritten)
+  if hint.isSome: result.hint = hint.get

@@ -182,7 +182,7 @@ proc observer(r: ptr Running; a: CopyOperands): Observer =
     r.seen += payload.len
     emit(sErr, r.prog.tick(r.seen, getMonoTime() - r.started, r.width))
 
-proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
+proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError]; deviceTarget: bool;
                 notices: string; r: Running): int =
   ## The copy's error, the exit code and the statistics. The flush's error was
   ## already printed by whoever flushed. Interrupted: the engine has already
@@ -191,7 +191,8 @@ proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
   ## message.
   case outcome.ending.kind
   of ekFailed:
-    let oe = outcome.ending.error
+    let oe = withWriteHint(outcome.ending.error, deviceTarget and outcome.ending.error.role == rDst,
+                           outcome.bytesOut == 0)
     complain(oe, if oe.role == rSrc: a.src else: a.dst)
   of ekEnded, ekStopped: discard
   let code = exitCode(copyClass(outcome.ending, flushErr))
@@ -236,7 +237,7 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
       flushErr = some(fl.error)
     else:
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
-  reportCopy(a, outcome, flushErr, notices, r)
+  reportCopy(a, outcome, flushErr, false, notices, r)
 
 # ---- a disk target (RFC-0002 s9c) ---------------------------------------------
 
@@ -304,12 +305,14 @@ proc writeDisk(a: CopyOperands; probed: Probed; srcEnd: Ended[rSrc]; req: PlanRe
     # A setback before the copy: nothing was written. A stop inside the session
     # (at the pin read, a lock wait) is the pre-copy stop.
     if fin.error.kind == sbStopped: return stoppedBeforeCopy(a.dst, false)
-    return report(fin.error, rDst, ops)
+    var failure = fin.error
+    if failure.kind == sbFailed: failure.err = withWriteHint(failure.err, true, true)
+    return report(failure, rDst, ops)
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
   if f.updateFailed.isSome and a.status != some(stNone):
     say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.disk.number, f.updateFailed.get))
-  reportCopy(a, f.outcome, f.flush, bufferedNotice(src.facts), r)
+  reportCopy(a, f.outcome, f.flush, true, bufferedNotice(src.facts), r)
 
 proc runCopy(a: CopyOperands; phase: var Phase): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once

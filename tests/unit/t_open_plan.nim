@@ -127,14 +127,21 @@ suite "the target open plan":
     check deviceWritePlan(confirmedDisk(3)).volume.isNone
     check devicePlan().volume.isNone
 
-  test "the volume arm (RFC-0002 s13a): a confirmed volume is written by its GUID path, on its disk, with the disk's open plan":
+  test "the volume arm (RFC-0002 s13a, s14): a confirmed volume is written by its GUID path, on its disk, shared for read and write":
+    # A volume with files open on it refuses an open that excludes writers with
+    # a sharing violation (s14's host run 1), before the lock is ever tried. The
+    # exclusion is FSCTL_LOCK_VOLUME on this handle, not the share mode, so the
+    # volume arm shares read and write as the lock port's own volume opens do.
     let d = deviceWritePlan(confirmedVolumeTarget(3), writeThrough = true)
     check d.volume == some(confirmedVolume)
     check d.disk == some(3)
     let p = d.plan
     check p.role == rDst
     check raw(p.access) == 0xC0000000'u32
-    check raw(p.share) == 0x1'u32
+    check raw(p.share) == raw(FILE_SHARE_READ or FILE_SHARE_WRITE)
+    check raw(p.share) == 0x3'u32
+    # the disk arm is unchanged: shared for read only
+    check raw(deviceWritePlan(confirmedDisk(3)).plan.share) == 0x1'u32
     check p.createDisposition == OPEN_EXISTING
     check p.expect.kind == exNothing
     check p.writeThrough

@@ -570,6 +570,12 @@ suite "a volume target (RFC-0002 s13a)":
     check log[^2 .. ^1] == @["walk " & ntDevA, "close"]
     check failure(r).hint.startsWith("E: is in use; held by: pwsh.exe (51000) ")
     check r.trace[^1].startsWith("holders vol=" & volA & " found=1 ")
+    # the handle is open shared for write (openplan), so the lock on it is the
+    # only exclusion: a lock that never succeeds means no write
+    check log.filterIt(it.startsWith("write")).len == 0
+    check target.contents == pattern(diskBytes, 7)
+    check r.trace.filterIt(it.startsWith("dismount") or it.startsWith("flush") or
+                           it.startsWith("update") or it.startsWith("unlock")).len == 0
 
   test "the confirmed volume is no longer at its extent once the lock is held: wVolumesChanged, unlocked, nothing written":
     sc.volAMoved = true

@@ -17,6 +17,9 @@
 ##  4. lock and dismount the volume set (s7b), tracing every event it made; a
 ##     volume target's set is the one volume, locked on the write handle itself
 ##     (win32lock's lent `LockOn`), so any other handle on it makes the lock fail.
+##     That lock is the volume target's exclusion: its handle is opened shared
+##     for read and write (openplan), since an open excluding writers fails with
+##     a sharing violation while files are open on the volume, before any lock.
 ##     A set that stayed busy through the whole schedule (lockplan's vBusy) is
 ##     answered once with the handle-table walk (s14, holders.nim) over every
 ##     member's NT device, traced as `holders`, and its words go into the exit-2

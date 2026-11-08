@@ -154,9 +154,17 @@ func devicePlan*(): DevicePlan =
     createDisposition: OPEN_EXISTING, flags: baseFlags))))
 
 func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
-  ## A confirmed disk, or one confirmed volume of it, opened for write: read and
-  ## write access, shared for read only. The volume arm (RFC-0002 s13a) names
-  ## the volume by its GUID path, the identity the clearance holds, not by the
+  ## A confirmed disk, or one confirmed volume of it, opened for write with read
+  ## and write access. A disk is shared for read only: the volume stack holds no
+  ## file objects on PhysicalDriveN, so the open succeeds while volumes are
+  ## mounted, and on a disk with no volumes the sharing violation is what keeps
+  ## a second writer out. A volume is shared for read and write (RFC-0002 s14,
+  ## host run 1): while the file system has files open on it, an open that
+  ## excludes writers fails with a sharing violation before the lock is ever
+  ## tried; the exclusion of a volume target is FSCTL_LOCK_VOLUME on this very
+  ## handle (devicewrite step 4, before the copy), which a lock that never
+  ## succeeds leaves with nothing written. The volume arm (s13a) names the
+  ## volume by its GUID path, the identity the clearance holds, not by the
   ## letter the user typed, which can move. No write-through is forced;
   ## `writeThrough` is the user's oflag=sync, which the caller that read the
   ## flags passes in.
@@ -164,9 +172,10 @@ func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
   let volume =
     if c0.extent.isSome and c0.volumes.members.len == 1: some(c0.volumes.members[0].guidPath)
     else: none(string)
+  let share = if volume.isSome: FILE_SHARE_READ or FILE_SHARE_WRITE else: FILE_SHARE_READ
   DevicePlan(body: DevicePlanBody(DevicePlanFields(
     plan: OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
-                   share: FILE_SHARE_READ, createDisposition: OPEN_EXISTING,
+                   share: share, createDisposition: OPEN_EXISTING,
                    flags: baseFlags, writeThrough: writeThrough),
     disk: some(c0.disk.number), volume: volume)))
 

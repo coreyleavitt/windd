@@ -518,9 +518,14 @@ The engine is unchanged (RFC-0001 promised this). A device has no
 - **The flush is unconditional** for a device target, whatever `conv=fsync`
   says. It comes before the verify seam, the update and the unlock, and
   cli's `copyClass` classes its failure (exit 3, which beats a stop).
-- **Sharing:** the target opens `FILE_SHARE_READ` only. A disk with no
+- **Sharing:** a disk target opens `FILE_SHARE_READ` only. A disk with no
   volumes has nothing to lock, so the sharing violation is what stops a
-  second writer.
+  second writer. A volume target opens `FILE_SHARE_READ | FILE_SHARE_WRITE`:
+  an open that excludes writers fails with a sharing violation while the
+  file system has files open on the volume, before the lock is tried (s14's
+  first host run). For a volume the lock on the write handle is the
+  exclusion, taken before the first write; a lock that never succeeds is
+  exit 2 with nothing written.
 - **The verify seam:** `afterFlush` runs while the locks are held. RFC-0004's
   verify after a device write runs there, before Windows remounts the
   volume and NTFS writes its log or a colliding disk signature is

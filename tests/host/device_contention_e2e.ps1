@@ -4,8 +4,9 @@
 # lockplan's whole schedule, name the child in the exit-2 message, and write
 # nothing.
 #
-# Fixture: F, New-FormattedVhd's NTFS VHD (64 MiB, WINDDFIX, known.bin), mounted
-# with a letter. The child (`pwsh -File holder.ps1`) opens F:\held.bin for READ
+# Fixture: F, New-FormattedVhd's NTFS VHD (64 MiB, WINDDFIX, known.bin as a
+# 24 MiB seeded payload whose data extents the builder reports), mounted with a
+# letter. The child (`pwsh -File holder.ps1`) opens F:\held.bin for READ
 # with FileShare.ReadWrite, writes its pid to a ready file and waits for a quit
 # file: a plain file handle on the volume, which is what FSCTL_LOCK_VOLUME
 # refuses (access denied or a sharing violation; the access mode of the handle
@@ -18,14 +19,24 @@
 # - the message names the child's image (pwsh.exe) and its pid, and held.bin's
 #   NT path;
 # - the trace shows every attempt of the schedule (12 `lock` lines, attempt=1..12
-#   on the volume's GUID path), then one `holders` line with found >= 1, and no
-#   dismount, flush, update or unlock;
+#   on the volume's GUID path), then one `holders` line with found >= 1, which
+#   is its last line: no dismount, flush, verify, update or unlock anywhere, and
+#   no `locked and dismounted` line in the output (the copy is entered only
+#   after that line; `xfer` is the plan's size, traced before the lock);
 # - the volume is still mounted under its letter with its label, and known.bin
 #   reads back;
-# - no byte was written: the whole disk's hash, by Read-PhysicalDisk (plain
-#   ReadFile on the disk device), is the same before and after. The volume's
-#   cache is flushed and left to settle before the first hash, so NTFS's own
-#   lazy metadata writes from the format are not mistaken for windd's.
+# - no byte was written, read raw from \\.\PhysicalDriveN by Read-PhysicalDisk
+#   (plain ReadFile on the disk device) before and after, and compared only
+#   where a mounted volume's own activity cannot write (RFC-0002 host run 1's
+#   lesson: a whole-disk hash of a mounted NTFS volume changes on its own, from
+#   the child's open, $LogFile, access times and the lazy writer, so it is no
+#   oracle): the bytes ahead of the partition (the MBR and the gap), the bytes
+#   past its end, the volume's boot sector (its first 512 bytes, which a mount
+#   never rewrites), and known.bin's data extents (New-FormattedVhd's
+#   KnownExtents, s11's approach), which must also still read the payload. The
+#   image is the size of the partition, so a write at the disk's or the volume's
+#   offset 0 would land on the partition table or the boot sector, and on the
+#   payload's clusters.
 #
 # Each run takes about 15 s of backoff (lockplan's backoffTotalMs) plus the walk.
 # The child is ended through the quit file, then killed, in the finally.
@@ -225,13 +236,33 @@ function Start-Holder([string] $path) {
   $p
 }
 
+# The regions of disk $disk a mounted volume's own activity never writes, as
+# Offset/Length pairs over $diskBytes: ahead of the partition, past its end, the
+# volume's boot sector, and the known file's data extents. $f is New-FormattedVhd's
+# result for the fixture.
+function Get-QuietRegions($f, [long] $diskBytes) {
+  $partOff = [long] $f.PartitionOffset
+  $partEnd = [long] ($f.PartitionOffset + $f.PartitionSize)
+  $regions = @()
+  $regions += [pscustomobject]@{ Name = 'ahead of the partition'; Offset = 0L; Length = $partOff }
+  if ($partEnd -lt $diskBytes) {
+    $regions += [pscustomobject]@{ Name = 'past the partition'; Offset = $partEnd; Length = $diskBytes - $partEnd }
+  }
+  $regions += [pscustomobject]@{ Name = 'the NTFS boot sector'; Offset = $partOff; Length = 512L }
+  $i = 0
+  foreach ($e in @($f.KnownExtents)) {
+    $regions += [pscustomobject]@{ Name = "known.bin extent $i"; Offset = [long] $e.Offset; Length = [long] $e.Length }
+    $i++
+  }
+  , $regions
+}
+
 # One contended run: the assertions above, for the target $spelling.
-function Test-Contended([string] $name, [string] $spelling, [int] $disk, $vol, [string] $image, [long] $diskBytes, [string] $knownPath, [byte[]] $knownBytes, [int] $holderPid) {
+function Test-Contended([string] $name, [string] $spelling, [int] $disk, $vol, $f, [string] $image, [long] $diskBytes, [string] $knownPath, [int] $holderPid) {
   Write-VolumeCache -DriveLetter $vol.DriveLetter.TrimEnd(':') | Out-Null
-  Start-Sleep -Seconds 2
-  $before = Get-Hash (Read-PhysicalDisk $disk $diskBytes)
+  $before = Read-PhysicalDisk $disk $diskBytes
   $r = Invoke-Windd $name @("if=$image", "of=$spelling", '--allow-fixed', '--yes')
-  $after = Get-Hash (Read-PhysicalDisk $disk $diskBytes)
+  $after = Read-PhysicalDisk $disk $diskBytes
   $out = $r.Output.Trim()
   $locks = Get-TraceLine $r 'lock '
   Vector "$name`: exit 2 (a read-only holder blocks the lock)" ($r.Code -eq 2) "code=$($r.Code) output=$out trace=$($r.Trace -join ' | ')"
@@ -247,19 +278,50 @@ function Test-Contended([string] $name, [string] $spelling, [int] $disk, $vol, [
   $found = if ($holders.Count -eq 1) { [int] (Get-Field $holders[0] 'found') } else { -1 }
   Vector "$name`: one holders line for $($vol.Path) with found >= 1" ($holders.Count -eq 1 -and (Get-Field $holders[0] 'vol') -eq $vol.Path -and $found -ge 1) "holders=$($holders -join ' | ')"
   Write-Host "     $($holders -join ' | ')"
-  $after12 = @($r.Trace | Where-Object { $_.StartsWith('dismount') -or $_.StartsWith('flush') -or $_.StartsWith('update') -or $_.StartsWith('unlock') })
-  Vector "$name`: no dismount, flush, update or unlock" ($after12.Count -eq 0) "trace=$($after12 -join ' | ')"
-  Vector "$name`: no byte written (whole-disk hash unchanged)" ($before -eq $after) "before=$before after=$after"
+  # (a) The trace: the copy is step 7, after the lock (step 4); a session that
+  # never held the lock traces nothing past the holders line and says nothing
+  # of locking and dismounting.
+  $after12 = @($r.Trace | Where-Object { $_.StartsWith('dismount') -or $_.StartsWith('flush') -or $_.StartsWith('verify') -or $_.StartsWith('update') -or $_.StartsWith('unlock') })
+  Vector "$name`: no dismount, flush, verify, update or unlock" ($after12.Count -eq 0) "trace=$($after12 -join ' | ')"
+  Vector "$name`: the holders line is the trace's last line" ($r.Trace.Count -gt 0 -and $r.Trace[-1].StartsWith('holders ')) "trace=$($r.Trace -join ' | ')"
+  Vector "$name`: no 'locked and dismounted' line" (-not $out.Contains('locked and dismounted')) "output=$out"
+  # (b, c) The bytes a mount cannot write, byte-equal before and after.
+  $boot = Get-ByteRange $before ([int] $f.PartitionOffset) 512
+  Vector "$name`: the boot sector read is NTFS's (the oracle reads the right bytes)" ([Text.Encoding]::ASCII.GetString($boot, 3, 4) -eq 'NTFS' -and $boot[510] -eq 0x55 -and $boot[511] -eq 0xAA) "oem=$([Text.Encoding]::ASCII.GetString($boot, 3, 8)) sig=$($boot[510]),$($boot[511])"
+  foreach ($q in (Get-QuietRegions $f $diskBytes)) {
+    $same = Test-BytesEqual $before ([int] $q.Offset) $after ([int] $q.Offset) ([int] $q.Length)
+    Vector "$name`: no byte written $($q.Name) ($($q.Offset)+$($q.Length))" $same "before=$(Get-Hash (Get-ByteRange $before ([int] $q.Offset) ([int] $q.Length))) after=$(Get-Hash (Get-ByteRange $after ([int] $q.Offset) ([int] $q.Length)))"
+  }
+  # The extents still hold the payload, in VCN order, read raw from the disk
+  # afterward: equality before and after says the run changed nothing there;
+  # this says the oracle reads the clusters it thinks it does.
+  $payload = $f.KnownBytes
+  $at = 0
+  $extentsHold = $true
+  foreach ($e in @($f.KnownExtents)) {
+    $n = [int] [Math]::Min([long] $e.Length, [long] ($payload.Length - $at))
+    if ($n -le 0) { break }
+    if (-not (Test-BytesEqual $after ([int] $e.Offset) $payload $at $n)) { $extentsHold = $false }
+    $at += $n
+  }
+  Vector "$name`: known.bin's data extents on the disk hold its $($payload.Length) bytes" (@($f.KnownExtents).Count -gt 0 -and $extentsHold -and $at -eq $payload.Length) "extents=$(@($f.KnownExtents | ForEach-Object { "$($_.Offset)+$($_.Length)" }) -join ', ') covered=$at"
   $now = Get-Volume -DriveLetter $vol.DriveLetter.TrimEnd(':') -ErrorAction SilentlyContinue
   Vector "$name`: the volume is still mounted as $($vol.DriveLetter) with label $($vol.Label)" ($null -ne $now -and $now.FileSystemLabel -eq $vol.Label) "volume=$now"
   $known = try { [IO.File]::ReadAllBytes($knownPath) } catch { $null }
-  Vector "$name`: known.bin reads back" ($null -ne $known -and (Get-Hash $known) -eq (Get-Hash $knownBytes)) "read=$($null -ne $known)"
+  Vector "$name`: known.bin reads back through the file system" ($null -ne $known -and (Get-Hash $known) -eq (Get-Hash $payload)) "read=$($null -ne $known)"
 }
 
 $fVhd = Join-Path $tmp 'f.vhd'
 try {
   $fBytes = 64MB
-  $f = New-FormattedVhd -Path $fVhd -SizeBytes $fBytes
+  # The payload is large (24 MiB of the 63 MiB volume) so that its data extents,
+  # read raw from the disk, are an oracle a write of the partition's size from
+  # offset 0 cannot miss; a seeded Random, so a run is reproducible.
+  $payload = New-Object byte[] 24MB
+  [Random]::new(1402).NextBytes($payload)
+  $f = New-FormattedVhd -Path $fVhd -SizeBytes $fBytes -KnownBytes $payload
+  if (@($f.KnownExtents).Count -eq 0) { throw "fsutil file queryExtents gave no extents for known.bin: $($f.KnownExtentsText -join ' | ')" }
+  Write-Host "fixture: partition offset $($f.PartitionOffset) size $($f.PartitionSize), cluster $($f.ClusterBytes), known.bin in $(@($f.KnownExtents).Count) extent(s): $(@($f.KnownExtents | ForEach-Object { "$($_.Offset)+$($_.Length)" }) -join ', ')"
   $mf = Mount-TestVhd -Path $fVhd -ReadWrite
   $nf = $mf.Number
   Set-FixtureWritable $fVhd $nf $fBytes
@@ -269,14 +331,18 @@ try {
   $knownPath = Join-Path $vf.Root $f.KnownFile
   $heldPath = Join-Path $vf.Root 'held.bin'
   [IO.File]::WriteAllBytes($heldPath, [byte[]](1..4096 | ForEach-Object { [byte]($_ -band 0xFF) }))
+  # The image is the size of the partition: it fits the volume target (a larger
+  # one is the plan's too-small refusal, before the lock) and, written at the
+  # disk's offset 0, would cover the partition table, the boot sector and the
+  # payload's clusters.
   $image = Join-Path $tmp 'image.bin'
-  $null = New-RandomImage $image 1401 4MB
+  $null = New-RandomImage $image 1401 ([int] $f.PartitionSize)
 
   $holder = Start-Holder $heldPath
   Write-Host "holder: pwsh.exe $($holder.Id) holds $heldPath for read"
 
-  Test-Contended 'disk target' "disk:$nf" $nf $vf $image $fBytes $knownPath $f.KnownBytes $holder.Id
-  Test-Contended 'volume target' "vol:$($vf.DriveLetter.TrimEnd(':'))" $nf $vf $image $fBytes $knownPath $f.KnownBytes $holder.Id
+  Test-Contended 'disk target' "disk:$nf" $nf $vf $f $image $fBytes $knownPath $holder.Id
+  Test-Contended 'volume target' "vol:$($vf.DriveLetter.TrimEnd(':'))" $nf $vf $f $image $fBytes $knownPath $holder.Id
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace

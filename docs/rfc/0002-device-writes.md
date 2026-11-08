@@ -81,6 +81,13 @@ gate  = "tests/unit/t_inventory_render.nim"
 body  = "render(inv, width, guards: openArray[string]) takes the words as a parallel column, so inventory does not import guard. cli's list action reads SystemFacts, runs the guard for each disk (no source, no flags) and passes the words.\nWords:\n- system, boot, pagefile, dump;\n- unread, pool, spanned, read-only, offline;\n- fixed: help says --allow-fixed;\n- ok.\nThe column is placed where right-clipping keeps it, ahead of the free text. The six list goldens move with it. Unelevated, a disk whose properties cannot be read renders 'unread', never 'ok'.\nGates:\n- t_list: in the container, its unmapped C: still renders with no disk row.\n- list_e2e.ps1: Get-DiskColumns is updated, and a vector asserts 'fixed' on the fixture VHD and the Get-Disk IsSystem disk reading 'system'.\nFrom this slice the guard runs live through windd.exe list."
 
 [[slice]]
+id    = "s2c"
+title = "A write-protected medium is read-only to the guard: IOCTL_DISK_IS_WRITABLE"
+state = "pending"
+gate  = "tests/unit/t_guard.nim"
+body  = "Found by the first host run (2026-11-08): the guard's read-only fact was only partmgr's DISK_ATTRIBUTE_READ_ONLY, so a medium write-protected without the attribute (a VHD attached read-only, a locked SD card, a write-protected USB stick) read 'fixed' or 'ok', and the write failed at its first transfer with error 19 instead of being refused up front. IOCTL_DISK_IS_WRITABLE (FILE_ANY_ACCESS, answers ERROR_WRITE_PROTECT on a zero-access handle) becomes a second source of gkReadOnly in DiskInfo, read beside the attributes; an unread answer is unread, never writable. The words say which: the disk attribute, or the medium is write-protected. Gates: t_guard and t_inventory_render for the facts and words; list_e2e.ps1's GUARD vectors, whose fixtures are attached read-only, then read 'read-only', and the oracle becomes Get-Disk IsReadOnly or the attribute word."
+
+[[slice]]
 id    = "s4"
 title = "Plan refuses a target too small for the write, and a device target keeps its tail"
 state = "done"

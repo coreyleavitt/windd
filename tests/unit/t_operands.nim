@@ -763,7 +763,6 @@ const helpLine: array[Feature, string] = [
   # so a change to featureInfo that help follows is still seen.
   fStdin: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
   fStdout: "`-` (standard streams) is not supported yet (planned: RFC-0006)",
-  fVolumeTarget: "Writing to a volume is planned for RFC-0002",
   fPipe: "Pipes and character devices are planned for RFC-0006"]
 
 func unnamedFeatures(text: string): seq[Feature] =
@@ -792,8 +791,6 @@ suite "not-yet-supported features":
     check unnamedFeatures(helpText.replace("Pipes and character", "Character")) == @[fPipe]
     check unnamedFeatures(helpText.replace("(standard streams)", "(streams)")) ==
       @[fStdin, fStdout]
-    check unnamedFeatures(helpText.replace("Writing to a volume", "Writing to a disk")) ==
-      @[fVolumeTarget]
 
   test "a refusal for a feature names the topic its row states":
     for f in Feature:

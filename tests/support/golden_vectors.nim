@@ -15,7 +15,7 @@
 
 import std/[options, os, osproc, strutils, times]
 import vendor/results
-import windd/[admit, endpoint, errors, help, identity, inventory, openplan, operands, setback,
+import windd/[admit, endpoint, errors, help, identity, inventory, operands, setback,
               outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, wide, win32, win32error]
 import windd/cli {.all.}
 import windd/engine {.all.}

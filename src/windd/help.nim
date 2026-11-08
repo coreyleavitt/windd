@@ -54,19 +54,22 @@ const notSupportedText* = "Not supported (refused with exit 1): conv=noerror, co
   "  devices are planned for " & $featureInfo[fPipe].rfc & ".\n"
   ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
   ## t_operands holds it to the refused rows of the flag tables, in both directions, and to a
-  ## line for every Feature (the volume line is in the Endpoints block); t_golden pins the rendered help.
+  ## line for every Feature; t_golden pins the rendered help.
 
 const deviceTargetText* = """
-Disk targets (RFC-0002): the disk is probed with no access and refused unless
-  it is cleared: never the disk hosting the system, boot, pagefile, dump or
-  booted-VHD volume; a fixed disk only with --allow-fixed; never a Storage
-  Spaces or dynamic disk; never one the source, the trace file, the current
-  directory or windd.exe itself lives on. Then windd shows the disk as `list`
-  does and asks for the token printed (--yes skips the question and prints the
-  block to stderr; status=none silences it). Every volume on the disk is locked
-  and dismounted for the whole write and the partition table is re-read after
-  the flush. conv=excl is refused; conv=nocreat, conv=notrunc and oflag=direct
-  have no effect.
+Device targets (RFC-0002): the disk is probed with no access and refused
+  unless it is cleared: never the disk hosting the system, boot, pagefile,
+  dump or booted-VHD volume; a fixed disk only with --allow-fixed; never a
+  Storage Spaces or dynamic disk; never one the source, the trace file, the
+  current directory or windd.exe itself lives on. Then windd shows the disk as
+  `list` does and asks for the token printed (--yes skips the question and
+  prints the block to stderr; status=none silences it). For a disk target
+  every volume on the disk is locked and dismounted for the whole write and
+  the partition table is re-read after the flush. A volume target (vol:X) is
+  judged by the disk it is on, the same way; only that volume is locked and
+  dismounted, on the handle that writes it, and the table is left alone.
+  conv=excl is refused; conv=nocreat, conv=notrunc and oflag=direct have no
+  effect.
 """
   ## The device-target paragraph; t_golden pins it with the rest of the help.
 
@@ -85,13 +88,12 @@ Sizes (N): plain bytes, or with the GNU suffixes c (1) w (2) b (512),
 
 Endpoints:
   PATH                a file; `nul` is the null device
-  disk:N              \\.\PhysicalDriveN, a source or a target (see Disk targets)
-  vol:X, vol:X:       \\.\X:, a source only
-  vol:{GUID}          \\?\Volume{GUID}, a source only
+  disk:N              \\.\PhysicalDriveN, a source or a target (see Device targets)
+  vol:X, vol:X:       \\.\X:, a source or a target
+  vol:{GUID}          \\?\Volume{GUID}, a source or a target
   \\.\PhysicalDriveN, \\.\X:, \\?\Volume{GUID}   also accepted
   A bare `X:` is refused (a drive-relative path); use vol:X.
 """
-  result.add "  Writing to a volume is planned for " & $featureInfo[fVolumeTarget].rfc & ".\n"
   result.add "  `-` (standard streams) is not supported yet (planned: " & $featureInfo[fStdin].rfc & ").\n"
   result.add "\n" & notSupportedText
   result.add """

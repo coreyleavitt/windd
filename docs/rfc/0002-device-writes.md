@@ -188,14 +188,14 @@ body  = "A new script with its own host.yml row; the gate of property 2 through 
 [[slice]]
 id    = "s13a"
 title = "Volume targets: the write path for vol:X and \\\\.\\X:"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_write_e2e.ps1"
 body  = "A volume target is a VolumeSet of one, from s3a:\n- The lock and the dismount go on the same handle that writes, so any other handle on the volume makes the lock fail.\n- FSCTL_ALLOW_EXTENDED_DASD_IO covers the trailing sectors. It is already applied to volume sources.\n- The guard runs on the volume's disk.\n- deviceWritePlan gets a volume arm.\nGates: a host vector writes a pattern over the VHD's volume byte-exact, and t_open_plan covers the volume arm."
 
 [[slice]]
 id    = "s13b"
 title = "Retire the volume-target refusal"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_operands.nim"
 body  = "fVolumeTarget, its refusal, its help text and its goldens retire, and so does t_device_target_stop's vol:C half. Afterward, a grep for fVolumeTarget finds nothing."
 

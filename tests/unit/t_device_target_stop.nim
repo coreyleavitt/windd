@@ -3,9 +3,10 @@
 ## the copy started", exit 4, like any target; and a press at the confirmation
 ## prompt is the same exit (the console read is a blockingStep; the prompt is
 ## reached only on a host with a disk the guard clears, s10). Without a stop,
-## the container's verdicts are the probe's: disk:0 is not there (exit 2, the
-## open failure), and vol:C is refused by the guard (exit 1): the container's C: is
-## the system volume, or its disk is unread there (RFC-0002 s13a).
+## the container's verdict is the probe's: disk:0 is not there (exit 2, the
+## open failure). A volume target takes the same route since s13a, and its
+## container verdict is the guard's, which depends on where the scratch source
+## sits; t_endpoints holds that, so only the disk spelling runs here.
 
 import std/[os, unittest]
 import vendor/results
@@ -31,7 +32,7 @@ let src = getTempDir() / "windd_device_target_stop_src.bin"
 writeFile(src, newString(4096))
 
 suite "a device target under a stop exits 4, like any target":
-  for (target, verdict) in [("disk:0", 2), ("vol:C", 1)]:
+  for (target, verdict) in [("disk:0", 2)]:
     test "of=" & target & " with a stop already set exits 4":
       initInterrupt(ownThreadHandle())
       var p: Press

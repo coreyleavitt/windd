@@ -123,6 +123,24 @@ suite "the target open plan":
     check devicePlan().disk.isNone
     check not devicePlan().plan.writeThrough
 
+  test "a disk write plan names no volume; a read plan names neither":
+    check deviceWritePlan(confirmedDisk(3)).volume.isNone
+    check devicePlan().volume.isNone
+
+  test "the volume arm (RFC-0002 s13a): a confirmed volume is written by its GUID path, on its disk, with the disk's open plan":
+    let d = deviceWritePlan(confirmedVolumeTarget(3), writeThrough = true)
+    check d.volume == some(confirmedVolume)
+    check d.disk == some(3)
+    let p = d.plan
+    check p.role == rDst
+    check raw(p.access) == 0xC0000000'u32
+    check raw(p.share) == 0x1'u32
+    check p.createDisposition == OPEN_EXISTING
+    check p.expect.kind == exNothing
+    check p.writeThrough
+    check raw(openFlags(p, buffered = false)) ==
+      (0x80'u32 or 0x40000000'u32 or 0x20000000'u32 or 0x80000000'u32)
+
   test "the probe asks for no access, shares everything, and opens a directory too":
     for role in [rSrc, rDst]:
       let p = probePlan(role)

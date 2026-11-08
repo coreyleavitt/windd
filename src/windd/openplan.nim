@@ -118,6 +118,7 @@ type
   DevicePlanFields = object
     plan: OpenPlan
     disk: Option[int]
+    volume: Option[string]
 
   DevicePlanBody = distinct DevicePlanFields
     ## Behind a distinct type, as guard.nim's Cleared: the compiler holds a
@@ -139,6 +140,11 @@ func plan*(d: DevicePlan): lent OpenPlan = DevicePlanFields(d.body).plan
 func disk*(d: DevicePlan): Option[int] = DevicePlanFields(d.body).disk
   ## The disk the confirmation was for; none for a read.
 
+func volume*(d: DevicePlan): Option[string] = DevicePlanFields(d.body).volume
+  ## The GUID path (`\\?\Volume{G}\`) of the volume the confirmation was for
+  ## (RFC-0002 s13a): the write opens that volume, on `disk`, and locks it on
+  ## the handle it writes through. None for a disk target or a read.
+
 func devicePlan*(): DevicePlan =
   ## A disk, volume or CD-ROM read as a source: shares read and write, not
   ## delete, as a device has no name to remove. The device is never buffered, so
@@ -148,14 +154,21 @@ func devicePlan*(): DevicePlan =
     createDisposition: OPEN_EXISTING, flags: baseFlags))))
 
 func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
-  ## A confirmed disk opened for write: read and write access, shared for read
-  ## only. No write-through is forced; `writeThrough` is the user's oflag=sync,
-  ## which the caller that read the flags passes in.
+  ## A confirmed disk, or one confirmed volume of it, opened for write: read and
+  ## write access, shared for read only. The volume arm (RFC-0002 s13a) names
+  ## the volume by its GUID path, the identity the clearance holds, not by the
+  ## letter the user typed, which can move. No write-through is forced;
+  ## `writeThrough` is the user's oflag=sync, which the caller that read the
+  ## flags passes in.
+  let c0 = c.clearance
+  let volume =
+    if c0.extent.isSome and c0.volumes.members.len == 1: some(c0.volumes.members[0].guidPath)
+    else: none(string)
   DevicePlan(body: DevicePlanBody(DevicePlanFields(
     plan: OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
                    share: FILE_SHARE_READ, createDisposition: OPEN_EXISTING,
                    flags: baseFlags, writeThrough: writeThrough),
-    disk: some(c.clearance.disk.number))))
+    disk: some(c0.disk.number), volume: volume)))
 
 func probePlan*(role: Role): OpenPlan =
   ## The classifying open: no access, so it cannot write; backup semantics, so a

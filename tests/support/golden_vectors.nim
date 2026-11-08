@@ -98,8 +98,7 @@ proc admitVectors(): seq[Vector] =
   dst("directory", "C:\\data", obDirectory)
   dst("pipe", "\\\\.\\pipe\\p", obPipe)
   dst("char-device", "\\\\.\\COM1", obCharDevice)
-  # RFC-0002 s9c: a disk target is admitted; a volume target is refused until s13b.
-  dst("volume", "vol:C", obStorageDevice, esVolume)
+  # RFC-0002 s9c, s13a: a disk and a volume target are admitted; their refusals are the guard's.
 
 proc fileId(n: uint8; source = idFileId): Identity =
   var f = FileIdentity(volume: 7, source: source)

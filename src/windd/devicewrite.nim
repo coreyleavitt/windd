@@ -5,12 +5,21 @@
 ## property of the scope and not of the path through it.
 ##
 ## The steps, in order (RFC-0002 Phase order 7 to 16):
-##  1. open the disk through `deviceWritePlan`, the one write plan (s8a);
-##  2. re-read the pin on the write handle: not the clearance's is `wTargetChanged`;
+##  1. open the disk, or the confirmed volume of it (s13a), through
+##     `deviceWritePlan`, the one write plan (s8a);
+##  2. re-read the pin on the write handle: not the clearance's is `wTargetChanged`.
+##     A volume target's handle cannot read the disk's layout, so for it the
+##     handle's own extent (device number, offset, length) is read and compared
+##     with the clearance's, then the disk's pin through a zero-access open of
+##     the disk itself: a swapped volume (another partition under the letter, a
+##     volume on another disk) and a swapped disk are each refused;
 ##  3. plan (s4: the too-small refusal, `eofKeep` for a device);
-##  4. lock and dismount the volume set (s7b), tracing every event it made;
-##  5. enumerate the volumes again by the write handle's device number: a GUID
-##     set other than the confirmed one is `wVolumesChanged`;
+##  4. lock and dismount the volume set (s7b), tracing every event it made; a
+##     volume target's set is the one volume, locked on the write handle itself
+##     (win32lock's lent `LockOn`), so any other handle on it makes the lock fail;
+##  5. enumerate the volumes again by the write handle's device number: for a
+##     disk, a GUID set other than the confirmed one is `wVolumesChanged`; for a
+##     volume, the confirmed GUID must still sit at the confirmed extent;
 ##  6. say `locked and dismounted E:, F: on disk N` on stderr, unless status=none
 ##     (and never for a disk with no volume: nothing was locked);
 ##  7. copy.
@@ -21,7 +30,9 @@
 ##  9. `afterFlush`, RFC-0004's verify seam, while the locks are still held,
 ##     traced as `verify` when a hook is given;
 ## 10. IOCTL_DISK_UPDATE_PROPERTIES on the disk handle: a failure is
-##     `Finished.updateFailed`, a warning, never an exit class;
+##     `Finished.updateFailed`, a warning, never an exit class. Not for a volume
+##     target: its write changes no partition table, and the dismount already
+##     makes the file system mount the new contents on the next access;
 ## 11. release the locks, tracing the unlock events;
 ## 12. close the disk handle, explicitly: the session owns it, not the ref
 ##     endpoint's destructor.
@@ -49,10 +60,12 @@
 ## file-object-scoped locks.
 ##
 ## Seams, nimcall procs as win32lock's `LockPort`: `DeviceOpener` is the write
-## handle and what is asked of it (open, pin, device number, the volumes by
-## number, flush, update, close), `LockPort` is win32lock's own, and `Notice`
-## is the stderr line. `realOpener` opens `\\.\PhysicalDriveN` for the disk of
-## the plan; its handle ops take the endpoint it returned and no other.
+## handle and what is asked of it (open, pin, extent, the disk's pin by number,
+## the handle itself for the lock, device number, the volumes by number, flush,
+## update, close), `LockPort` is win32lock's own, and `Notice` is the stderr
+## line. `realOpener` opens `\\.\PhysicalDriveN` for the disk of the plan, or
+## `\\?\Volume{G}` for its volume; its handle ops take the endpoint it returned
+## and no other.
 
 include "warnings.inc"
 
@@ -90,10 +103,18 @@ type
       ## The disk opened by the plan; `spelling` is what the user typed for the target.
     pin*: proc (dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] {.nimcall, raises: [].}
       ## The pin read on the write handle, built as the inventory builds it.
+    extent*: proc (dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] {.nimcall, raises: [].}
+      ## A volume target's one extent, read on the write handle (s13a).
+    pinOfDisk*: proc (disk: int; stop: StopSignal): Called[DiskPin] {.nimcall, raises: [].}
+      ## The pin of `\\.\PhysicalDrive<disk>` through its own zero-access open:
+      ## a volume target's disk, whose layout its volume handle cannot read.
+    handle*: proc (dst: Ended[rDst]): WinFileHandle {.nimcall, raises: [].}
+      ## The write handle itself, lent to the lock of a volume target.
     deviceNumber*: proc (dst: Ended[rDst]; stop: StopSignal): Called[int] {.nimcall, raises: [].}
-      ## IOCTL_STORAGE_GET_DEVICE_NUMBER of the write handle.
-    volumesOn*: proc (disk: int): Result[seq[string], ListFailure] {.nimcall, raises: [].}
-      ## The GUID paths of the volumes with an extent on the disk, sorted.
+      ## IOCTL_STORAGE_GET_DEVICE_NUMBER of the write handle: the disk, for a
+      ## disk's and a volume's handle alike.
+    volumesOn*: proc (disk: int): Result[seq[VolumeInfo], ListFailure] {.nimcall, raises: [].}
+      ## The volumes with an extent on the disk, with their GUID paths and extents.
     flush*: proc (dst: Ended[rDst]): Result[void, Cause] {.nimcall, raises: [].}
     update*: proc (dst: Ended[rDst]): Result[void, Cause] {.nimcall, raises: [].}
       ## IOCTL_DISK_UPDATE_PROPERTIES on the disk handle.
@@ -108,12 +129,29 @@ proc handleOf(dst: Ended[rDst]): WinFileHandle =
 
 proc realOpen(dplan: DevicePlan; disk: int; spelling: string;
               stop: StopSignal): Result[Ended[rDst], Setback] =
-  let d = openDevice("\\\\.\\PhysicalDrive" & $disk, spelling, stop, spec = esDisk, dplan = dplan)
+  ## The disk by number, or the plan's volume by its GUID path as the device
+  ## (`\\?\Volume{G}`, as win32lock opens it): the volume spelling makes
+  ## openDevice apply FSCTL_ALLOW_EXTENDED_DASD_IO, so the trailing sectors
+  ## past the file system's end are written too.
+  let d = if dplan.volume.isSome:
+            openDevice(deviceName(dplan.volume.get), spelling, stop, spec = esVolume, dplan = dplan)
+          else:
+            openDevice("\\\\.\\PhysicalDrive" & $disk, spelling, stop, spec = esDisk, dplan = dplan)
   if d.isErr: return err(d.error)
   ok(Endpoint(d.get).asEnd(rDst))
 
 proc realPin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
   readDiskPin(handleOf(dst), stop)
+
+proc realExtent(dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] =
+  readVolumePin(handleOf(dst), stop)
+
+proc realPinOfDisk(disk: int; stop: StopSignal): Called[DiskPin] =
+  let z = openZero("\\\\.\\PhysicalDrive" & $disk)
+  if z.isErr: return failed(z.error)
+  readDiskPin(borrow(z.get), stop)
+
+proc realHandle(dst: Ended[rDst]): WinFileHandle = handleOf(dst)
 
 proc realDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
   let q = ?call(handleOf(dst), ioctlDeviceNumber, stop)
@@ -122,8 +160,8 @@ proc realDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
     return failed(ownCause("the write handle is not a disk"))
   answered(int(q.get.deviceNumber))
 
-proc realVolumesOn(disk: int): Result[seq[string], ListFailure] =
-  volumeGuidsOn(disk)
+proc realVolumesOn(disk: int): Result[seq[VolumeInfo], ListFailure] =
+  volumesOn(disk)
 
 proc realFlush(dst: Ended[rDst]): Result[void, Cause] =
   if flushFileBuffers(handleOf(dst)) == 0: return err(lastCause())
@@ -139,11 +177,31 @@ proc realClose(dst: Ended[rDst]) =
   ## releases the handle it held. The endpoint stays, with no handle.
   OverlappedEndpoint(dst.endpoint).fh = Owned[WinFileHandle]()
 
-const realOpener* = DeviceOpener(open: realOpen, pin: realPin, deviceNumber: realDeviceNumber,
-                                 volumesOn: realVolumesOn, flush: realFlush, update: realUpdate,
-                                 close: realClose)
+const realOpener* = DeviceOpener(open: realOpen, pin: realPin, extent: realExtent,
+                                 pinOfDisk: realPinOfDisk, handle: realHandle,
+                                 deviceNumber: realDeviceNumber, volumesOn: realVolumesOn,
+                                 flush: realFlush, update: realUpdate, close: realClose)
 
 proc sayErr(line: string) = say(sErr, line)
+
+# ---- the re-enumeration ---------------------------------------------------------
+
+func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
+  ## Whether the volumes enumerated once the locks are held are the ones
+  ## confirmed. A disk target: the same GUID set, exactly (`guids`). A volume
+  ## target: a volume with the confirmed GUID path still sits at the confirmed
+  ## extent (another volume at that extent, or the GUID gone or moved, is a
+  ## change); the disk's other volumes are not this write's.
+  if c.extent.isNone:
+    var found: seq[string] = @[]
+    for v in now: found.add v.guidPath
+    return sorted(found) == guids(c.volumes)
+  if c.volumes.members.len != 1: return false
+  let e = c.extent.get
+  for v in now:
+    if v.guidPath == c.volumes.members[0].guidPath:
+      return v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
+  false
 
 # ---- the words -----------------------------------------------------------------
 
@@ -171,6 +229,7 @@ type
     ## What the steps leave for the finally: how far they got, and what they hold.
     dst: Ended[rDst]
     disk: int
+    volume: bool        ## a volume target: locked on `dst`'s handle, no table re-read
     spelling: string
     plan: CopyPlan
     held: Held          ## nothing until the lock verdict was vHeld
@@ -191,8 +250,17 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
            locks: LockPort; notice: Notice; alloc: BufAlloc): Result[void, Setback] =
   ## Steps 2 to 7, each a return on its own way out; the finally in `writeSession`
   ## reads `s` to know what to give back.
-  # 2. The pin on the write handle, against the one the guard cleared.
-  let pinRead = open.pin(s.dst, stop)
+  # 2. The pin on the write handle, against the one the guard cleared. A volume
+  # handle gives its own extent first (the volume itself has not moved), then
+  # the disk's pin through the disk (the disk under it is the one confirmed).
+  let extent = c.clearance.extent
+  if extent.isSome:
+    let ex = open.extent(s.dst, stop)
+    if ex.isErr: return err(Setback(kind: sbStopped))
+    if ex.get.isErr:
+      return err(setupFailure(s, "reading the volume extent on the write handle", ex.get.error))
+    if ex.get.get != extent.get: return err(refused(Why(kind: wTargetChanged)))
+  let pinRead = if extent.isSome: open.pinOfDisk(s.disk, stop) else: open.pin(s.dst, stop)
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
     return err(setupFailure(s, "reading the disk identity on the write handle", pinRead.get.error))
@@ -206,7 +274,8 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held.
-  var run = lockSet(c.clearance.volumes, stop, locks)
+  let on = if s.volume: LockOn(lent: true, handle: open.handle(s.dst)) else: LockOn(lent: false)
+  var run = lockSet(c.clearance.volumes, stop, locks, on)
   for ev in run.events: tr.emit ev
   if run.held.isErr: return err(run.held.error)
   s.held = move(run.held.get)
@@ -219,7 +288,7 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
     return err(setupFailure(s, "reading the device number of the write handle", dn.get.error))
   let now = open.volumesOn(dn.get.get)
   if now.isErr: return err(setupFailure(s, now.error.step, now.error.cause))
-  if sorted(now.get) != guids(c.clearance.volumes):
+  if not stillConfirmed(now.get, c.clearance):
     return err(refused(Why(kind: wVolumesChanged)))
 
   # 6. The one line.
@@ -247,9 +316,10 @@ proc cleanup(s: var Session; stop: StopSignal; tr: Tracer; afterFlush: AfterFlus
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
         afterFlush(s.dst, s.plan, s.fin.outcome)
-      let up = open.update(s.dst)
-      if up.isErr: s.fin.updateFailed = some(up.error)
-      else: tr.emit TraceEvent(kind: teUpdate, updateDisk: s.disk)
+      if not s.volume:
+        let up = open.update(s.dst)
+        if up.isErr: s.fin.updateFailed = some(up.error)
+        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: s.disk)
     if s.holding:
       for ev in release(s.held): tr.emit ev
       s.holding = false
@@ -276,7 +346,7 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
   let disk = dplan.disk.get(c.clearance.disk.number)
   let opened = open.open(dplan, disk, spelling, stop)
   if opened.isErr: return err(opened.error)
-  var s = Session(dst: opened.get, disk: disk, spelling: spelling)
+  var s = Session(dst: opened.get, disk: disk, volume: dplan.volume.isSome, spelling: spelling)
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]
   try:

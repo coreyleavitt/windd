@@ -32,6 +32,16 @@ type
     serial*: string
     size*: int64
 
+  VolumePin* = object
+    ## The identity of a volume target (RFC-0002 s13a): the disk it is on and its
+    ## one extent there, as IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS answers it on
+    ## the volume's handle. Read with no access, so the probe, the inventory
+    ## (`VolumeInfo.extents`) and the write handle each produce one; a volume
+    ## with more than one extent has no pin (the guard refuses the disk as
+    ## spanned or pooled first).
+    disk*: int
+    off*, len*: int64
+
 func `==`*(a, b: DiskIdentity): bool =
   # Both sides are narrowed to their arm, which strictCaseObjects requires.
   case a.kind

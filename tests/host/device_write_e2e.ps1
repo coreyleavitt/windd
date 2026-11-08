@@ -23,6 +23,15 @@
 #        mounts on the same disk, image.bin reads back, the partition starts
 #        at the image's offset, and the WINDDFIX volume and known.bin are
 #        gone); then, after detach, a byte-exact Read-VhdSlice of the image.
+#   s13a the s11 VHD attached again: its WINDDNEW volume written as a VOLUME
+#        target (vol:X, or the GUID path) with a random pattern the size of the
+#        partition, through ptyrun (the wrong token first, whose prompt names
+#        the volume and its disk; then the right one). Asserted: exit 0; the
+#        `locked and dismounted` line; the trace order open, xfer, lock,
+#        dismount, flush, unlock with no `update` line (a volume changes no
+#        table), the lock on the volume's GUID with disk=N and the dst open as
+#        kind=volume; then, after detach, the partition reads back byte-exact
+#        (its trailing sectors included) and the bytes ahead of it unchanged.
 # Every fixture is detached in `finally`. One line per vector; ends with
 # DEVICE-WRITE-E2E: PASS.
 #
@@ -122,12 +131,13 @@ function Invoke-Windd([string] $label, [string[]] $WinddArgs) {
   $r
 }
 
-# The exe in ptyrun's pseudo console, $Answer typed once "to write disk" has
-# appeared. The console merges the two streams; Output is that stream.
-function Invoke-WinddPty([string] $label, [string] $Answer, [string[]] $WinddArgs) {
+# The exe in ptyrun's pseudo console, $Answer typed once $AnswerOn ("to write
+# disk"; a volume target's prompt says "to write volume") has appeared. The
+# console merges the two streams; Output is that stream.
+function Invoke-WinddPty([string] $label, [string] $Answer, [string[]] $WinddArgs, [string] $AnswerOn = 'to write disk') {
   $trace = New-TracePath $label
   try {
-    $out = & $ptyrun '--answer' $Answer '--timeout' "$runSeconds" '--' $exe @WinddArgs | Out-String
+    $out = & $ptyrun '--answer' $Answer '--answer-on' $AnswerOn '--timeout' "$runSeconds" '--' $exe @WinddArgs | Out-String
     $code = $LASTEXITCODE
   } finally { $r = Complete-Run $trace $code $out '' }
   $r
@@ -223,6 +233,15 @@ function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes)
 function Get-PromptToken([string] $text) {
   if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write disk (?<n>\d+):') {
     return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }
+  }
+  $null
+}
+
+# `Type <token> to write volume V on disk N:` (s13a: V is a letter such as E:, or
+# the GUID path when the volume has no letter) from an output; $null when absent.
+function Get-VolumePromptToken([string] $text) {
+  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write volume (?<vol>\S+) on disk (?<n>\d+):') {
+    return [pscustomobject]@{ Token = $Matches.tok; Volume = $Matches.vol; Disk = [int] $Matches.n }
   }
   $null
 }
@@ -507,6 +526,101 @@ try {
   Dismount-TestVhd -Path $tgtVhd
   $back = Read-VhdSlice -Path $tgtVhd -Offset 0 -Length $tgtBytes
   Vector 's11: byte-exact readback of the image through Read-VhdSlice after detach' ((Get-Hash $back) -eq $imageHash) "bytes=$($back.Length)"
+
+  # ---------------- s13a: a volume target, byte-exact over the whole partition ----------------
+  # The s11 target VHD now carries the image's WINDDNEW volume at 2 MiB. It is
+  # attached again, and a random pattern the size of the partition is written
+  # over the VOLUME (vol:X, or the GUID path when no letter comes): the lock and
+  # the dismount go on the write handle itself, the trailing sectors past the
+  # file system's end are written too (FSCTL_ALLOW_EXTENDED_DASD_IO), and the
+  # bytes ahead of the partition (the table) are untouched.
+  $mv = Mount-TestVhd -Path $tgtVhd -ReadWrite
+  $vn = $mv.Number
+  Set-FixtureWritable -Path $tgtVhd -Number $vn -SizeBytes $tgtBytes
+  $vv = $null
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $vv = Get-Partition -DiskNumber $vn -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path } | Select-Object -First 1
+    if ($vv) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  if (-not $vv) { throw "s13a: timed out waiting for a volume on disk $vn" }
+  if (-not $vv.DriveLetter) {
+    try {
+      Get-Partition -DiskNumber $vn | Where-Object { $_.Type -ne 'Reserved' } |
+        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
+      $vv = Get-Partition -DiskNumber $vn | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
+    } catch { Write-Host "note: s13a: could not assign a drive letter: $($_.Exception.Message)" }
+  }
+  $vPart = @(Get-Partition -DiskNumber $vn | Where-Object { $_.Type -ne 'Reserved' })
+  if ($vPart.Count -ne 1) { throw "s13a: expected one partition on disk $vn, found $($vPart.Count)" }
+  $volOff = [uint64] $vPart[0].Offset
+  $volLen = [uint64] $vPart[0].Size
+  $volGuid = [regex]::Match($vv.Path, '\{[0-9a-fA-F-]+\}').Value
+  $volLetter = if ($vv.DriveLetter) { "$($vv.DriveLetter):" } else { $null }
+  $volSpelling = if ($volLetter) { "vol:$($vv.DriveLetter)" } else { $vv.Path.TrimEnd('\') }
+  $volName = if ($volLetter) { $volLetter } else { $vv.Path }
+  Write-Host "s13a target: $volSpelling ($($vv.Path)) on PhysicalDrive$vn, partition at $volOff, $volLen bytes"
+  Vector 's13a: the volume target is the one non-reserved partition, past the table' ($volOff -gt 0 -and $volLen -gt 0 -and $volOff + $volLen -le $tgtBytes) "offset=$volOff size=$volLen"
+  $volImagePath = Join-Path $tmp 'volume.bin'
+  $volImage = New-RandomImage $volImagePath 4242 ([int] $volLen)
+  $volImageHash = Get-Hash $volImage
+  $headBefore = Get-Hash (Read-PhysicalDisk $vn ([long] $volOff))
+  Assert-VhdDisk -Path $tgtVhd -DiskNumber $vn -SizeBytes $tgtBytes
+
+  # The wrong token: the prompt names the volume and its disk; nothing is opened for write.
+  $r = Invoke-WinddPty 's13a wrong token' 'nope' @("if=$volImagePath", "of=$volSpelling", '--allow-fixed') -AnswerOn 'to write volume'
+  $vp = Get-VolumePromptToken $r.Output
+  Vector "s13a wrong token: the prompt names volume $volName on disk $vn" ($null -ne $vp -and $vp.Disk -eq $vn -and $vp.Volume -eq $volName) "output=$($r.Output.Trim())"
+  Vector 's13a wrong token: exit 1, not confirmed' ($r.Code -eq 1 -and $r.Output -match 'not confirmed') "code=$($r.Code) output=$($r.Output.Trim())"
+  Vector 's13a wrong token: probe role=dst saw the volume on its disk, no open role=dst, no lock' `
+    ((Get-TraceLine $r 'probe role=dst').Count -eq 1 -and (Get-Field (Get-TraceLine $r 'probe role=dst')[0] 'devnum') -eq [string]$vn -and
+     (Get-TraceLine $r 'open role=dst').Count -eq 0 -and (Get-TraceLine $r 'lock ').Count -eq 0) "trace=$($r.Trace -join ' | ')"
+  if ($null -eq $vp) { throw 's13a: no volume prompt line was printed; the token vectors cannot run' }
+  $vtok = $vp.Token
+  $vlt = Get-ListToken $vn
+  if (-not $vlt.Clipped) {
+    Vector "s13a: the volume prompt's token is disk $vn's token from the listing (d3)" ($vlt.Token -eq $vtok) "list='$($vlt.Token)' prompt='$vtok'"
+  } else { Write-Host "note: s13a: the listing clipped disk $vn's row; the token derivation is not asserted" }
+
+  # The right token: the volume is written through the handle it is locked on.
+  Assert-VhdDisk -Path $tgtVhd -DiskNumber $vn -SizeBytes $tgtBytes
+  $r = Invoke-WinddPty 's13a right token' $vtok @("if=$volImagePath", "of=$volSpelling", '--allow-fixed') -AnswerOn 'to write volume'
+  $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  Vector 's13a: exit 0' ($r.Code -eq 0) $detail
+  Vector "s13a: the 'locked and dismounted $volName on disk $vn' line" ($r.Output -match "locked and dismounted $([regex]::Escape($volName)) on disk $vn") $detail
+  $t = @($r.Trace)
+  $iOpen = Get-TraceIndex $t 'open role=dst '
+  $iXfer = Get-TraceIndex $t 'xfer '
+  $iLock = Get-TraceIndex $t 'lock '
+  $iDis = Get-TraceIndex $t 'dismount '
+  $iFlush = Get-TraceIndex $t 'flush role=dst'
+  $iUpd = Get-TraceIndex $t 'update '
+  $iUnl = Get-TraceIndex $t 'unlock '
+  Vector 's13a: trace has one open role=dst, one xfer, a lock, one dismount, one flush, one unlock and no update (a volume changes no table)' `
+    ($iOpen.Count -eq 1 -and $iXfer.Count -eq 1 -and $iLock.Count -ge 1 -and $iDis.Count -eq 1 -and $iFlush.Count -eq 1 -and $iUnl.Count -eq 1 -and $iUpd.Count -eq 0) $detail
+  if ($iOpen.Count -eq 1 -and $iXfer.Count -eq 1 -and $iLock.Count -ge 1 -and $iDis.Count -eq 1 -and $iFlush.Count -eq 1 -and $iUnl.Count -eq 1) {
+    $lockMax = ($iLock | Measure-Object -Maximum).Maximum
+    Vector 's13a: open < xfer < every lock < dismount < flush < unlock' `
+      ($iOpen[0] -lt $iXfer[0] -and $iXfer[0] -lt $iLock[0] -and $lockMax -lt $iDis[0] -and $iDis[0] -lt $iFlush[0] -and $iFlush[0] -lt $iUnl[0]) $detail
+    $volsOk = $true
+    foreach ($i in @($iLock + $iDis + $iUnl)) { if ((Get-Field $t[$i] 'vol') -notmatch [regex]::Escape($volGuid)) { $volsOk = $false } }
+    foreach ($i in $iLock) { if ((Get-Field $t[$i] 'disk') -ne [string]$vn) { $volsOk = $false } }
+    Vector "s13a: the lock, dismount and unlock lines name the volume $volGuid on disk $vn" $volsOk $detail
+    $o = $t[$iOpen[0]]
+    Vector 's13a: dst opened as an unbuffered volume (kind=volume, mode bit 8, buffered=0)' `
+      ((Get-Field $o 'kind') -eq 'volume' -and (([Convert]::ToUInt32((Get-Field $o 'mode'), 16) -band 8) -ne 0) -and (Get-Field $o 'buffered') -eq '0') $o
+    Write-Host "s13a lock attempts: $($iLock.Count)"
+  }
+
+  # Byte-exact over the whole partition, through the VHD file after detach, and
+  # the bytes ahead of it untouched.
+  Dismount-TestVhd -Path $tgtVhd
+  $vback = Read-VhdSlice -Path $tgtVhd -Offset ([long] $volOff) -Length ([long] $volLen)
+  Vector 's13a: byte-exact readback of the pattern over the whole partition, trailing sectors included' ((Get-Hash $vback) -eq $volImageHash) "bytes=$($vback.Length)"
+  $head = Read-VhdSlice -Path $tgtVhd -Offset 0 -Length ([long] $volOff)
+  Vector 's13a: the bytes ahead of the partition are unchanged' ((Get-Hash $head) -eq $headBefore) "bytes=$($head.Length)"
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace

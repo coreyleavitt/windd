@@ -121,3 +121,94 @@ suite "the guard over the probe":
                                  whCwd: nowhere, whImage: nowhere]
     let hit = guardTarget(probed(target), disks, [], onTarget, facts, GuardFlags())
     check "is on the target disk" in render(hit.error, spelled("", "disk:3"))
+
+# ---- the volume route (RFC-0002 s13a) ----------------------------------------------
+
+const
+  extentA = VolumePin(disk: target, off: 0, len: 10)      ## disk(target)'s one volume
+  elsewhere = VolumePin(disk: target, off: 4096, len: 10) ## no volume there
+
+proc volumeProbe(number: uint32 = uint32(target); partition = 1'u32;
+                 extent = some(extentA); pin = some(rowPin)): Probed =
+  Probed(kind: obStorageDevice, deviceType: fileDeviceDisk,
+         deviceNumber: some(DeviceNumber(deviceType: fileDeviceDisk, deviceNumber: number,
+                                         partitionNumber: partition)),
+         pin: pin, extent: extent)
+
+proc judgedVolume(p: Probed; rows: openArray[DiskInfo] = disks): Result[Clearance, Refusal] =
+  guardTarget(p, rows, [], places, facts, GuardFlags(), tkVolume)
+
+suite "the volume join":
+  test "a partition's number with its disk's row, an extent at a volume and a pin is that row":
+    let row = targetRow(volumeProbe(), disks, tkVolume)
+    check row.number == target
+    check row.problem == ""
+    check row.pin == some(rowPin)
+    check row.volumes.len == 1
+
+  test "a whole disk's number is not a volume: an unread row":
+    let row = targetRow(volumeProbe(partition = 0), disks, tkVolume)
+    check row.problem.len > 0
+    check row.volumes.len == 0
+
+  test "no device number, no extent, no row at the number, or no volume at the extent: an unread row":
+    check targetRow(Probed(kind: obStorageDevice), disks, tkVolume).problem.len > 0
+    check targetRow(volumeProbe(extent = none(VolumePin)), disks, tkVolume).problem.len > 0
+    check targetRow(volumeProbe(number = 7), disks, tkVolume).problem.len > 0
+    let off = targetRow(volumeProbe(extent = some(elsewhere)), disks, tkVolume)
+    check off.problem.len > 0 and off.volumes.len == 0
+
+  test "a volume probe that read no pin has the row's pin cleared":
+    let row = targetRow(volumeProbe(pin = none(DiskPin)), disks, tkVolume)
+    check row.number == target and row.pin.isNone and row.volumes.len == 1
+
+  test "two volumes claiming one extent is an unread row":
+    var twin = disk(target)
+    twin.volumes.add VolumeInfo(guidPath: "\\\\?\\Volume{b}\\", device: "\\Device\\HarddiskVolume6",
+                                extents: @[(disk: target, off: 0'i64, len: 10'i64)])
+    check targetRow(volumeProbe(), [twin], tkVolume).problem.len > 0
+
+suite "the guard over a volume probe":
+  test "cleared: the disk's pin, the set of that one volume, and its extent":
+    let c = judgedVolume(volumeProbe())
+    check c.isOk
+    check c.get.disk.number == target
+    check c.get.pin == rowPin
+    check c.get.extent == some(extentA)
+    check c.get.volumes.disk == target
+    check c.get.volumes.members.len == 1
+    check c.get.volumes.members[0].guidPath == "\\\\?\\Volume{a}\\"
+    check c.get.volumes.members[0].letter == some('E')
+
+  test "a disk target's clearance has no extent and the whole set":
+    let c = judged(probed(target))
+    check c.get.extent.isNone
+
+  test "the disk's refusals apply: a changed pin, a fixed disk, the source on another volume of it":
+    check words(judgedVolume(volumeProbe(pin = some(otherPin)))).startsWith("target changed")
+    var fixed = disk(target)
+    fixed.bus = btNvme
+    check "refused (fixed)" in render(judgedVolume(volumeProbe(), [fixed]).error, spelled("", "vol:E"))
+    let onTarget: SourcePlace = [whSource: Place(kind: spFile, device: devA), whTrace: nowhere,
+                                 whCwd: nowhere, whImage: nowhere]
+    let hit = guardTarget(volumeProbe(), disks, [], onTarget, facts, GuardFlags(), tkVolume)
+    check "is on the target disk" in render(hit.error, spelled("", "vol:E"))
+
+  test "the unread fallbacks are refused as unread, never cleared":
+    for p in [Probed(kind: obStorageDevice), volumeProbe(partition = 0), volumeProbe(number = 7),
+              volumeProbe(extent = none(VolumePin)), volumeProbe(extent = some(elsewhere)),
+              volumeProbe(pin = none(DiskPin))]:
+      let w = words(judgedVolume(p))
+      check "refused (unread)" in w
+      check "changed" notin w
+
+  test "the prompt names the volume and its disk; the token is the disk's":
+    let c = judgedVolume(volumeProbe()).get
+    check token(c) == token(judged(probed(target)).get)
+    check targetWords(c) == "volume E: on disk 3"
+    check targetWords(judged(probed(target)).get) == "disk 3"
+    check promptText(c, 80).endsWith("Type SN to write volume E: on disk 3:\n")
+    var noLetter = disk(target)
+    noLetter.volumes[0].mountPoints = @[]
+    let g = judgedVolume(volumeProbe(), [noLetter]).get
+    check targetWords(g) == "volume \\\\?\\Volume{a}\\ on disk 3"

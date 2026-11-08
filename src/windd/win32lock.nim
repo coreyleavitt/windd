@@ -43,12 +43,24 @@ type
     wait*: proc (ms: int; stop: StopSignal): bool {.nimcall, raises: [].}
       ## Sleep `ms`; true when a stop ended it early (or was already up).
 
+  LockOn* = object
+    ## Whose handle a member's lock goes on. Not lent: a handle the adapter
+    ## opens per attempt (a disk's volumes, s7b). Lent: the one handle the
+    ## caller holds and writes through (a volume target, RFC-0002 s13a: the
+    ## lock and the dismount on the very handle that writes, so any other
+    ## handle on the volume makes the lock fail). A lent handle is unlocked
+    ## by `release` and never closed here; the set must then be of one.
+    case lent*: bool
+    of false: discard
+    of true: handle*: WinFileHandle
+
   Held* = object
     ## The locked, dismounted volumes of one disk. `=copy` is an error through
     ## `Owned`, so a second owner of the locks cannot be made.
     port: LockPort
-    volumes: seq[string]                    ## GUID paths, parallel to `handles`
-    handles: seq[Owned[WinFileHandle]]
+    on: LockOn
+    volumes: seq[string]                    ## GUID paths of the locked members, in set order
+    handles: seq[Owned[WinFileHandle]]      ## parallel to `volumes` when not lent; empty when lent
 
   LockRun* = object
     ## `held` is the product or the setback (sbStopped, or sbFailed with opLock or
@@ -97,12 +109,17 @@ proc outcomeOf(c: Cause): LockOutcome =
   if c.isWin32(errAccessDenied) or c.isWin32(errSharingViolation): lockBusy(c)
   else: lockFailed(c)
 
+proc handleAt(on: LockOn; handles: seq[Owned[WinFileHandle]]; i: int): WinFileHandle =
+  ## The handle member `i`'s lock is on: the lent one, or the one opened for it.
+  if on.lent: on.handle else: borrow(handles[i])
+
 proc unlockAll(handles: var seq[Owned[WinFileHandle]]; volumes: var seq[string];
-               port: LockPort; events: var seq[TraceEvent]) =
-  ## Unlock each held volume in the set's order, then close it. A failed unlock
-  ## is ignored: the device may be gone.
-  for i in 0 ..< handles.len:
-    discard port.control(borrow(handles[i]), ctlUnlock, noStop())
+               on: LockOn; port: LockPort; events: var seq[TraceEvent]) =
+  ## Unlock each held volume in the set's order, then close what was opened
+  ## here (a lent handle stays its owner's). A failed unlock is ignored: the
+  ## device may be gone.
+  for i in 0 ..< volumes.len:
+    discard port.control(handleAt(on, handles, i), ctlUnlock, noStop())
     events.add TraceEvent(kind: teUnlock, unlockVol: volumes[i])
   reset(handles)
   reset(volumes)
@@ -111,14 +128,18 @@ proc release*(h: var Held): seq[TraceEvent] =
   ## FSCTL_UNLOCK_VOLUME to each volume, then close it. Idempotent: a second
   ## call finds nothing and makes no event.
   result = @[]
-  unlockAll(h.handles, h.volumes, h.port, result)
+  unlockAll(h.handles, h.volumes, h.on, h.port, result)
 
 proc lockFailure(op: IoOp; vol: string; c: Cause): Setback =
   Setback(created: false, kind: sbFailed,
           err: WinddError(op: op, role: rDst, endpoint: vol, cause: c))
 
-proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRun =
+proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
+              on: LockOn = LockOn(lent: false)): LockRun =
   ## Lock every volume of the set, then dismount each, as lockplan.nim orders.
+  ## `on` says whose handle each lock goes on; a lent handle serves a set of
+  ## one (a volume target), and a larger set with one is a caller's mistake.
+  doAssert not on.lent or s.members.len == 1, "a lent handle locks one volume"
   var events: seq[TraceEvent] = @[]
   var handles: seq[Owned[WinFileHandle]] = @[]
   var volumes: seq[string] = @[]
@@ -136,11 +157,13 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRu
         let vol = s.members[i].guidPath
         events.add TraceEvent(kind: teLock, lockVol: vol, lockDisk: s.disk, attempt: attempt)
         var outcome = locked()
-        var opened = port.open(deviceName(vol))
+        var opened = if on.lent: Result[Owned[WinFileHandle], Cause].ok(Owned[WinFileHandle]())
+                     else: port.open(deviceName(vol))
         if opened.isErr:
           outcome = outcomeOf(opened.error)
         else:
-          let r = port.control(borrow(opened.get), ctlLock, stop)
+          let h = if on.lent: on.handle else: borrow(opened.get)
+          let r = port.control(h, ctlLock, stop)
           if r.isErr:
             # Stopped: the handle just opened closes with `opened`.
             setbackOut = Setback(kind: sbStopped)
@@ -149,7 +172,7 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRu
           if r.get.isErr:
             outcome = outcomeOf(r.get.error)
           else:
-            handles.add move(opened.get)
+            if not on.lent: handles.add move(opened.get)
             volumes.add vol
         if not outcome.succeeded: lastCause = outcome.cause
         step = afterLock(n, i, attempt, outcome)
@@ -161,7 +184,7 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRu
         let vol = s.members[i].guidPath
         events.add TraceEvent(kind: teDismount, dismountVol: vol)
         var outcome = locked()
-        let r = port.control(borrow(handles[i]), ctlDismount, stop)
+        let r = port.control(handleAt(on, handles, i), ctlDismount, stop)
         if r.isErr:
           setbackOut = Setback(kind: sbStopped)
           finished = true
@@ -174,7 +197,7 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRu
       let v = step.verdict
       case v.kind
       of vHeld:
-        var held = Held(port: port, volumes: move(volumes), handles: move(handles))
+        var held = Held(port: port, on: on, volumes: move(volumes), handles: move(handles))
         return LockRun(held: Result[Held, Setback].ok(move(held)), events: events)
       of vStopped:
         setbackOut = Setback(kind: sbStopped)
@@ -183,8 +206,8 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRu
       of vFailed:
         # A lock that failed is a lock failure; a dismount failure leaves every
         # volume held, so the dismount is the one whose index is below the held count.
-        let op = if handles.len == n: opDismount else: opLock
+        let op = if volumes.len == n: opDismount else: opLock
         setbackOut = lockFailure(op, s.members[v.failedVolume].guidPath, v.failure)
       finished = true
-  unlockAll(handles, volumes, port, events)
+  unlockAll(handles, volumes, on, port, events)
   LockRun(held: Result[Held, Setback].err(setbackOut), events: events)

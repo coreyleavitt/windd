@@ -68,15 +68,14 @@ proc cDevicePath(): string =
   wideBuf(buf)
 
 proc expectDeviceRefusal(r: ChildRun; role = "dst"): bool =
-  ## A volume device is refused as a volume target when the probe read its
-  ## device number. A runner whose volume refuses that query (devnum=none, seen
-  ## on the GitHub windows-2025 container) cannot tell a volume from a disk, so
-  ## the target goes to the guard as unread (RFC-0002 s9c) and is refused there.
-  ## Either way: exit 1, a device probe, and no open role=dst.
-  let pl = r.linesOf("probe role=" & role)
-  let unknown = pl.len > 0 and field(pl[0], "devnum") == "none"
-  let words = if unknown: "refused (unread)" else: "RFC-0002"
-  result = r.code == 1 and words in r.output and
+  ## A volume device target goes to the guard (RFC-0002 s13a), which judges
+  ## its disk. The container's C: is the system volume, so it is refused as
+  ## `system` when the inventory holds its disk, else as `unread`: its disk is
+  ## not in the inventory, its device number was not read (devnum=none, seen on
+  ## the GitHub windows-2025 container), or its disk's pin or its extent was
+  ## not. Either way: exit 1, the guard's words, a device probe, and no open
+  ## role=dst.
+  result = r.code == 1 and "refused" in r.output and
            r.probeKind(role) == "device" and r.neverOpenedDst()
   if not result:
     echo "expected a device refusal, got code ", r.code, ": ", r.output.strip,
@@ -161,19 +160,26 @@ suite "device targets are judged by the probe":
     check refused
     removeFile(src)
 
-  test "vol:C and vol:{GUID} targets are refused as volume targets and never opened":
-    # RFC-0002 s9c: the spelling says volume, so the probe's result does not
-    # matter; s13b retires this.
+  test "vol:C and vol:{GUID} targets go to the guard, which refuses the system volume's disk; never opened":
+    # RFC-0002 s13a: the spelling says volume, so the target takes the volume
+    # route whatever the probe read, and the guard judges its disk: the
+    # container's C: is the system volume (or its disk is unread here), so it
+    # is refused before anything is opened for write.
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
     let g = cVolumeGuidPath()
     check g.len > 0
     for target in ["vol:C", "vol:C:", "vol:" & g[10 .. ^1]]:   # g is \\?\Volume{GUID}
       let r = run(@["if=" & src, "of=" & target])
+      echo target, " -> code ", r.code, ": ", r.output.strip
       check r.code == 1
-      check "volume targets are not supported" in r.output
-      check "RFC-0002" in r.output
-      check r.linesOf("open").len == 0
+      # The guard's words: the place refusal when the source sits on C: (as the
+      # scratch file does here), else the verdict (`refused (system)`, or
+      # `refused (unread)` where the disk is not in the inventory).
+      check "refused" in r.output
+      check r.linesOf("probe role=dst").len == 1
+      check r.linesOf("lock").len == 0
+      check r.neverOpenedDst()
     # A vol:{GUID} that names no volume fails its probe, like disk:999: the
     # spelling says it must exist, so not-found is the open failure (exit 2).
     let gone = run(@["if=" & src, "of=vol:{01234567-89ab-cdef-0123-456789abcdef}"])
@@ -206,10 +212,14 @@ suite "device targets are judged by the probe":
     # failed (exit 2, naming the target) is reported ahead of.
     let missing = scratch("no-such-source.bin")
     removeFile(missing)
+    # A vol:C target is admitted (RFC-0002 s13a); its guard needs the source's
+    # place, so the source is opened first and a missing one is exit 2 there,
+    # with the target still never opened.
     let v = run(@["if=" & missing, "of=vol:C"])
-    check v.code == 1
-    check "RFC-0002" in v.output
+    check v.code == 2
+    check "opening source" in v.output
     check v.linesOf("probe role=src").len == 1
+    check v.linesOf("probe role=dst").len == 1
     check v.linesOf("open").len == 0
     let d = run(@["if=" & missing, "of=disk:0"])
     check d.code == 2

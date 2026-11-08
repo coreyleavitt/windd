@@ -32,10 +32,8 @@ suite "admission refusals read as they always have":
     check sourceRefusal(obCharDevice) == streams
 
   test "a target":
-    # RFC-0002 s9c: a disk target is admitted; a volume target (by its vol:
-    # spelling) is refused until s13b.
-    check targetRefusal(obStorageDevice, esVolume) ==
-      "volume targets are not supported (planned: RFC-0002, safe device writes): X"
+    # RFC-0002 s9c, s13a: a disk and a volume target are admitted; admission has
+    # no words for them (the guard's refusals are t_guards' and t_target_join's).
     check targetRefusal(obDirectory) == "target is a directory: X"
     check targetRefusal(obPipe) == streams
     check targetRefusal(obCharDevice) == streams

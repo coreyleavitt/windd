@@ -21,17 +21,14 @@ type
     dsFile      ## openFile: a file, present or yet to be created
     dsDisk      ## the device write session (RFC-0002): a disk, by the probe's
                 ## device number and pin, which the guard judges
+    dsVolume    ## the device write session over one volume of a disk (RFC-0002
+                ## s13a): by the probe's device number, extent and its disk's pin,
+                ## which the guard judges as the disk's
   DstRoute* = object
     case kind*: DstKind
-    of dsNull, dsDisk: discard
+    of dsNull, dsDisk, dsVolume: discard
     of dsFile:
       pin*: TargetPin   ## what the probe saw, which the open is held to
-
-func volumeTargetRefusal(): Refusal =
-  ## A volume as the target, by its spelling (vol:X) or by the probe's device
-  ## number (a partition of a disk behind a path spelling): RFC-0002 s13a writes
-  ## volumes, and s13b retires this.
-  aboutSide(Why(kind: wFeature, feature: fVolumeTarget), rDst)
 
 func streamsRefusal(role: Role): Refusal =
   aboutSide(Why(kind: wFeature, feature: fPipe), role)
@@ -51,19 +48,20 @@ func admitTarget*(probed: Probed; spec: SpecKind): Result[DstRoute, Refusal] =
   ## what the spelling claimed. A disk (disk:N, or a path whose device number is
   ## a whole disk's, or one with no device number at all, which the guard then
   ## refuses as unread) takes the disk route; a volume (vol:X, or a path whose
-  ## device number names a partition) is refused until RFC-0002 s13b. An absent
-  ## device spelling never reaches here: its probe fails (exit 2).
+  ## device number names a partition) takes the volume route (RFC-0002 s13a),
+  ## where the guard judges its disk. An absent device spelling never reaches
+  ## here: its probe fails (exit 2).
   case probed.kind
   of obFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
   of obAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
   of obNull: ok(DstRoute(kind: dsNull))
   of obStorageDevice:
     case spec
-    of esVolume: err(volumeTargetRefusal())
+    of esVolume: ok(DstRoute(kind: dsVolume))
     of esDisk: ok(DstRoute(kind: dsDisk))
     of esPath:
       if probed.deviceNumber.isSome and isVolumeNumber(probed.deviceNumber.get):
-        err(volumeTargetRefusal())
+        ok(DstRoute(kind: dsVolume))
       else: ok(DstRoute(kind: dsDisk))
   of obDirectory: err(aboutSide(Why(kind: wTargetDirectory), rDst))
   of obPipe, obCharDevice: err(streamsRefusal(rDst))

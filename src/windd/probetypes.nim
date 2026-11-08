@@ -33,8 +33,12 @@ type
                                  ## has the handle's identity from queryHandleInfo.
     deviceNumber*: Option[DeviceNumber]  ## obStorageDevice only (IOCTL_STORAGE_GET_DEVICE_NUMBER, caAny on the
                                  ## probe handle); none when unread, never a refusal here: the guard refuses.
-    pin*: Option[DiskPin]        ## obStorageDevice on a disk only, read as the write session reads it
-                                 ## (devquery.readDiskPin); none when any part was unread.
+    pin*: Option[DiskPin]        ## obStorageDevice on a disk's device number only, read as the write
+                                 ## session reads it (devquery.readDiskPin): on the probe handle for a
+                                 ## whole disk, through a zero-access open of the disk for a volume
+                                 ## (RFC-0002 s13a); none when any part was unread.
+    extent*: Option[VolumePin]   ## obStorageDevice on a volume only (a disk type with a partition
+                                 ## number): its one extent (devquery.readVolumePin); none when unread.
 
   TargetDisposition* = enum
     tdAlways      ## the default and conv=notrunc

@@ -8,7 +8,7 @@ import std/options
 import vendor/results
 from openplan import probePlan, openFlags
 from spelling import SpecKind
-import devdesc, devquery, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
+import devdesc, devquery, diskpin, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
 
 {.push raises: [].}
 
@@ -62,6 +62,19 @@ proc reclassify*(h: WinFileHandle; role: Role; stop: StopSignal): Asked[Probed] 
   e.role = role
   failed(e)
 
+proc diskPinThroughDisk(disk: int; stop: StopSignal): Answer[Option[DiskPin]] =
+  ## The pin of `\\.\PhysicalDrive<disk>` through its own zero-access open: what
+  ## a volume target's probe reads for its disk. None when the open or any part
+  ## of the read failed (the guard refuses an unread pin); a stop is the stop.
+  let w = toWide("\\\\.\\PhysicalDrive" & $disk)
+  let plan = probePlan(rDst)
+  var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
+                              openFlags(plan, buffered = true)))
+  if made.isErr: return ok(none(DiskPin))
+  let owner = move(made.get)
+  let pin = ?readDiskPin(borrow(owner), stop)
+  ok(if pin.isOk: some(pin.get) else: none(DiskPin))
+
 proc probeSteps*(path: string; role: Role; stop: StopSignal; spec = esPath): Asked[Probed] =
   ## The probe short of its exit: what an open calls when it probes again, so
   ## that the open's own exit stays the one conversion. `spec` is what the
@@ -93,9 +106,16 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal; spec = esPath): Ask
     let dn = ?call(h, ioctlDeviceNumber, stop)
     if dn.isOk:
       p.deviceNumber = some(dn.get)
-      if isDiskType(dn.get.deviceType):
+      if isWholeDisk(dn.get):
         let pin = ?readDiskPin(h, stop)
         if pin.isOk: p.pin = some(pin.get)
+      elif isVolumeNumber(dn.get):
+        # A volume (RFC-0002 s13a): its own extent on this handle, and its disk's
+        # pin through the disk itself, since the layout ioctl of the pin fails on
+        # a volume handle. The write session reads both back the same two ways.
+        let ex = ?readVolumePin(h, stop)
+        if ex.isOk: p.extent = some(ex.get)
+        p.pin = ?diskPinThroughDisk(int(dn.get.deviceNumber), stop)
   answered(p)
 
 proc probe*(path: string; role: Role; stop: StopSignal; spec = esPath): Result[Probed, Setback] =

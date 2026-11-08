@@ -384,14 +384,15 @@ proc firstOffset(v: VolumeInfo; disk: int): int64 =
   for e in v.extents:
     if e.disk == disk: result = min(result, e.off)
 
-proc volumeGuidsOn*(disk: int; elevated: Elevated = processIsElevated): Result[seq[string], ListFailure] =
-  ## The GUID paths of every volume with an extent on `disk`, sorted: what the
-  ## write session (RFC-0002 s8b) compares with the confirmed set's `guids` once
-  ## the locks are held. Only `disk`'s partition table is read for a volume
-  ## that refuses the zero-access open (a locked, dismounted one may), so a
-  ## refused volume of another disk maps to nothing here, which is not on `disk`
-  ## either way. A volume whose extents could not be read is on no disk, so a
-  ## set that lost one reads as changed: the check fails closed.
+proc volumesOn*(disk: int; elevated: Elevated = processIsElevated): Result[seq[VolumeInfo], ListFailure] =
+  ## Every volume with an extent on `disk`, in the enumeration's order: what the
+  ## write session (RFC-0002 s8b, s13a) compares with the confirmed set once the
+  ## locks are held (the GUID set for a disk target; the volume at the confirmed
+  ## extent for a volume target). Only `disk`'s partition table is read for a
+  ## volume that refuses the zero-access open (a locked, dismounted one may), so
+  ## a refused volume of another disk maps to nothing here, which is not on
+  ## `disk` either way. A volume whose extents could not be read is on no disk,
+  ## so a set that lost one reads as changed: the check fails closed.
   var table: PartitionTable
   var tableRead = false
   let partitions: Partitions = proc (): PartitionTable =
@@ -401,10 +402,9 @@ proc volumeGuidsOn*(disk: int; elevated: Elevated = processIsElevated): Result[s
     table
   let vols = enumerateVolumes(partitions, elevated)
   if vols.isErr: return err(vols.error)
-  var found: seq[string] = @[]
+  var found: seq[VolumeInfo] = @[]
   for v in vols.get:
-    if firstOffset(v, disk) != high(int64): found.add v.guidPath
-  found.sort()
+    if firstOffset(v, disk) != high(int64): found.add v
   ok(found)
 
 proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListFailure] =

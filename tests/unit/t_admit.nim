@@ -5,7 +5,6 @@ import vendor/results
 import windd/[admit, endpoint, identity, probetypes, refusal, spelling, win32types]
 
 const
-  volTarget = "volume targets are not supported (planned: RFC-0002, safe device writes): X"
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
   fileDeviceDisk = 0x07'u32
 
@@ -70,16 +69,17 @@ suite "target admission":
     # The guard, not admission, refuses a probe with no number or pin.
     check admitTarget(Probed(kind: obStorageDevice), esDisk).get.kind == dsDisk
 
-  test "a vol: spelling is refused as a volume target, whatever the probe read":
-    check dstRefusalOf(obStorageDevice, esVolume) == volTarget
-    check render(admitTarget(device(0), esVolume).error, spelled("", "X")) == volTarget
+  test "a vol: spelling takes the volume route, whatever the probe read (RFC-0002 s13a)":
+    check dstRouteOf(obStorageDevice, esVolume) == dsVolume
+    check admitTarget(device(0), esVolume).get.kind == dsVolume
+    check admitTarget(device(3), esVolume).get.kind == dsVolume
 
   test "a path spelling is told apart by the device number: a whole disk is a disk":
     check admitTarget(device(0), esPath).get.kind == dsDisk
 
   test "a path spelling whose device number names a partition is a volume":
     for part in [1'u32, 7, 0xFFFFFFFF'u32]:
-      check render(admitTarget(device(part), esPath).error, spelled("", "X")) == volTarget
+      check admitTarget(device(part), esPath).get.kind == dsVolume
 
   test "a path spelling with no device number, or not a disk's, is the disk route (the guard refuses it as unread)":
     check dstRouteOf(obStorageDevice, esPath) == dsDisk
@@ -88,5 +88,5 @@ suite "target admission":
   test "refusals name the spelling the caller gave":
     let r = admitTarget(Probed(kind: obDirectory), esPath)
     check render(r.error, spelled("", "C:\\some dir")).endsWith(": C:\\some dir")
-    let v = admitTarget(Probed(kind: obStorageDevice), esVolume)
+    let v = admitTarget(Probed(kind: obPipe), esVolume)
     check render(v.error, spelled("", "vol:C")).endsWith(": vol:C")

@@ -97,10 +97,10 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
 proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
                 src: Ended[rSrc]; stop: StopSignal): Result[Ended[rDst], Setback] =
   ## The blocking call only; the caller reports. A disk route is not opened
-  ## here: the write session opens it (writeDisk).
+  ## here: the write session opens it (writeDevice).
   case route.kind
-  of dsDisk:
-    doAssert false, "a disk target is opened by the write session"
+  of dsDisk, dsVolume:
+    doAssert false, "a device target is opened by the write session"
     err(Setback(kind: sbStopped))   # not reached: the case is kept total
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
@@ -239,13 +239,14 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
   reportCopy(a, outcome, flushErr, false, notices, r)
 
-# ---- a disk target (RFC-0002 s9c) ---------------------------------------------
+# ---- a disk or volume target (RFC-0002 s9c, s13a) -----------------------------
 
-proc confirmDisk(a: CopyOperands; probed: Probed; src: Ended[rSrc]; tr: Tracer;
-                 stop: StopSignal): Result[Confirmed, Reported] =
+proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended[rSrc];
+                   tr: Tracer; stop: StopSignal): Result[Confirmed, Reported] =
   ## Phases 4 to 6 of RFC-0002: the inventory and the system facts, read once;
-  ## the guard over the probed target and where this run's handles live; the
-  ## confirmation. Nothing here opens the disk for write or locks anything.
+  ## the guard over the probed target (the whole disk, for a volume too) and
+  ## where this run's handles live; the confirmation. Nothing here opens the
+  ## device for write or locks anything.
   let ops = spelled(a.src, a.dst)
   let inv = enumerate()
   if inv.isErr:
@@ -258,7 +259,7 @@ proc confirmDisk(a: CopyOperands; probed: Probed; src: Ended[rSrc]; tr: Tracer;
   let places = [whSource: src.endpoint.facts.place, whTrace: tr.place,
                 whCwd: currentDirectoryPlace(), whImage: imagePlace()]
   let cleared = guardTarget(probed, inv.get.disks, inv.get.unmapped, places, sys,
-                            GuardFlags(allowFixed: a.allowFixed))
+                            GuardFlags(allowFixed: a.allowFixed), kind)
   if cleared.isErr: return err(halt(usageFail(render(cleared.error, ops))))
   let c = cleared.get
 
@@ -276,17 +277,19 @@ proc confirmDisk(a: CopyOperands; probed: Probed; src: Ended[rSrc]; tr: Tracer;
   if confirmed.isErr: return err(halt(usageFail(render(confirmed.error, ops))))
   ok(confirmed.get)
 
-proc writeDisk(a: CopyOperands; probed: Probed; srcEnd: Ended[rSrc]; req: PlanRequest;
-               pol: CopyPolicy; tr: Tracer; stop: StopSignal; phase: var Phase): int =
-  ## A disk target: guard, confirm, then the write session (devicewrite.nim),
-  ## which opens, pins, plans, locks, copies, flushes and releases, and traces
-  ## its own open and xfer lines. conv=excl is a usage refusal, as GNU dd's
-  ## EEXIST is; conv=nocreat, conv=notrunc and oflag=direct have no effect on a
-  ## disk (it exists, it cannot be truncated, and it is always unbuffered).
+proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc];
+                 req: PlanRequest; pol: CopyPolicy; tr: Tracer; stop: StopSignal;
+                 phase: var Phase): int =
+  ## A disk or volume target: guard, confirm, then the write session
+  ## (devicewrite.nim), which opens, pins, plans, locks, copies, flushes and
+  ## releases, and traces its own open and xfer lines. conv=excl is a usage
+  ## refusal, as GNU dd's EEXIST is; conv=nocreat, conv=notrunc and oflag=direct
+  ## have no effect on a device (it exists, it cannot be truncated, and it is
+  ## always unbuffered).
   let ops = spelled(a.src, a.dst)
   if pol.disposition == tdCreateNew:
-    return usageFail("conv=excl: the target exists (a disk cannot be created): " & a.dst)
-  let confirmed = confirmDisk(a, probed, srcEnd, tr, stop)
+    return usageFail("conv=excl: the target exists (a device cannot be created): " & a.dst)
+  let confirmed = confirmDevice(a, probed, kind, srcEnd, tr, stop)
   if confirmed.isErr: return int(confirmed.error)
   if stop.stopped: return stoppedBeforeCopy(a.dst, false)
   let src = srcEnd.endpoint
@@ -336,7 +339,9 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   if src.isErr: return int(src.error)
   case adm.get.route.kind
   of dsDisk:
-    writeDisk(a, adm.get.probed, src.get, req, pol, tr, stop, phase)
+    writeDevice(a, adm.get.probed, tkDisk, src.get, req, pol, tr, stop, phase)
+  of dsVolume:
+    writeDevice(a, adm.get.probed, tkVolume, src.get, req, pol, tr, stop, phase)
   of dsNull, dsFile:
     let dst = openTargetStep(a, adm.get, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)

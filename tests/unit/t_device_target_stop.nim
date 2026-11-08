@@ -4,7 +4,8 @@
 ## prompt is the same exit (the console read is a blockingStep; the prompt is
 ## reached only on a host with a disk the guard clears, s10). Without a stop,
 ## the container's verdicts are the probe's: disk:0 is not there (exit 2, the
-## open failure), and vol:C is refused as a volume target (exit 1) until s13b.
+## open failure), and vol:C is refused by the guard (exit 1): the container's C: is
+## the system volume, or its disk is unread there (RFC-0002 s13a).
 
 import std/[os, unittest]
 import vendor/results

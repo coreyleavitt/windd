@@ -220,3 +220,19 @@ proc readDiskPin*(h: WinFileHandle; stop: StopSignal): Called[DiskPin] =
   if layout.get.identity.isNone:
     return failed(ownCause("the partition table names no disk identity"))
   answered(DiskPin(identity: layout.get.identity.get, serial: dq.get.get.serial, size: size.get))
+
+proc readVolumePin*(h: WinFileHandle; stop: StopSignal): Called[VolumePin] =
+  ## A volume's identity (RFC-0002 s13a): the one extent
+  ## IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS reports on its handle, FILE_ANY_ACCESS,
+  ## so the zero-access probe handle and the write handle both ask it. A volume
+  ## with any other number of extents, or a short reply, has no pin: the failure,
+  ## never a pin that happens to compare unequal.
+  var buf: array[8 + 24, byte]
+  let r = ?callBytes(h, ioctlVolumeDiskExtents, buf, stop)
+  if r.isErr: return failed(r.error)
+  let ex = parseDiskExtents(buf, r.get)
+  if ex.isNone: return failed(truncatedReply())
+  if ex.get.count != 1 or ex.get.extents.len != 1:
+    return failed(ownCause("the volume has " & $ex.get.count & " extents, not one"))
+  let e = ex.get.extents[0]
+  answered(VolumePin(disk: e.disk, off: e.off, len: e.len))

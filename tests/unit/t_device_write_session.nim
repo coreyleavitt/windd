@@ -6,7 +6,7 @@
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[devicewrite, devquery, endpoint, engine, errors, inventory, lockplan, openplan,
+import windd/[devicewrite, devquery, endpoint, engine, errors, guard, inventory, lockplan, openplan,
               operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
 import ../support/[confirmed, memendpoint, scratch, teststop]
@@ -29,7 +29,11 @@ type
     stopOnLock, stopOnWait: bool
     devNum: int               ## what the write handle says its disk is
     volumesNow: seq[string]   ## what the enumeration finds on that disk
+    volAMoved: bool           ## the enumeration finds volA at another extent
     volumesFail: bool
+    volumeTarget: bool        ## the session is over E: (vol:E), not the disk (s13a)
+    extentChanged, extentFail: bool
+    diskPinChanged, diskPinFail: bool
     volumesDefect: bool       ## a bug in the enumeration: a Defect
     flushCode, updateCode, unlockCode: uint32
     failWriteAt: Option[int64]
@@ -48,7 +52,8 @@ proc code(c: uint32): Cause = systemCause(Win32Code(c))
 proc fakeOpen(dplan: DevicePlan; disk: int; spelling: string;
               stop: StopSignal): Result[Ended[rDst], Setback] =
   let rw = (DWORD(dplan.plan.access) and DWORD(GENERIC_WRITE)) != 0
-  log.add "open disk " & $disk & (if rw: " rw " else: " ro ") & spelling
+  let what = if dplan.volume.isSome: "volume " & dplan.volume.get else: "disk " & $disk
+  log.add "open " & what & (if rw: " rw " else: " ro ") & spelling
   if sc.openFail:
     return err(Setback(kind: sbFailed, err: WinddError(op: opOpen, role: rDst,
                                                        endpoint: spelling, cause: code(5))))
@@ -62,16 +67,47 @@ proc fakePin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
   if sc.pinChanged: p.serial = "OTHER"
   answered(p)
 
+proc fakeExtent(dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] =
+  log.add "extent"
+  if sc.extentFail: return failed(code(1))
+  var e = confirmedExtent
+  if sc.extentChanged: e.off += 4096
+  answered(e)
+
+proc fakePinOfDisk(disk: int; stop: StopSignal): Called[DiskPin] =
+  log.add "diskpin " & $disk
+  if sc.diskPinFail: return failed(code(2))
+  var p = confirmedPin
+  if sc.diskPinChanged: p.serial = "OTHER"
+  answered(p)
+
+var writeHandle: Owned[WinFileHandle]   # the fake write handle lent to the lock, kept open by the test
+
+proc fakeHandle(dst: Ended[rDst]): WinFileHandle =
+  log.add "handle"
+  let w = toWide(scratchFile)
+  var made = adopt(createFile(unsafeAddr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL))
+  doAssert made.isOk
+  writeHandle = move(made.get)
+  owner[pointer(borrow(writeHandle))] = "write handle"
+  borrow(writeHandle)
+
 proc fakeDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
   log.add "devnum"
   answered(sc.devNum)
 
-proc fakeVolumesOn(disk: int): Result[seq[string], ListFailure] =
+proc fakeVolumesOn(disk: int): Result[seq[VolumeInfo], ListFailure] =
   log.add "volumes " & $disk
   doAssert not sc.volumesDefect, "a bug in the enumeration"
   if sc.volumesFail:
     return err(ListFailure(step: "enumerating volumes (FindFirstVolumeW)", cause: code(5)))
-  ok(sc.volumesNow)
+  var vols: seq[VolumeInfo] = @[]
+  for g in sc.volumesNow:
+    # volA sits at the confirmed extent (unless moved); any other at some other place.
+    let off = if g == volA and not sc.volAMoved: confirmedExtent.off else: 4 * confirmedExtent.off
+    vols.add VolumeInfo(guidPath: g, extents: @[(disk: disk, off: off, len: confirmedExtent.len)])
+  ok(vols)
 
 proc fakeFlush(dst: Ended[rDst]): Result[void, Cause] =
   log.add "flush"
@@ -86,9 +122,10 @@ proc fakeUpdate(dst: Ended[rDst]): Result[void, Cause] =
 proc fakeClose(dst: Ended[rDst]) =
   log.add "close"
 
-const fakeOpener = DeviceOpener(open: fakeOpen, pin: fakePin, deviceNumber: fakeDeviceNumber,
-                                volumesOn: fakeVolumesOn, flush: fakeFlush, update: fakeUpdate,
-                                close: fakeClose)
+const fakeOpener = DeviceOpener(open: fakeOpen, pin: fakePin, extent: fakeExtent,
+                                pinOfDisk: fakePinOfDisk, handle: fakeHandle,
+                                deviceNumber: fakeDeviceNumber, volumesOn: fakeVolumesOn,
+                                flush: fakeFlush, update: fakeUpdate, close: fakeClose)
 
 proc codeResult(c: uint32): Called[void] =
   if c == 0: ok(Result[void, Cause].ok())
@@ -163,8 +200,13 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
     hook = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) =
       {.cast(gcsafe).}:
         log.add "verify bytes=" & $outcome.bytesOut & " locked=" & $(log.count("unlock " & devA) == 0)
-  result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), nil, ts.sig,
-                            tr, status, hook, fakeOpener, fakePort, fakeNotice)
+  if sc.volumeTarget:
+    result.res = writeSession(confirmedVolumeTarget(3), "vol:E", false, req, src.asEnd(rSrc), nil,
+                              ts.sig, tr, status, hook, fakeOpener, fakePort, fakeNotice)
+  else:
+    result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), nil, ts.sig,
+                              tr, status, hook, fakeOpener, fakePort, fakeNotice)
+  writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
     result.trace = readFile(tracePath).splitLines.filterIt(it.len > 0)
@@ -410,6 +452,112 @@ suite "the device write session":
                    "devnum", "volumes 3"]
     # The fake's volume handle is leaked here as the real one would be until exit;
     # the owner table is cleared by the next setup.
+
+const
+  openedVol = "open volume " & volA & " rw vol:E"
+  lockLineVol = "lock vol=" & volA & " disk=3 attempt=1"
+
+suite "a volume target (RFC-0002 s13a)":
+  setup:
+    reset()
+    sc.volumeTarget = true
+    scratchFile = scratchDir("windd-s8b", "v") / "f.bin"
+    writeFile(scratchFile, "x")
+
+  test "success: the volume is opened by its GUID path, its extent and its disk's pin are re-read, the lock and dismount go on the write handle, no update":
+    let r = run()
+    let f = finished(r)
+    check f.outcome.ending.kind == ekEnded
+    check f.outcome.bytesOut == diskBytes
+    check f.flush.isNone and f.updateFailed.isNone
+    check exitOf(r) == ecOk
+    check target.contents == r.src
+    check log == @[openedVol, "extent", "diskpin 3", "handle", "lock write handle",
+                   "dismount write handle", "devnum", "volumes 3", noticed] & writes &
+                 @["flush", "unlock write handle", "close"]
+    check log.filterIt(it.startsWith("vopen")).len == 0
+    check r.trace.len == 6
+    check r.trace[0].startsWith("open role=dst ")
+    check r.trace[1 .. ^1] == @["xfer size=1024", lockLineVol, dismountLine, "flush role=dst", unlockLine]
+
+  test "the extent on the write handle is not the confirmed one: wTargetChanged before the disk's pin is read":
+    sc.extentChanged = true
+    let r = run()
+    check refusalWords(r).startsWith("target changed while opening")   # ops names disk:3
+    check log == @[openedVol, "extent", "close"]
+
+  test "the extent cannot be read: a set-up failure about the target":
+    sc.extentFail = true
+    let r = run()
+    let e = failure(r)
+    check e.op == opOpen and e.endpoint == "vol:E"
+    check e.context == "reading the volume extent on the write handle"
+    check log == @[openedVol, "extent", "close"]
+
+  test "the disk under the volume is not the confirmed one: wTargetChanged, nothing locked":
+    sc.diskPinChanged = true
+    let r = run()
+    check refusalWords(r).startsWith("target changed while opening")   # ops names disk:3
+    check log == @[openedVol, "extent", "diskpin 3", "close"]
+    check r.trace.len == 1
+
+  test "the disk's pin cannot be read through the disk: a set-up failure, the handle closed":
+    sc.diskPinFail = true
+    let r = run()
+    check failure(r).op == opOpen
+    check log == @[openedVol, "extent", "diskpin 3", "close"]
+
+  test "lock busy through the schedule: every attempt on the one write handle, nothing opened for it":
+    sc.lockCode = 5
+    let r = run()
+    check failure(r).op == opLock and failure(r).endpoint == volA
+    check log.filterIt(it.startsWith("vopen")).len == 0
+    check log.filterIt(it == "lock write handle").len == maxAttempts
+    check log.filterIt(it.startsWith("unlock")).len == 0
+    check log[^1] == "close"
+
+  test "the confirmed volume is no longer at its extent once the lock is held: wVolumesChanged, unlocked, nothing written":
+    sc.volAMoved = true
+    let r = run()
+    check refusalWords(r).startsWith("refused: the disk's volumes are not the ones confirmed")
+    check log[^3 .. ^1] == @["volumes 3", "unlock write handle", "close"]
+    check "flush" notin log and log.filterIt(it.startsWith("write")).len == 0
+
+  test "the confirmed volume is gone from the disk: wVolumesChanged":
+    sc.volumesNow = @[volB]
+    let r = run()
+    check refusalWords(r).startsWith("refused: the disk's volumes are not the ones confirmed")
+    check log[^2 .. ^1] == @["unlock write handle", "close"]
+
+  test "another volume on the disk is not this write's: still confirmed":
+    sc.volumesNow = @[volB, volA]
+    let r = run()
+    check r.res.isOk
+    check exitOf(r) == ecOk
+
+  test "a stop during the copy: flush and unlock on the write handle, no update; exit 4":
+    sc.stopAfterWrite = 1
+    let r = run()
+    check finished(r).outcome.ending.kind == ekStopped
+    check exitOf(r) == ecStopped
+    check log[^3 .. ^1] == @["flush", "unlock write handle", "close"]
+    check r.trace.filterIt(it.startsWith("update")).len == 0
+
+suite "the re-enumeration check":
+  test "a disk target: the GUID set, exactly; a volume target: the confirmed GUID at the confirmed extent":
+    let disk = confirmedDisk(3).clearance
+    let vol = confirmedVolumeTarget(3).clearance
+    proc v(g: string; off: int64): VolumeInfo =
+      VolumeInfo(guidPath: g, extents: @[(disk: 3, off: off, len: confirmedExtent.len)])
+    let at = confirmedExtent.off
+    check stillConfirmed([v(volA, at)], disk)
+    check not stillConfirmed([v(volA, at), v(volB, 0)], disk)
+    check not stillConfirmed([], disk)
+    check stillConfirmed([v(volA, at)], vol)
+    check stillConfirmed([v(volB, 0), v(volA, at)], vol)
+    check not stillConfirmed([v(volA, at + 1)], vol)
+    check not stillConfirmed([v(volB, at)], vol)
+    check not stillConfirmed([], vol)
 
 suite "the words":
   test "the locked line names letters, or the GUID path of a member without one; empty for no member":

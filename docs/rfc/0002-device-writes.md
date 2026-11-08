@@ -20,7 +20,7 @@ body  = "Decided by Corey, 2026-11-02: coreyleavitt/nelli joins as a test-only d
 [[slice]]
 id    = "s0b"
 title = "Fuzz the engine under injected faults: the target is exactly the confirmed prefix"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_fuzz.nim"
 body  = "Decided by Corey, 2026-11-02. A nelli coverage-guided target chooses short reads, errors at chosen offsets, stops and odd alignments on the in-memory test endpoints, and asserts the confirmed-prefix promise and the exit class after each run. Faults come from test endpoints: RFC-0005 s1 owns the product's fault site table. Only in-memory endpoints and temporary files, never a physical disk: the harness cannot name a device path, by construction. Long runs stay outside the gate; the gate replays the saved corpus, and each crash found becomes a permanent test. Off the critical path: after s0a, it runs in its own worktree beside the product slices."
 

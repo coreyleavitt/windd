@@ -117,11 +117,14 @@ $psi = [Diagnostics.ProcessStartInfo]::new('docker')
 $psi.UseShellExecute = $false
 $sweepCost = @(if ($env:WINDD_RULES_COST_WORKER_SEC) { '-e'; "WINDD_RULES_COST_WORKER_SEC=$($env:WINDD_RULES_COST_WORKER_SEC)"; '-e'; "WINDD_RULES_FACTOR=$($env:WINDD_RULES_FACTOR)" })
 $testLimit = @(if ($env:WINDD_TEST_TIMEOUT_SEC) { '-e'; "WINDD_TEST_TIMEOUT_SEC=$($env:WINDD_TEST_TIMEOUT_SEC)" })
+# The engine fuzz target's long run (tests/unit/t_engine_fuzz.nim): seconds of
+# coverage-guided search, outside the gate; raise WINDD_TEST_TIMEOUT_SEC above it.
+$fuzzRun = @(if ($env:WINDD_FUZZ_SEC) { '-e'; "WINDD_FUZZ_SEC=$($env:WINDD_FUZZ_SEC)" })
 $rulesMode = @(if ($env:WINDD_RULES_FULL) { '-e'; "WINDD_RULES_FULL=$($env:WINDD_RULES_FULL)" })
 foreach ($a in @('-H', $engine, 'run', '--rm', '--name', $name, '-m', '8g',
                  '-e', "WINDD_VERSION_STR=$($version.Str)",
                  '-e', "WINDD_VERSION_QUAD=$($version.Quad)",
-                 '-e', "WINDD_RULES_ADDED=$(Get-AddedRuleRows $repo)") + $testLimit + $rulesMode + $sweepCost +
+                 '-e', "WINDD_RULES_ADDED=$(Get-AddedRuleRows $repo)") + $testLimit + $fuzzRun + $rulesMode + $sweepCost +
                @('-v', "${repo}:C:\app", '-v', 'windd-nimcache:C:\nc',
                  $image, 'powershell', '-NoProfile', '-File', 'C:\app\tools\container.ps1',
                  $Command) + $rel) { $psi.ArgumentList.Add($a) }

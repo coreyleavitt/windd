@@ -156,14 +156,14 @@ try {
   }
 
   # ---- demoted of= device (s28): the target-side probe is refused ----
-  # Only raw-path spellings reach the target probe's error handling: disk:N
-  # and vol:X are devices by spelling and are refused (exit 1) before any
-  # probe result is read. \\.\X: and \\?\Volume{GUID} carry no hint, so the
+  # Every target spelling is probed with zero access (RFC-0002 s9c: a disk:N
+  # target goes on to the guard; a vol:X target is refused after its probe
+  # until s13b). \\.\X: and \\?\Volume{GUID} carry no hint, so the
   # zero-access probe of the target runs, the image file's DACL refuses it
   # with error 5, and complainProbe(dst) must name the target and carry the
-  # hint. Exit 2 here is distinct from the exit-1 RFC-0002 refusal, which a
-  # successful probe (an elevated run) produces. The source is a plain file
-  # the demoted user can read.
+  # hint. Exit 2 here is distinct from the exit-1 volume-target refusal,
+  # which a successful probe (an elevated run) produces. The source is a
+  # plain file the demoted user can read.
   # Mutation: dropping the hint from the dst complainProbe turns the hint
   # vector red; the source-side vectors above stay green.
   $devSrc = Join-Path $outDir 'devtarget_src.bin'

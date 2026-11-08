@@ -6,7 +6,7 @@
 
 import std/[options, os, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, nullendpoint, probe, seam, stop, units, win32file]
+import windd/[admit, endpoint, errors, nullendpoint, probe, seam, spelling, stop, units, win32file]
 import ../support/[manualendpoint, scratch]
 
 suite "an endpoint is minted as its own end":
@@ -54,7 +54,7 @@ suite "the product endpoint kinds are minted as cli mints them":
   test "a target file endpoint, decorated, is the target end":
     let p = probe(path, rDst, noStop())
     check p.isOk
-    let f = openTargetFile(path, path, admitTarget(p.get).get.pin, noStop())
+    let f = openTargetFile(path, path, admitTarget(p.get, esPath).get.pin, noStop())
     check f.isOk
     let e = seam.decorate(f.get).asEnd(rDst)
     check e.endpoint.role == rDst

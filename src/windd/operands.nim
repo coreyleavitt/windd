@@ -290,7 +290,7 @@ const operandRows*: array[Operand, OperandRow] = [
   opIf: OperandRow(usage: "if=<source>", name: "if=SOURCE",
                    text: "source: a file, or an endpoint spelling (below)"),
   opOf: OperandRow(usage: "of=<target>", name: "of=TARGET",
-                   text: "target: a file, or nul"),
+                   text: "target: a file, nul, or a disk (below)"),
   opBs: OperandRow(usage: "[bs=N]", name: "bs=N", example: "bs=512",
                    text: "block size for input and output (default 512)"),
   opIbs: OperandRow(usage: "[ibs=N]", name: "ibs=N", example: "ibs=512",

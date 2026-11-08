@@ -6,9 +6,10 @@
 include "warnings.inc"
 
 import std/[monotimes, options, os]
-import elevation, errors, setback, wide
-import admit, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe, progress, seam, stop,
-       refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory, win32system
+import elevation, errors, setback, wide, win32error
+import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
+       progress, seam, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory,
+       win32system
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -95,8 +96,12 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
 
 proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
                 src: Ended[rSrc]; stop: StopSignal): Result[Ended[rDst], Setback] =
-  ## The blocking call only; the caller reports.
+  ## The blocking call only; the caller reports. A disk route is not opened
+  ## here: the write session opens it (writeDisk).
   case route.kind
+  of dsDisk:
+    doAssert false, "a disk target is opened by the write session"
+    err(Setback(kind: sbStopped))   # not reached: the case is kept total
   of dsNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
     ok(Endpoint(newNullEndpoint(max(src.endpoint.geo.unit, Unit(512)), spec.spelling)).asEnd(rDst))
@@ -111,55 +116,200 @@ proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
     if f.isErr: return err(f.error)
     ok(decorate(f.get).asEnd(rDst))
 
-type Opened = object
-  src: Ended[rSrc]
-  dst: Ended[rDst]
-  created: bool    ## the open created the target (the endpoint's own fact, not the probe's guess)
+type Admitted = object
+  ## Both operands probed and admitted, nothing opened yet. A file target is
+  ## opened next; a disk target is opened by the write session, after the
+  ## guard and the confirmation. (Kept apart from the opened source: an
+  ## `Ended` beside a case-object field cannot sit in a `Result`.)
+  srcRoute: SrcRoute
+  srcProbed: Probed
+  route: DstRoute
+  probed: Probed    ## the target's probe: for a disk, its device number and pin
 
-proc openOperands(a: CopyOperands; ss, ds: OpenSpec; pol: CopyPolicy;
-                  tr: Tracer; stop: StopSignal): Result[Opened, Reported] =
-  ## The pre-copy phase: probe, admit and open both operands. Each blocking
-  ## call is its own cancellable region (`blockingStep`: a stop aborts it, and
-  ## is checked before it); reports, usage failures and trace lines run
-  ## outside any region. err carries the exit code, the failure already
-  ## reported.
+proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; tr: Tracer; stop: StopSignal
+                   ): Result[Admitted, Reported] =
+  ## The pre-copy phase's first half: probe and admit both operands. Each
+  ## blocking call is its own cancellable region (`blockingStep`: a stop aborts
+  ## it, and is checked before it); reports, usage failures and trace lines
+  ## run outside any region. err carries the exit code, the failure already
+  ## reported. A target's refusal comes before the source is opened.
   let ops = spelled(a.src, a.dst)
-  if refusedBySpelling(ds.spec.kind):
-    # disk:N and vol:X are refused before the source is probed (a device
-    # target is reported ahead of any source problem). Still probe the object,
-    # with zero access, so the trace records what the target really is; a
-    # failed probe changes nothing, the refusal stands. The refusal is decided
-    # by the spelling alone, so it is also what a stop ends with, whenever the
-    # press lands (before the probe, which is then not made, or during it):
-    # always exit 1, never 4. The probe is only the trace's.
-    if not stop.stopped:
-      discard tracedProbe(tr, rDst, cancellable(stop, probe(ds.path, rDst, stop)))
-    return err(halt(usageFail(render(deviceTargetRefusal(), ops))))
-
-  # Probe and admit each side, before anything is opened for I/O.
-  let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop)))
+  let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop, ss.spec.kind)))
   if sp.isErr: return err(halt(reportProbe(sp.error, rSrc, ss, ops)))
   let srcRoute = admitSource(sp.get.kind)
   if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error, ops))))
-  let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop)))
+  let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop, ds.spec.kind)))
   if dp.isErr: return err(halt(reportProbe(dp.error, rDst, ds, ops)))
-  let dstRoute = admitTarget(dp.get)
+  let dstRoute = admitTarget(dp.get, ds.spec.kind)
   if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error, ops))))
+  ok(Admitted(srcRoute: srcRoute.get, srcProbed: sp.get, route: dstRoute.get, probed: dp.get))
 
-  # Open. The source line is traced as soon as the source is open, so a target
-  # that fails to open keeps it.
-  let so = blockingStep(stop, a.dst, openSource(srcRoute.get, ss, sp.get, pol, stop))
-  if so.isErr: return err(halt(report(so.error, rSrc, ops)))
-  let src = so.get
-  tr.emit TraceEvent(kind: teOpen, info: src.endpoint.facts)
-  let to = blockingStep(stop, a.dst,
-                        openTarget(dstRoute.get, ds, pol, src, stop))
-  if to.isErr: return err(halt(reportTargetOpen(to.error, ops)))
-  # Traced before any refusal below, so a refused copy still shows where each
-  # side's identity came from.
-  let dst = to.get
-  tr.emit TraceEvent(kind: teOpen, info: dst.endpoint.facts)
-  ok(Opened(src: src, dst: dst, created: dst.endpoint.facts.created))
+proc openSourceStep(a: CopyOperands; adm: Admitted; ss: OpenSpec; pol: CopyPolicy;
+                    tr: Tracer; stop: StopSignal): Result[Ended[rSrc], Reported] =
+  ## The source open. Its line is traced as soon as it is open, so a target that
+  ## fails to open, or is refused by the guard, keeps it.
+  let so = blockingStep(stop, a.dst, openSource(adm.srcRoute, ss, adm.srcProbed, pol, stop))
+  if so.isErr: return err(halt(report(so.error, rSrc, spelled(a.src, a.dst))))
+  tr.emit TraceEvent(kind: teOpen, info: so.get.endpoint.facts)
+  ok(so.get)
+
+proc openTargetStep(a: CopyOperands; adm: Admitted; ds: OpenSpec; pol: CopyPolicy;
+                    src: Ended[rSrc]; tr: Tracer; stop: StopSignal): Result[Ended[rDst], Reported] =
+  ## The target open of a file or nul route, traced before any refusal below, so
+  ## a refused copy still shows where each side's identity came from.
+  let to = blockingStep(stop, a.dst, openTarget(adm.route, ds, pol, src, stop))
+  if to.isErr: return err(halt(reportTargetOpen(to.error, spelled(a.src, a.dst))))
+  tr.emit TraceEvent(kind: teOpen, info: to.get.endpoint.facts)
+  ok(to.get)
+
+# ---- the copy and its report --------------------------------------------------
+
+type Running = object
+  ## The progress meter of one copy, started when the copy is.
+  started: MonoTime
+  prog: Progress
+  seen: int64
+  width: int
+
+proc startRunning(): Running =
+  Running(started: getMonoTime(), prog: initProgress(intervalFromMs(getEnv(progressIntervalEnv))),
+          width: consoleWidth(sErr))
+
+proc observer(r: ptr Running; a: CopyOperands): Observer =
+  ## status=progress ticks the meter on stderr; otherwise there is no observer.
+  if a.status != some(stProgress): return nil
+  proc (dstOff: Pos[rDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
+    r.seen += payload.len
+    emit(sErr, r.prog.tick(r.seen, getMonoTime() - r.started, r.width))
+
+proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
+                notices: string; r: Running): int =
+  ## The copy's error, the exit code and the statistics. The flush's error was
+  ## already printed by whoever flushed. Interrupted: the engine has already
+  ## finalised EOF by the final-length rule; a failure (exit 3) wins over the
+  ## interrupt. GNU prints the statistics after a mid-copy error too, after the
+  ## message.
+  case outcome.ending.kind
+  of ekFailed:
+    let oe = outcome.ending.error
+    complain(oe, if oe.role == rSrc: a.src else: a.dst)
+  of ekEnded, ekStopped: discard
+  let code = exitCode(copyClass(outcome.ending, flushErr))
+  if a.status != some(stNone): emit(sErr, notices)
+  emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - r.started, a.status))
+  code
+
+proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ended[rSrc];
+                dstEnd: Ended[rDst]; tr: Tracer; stop: StopSignal; phase: var Phase): int =
+  ## A file or nul target: plan, copy, flush, report.
+  let ops = spelled(a.src, a.dst)
+  let src = srcEnd.endpoint
+  let dst = dstEnd.endpoint
+  let created = dst.facts.created
+  let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
+
+  # Plan. The planner makes every refusal: identity, capability, geometry,
+  # same file and overlap.
+  let p = plan(req, src.info, dst.info)
+  if p.isErr:
+    return usageFail(render(p.error, ops, created))
+  tr.emit TraceEvent(kind: teXfer, size: p.get.transfer)
+  let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
+                       a.status == some(stNone))
+  if sw.isSome: emit(sErr, sw.get & "\n")
+
+  # Copy.
+  var r = startRunning()
+  phase = phDuringCopy
+  let outcome = copy(p.get, srcEnd, dstEnd, observer(addr r, a), stop, allocatorFor(a.dst))
+  phase = phAfterCopy
+  emit(sErr, r.prog.finish())
+
+  var flushErr = none(WinddError)    # outside Outcome: the flush is the CLI's step
+  if pol.flush:
+    # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
+    # whatever the copy's status (GNU runs synchronize_output after dd_copy).
+    # Traced here, and only once it has succeeded: the CLI owns every trace line.
+    let fl = dst.flush()
+    if fl.isErr:
+      complain(fl.error, a.dst)
+      flushErr = some(fl.error)
+    else:
+      tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
+  reportCopy(a, outcome, flushErr, notices, r)
+
+# ---- a disk target (RFC-0002 s9c) ---------------------------------------------
+
+proc confirmDisk(a: CopyOperands; probed: Probed; src: Ended[rSrc]; tr: Tracer;
+                 stop: StopSignal): Result[Confirmed, Reported] =
+  ## Phases 4 to 6 of RFC-0002: the inventory and the system facts, read once;
+  ## the guard over the probed target and where this run's handles live; the
+  ## confirmation. Nothing here opens the disk for write or locks anything.
+  let ops = spelled(a.src, a.dst)
+  let inv = enumerate()
+  if inv.isErr:
+    # No inventory, no guard: a set-up failure about the target (exit 2).
+    return err(halt(report(Setback(kind: sbFailed, err: inContext(inv.error.cause, opOpen, rDst, 0,
+                                                                   a.dst, inv.error.step)),
+                           rDst, ops)))
+  let sys = readSystemFacts()
+  tr.emit TraceEvent(kind: teSystem, facts: sys)
+  let places = [whSource: src.endpoint.facts.place, whTrace: tr.place,
+                whCwd: currentDirectoryPlace(), whImage: imagePlace()]
+  let cleared = guardTarget(probed, inv.get.disks, inv.get.unmapped, places, sys,
+                            GuardFlags(allowFixed: a.allowFixed))
+  if cleared.isErr: return err(halt(usageFail(render(cleared.error, ops))))
+  let c = cleared.get
+
+  # The prompt block: shown when asking, and under --yes unless status=none.
+  # The answer is read as one blocking call: a press at the prompt is exit 4.
+  var typed = none(string)
+  if a.yes:
+    if promptToStderr(a.yes, a.status): emit(sErr, promptText(c, consoleWidthOr(sErr, 80)))
+  else:
+    emit(sErr, promptText(c, consoleWidthOr(sErr, 80)))
+    let read = blockingStep(stop, a.dst, readAnswer(stop))
+    if read.isErr: return err(halt(stoppedBeforeCopy(a.dst, false)))
+    typed = read.get
+  let confirmed = answer(c, a.yes, typed)
+  if confirmed.isErr: return err(halt(usageFail(render(confirmed.error, ops))))
+  ok(confirmed.get)
+
+proc writeDisk(a: CopyOperands; probed: Probed; srcEnd: Ended[rSrc]; req: PlanRequest;
+               pol: CopyPolicy; tr: Tracer; stop: StopSignal; phase: var Phase): int =
+  ## A disk target: guard, confirm, then the write session (devicewrite.nim),
+  ## which opens, pins, plans, locks, copies, flushes and releases, and traces
+  ## its own open and xfer lines. conv=excl is a usage refusal, as GNU dd's
+  ## EEXIST is; conv=nocreat, conv=notrunc and oflag=direct have no effect on a
+  ## disk (it exists, it cannot be truncated, and it is always unbuffered).
+  let ops = spelled(a.src, a.dst)
+  if pol.disposition == tdCreateNew:
+    return usageFail("conv=excl: the target exists (a disk cannot be created): " & a.dst)
+  let confirmed = confirmDisk(a, probed, srcEnd, tr, stop)
+  if confirmed.isErr: return int(confirmed.error)
+  if stop.stopped: return stoppedBeforeCopy(a.dst, false)
+  let src = srcEnd.endpoint
+  let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
+                       a.status == some(stNone))
+  if sw.isSome: emit(sErr, sw.get & "\n")
+
+  var r = startRunning()
+  phase = phDuringCopy
+  let fin = cancellable(stop, writeSession(confirmed.get, a.dst, pol.writeThrough, req, srcEnd,
+                                           observer(addr r, a), stop, tr, a.status,
+                                           alloc = allocatorFor(a.dst)))
+  phase = phAfterCopy
+  emit(sErr, r.prog.finish())
+  if fin.isErr:
+    # A setback before the copy: nothing was written. A stop inside the session
+    # (at the pin read, a lock wait) is the pre-copy stop.
+    if fin.error.kind == sbStopped: return stoppedBeforeCopy(a.dst, false)
+    return report(fin.error, rDst, ops)
+  let f = fin.get
+  if f.flush.isSome: complain(f.flush.get, a.dst)
+  if f.updateFailed.isSome and a.status != some(stNone):
+    say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.disk.number, f.updateFailed.get))
+  reportCopy(a, f.outcome, f.flush, bufferedNotice(src.facts), r)
 
 proc runCopy(a: CopyOperands; phase: var Phase): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
@@ -177,64 +327,18 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   # call at a time (see blockingStep). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
   let stop = stopSignal()       # the run's one stop signal
-  let opened = openOperands(a, ss.get, ds.get, pol, tr, stop)
-  if opened.isErr: return int(opened.error)
-  if stop.stopped: return stoppedBeforeCopy(a.dst, opened.get.created)
-  let srcEnd = opened.get.src
-  let dstEnd = opened.get.dst
-  let src = srcEnd.endpoint
-  let dst = dstEnd.endpoint
-  let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
-
-  # Plan. The planner makes every refusal: identity, capability, geometry,
-  # same file and overlap.
-  let p = plan(req, src.info, dst.info)
-  if p.isErr:
-    return usageFail(render(p.error, ops, opened.get.created))
-  tr.emit TraceEvent(kind: teXfer, size: p.get.transfer)
-  let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
-                       a.status == some(stNone))
-  if sw.isSome: emit(sErr, sw.get & "\n")
-
-  # Copy.
-  let started = getMonoTime()
-  var prog = initProgress(intervalFromMs(getEnv(progressIntervalEnv)))
-  var seen = 0'i64
-  let width = consoleWidth(sErr)
-  var obs: Observer
-  if a.status == some(stProgress):
-    obs = proc (dstOff: Pos[rDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
-      seen += payload.len
-      emit(sErr, prog.tick(seen, getMonoTime() - started, width))
-  phase = phDuringCopy
-  let outcome = copy(p.get, srcEnd, dstEnd, obs, stop, allocatorFor(a.dst))
-  phase = phAfterCopy
-  emit(sErr, prog.finish())
-
-  # Report.
-  case outcome.ending.kind
-  of ekFailed:
-    let oe = outcome.ending.error
-    complain(oe, if oe.role == rSrc: a.src else: a.dst)
-  of ekEnded, ekStopped: discard
-  var flushErr = none(WinddError)    # outside Outcome: the flush is the CLI's step
-  if pol.flush:
-    # conv=fsync and conv=fdatasync: one FlushFileBuffers, after the final EOF,
-    # whatever the copy's status (GNU runs synchronize_output after dd_copy).
-    # Traced here, and only once it has succeeded: the CLI owns every trace line.
-    let fl = dst.flush()
-    if fl.isErr:
-      complain(fl.error, a.dst)
-      flushErr = some(fl.error)
-    else:
-      tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
-  # Interrupted: the engine has already finalised EOF by the final-length rule;
-  # a failure above (exit 3) wins over the interrupt.
-  let code = exitCode(copyClass(outcome.ending, flushErr))
-  # GNU prints the statistics after a mid-copy error too, after the message.
-  if a.status != some(stNone): emit(sErr, notices)
-  emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - started, a.status))
-  code
+  let adm = admitOperands(a, ss.get, ds.get, tr, stop)
+  if adm.isErr: return int(adm.error)
+  let src = openSourceStep(a, adm.get, ss.get, pol, tr, stop)
+  if src.isErr: return int(src.error)
+  case adm.get.route.kind
+  of dsDisk:
+    writeDisk(a, adm.get.probed, src.get, req, pol, tr, stop, phase)
+  of dsNull, dsFile:
+    let dst = openTargetStep(a, adm.get, ds.get, pol, src.get, tr, stop)
+    if dst.isErr: return int(dst.error)
+    if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
+    copyToFile(a, req, pol, src.get, dst.get, tr, stop, phase)
 
 proc runCli*(args: seq[string]; phase: var Phase;
              installStop: proc (): Result[void, Cause] = installInterrupt): int =

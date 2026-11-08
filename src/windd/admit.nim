@@ -6,8 +6,9 @@
 include "warnings.inc"
 include "strict.inc"
 
+import std/options
 import vendor/results
-import errors, probetypes, refusal, spelling
+import devdesc, errors, probetypes, refusal, spelling
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -18,23 +19,19 @@ type
   DstKind* = enum
     dsNull      ## the null endpoint
     dsFile      ## openFile: a file, present or yet to be created
+    dsDisk      ## the device write session (RFC-0002): a disk, by the probe's
+                ## device number and pin, which the guard judges
   DstRoute* = object
     case kind*: DstKind
-    of dsNull: discard
+    of dsNull, dsDisk: discard
     of dsFile:
       pin*: TargetPin   ## what the probe saw, which the open is held to
 
-func refusedBySpelling*(kind: SpecKind): bool =
-  ## disk:N and vol:X are devices by their spelling, so as a target the
-  ## spelling alone refuses them: the caller need not wait for a probe (it
-  ## reports the refusal before it probes the source, with
-  ## `deviceTargetRefusal`). A path spelling is decided by its probe.
-  kind != esPath
-
-func deviceTargetRefusal*(): Refusal =
-  ## The refusal of a target a disk: or vol: spelling names, whatever a probe
-  ## found: no probe result is needed or consulted.
-  aboutSide(Why(kind: wFeature, feature: fDeviceTarget), rDst)
+func volumeTargetRefusal(): Refusal =
+  ## A volume as the target, by its spelling (vol:X) or by the probe's device
+  ## number (a partition of a disk behind a path spelling): RFC-0002 s13a writes
+  ## volumes, and s13b retires this.
+  aboutSide(Why(kind: wFeature, feature: fVolumeTarget), rDst)
 
 func streamsRefusal(role: Role): Refusal =
   aboutSide(Why(kind: wFeature, feature: fPipe), role)
@@ -49,15 +46,24 @@ func admitSource*(probed: ObjectKind): Result[SrcRoute, Refusal] =
   of obDirectory: err(aboutSide(Why(kind: wSourceDirectory), rSrc))
   of obPipe, obCharDevice: err(streamsRefusal(rSrc))
 
-func admitTarget*(probed: Probed): Result[DstRoute, Refusal] =
-  ## The decision on a path-spelled target, by what its probe found (a
-  ## spelling `refusedBySpelling` never reaches here: it has
-  ## `deviceTargetRefusal`). A device behind a path spelling is refused with
-  ## the same text.
+func admitTarget*(probed: Probed; spec: SpecKind): Result[DstRoute, Refusal] =
+  ## The decision on a target, by what its probe found and, for a storage device,
+  ## what the spelling claimed. A disk (disk:N, or a path whose device number is
+  ## a whole disk's, or one with no device number at all, which the guard then
+  ## refuses as unread) takes the disk route; a volume (vol:X, or a path whose
+  ## device number names a partition) is refused until RFC-0002 s13b. An absent
+  ## device spelling never reaches here: its probe fails (exit 2).
   case probed.kind
   of obFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
   of obAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
   of obNull: ok(DstRoute(kind: dsNull))
-  of obStorageDevice: err(deviceTargetRefusal())
+  of obStorageDevice:
+    case spec
+    of esVolume: err(volumeTargetRefusal())
+    of esDisk: ok(DstRoute(kind: dsDisk))
+    of esPath:
+      if probed.deviceNumber.isSome and isVolumeNumber(probed.deviceNumber.get):
+        err(volumeTargetRefusal())
+      else: ok(DstRoute(kind: dsDisk))
   of obDirectory: err(aboutSide(Why(kind: wTargetDirectory), rDst))
   of obPipe, obCharDevice: err(streamsRefusal(rDst))

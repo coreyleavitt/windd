@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, identity, probe, refusal, setback, stop, win32, win32error, win32file, win32handle]
+import windd/[admit, endpoint, errors, identity, probe, refusal, setback, spelling, stop, win32, win32error, win32file, win32handle]
 import ../support/[hookcodes, scratch, teststop]
 
 proc fresh(name: string): string =
@@ -35,7 +35,7 @@ proc pinOf(path: string): TargetPin =
   ## What admission hands the open for the target at `path`.
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  admitTarget(p.get).get.pin
+  admitTarget(p.get, esPath).get.pin
 
 proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, Setback] =

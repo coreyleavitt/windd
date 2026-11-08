@@ -50,12 +50,25 @@ func exitTable*(classes: openArray[ExitClass]): string =
 
 const notSupportedText* = "Not supported (refused with exit 1): conv=noerror, conv=sync (planned:\n" &
   "  " & $rfc0005 & "); conv=sparse (" & $rfc0006 & "); conv=ascii, ebcdic, ibm, block, unblock,\n" &
-  "  lcase, ucase, swab and oflag=append (out of scope). Writing to a disk or\n" &
-  "  volume is planned for " & $featureInfo[fDeviceTarget].rfc & ". Pipes and character devices are planned for\n" &
-  "  " & $featureInfo[fPipe].rfc & ".\n"
+  "  lcase, ucase, swab and oflag=append (out of scope). Pipes and character\n" &
+  "  devices are planned for " & $featureInfo[fPipe].rfc & ".\n"
   ## Hand-wrapped and grouped (`conv=ascii, ebcdic, ...`), so no row renders it;
   ## t_operands holds it to the refused rows of the flag tables, in both directions, and to a
-  ## line for every Feature; t_golden pins the rendered help.
+  ## line for every Feature (the volume line is in the Endpoints block); t_golden pins the rendered help.
+
+const deviceTargetText* = """
+Disk targets (RFC-0002): the disk is probed with no access and refused unless
+  it is cleared: never the disk hosting the system, boot, pagefile, dump or
+  booted-VHD volume; a fixed disk only with --allow-fixed; never a Storage
+  Spaces or dynamic disk; never one the source, the trace file, the current
+  directory or windd.exe itself lives on. Then windd shows the disk as `list`
+  does and asks for the token printed (--yes skips the question and prints the
+  block to stderr; status=none silences it). Every volume on the disk is locked
+  and dismounted for the whole write and the partition table is re-read after
+  the flush. conv=excl is refused; conv=nocreat, conv=notrunc and oflag=direct
+  have no effect.
+"""
+  ## The device-target paragraph; t_golden pins it with the rest of the help.
 
 func buildHelp(): string =
   var every = newSeq[ExitClass]()
@@ -72,12 +85,13 @@ Sizes (N): plain bytes, or with the GNU suffixes c (1) w (2) b (512),
 
 Endpoints:
   PATH                a file; `nul` is the null device
-  disk:N              \\.\PhysicalDriveN, a source only
+  disk:N              \\.\PhysicalDriveN, a source or a target (see Disk targets)
   vol:X, vol:X:       \\.\X:, a source only
   vol:{GUID}          \\?\Volume{GUID}, a source only
-  \\.\PhysicalDriveN, \\.\X:, \\?\Volume{GUID}   also accepted as sources
+  \\.\PhysicalDriveN, \\.\X:, \\?\Volume{GUID}   also accepted
   A bare `X:` is refused (a drive-relative path); use vol:X.
 """
+  result.add "  Writing to a volume is planned for " & $featureInfo[fVolumeTarget].rfc & ".\n"
   result.add "  `-` (standard streams) is not supported yet (planned: " & $featureInfo[fStdin].rfc & ").\n"
   result.add "\n" & notSupportedText
   result.add """
@@ -86,6 +100,10 @@ The target is truncated to seek*obs unless conv=notrunc. A source and target
 that are the same file are refused unless conv=notrunc, and then only when
 the ranges overlap with the target ahead of the source. A file and one of its
 alternate data streams (f and f:s) are different files.
+
+"""
+  result.add deviceTargetText
+  result.add """
 
 Exit codes:
 """
@@ -100,6 +118,8 @@ Notes:
   Ctrl+C and Ctrl+Break stop the copy cleanly (exit 4). A second press while
   it is stopping terminates the process at once. A process with no console
   (a scheduled task, a service) receives no such events.
+  After an image Windows cannot mount is written to a disk, Explorer offers to
+  format it; decline.
 """
 
 const helpText* = buildHelp()

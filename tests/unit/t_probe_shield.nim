@@ -10,7 +10,7 @@
 
 import std/[os, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, probe, probetypes, setback, stop, win32file]
+import windd/[admit, endpoint, errors, probe, probetypes, setback, spelling, stop, win32file]
 import ../support/[hookcodes, scratch, teststop]
 
 proc fresh(name: string): string =
@@ -19,7 +19,7 @@ proc fresh(name: string): string =
 proc pinOf(path: string): TargetPin =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  admitTarget(p.get).get.pin
+  admitTarget(p.get, esPath).get.pin
 
 
 suite "the probe's shield (F97)":

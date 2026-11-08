@@ -24,7 +24,7 @@ type
     ## the words that name it come from there wherever it is refused.
     fStdin          ## reading standard input
     fStdout         ## writing standard output
-    fDeviceTarget   ## a disk or volume as the target
+    fVolumeTarget   ## a volume as the target (RFC-0002 s13a writes volumes; s13b retires this)
     fPipe           ## a pipe or character device as an endpoint
 
   WhyKind* = enum
@@ -174,11 +174,11 @@ const plannedTopic*: array[PlannedRfc, string] = [
 const featureInfo*: array[Feature, tuple[rfc: PlannedRfc, what: string]] = [
   fStdin: (rfc: rfc0006, what: "reading standard input"),
   fStdout: (rfc: rfc0006, what: "writing standard output"),
-  fDeviceTarget: (rfc: rfc0002, what: "device targets are not supported"),
+  fVolumeTarget: (rfc: rfc0002, what: "volume targets are not supported"),
   fPipe: (rfc: rfc0006, what: "pipes and character devices are not supported")]
   ## The one table of what is not supported yet: the RFC that owns it and the words
   ## that open its refusal. The usage errors for a missing
-  ## if= or of= read it too (`missingOperand`); they are not Whys. Help's `-`, disk
+  ## if= or of= read it too (`missingOperand`); they are not Whys. Help's `-`, volume
   ## and pipe lines read it through their Feature; the conv flag lines keep their
   ## literals, which t_operands holds to `plannedSpellings`, and it holds the rest of
   ## the prose to these rows.
@@ -234,7 +234,7 @@ func featureWords(why: Why; name: string): string =
     of fStdin, fStdout:
       "'-' (standard streams) is not supported yet (planned: " & $info.rfc & ", " &
         plannedTopic[info.rfc] & ")"
-    of fDeviceTarget, fPipe:
+    of fVolumeTarget, fPipe:
       named(info.what & " (planned: " & $info.rfc & ", " & plannedTopic[info.rfc] & ")",
             name)
   else: ""

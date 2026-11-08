@@ -89,18 +89,17 @@ proc spellingVectors(): seq[Vector] =
 proc admitVectors(): seq[Vector] =
   template src(name, spelling: string; kind: ObjectKind) =
     result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(kind).error, spelled(spelling, ""))))
-  template dst(name, spelling: string; found: ObjectKind) =
-    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found)).error, spelled("", spelling))))
+  template dst(name, spelling: string; found: ObjectKind; spec = esPath) =
+    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found), spec).error, spelled("", spelling))))
   src("null", "nul", obNull)
   src("directory", "C:\\data", obDirectory)
   src("pipe", "\\\\.\\pipe\\p", obPipe)
   src("char-device", "\\\\.\\COM1", obCharDevice)
-  dst("device", "\\\\.\\PhysicalDrive1", obStorageDevice)
   dst("directory", "C:\\data", obDirectory)
   dst("pipe", "\\\\.\\pipe\\p", obPipe)
   dst("char-device", "\\\\.\\COM1", obCharDevice)
-  result.add ("refusal-admit-target-spelling",
-              usageLine(render(deviceTargetRefusal(), spelled("", "disk:1"))))
+  # RFC-0002 s9c: a disk target is admitted; a volume target is refused until s13b.
+  dst("volume", "vol:C", obStorageDevice, esVolume)
 
 proc fileId(n: uint8; source = idFileId): Identity =
   var f = FileIdentity(volume: 7, source: source)
@@ -233,7 +232,7 @@ proc openVectors(): seq[Vector] =
   writeFile(ro, "x")
   setFilePermissions(ro, {fpUserRead})
   let spec = resolveOperand(ro, rDst).get
-  let pin = admitTarget(probe(spec.path, rDst, noStop()).get).get.pin
+  let pin = admitTarget(probe(spec.path, rDst, noStop()).get, esPath).get.pin
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr

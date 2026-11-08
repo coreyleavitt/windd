@@ -18,7 +18,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import inventory, openinfo, operands, refusal, sysfacts
+import devdesc, inventory, openinfo, operands, probetypes, refusal, sysfacts
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -152,6 +152,40 @@ func guard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: S
   # it is kept so a drift between the two fails closed.
   if vs.isErr: return err(vs.error)
   ok(mint(t, probe, vs.get))
+
+# ---- the probed target (RFC-0002 s9c) --------------------------------------------
+
+func targetRow*(probed: Probed; disks: openArray[DiskInfo]): DiskInfo =
+  ## The inventory row the target's probe names: the disk whose number is the
+  ## probe's, when the probe's device number is a whole disk's (`isWholeDisk`: a
+  ## volume answers with its disk's number too, and must never be taken for the
+  ## disk). A probe with no device number, one that is not a whole disk's, or one
+  ## whose number has no row is an unread row: a `DiskInfo` with nothing read
+  ## and a `problem`, which `verdict` refuses (`ukDisk`). A joined row whose
+  ## probe read no pin has its pin cleared, so the guard refuses it as unread
+  ## rather than comparing a pin nobody read.
+  if probed.deviceNumber.isNone:
+    return DiskInfo(problem: "the target's device number was not read")
+  let dn = probed.deviceNumber.get
+  if not isWholeDisk(dn):
+    return DiskInfo(number: int(dn.deviceNumber),
+                    problem: "the target is not a whole disk")
+  let n = int(dn.deviceNumber)
+  for d in disks:
+    if d.number == n:
+      result = d
+      if probed.pin.isNone: result.pin = none(DiskPin)
+      return
+  DiskInfo(number: n, problem: "disk " & $n & " is not in the inventory")
+
+func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
+                  src: SourcePlace; sys: SystemFacts; flags: GuardFlags
+                  ): Result[Clearance, Refusal] =
+  ## The guard over the target as the probe read it: `targetRow`, then `guard`
+  ## with the probe's pin. A probe with no pin reaches `guard` with a row whose
+  ## pin is cleared, so the pin it is given is never compared and no clearance
+  ## is minted; it is refused as unread.
+  guard(targetRow(probed, disks), unmapped, probed.pin.get(DiskPin()), src, sys, flags)
 
 # ---- confirmation (RFC-0002 s5) -------------------------------------------------
 

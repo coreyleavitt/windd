@@ -14,8 +14,8 @@ proc sourceRefusal(k: ObjectKind): string =
   doAssert r.isErr
   render(r.error, spelled("X", "X"))
 
-proc targetRefusal(k: ObjectKind): string =
-  let r = admitTarget(Probed(kind: k))
+proc targetRefusal(k: ObjectKind; spec = esPath): string =
+  let r = admitTarget(Probed(kind: k), spec)
   doAssert r.isErr
   render(r.error, spelled("X", "X"))
 
@@ -32,10 +32,10 @@ suite "admission refusals read as they always have":
     check sourceRefusal(obCharDevice) == streams
 
   test "a target":
-    check targetRefusal(obStorageDevice) ==
-      "device targets are not supported (planned: RFC-0002, safe device writes): X"
-    check render(deviceTargetRefusal(), spelled("", "disk:1")) ==
-      "device targets are not supported (planned: RFC-0002, safe device writes): disk:1"
+    # RFC-0002 s9c: a disk target is admitted; a volume target (by its vol:
+    # spelling) is refused until s13b.
+    check targetRefusal(obStorageDevice, esVolume) ==
+      "volume targets are not supported (planned: RFC-0002, safe device writes): X"
     check targetRefusal(obDirectory) == "target is a directory: X"
     check targetRefusal(obPipe) == streams
     check targetRefusal(obCharDevice) == streams

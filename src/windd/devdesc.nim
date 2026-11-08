@@ -52,6 +52,19 @@ func isDiskType*(deviceType: uint32): bool =
 func isCdromType*(deviceType: uint32): bool =
   deviceTypeClass(deviceType) == dtCdrom
 
+func isWholeDisk*(dn: DeviceNumber): bool =
+  ## STORAGE_DEVICE_NUMBER of a disk's own device object (`\\.\PhysicalDriveN`):
+  ## a disk type with partition number 0. A volume on the disk answers with the
+  ## same disk number and its partition number, so it is told apart by that
+  ## field, never by the number alone (RFC-0002 s9c). Only this value joins the
+  ## probe to an inventory row.
+  isDiskType(dn.deviceType) and dn.partitionNumber == 0
+
+func isVolumeNumber*(dn: DeviceNumber): bool =
+  ## STORAGE_DEVICE_NUMBER of a volume on a disk: a disk type with a partition
+  ## number other than 0.
+  isDiskType(dn.deviceType) and dn.partitionNumber != 0
+
 # ---- field readers ----
 
 func u32At*(b: openArray[byte]; off: int): uint32 =

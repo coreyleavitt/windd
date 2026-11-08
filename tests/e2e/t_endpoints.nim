@@ -74,7 +74,7 @@ proc expectDeviceRefusal(r: ChildRun; role = "dst"): bool =
     echo "expected a device refusal, got code ", r.code, ": ", r.output.strip,
          " | trace: ", r.trace
 
-suite "device targets are refused by the probe":
+suite "device targets are judged by the probe":
   test "WINDD_EXE names a built exe":
     check exe.len > 0
     check fileExists(exe)
@@ -153,27 +153,60 @@ suite "device targets are refused by the probe":
     check refused
     removeFile(src)
 
-  test "disk:0 and vol:C are refused by their spelling and never opened":
+  test "vol:C and vol:{GUID} targets are refused as volume targets and never opened":
+    # RFC-0002 s9c: the spelling says volume, so the probe's result does not
+    # matter; s13b retires this.
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
-    for target in ["disk:0", "vol:C", "vol:C:", "vol:{01234567-89ab-cdef-0123-456789abcdef}"]:
+    let g = cVolumeGuidPath()
+    check g.len > 0
+    for target in ["vol:C", "vol:C:", "vol:" & g[10 .. ^1]]:   # g is \\?\Volume{GUID}
       let r = run(@["if=" & src, "of=" & target])
       check r.code == 1
+      check "volume targets are not supported" in r.output
       check "RFC-0002" in r.output
       check r.linesOf("open").len == 0
+    # A vol:{GUID} that names no volume fails its probe, like disk:999: the
+    # spelling says it must exist, so not-found is the open failure (exit 2).
+    let gone = run(@["if=" & src, "of=vol:{01234567-89ab-cdef-0123-456789abcdef}"])
+    check gone.code == 2
+    check "opening target" in gone.output
+    check gone.linesOf("open").len == 0
     removeFile(src)
 
-  test "a device target is refused before a missing source is reported (F82)":
-    # Ordering contract: the target's device refusal (exit 1) is reported ahead
-    # of any source problem (a missing source is exit 2 at open), and the
-    # source is not even probed.
+  test "of=disk:0 and of=disk:999 exit 2 at the probe: the container has no disk":
+    # RFC-0002 s9c: a disk: target is probed like any other; a disk that is not
+    # there fails the probe (exit 2, the open failure it is), so nothing is
+    # opened and the guard is never reached. The guard through the exe is
+    # s12's host test.
+    let src = scratch("src.bin")
+    writeFile(src, pattern(64 * K))
+    for target in ["disk:0", "disk:999"]:
+      let r = run(@["if=" & src, "of=" & target])
+      echo target, " -> code ", r.code, ": ", r.output.strip, " | ", r.trace
+      check r.code == 2
+      check "opening target" in r.output
+      check target in r.output
+      check r.linesOf("open role=dst").len == 0
+      check r.linesOf("probe role=dst").len == 0   # the probe failed: no result to trace
+    removeFile(src)
+
+  test "the target's verdict comes before the source is opened (F82, s9c)":
+    # Ordering contract: both operands are probed, then the target is admitted
+    # or refused, and only then is the source opened. A missing source is exit
+    # 2 at its open, which a refused target (exit 1) or a target whose probe
+    # failed (exit 2, naming the target) is reported ahead of.
     let missing = scratch("no-such-source.bin")
     removeFile(missing)
-    for target in ["disk:0", "vol:C"]:
-      let r = run(@["if=" & missing, "of=" & target])
-      check r.code == 1
-      check "RFC-0002" in r.output
-      check r.linesOf("probe role=src").len == 0
+    let v = run(@["if=" & missing, "of=vol:C"])
+    check v.code == 1
+    check "RFC-0002" in v.output
+    check v.linesOf("probe role=src").len == 1
+    check v.linesOf("open").len == 0
+    let d = run(@["if=" & missing, "of=disk:0"])
+    check d.code == 2
+    check "opening target" in d.output
+    check d.linesOf("open").len == 0
 
 suite "other refusals":
   test "a bare drive letter is refused and suggests vol:X":

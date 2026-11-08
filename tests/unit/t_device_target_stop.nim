@@ -1,14 +1,14 @@
-## F107: a device target by spelling (of=disk:N, of=vol:X) is refused (exit 1)
-## whenever a stop lands. The refusal is decided by the spelling; the zero-access
-## probe of such a target is only for the trace, so a press before it, or
-## during it, must not turn the exit into 4. The press here is set before the
-## run starts (the probe is then not made); one that lands during the probe
-## reaches the same refusal, with the probe's stopped error read as "no probe
-## result".
+## RFC-0002 s9c (was F107): a device target is probed like any other, so a stop
+## that lands before or during its probe ends the run as "interrupted before
+## the copy started", exit 4, like any target; and a press at the confirmation
+## prompt is the same exit (the console read is a blockingStep; the prompt is
+## reached only on a host with a disk the guard clears, s10). Without a stop,
+## the container's verdicts are the probe's: disk:0 is not there (exit 2, the
+## open failure), and vol:C is refused as a volume target (exit 1) until s13b.
 
-import std/unittest
+import std/[os, unittest]
 import vendor/results
-import windd/[cli, errors, interrupt, stop, stopwait, win32, win32io]
+import windd/[cli, errors, interrupt, stop, stopwait, win32]
 
 proc installed(): Result[void, Cause] = ok()
   ## The test set the interrupt up itself (initInterrupt); runCli installs none.
@@ -26,23 +26,28 @@ proc ownThreadHandle(): ThreadHandle =
                            DUPLICATE_SAME_ACCESS) != 0
   ThreadHandle(dup)
 
-suite "a device target is refused with the same exit whenever the press lands":
-  for target in ["disk:0", "vol:C"]:
-    test "of=" & target & " with a stop already set exits 1, not 4":
+let src = getTempDir() / "windd_device_target_stop_src.bin"
+writeFile(src, newString(4096))
+
+suite "a device target under a stop exits 4, like any target":
+  for (target, verdict) in [("disk:0", 2), ("vol:C", 1)]:
+    test "of=" & target & " with a stop already set exits 4":
       initInterrupt(ownThreadHandle())
       var p: Press
       createThread(p.thread, pressMain, addr p)
       doAssert waitAny([stopSignal().waitable], 5000) == 0
       check stopSignal().stopped
       var phase = phNoCopy
-      let code = runCli(@["if=nul", "of=" & target], phase, installed)
+      let code = runCli(@["if=" & src, "of=" & target], phase, installed)
       interruptDone()
       joinThread(p.thread)
-      check code == 1
+      check code == 4
 
-    test "of=" & target & " with no stop exits 1":
+    test "of=" & target & " with no stop exits " & $verdict:
       initInterrupt(ownThreadHandle())
       var phase = phNoCopy
-      let code = runCli(@["if=nul", "of=" & target], phase, installed)
+      let code = runCli(@["if=" & src, "of=" & target], phase, installed)
       interruptDone()
-      check code == 1
+      check code == verdict
+
+removeFile(src)

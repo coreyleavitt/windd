@@ -131,14 +131,16 @@ suite "windd file copy, aligned":
     removeFile(dst)
 
 suite "windd interim argv and interlock":
-  test "device-spelled targets exit 1 naming RFC-0002 and open nothing":
+  test "a vol: target exits 1 naming RFC-0002 and opens nothing; a disk: target the container lacks exits 2 (s9c)":
     let src = scratch("src.bin")
     writeFile(src, pattern(64 * K))
-    for target in ["disk:0", "vol:C"]:
-      let r = run(@["if=" & src, "of=" & target])
-      check r.code == 1
-      check "RFC-0002" in r.output
-      check r.trace.filterIt(it.startsWith("open")).len == 0
+    let v = run(@["if=" & src, "of=vol:C"])
+    check v.code == 1
+    check "RFC-0002" in v.output
+    check v.trace.filterIt(it.startsWith("open")).len == 0
+    let d = run(@["if=" & src, "of=disk:0"])
+    check d.code == 2
+    check d.trace.filterIt(it.startsWith("open")).len == 0
     removeFile(src)
 
   test "a bare drive letter exits 1 and suggests vol:X (s6: was RFC-0002)":

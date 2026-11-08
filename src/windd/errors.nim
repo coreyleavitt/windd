@@ -117,10 +117,11 @@ const allocRemedy* = "use a smaller bs= or --transfer-size="
 # one without an `exitCode` arm is; a continuation line is indented to the text column.
 const exitDoc*: array[ExitClass, string] = [
   ecOk: "success",
-  ecUsage: "usage error or refusal; nothing was written",
+  ecUsage: "usage error or refusal (a disk the guard refuses, a confirmation not\n" &
+           "     given); nothing was written",
   ecOpen: "open, permission, sharing, excl or nocreat failure, a failed truncate\n" &
-          "     before the copy, or no memory for the transfer buffers\n" &
-          "     (" & allocRemedy & ")",
+          "     before the copy, a volume that could not be locked or dismounted,\n" &
+          "     or no memory for the transfer buffers (" & allocRemedy & ")",
   ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
   ecStopped: "interrupted; the target is exactly the confirmed prefix",
   ecInternal: "internal error (a bug in windd); the target may be partial"]

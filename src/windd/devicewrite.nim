@@ -156,6 +156,14 @@ func lockedLine*(s: VolumeSet): string =
     names.add(if m.letter.isSome: m.letter.get & ":" else: m.guidPath)
   "locked and dismounted " & names.join(", ") & " on disk " & $s.disk
 
+func updateFailedLine*(disk: int; c: Cause): string =
+  ## The warning after a good flush whose IOCTL_DISK_UPDATE_PROPERTIES failed
+  ## (exit 0: the bytes are on the media; Windows has not re-read the partition
+  ## table).
+  "warning: disk " & $disk & " was written and flushed, but Windows did not re-read its " &
+    "partition table (" & $c & "): unplug and replug it, or for a fixed disk run " &
+    "Update-HostStorageCache"
+
 # ---- the session ---------------------------------------------------------------
 
 type

@@ -7,6 +7,7 @@ include "warnings.inc"
 import std/options
 import vendor/results
 from openplan import probePlan, openFlags
+from spelling import SpecKind
 import devdesc, devquery, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
 
 {.push raises: [].}
@@ -61,16 +62,19 @@ proc reclassify*(h: WinFileHandle; role: Role; stop: StopSignal): Asked[Probed] 
   e.role = role
   failed(e)
 
-proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
+proc probeSteps*(path: string; role: Role; stop: StopSignal; spec = esPath): Asked[Probed] =
   ## The probe short of its exit: what an open calls when it probes again, so
-  ## that the open's own exit stays the one conversion.
+  ## that the open's own exit stays the one conversion. `spec` is what the
+  ## spelling claimed: a path that is not there is `obAbsent` (a file target is
+  ## created), but a disk:N or vol:X spelling names a device that must exist, so
+  ## for it not-found is the open failure it is (exit 2), here at the probe.
   let w = toWide(path)
   let plan = probePlan(role)
   var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
                               openFlags(plan, buffered = true)))
   if made.isErr:
     let why = made.error
-    if why.isWin32(errFileNotFound) or why.isWin32(errPathNotFound):
+    if spec == esPath and (why.isWin32(errFileNotFound) or why.isWin32(errPathNotFound)):
       return answered(Probed(kind: obAbsent))
     return failed(inContext(why, opOpen, role, 0))
   let owner = move(made.get)    # closes the probe handle on every way out
@@ -94,9 +98,9 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal): Asked[Probed] =
         if pin.isOk: p.pin = some(pin.get)
   answered(p)
 
-proc probe*(path: string; role: Role; stop: StopSignal): Result[Probed, Setback] =
+proc probe*(path: string; role: Role; stop: StopSignal; spec = esPath): Result[Probed, Setback] =
   ## Zero access, OPEN_EXISTING, backup semantics (so directories open), shared
   ## with everyone, and reparse points followed: the probe sees what a write
   ## open of the same path would reach. This is the adapter's exit, where a call
-  ## the stop cancelled becomes the setback.
-  setback(probeSteps(path, role, stop), stop)
+  ## the stop cancelled becomes the setback. `spec`: see `probeSteps`.
+  setback(probeSteps(path, role, stop, spec), stop)

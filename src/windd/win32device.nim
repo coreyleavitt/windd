@@ -3,12 +3,12 @@
 ## FILE_SHARE_READ | FILE_SHARE_WRITE (RFC-0001 Endpoints, Devices).
 ##
 ## Length, sector size and the per-call transfer cap are all asked of the
-## device. A device is never opened for write here (RFC-0002).
+## device. It is opened for write only by a plan from a `Confirmed` (RFC-0002).
 
 include "warnings.inc"
 
 import std/options
-from openplan import devicePlan, openFlags
+from openplan import DevicePlan, devicePlan, plan, openFlags
 import devdesc, devquery, elevation, endpoint, setback, spelling, stop, wide, win32, win32handle, win32io, win32own
 
 {.push raises: [].}
@@ -67,10 +67,10 @@ proc volumeExtentsAnswered(h: WinFileHandle; stop: StopSignal): Answer[bool] =
   let r = ?callBytes(h, ioctlVolumeDiskExtents, buf, stop)
   ok(r.isOk or r.error.isWin32(errMoreData))
 
-proc queryFailure(c: Cause; spelling, context: string): WinddError =
+proc queryFailure(c: Cause; role: Role; spelling, context: string): WinddError =
   ## A device query that failed during the open, as the open's error: the
   ## spelling stamped on, in the open's words.
-  WinddError(op: opOpen, role: rSrc, endpoint: spelling, context: context, cause: c)
+  WinddError(op: opOpen, role: role, endpoint: spelling, context: context, cause: c)
 
 const
   ioctlDiskLength = Ioctl[void, int64](IOCTL_DISK_GET_LENGTH_INFO)
@@ -85,21 +85,27 @@ proc devicePlace(h: WinFileHandle; stop: StopSignal): Answer[Place] =
   if isDiskType(dn.deviceType): ok(Place(kind: spDisk, disk: int(dn.deviceNumber)))
   else: ok(Place(kind: spNone))
 
+func deviceCaps*(p: DevicePlan): set[Cap] =
+  ## What the endpoint can do follows from how the plan opens it: a write plan
+  ## reads and writes, and no device has cResize (a device cannot grow).
+  if (DWORD(p.plan.access) and DWORD(GENERIC_WRITE)) != 0: {cRead, cWrite}
+  else: {cRead}
+
 proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
-               stop: StopSignal): Asked[Win32Device] =
+               stop: StopSignal; dplan: DevicePlan): Asked[Win32Device] =
   let w = toWide(path)
-  let plan = devicePlan()
+  let plan = dplan.plan
   var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
                               openFlags(plan, buffered = false)))
   if made.isErr:
     # openDevice is only ever reached for device endpoints.
-    return failed(deviceOpenFailure(rSrc, spelling, made.error))
+    return failed(deviceOpenFailure(plan.role, spelling, made.error))
   var owned = move(made.get)   # closed by any failure below; the endpoint is made at the end
   let h = borrow(owned)
 
   let lenQuery = ?call(h, ioctlDiskLength, stop)
   if lenQuery.isErr:
-    return failed(queryFailure(lenQuery.error, spelling, "reading the device length"))
+    return failed(queryFailure(lenQuery.error, plan.role, spelling, "reading the device length"))
   let length = lenQuery.get
 
   let probing = spec == esPath and not isCdromType(deviceType)
@@ -119,7 +125,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
 
   let unitOpt = ?sectorSize(h, stop)
   if unitOpt.isNone:
-    return failed(WinddError(op: opOpen, role: rSrc, endpoint: spelling,
+    return failed(WinddError(op: opOpen, role: plan.role, endpoint: spelling,
                              cause: ownCause("cannot determine the sector size")))
   let unit = unitOpt.get
 
@@ -128,7 +134,7 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
 
   let place = ?devicePlace(h, stop)
 
-  let infoQuery = ?queryHandleInfo(h, rSrc, spelling, hkDeviceObject, stop)
+  let infoQuery = ?queryHandleInfo(h, plan.role, spelling, hkDeviceObject, stop)
   # The NT form of an access denial (STATUS_ACCESS_DENIED) has no producer on a
   # host: an unelevated open is refused at CreateFileW with Win32 code 5, and
   # no host vector has made this query on an open handle answer a denial. Only
@@ -138,22 +144,23 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
 
   let dev = Win32Device(fh: move owned)
   dev.init(OpenInfo(
-    role: rSrc, spelling: spelling,
+    role: plan.role, spelling: spelling,
     kind: case cls.kind
           of dkDisk: ekDisk
           of dkVolume: ekVolume
           of dkCdrom: ekCdrom,
     geo: Geometry(length: knownExtent(length), unit: unit, maxTransfer: boundedBytes(maxXfer)),
-    caps: {cRead}, mode: info.mode, attrs: info.attrs,
+    caps: deviceCaps(dplan), mode: info.mode, attrs: info.attrs,
     evidence: some(cls.evidence),
     place: place))
   answered(dev)
 
 proc openDevice*(path, spelling: string; stop: StopSignal; spec = esPath;
-                 deviceType = 0'u32): Result[Win32Device, Setback] =
+                 deviceType = 0'u32;
+                 dplan = devicePlan()): Result[Win32Device, Setback] =
   ## `path` is the spelling layer's output. `spec` is what the spelling said
   ## (disk:N, vol:X); `deviceType` is the probe's. A path that is neither is
   ## told apart by its handle. The queries are stop-aware (a refused query is an
   ## answer, a stopped one is not). This is the adapter's exit, where a stop, or
   ## the open's own call the stop cancelled, becomes the setback.
-  setback(openSteps(path, spelling, spec, deviceType, stop), stop)
+  setback(openSteps(path, spelling, spec, deviceType, stop, dplan), stop)

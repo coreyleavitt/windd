@@ -3,8 +3,8 @@
 ## unit. Pure arithmetic, so it runs in the container (RFC-0001 s8).
 
 import std/[options, unittest]
-import windd/[devdesc, spelling, units, win32device, win32types]
-import ../support/[bigfile, teststop]
+import windd/[devdesc, openinfo, openplan, spelling, units, win32device, win32types]
+import ../support/[bigfile, confirmed, teststop]
 
 proc cap(mtl, mpp: uint32; pageSize, unit: int): int =
   deviceMaxTransfer(AdapterLimits(maxTransferLength: some(mtl),
@@ -125,3 +125,18 @@ suite "ctlCode":
     check ctlCode(dtDisk, 0x17, imBuffered, caRead) == 0x0007405C'u32
     check ctlCode(dtFileSystem, 0x20, imNeither, caAny) == 0x00090083'u32
     check ctlCode(dtVolume, 0, imBuffered, caAny) == 0x00560000'u32
+
+suite "deviceCaps":
+  ## The role and caps win32device gives the endpoint come from the plan. The
+  ## real open of a physical disk is host-only (the container sees none), so
+  ## this is the container's reach of the plan-to-endpoint path.
+  test "a device read is {cRead}, a source":
+    check deviceCaps(devicePlan()) == {cRead}
+    check devicePlan().plan.role == rSrc
+  test "a device write is {cRead, cWrite}, a destination, and never cResize":
+    let w = deviceWritePlan(confirmedDisk(3))
+    check deviceCaps(w) == {cRead, cWrite}
+    check w.plan.role == rDst
+    # plan.nim sizes a write by `cResize in dst.caps`: without it the target
+    # must already hold the write and the plan is eofKeep (t_plan_edges).
+    check cResize notin deviceCaps(w)

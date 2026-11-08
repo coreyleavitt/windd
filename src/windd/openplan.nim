@@ -9,7 +9,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, identity, openinfo, probetypes, refusal, win32types
+import errors, guard, identity, inventory, openinfo, probetypes, refusal, win32types
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -114,13 +114,48 @@ func sourcePlan*(): OpenPlan =
            share: FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
-func devicePlan*(): OpenPlan =
+type
+  DevicePlanFields = object
+    plan: OpenPlan
+    disk: Option[int]
+
+  DevicePlanBody = distinct DevicePlanFields
+    ## Behind a distinct type, as guard.nim's Cleared: the compiler holds a
+    ## distinct field as one `requiresInit` must see initialized, a plain object
+    ## field it does not.
+
+type DevicePlan* {.requiresInit.} = object
+  ## The open plan of a device, the only plan win32device opens. `requiresInit`
+  ## and the private body mean a DevicePlan is made by `devicePlan` and
+  ## `deviceWritePlan` here and nowhere else, and the second takes a
+  ## `Confirmed`. So the one device open with GENERIC_WRITE comes from a
+  ## confirmation. The claim is about the device open plan: an `OpenPlan` is a
+  ## plain value (a file target's is built freely), and `Endpoint.init` is
+  ## exported.
+  body: DevicePlanBody
+
+func plan*(d: DevicePlan): lent OpenPlan = DevicePlanFields(d.body).plan
+
+func disk*(d: DevicePlan): Option[int] = DevicePlanFields(d.body).disk
+  ## The disk the confirmation was for; none for a read.
+
+func devicePlan*(): DevicePlan =
   ## A disk, volume or CD-ROM read as a source: shares read and write, not
   ## delete, as a device has no name to remove. The device is never buffered, so
   ## its caller asks `openFlags` with buffered = false.
-  OpenPlan(role: rSrc, access: GENERIC_READ,
-           share: FILE_SHARE_READ or FILE_SHARE_WRITE,
-           createDisposition: OPEN_EXISTING, flags: baseFlags)
+  DevicePlan(body: DevicePlanBody(DevicePlanFields(plan: OpenPlan(role: rSrc, access: GENERIC_READ,
+    share: FILE_SHARE_READ or FILE_SHARE_WRITE,
+    createDisposition: OPEN_EXISTING, flags: baseFlags))))
+
+func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
+  ## A confirmed disk opened for write: read and write access, shared for read
+  ## only. No write-through is forced; `writeThrough` is the user's oflag=sync,
+  ## which the caller that read the flags passes in.
+  DevicePlan(body: DevicePlanBody(DevicePlanFields(
+    plan: OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
+                   share: FILE_SHARE_READ, createDisposition: OPEN_EXISTING,
+                   flags: baseFlags, writeThrough: writeThrough),
+    disk: some(c.clearance.disk.number))))
 
 func probePlan*(role: Role): OpenPlan =
   ## The classifying open: no access, so it cannot write; backup semantics, so a

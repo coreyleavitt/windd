@@ -5,6 +5,7 @@
 import std/[options, unittest]
 import vendor/results
 import windd/[endpoint, errors, identity, openplan, probetypes, refusal, win32types]
+import ../support/confirmed
 
 const target = "out.bin"   # the spelling a refusal names
 
@@ -91,7 +92,7 @@ suite "the target open plan":
 
   test "a device is read through an overlapped, unbuffered handle that shares read and write":
     # The words win32device passed to CreateFileW before the plan held them.
-    let p = devicePlan()
+    let p = devicePlan().plan
     check p.role == rSrc
     check raw(p.access) == 0x80000000'u32
     check raw(p.share) == 0x3'u32
@@ -99,6 +100,28 @@ suite "the target open plan":
     check raw(openFlags(p, buffered = false)) == (0x80'u32 or 0x40000000'u32 or 0x20000000'u32)
     check p.expect.kind == exNothing
     check not p.writeThrough
+
+  test "a device is written through a plan from a Confirmed: read and write, shared for read only":
+    let d = deviceWritePlan(confirmedDisk(3))
+    let p = d.plan
+    check d.disk == some(3)
+    check p.role == rDst
+    check raw(p.access) == 0xC0000000'u32
+    check raw(p.share) == 0x1'u32
+    check p.createDisposition == OPEN_EXISTING
+    check p.expect.kind == exNothing
+    check (raw(p.flags) and raw(reparse)) == 0
+    # unbuffered and overlapped, and no write-through unless the user asked
+    check raw(openFlags(p, buffered = false)) == (0x80'u32 or 0x40000000'u32 or 0x20000000'u32)
+    check not p.writeThrough
+
+  test "oflag=sync reaches a device write plan, and nothing else forces it":
+    let p = deviceWritePlan(confirmedDisk(3), writeThrough = true).plan
+    check p.writeThrough
+    check raw(openFlags(p, buffered = false)) ==
+      (0x80'u32 or 0x40000000'u32 or 0x20000000'u32 or 0x80000000'u32)
+    check devicePlan().disk.isNone
+    check not devicePlan().plan.writeThrough
 
   test "the probe asks for no access, shares everything, and opens a directory too":
     for role in [rSrc, rDst]:

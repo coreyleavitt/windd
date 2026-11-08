@@ -118,7 +118,7 @@ body  = "New I/O module win32lock.nim drives lockplan:\n- Opens each volume of t
 [[slice]]
 id    = "s8a"
 title = "The one plan that opens a device for write is built from a Confirmed"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_open_plan.nim"
 body  = "openplan adds deviceWritePlan(c: Confirmed): OpenPlan:\n- GENERIC_READ and GENERIC_WRITE, FILE_SHARE_READ only;\n- no forced FILE_FLAG_WRITE_THROUGH (oflag=sync stays the user's choice).\nIt is the only producer of a device plan with GENERIC_WRITE, and the type holds that: openplan imports guard, both pure.\nwin32device takes the role and caps from the plan instead of hard-coding rSrc and {cRead}. A device target is rDst with {cRead, cWrite} and no cResize.\nThe claim is narrowed to what a type can hold. Endpoint.init is exported and the test endpoints mint cWrite, so the claim is about the device open plan, not every endpoint.\nGates: t_open_plan and t_devicecap."
 

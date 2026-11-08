@@ -38,6 +38,7 @@ import endpoint, stop, win32
 
 when defined(winddUnitHooks):
   import std/atomics
+  import counter
 
 {.push raises: [].}
 
@@ -71,9 +72,11 @@ template mark(m: untyped) =
   # The counter is test instrumentation: its global write must not make the wait
   # (and every pure-typed callback that reaches it) side-effecting in unit builds.
   # The global is an array of atomics, so a gcsafe caller (a thread body) may
-  # reach it: the cast hides the global from the gcsafe check as well.
+  # reach it: the cast hides the global from the gcsafe check as well. Bumped
+  # with counter.nim's loop, not fetchAdd, whose vcc fault would make two
+  # threads marking at once spin for ever (counter.nim says).
   when defined(winddUnitHooks):
-    {.cast(noSideEffect), cast(gcsafe).}: discard marks[m].fetchAdd(1)
+    {.cast(noSideEffect), cast(gcsafe).}: bump(marks[m])
 
 proc waitAny*(wakes: openArray[Waitable]; ms: DWORD): int =
   ## Block until one of the records' events is signalled or `ms` elapses

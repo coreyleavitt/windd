@@ -87,6 +87,7 @@ raises | win32lock.nim | - | push | raise | can raise an unlisted exception: ref
 raises | devicewrite.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | holders.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | holderwords.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | counter.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | holderwords.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 
 effect | plan.nim | - | push | effect | can have side effects

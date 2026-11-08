@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, endpoint, identity, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32handle, win32io
+import alignedbuf, counter, endpoint, identity, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32handle, win32io
 
 {.push raises: [].}
 
@@ -91,8 +91,10 @@ proc hungReadHandle*(): WinFileHandle =
   ## The client end of a private pipe nobody writes to, opened overlapped: a
   ## read on it stays pending until cancelled. The server end stays open for
   ## the life of the process (the seam exe and the tests exit shortly), and the
-  ## caller owns the returned handle.
-  let n = hungPipes.fetchAdd(1)
+  ## caller owns the returned handle. Each pipe has its own number (`tick`;
+  ## std/atomics' fetchAdd returns 0 on vcc, and the second pipe of a process
+  ## would then fail to open under the first one's name).
+  let n = tick(hungPipes)
   let name = toWide(r"\\.\pipe\windd-hangprobe-" & $getCurrentProcessId() & "-" & $n)
   let server = createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_OUTBOUND,
                                 PIPE_TYPE_BYTE or PIPE_WAIT, 1, 512, 512, 0, nil)

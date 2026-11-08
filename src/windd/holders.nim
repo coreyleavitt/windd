@@ -33,7 +33,7 @@ include "warnings.inc"
 
 import std/[algorithm, atomics, typedthreads]
 import vendor/results
-import holderwords, stop, wide, win32, win32error, win32own, wincodes
+import counter, holderwords, stop, wide, win32, win32error, win32own, wincodes
 
 {.push raises: [].}
 
@@ -115,15 +115,6 @@ proc onMember(w: ptr Walk; units: ptr UncheckedArray[uint16]; n: int): bool =
       return true
   false
 
-proc bump(a: var Atomic[int]) =
-  ## `a += 1`, atomically. Not std/atomics' `fetchAdd`: on vcc (Nim 2.2.10) it
-  ## returns 0 whatever the counter held, and its retry loop never reloads the
-  ## expected value, so two threads bumping the same counter can spin for ever.
-  ## This loop reloads; the result is not needed.
-  while true:
-    var cur = a.load(moAcquire)
-    if a.compareExchange(cur, cur + 1, moAcquireRelease): return
-
 proc publish(w: ptr Walk; item: int; units: ptr UncheckedArray[uint16]; n: int) =
   let m = addr w.matches[item]
   m.units = n
@@ -135,7 +126,7 @@ proc work(g: ptr Gen) {.thread.} =
   var i = g.start
   while i < w.count and not g.abandoned.load(moAcquire):
     g.progress.store(i, moRelease)
-    bump(w.visited)
+    bump(w.visited)      # counter.nim's, not fetchAdd: the module doc says why
     let it = w.items[i]
     var dup: WinFileHandle
     if duplicateForeignHandle(OpenedProcess(it.process), it.handle, addr dup, 0,

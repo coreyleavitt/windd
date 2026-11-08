@@ -34,7 +34,7 @@ include "warnings.inc"
 
 import std/atomics
 import vendor/results
-import errors, stop, win32, win32error, win32own
+import counter, errors, stop, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -115,7 +115,10 @@ proc handleCtrl*(ctrlType: DWORD): bool =
         locked(state.region):
           if state.region.mayCancel and held(state.mainThread):
             discard cancelSynchronousIo(borrow(state.mainThread))
-        discard state.rounds.fetchAdd(1)
+        # One handler thread at a time bumps this (`handling` gates a second
+        # press out above), so fetchAdd's vcc fault never bit here; counter.nim
+        # is used all the same, so no counter in src depends on it.
+        bump(state.rounds)
         # No event to wait on (initInterrupt partly failed): do not spin.
         if not held(state.finished): break
         if waitForSingleObject(waitable(borrow(state.finished)), cancelPeriodMs) != WAIT_TIMEOUT: break

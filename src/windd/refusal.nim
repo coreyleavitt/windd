@@ -55,6 +55,7 @@ type
     wSourceOnTarget       ## a handle of this run lives on the target, so the lock could not take the disk
     wNoTerminal           ## a device write needs the user to type the token, and there is no console to type at
     wNotConfirmed         ## the typed answer was empty or was not the token
+    wVolumesChanged       ## the disk's volume set, enumerated again once the locks were held, is not the set that was confirmed and locked
 
   What* = enum
     ## The handles of a run that live somewhere and would defeat a lock of the
@@ -123,7 +124,7 @@ type
        wReopenUnpinned, wDanglingLink, wStreamOnLink,
        wSourceIdentityUnverifiable, wTargetIdentityUnverifiable, wCannotRead,
        wCannotWrite, wNoTargetRead, wTransferTooSmall, wNoLength, wSameFile,
-       wNoTerminal, wNotConfirmed,
+       wNoTerminal, wNotConfirmed, wVolumesChanged,
        wOverlap:
       discard
 
@@ -376,4 +377,7 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
             name)
     of wNotConfirmed:
       named("not confirmed: the answer was not the token shown, so nothing was written", name)
+    of wVolumesChanged:
+      named("refused: the disk's volumes are not the ones confirmed (the set changed before " &
+            "the lock was held), so nothing was written", name)
   if targetCreated: result.add emptyTargetNote(spellings[rDst])

@@ -82,6 +82,7 @@ raises | win32system.nim | - | push | raise | can raise an unlisted exception: r
 raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32own.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32lock.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | devicewrite.nim | - | push | raise | can raise an unlisted exception: ref IOError
 
 effect | plan.nim | - | push | effect | can have side effects
 effect | admit.nim | - | push | effect | can have side effects

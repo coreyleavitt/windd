@@ -1,0 +1,303 @@
+## The device write session (RFC-0002 s8b): the one scope that opens the
+## confirmed disk for write, pins it, plans, locks and dismounts its volumes,
+## copies, flushes and releases. Everything the write needs held is held here,
+## and one `finally` gives it back on every way out, so the cleanup is a
+## property of the scope and not of the path through it.
+##
+## The steps, in order (RFC-0002 Phase order 7 to 16):
+##  1. open the disk through `deviceWritePlan`, the one write plan (s8a);
+##  2. re-read the pin on the write handle: not the clearance's is `wTargetChanged`;
+##  3. plan (s4: the too-small refusal, `eofKeep` for a device);
+##  4. lock and dismount the volume set (s7b), tracing every event it made;
+##  5. enumerate the volumes again by the write handle's device number: a GUID
+##     set other than the confirmed one is `wVolumesChanged`;
+##  6. say `locked and dismounted E:, F: on disk N` on stderr, unless status=none
+##     (and never for a disk with no volume: nothing was locked);
+##  7. copy.
+## Then, in one `finally`, under `shielded` so a Ctrl+C cancels none of it:
+##  8. flush, unconditionally, whatever conv= said and however the copy ended;
+##     its error goes into `Finished.flush`, so cli's `copyClass` makes a failed
+##     flush exit 3 even after a stop;
+##  9. `afterFlush`, RFC-0004's verify seam, while the locks are still held,
+##     traced as `verify` when a hook is given;
+## 10. IOCTL_DISK_UPDATE_PROPERTIES on the disk handle: a failure is
+##     `Finished.updateFailed`, a warning, never an exit class;
+## 11. release the locks, tracing the unlock events;
+## 12. close the disk handle, explicitly: the session owns it, not the ref
+##     endpoint's destructor.
+##
+## What the finally runs depends only on how far the steps got. The handle is
+## closed exactly once on every exit after the open succeeded:
+##
+## | exit at                      | flush | verify | update | release | close |
+## |------------------------------|-------|--------|--------|---------|-------|
+## | 1 open failed                | -     | -      | -      | -       | -     |
+## | 2 pin (changed, failed, stop)| -     | -      | -      | -       | yes   |
+## | 3 plan refused               | -     | -      | -      | -       | yes   |
+## | 4 lock (busy, failed, stop)  | -     | -      | -      | (a)     | yes   |
+## | 5 volumes (changed, failed, stop) | - | -     | -      | yes     | yes   |
+## | 7 copy (ended, failed, stop) | yes   | (b)    | yes    | yes     | yes   |
+## | a Defect anywhere            | -     | -      | -      | -       | -     |
+##
+## (a) `lockSet` has already unlocked what it held before it reports a failure
+## or a stop, and its events say so; nothing is held, so nothing is released.
+## (b) when `afterFlush` is given. Before step 7 nothing was written, so a
+## flush, a verify and a partition-table re-read have nothing to act on and are
+## not made; a refusal before the lock holds nothing, so only the handle goes.
+## A Defect is a bug: the finally sees it propagating and makes no call, as the
+## RFC's exit table says; process exit closes the handles, which releases the
+## file-object-scoped locks.
+##
+## Seams, nimcall procs as win32lock's `LockPort`: `DeviceOpener` is the write
+## handle and what is asked of it (open, pin, device number, the volumes by
+## number, flush, update, close), `LockPort` is win32lock's own, and `Notice`
+## is the stderr line. `realOpener` opens `\\.\PhysicalDriveN` for the disk of
+## the plan; its handle ops take the endpoint it returned and no other.
+
+include "warnings.inc"
+
+import std/[algorithm, options, strutils]
+import vendor/results
+import alignedbuf, devdesc, devquery, endpoint, engine, errors, guard, inventory, openplan, operands,
+       output, plan, refusal, setback, spelling, stop, trace, tracewriter, win32, win32device,
+       win32error, win32inventory, win32io, win32lock, win32own
+
+{.push raises: [].}
+
+type
+  Finished* = object
+    ## How the session ended once the copy had started: the engine's outcome, the
+    ## flush's error (cli's `copyClass` classes it with the ending) and the
+    ## update's failure, which is a warning line and exit 0.
+    outcome*: Outcome
+    flush*: Option[WinddError]
+    updateFailed*: Option[Cause]
+
+  AfterFlush* = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) {.closure, raises: [], gcsafe.}
+    ## RFC-0004's verify seam: called after the flush, while the volumes are
+    ## locked and dismounted and the disk handle is open, whatever the flush
+    ## and the copy came to (the outcome says). Its result is RFC-0004's to carry.
+
+  Notice* = proc (line: string) {.nimcall, raises: [].}
+    ## Where the one stderr line of the session goes.
+
+  DeviceOpener* = object
+    ## The write handle and what is asked of it. Proc fields, not closures: a
+    ## test's fake keeps its record in a global. Every op but `open` and
+    ## `volumesOn` takes the endpoint `open` returned.
+    open*: proc (dplan: DevicePlan; disk: int; spelling: string;
+                 stop: StopSignal): Result[Ended[rDst], Setback] {.nimcall, raises: [].}
+      ## The disk opened by the plan; `spelling` is what the user typed for the target.
+    pin*: proc (dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] {.nimcall, raises: [].}
+      ## The pin read on the write handle, built as the inventory builds it.
+    deviceNumber*: proc (dst: Ended[rDst]; stop: StopSignal): Called[int] {.nimcall, raises: [].}
+      ## IOCTL_STORAGE_GET_DEVICE_NUMBER of the write handle.
+    volumesOn*: proc (disk: int): Result[seq[string], ListFailure] {.nimcall, raises: [].}
+      ## The GUID paths of the volumes with an extent on the disk, sorted.
+    flush*: proc (dst: Ended[rDst]): Result[void, Cause] {.nimcall, raises: [].}
+    update*: proc (dst: Ended[rDst]): Result[void, Cause] {.nimcall, raises: [].}
+      ## IOCTL_DISK_UPDATE_PROPERTIES on the disk handle.
+    close*: proc (dst: Ended[rDst]) {.nimcall, raises: [].}
+
+# ---- the Win32 opener ---------------------------------------------------------
+
+proc handleOf(dst: Ended[rDst]): WinFileHandle =
+  ## The handle behind an endpoint `realOpen` made. Any other endpoint here is a
+  ## caller's mistake (an object conversion Defect), never a silent wrong handle.
+  borrow(OverlappedEndpoint(dst.endpoint).fh)
+
+proc realOpen(dplan: DevicePlan; disk: int; spelling: string;
+              stop: StopSignal): Result[Ended[rDst], Setback] =
+  let d = openDevice("\\\\.\\PhysicalDrive" & $disk, spelling, stop, spec = esDisk, dplan = dplan)
+  if d.isErr: return err(d.error)
+  ok(Endpoint(d.get).asEnd(rDst))
+
+const ioctlDriveLayoutEx = Ioctl[void, ReplyBytes](IOCTL_DISK_GET_DRIVE_LAYOUT_EX)
+
+proc realPin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
+  ## The three parts of the pin, read as describeDisk reads them (s1a): the
+  ## length from DISK_GEOMETRY_EX, the serial from the device descriptor and the
+  ## identity from the partition table. A part that was not read is the failure,
+  ## never a pin that happens to compare unequal.
+  let h = handleOf(dst)
+  var geo: array[256, byte]
+  let g = ?callBytes(h, ioctlDriveGeometryEx, geo, stop)
+  if g.isErr: return failed(g.error)
+  let size = parseGeometryEx(geo, g.get).diskSize
+  if size.isNone: return failed(truncatedReply())
+  var desc: array[2048, byte]
+  let dq = ?queryProperty(h, spDevice, desc, stop)
+  if dq.isErr: return failed(dq.error)
+  if dq.get.isNone: return failed(truncatedReply())
+  let layout = readLayout(proc (b: var seq[byte]): Result[int, Cause] {.raises: [], tags: [].} =
+    callBytes(h, ioctlDriveLayoutEx, b))
+  if layout.isErr: return failed(layout.error)
+  if layout.get.identity.isNone:
+    return failed(ownCause("the partition table names no disk identity"))
+  answered(DiskPin(identity: layout.get.identity.get, serial: dq.get.get.serial, size: size.get))
+
+proc realDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
+  let q = ?call(handleOf(dst), ioctlDeviceNumber, stop)
+  if q.isErr: return failed(q.error)
+  if not isDiskType(q.get.deviceType):
+    return failed(ownCause("the write handle is not a disk"))
+  answered(int(q.get.deviceNumber))
+
+proc realVolumesOn(disk: int): Result[seq[string], ListFailure] =
+  volumeGuidsOn(disk)
+
+proc realFlush(dst: Ended[rDst]): Result[void, Cause] =
+  if flushFileBuffers(handleOf(dst)) == 0: return err(lastCause())
+  ok()
+
+const ioctlUpdateProperties = Ioctl[void, void](IOCTL_DISK_UPDATE_PROPERTIES)
+
+proc realUpdate(dst: Ended[rDst]): Result[void, Cause] =
+  call(handleOf(dst), ioctlUpdateProperties)
+
+proc realClose(dst: Ended[rDst]) =
+  ## The one explicit close: the owner is replaced by an empty one, which
+  ## releases the handle it held. The endpoint stays, with no handle.
+  OverlappedEndpoint(dst.endpoint).fh = Owned[WinFileHandle]()
+
+const realOpener* = DeviceOpener(open: realOpen, pin: realPin, deviceNumber: realDeviceNumber,
+                                 volumesOn: realVolumesOn, flush: realFlush, update: realUpdate,
+                                 close: realClose)
+
+proc sayErr(line: string) = say(sErr, line)
+
+# ---- the words -----------------------------------------------------------------
+
+func lockedLine*(s: VolumeSet): string =
+  ## `locked and dismounted E:, F: on disk N`: each member by its drive letter,
+  ## or by its GUID path when it has none. Empty for a set with no member.
+  if s.members.len == 0: return ""
+  var names: seq[string] = @[]
+  for m in s.members:
+    names.add(if m.letter.isSome: m.letter.get & ":" else: m.guidPath)
+  "locked and dismounted " & names.join(", ") & " on disk " & $s.disk
+
+# ---- the session ---------------------------------------------------------------
+
+type
+  Session = object
+    ## What the steps leave for the finally: how far they got, and what they hold.
+    dst: Ended[rDst]
+    disk: int
+    spelling: string
+    plan: CopyPlan
+    held: Held          ## nothing until the lock verdict was vHeld
+    holding: bool       ## `held` holds the set's locks
+    copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
+    fin: Finished
+
+proc setupFailure(s: Session; context: string; c: Cause): Setback =
+  ## A query of the write handle that failed: a set-up failure (opOpen, exit 2)
+  ## about the target, with what was being asked of it.
+  Setback(kind: sbFailed, err: inContext(c, opOpen, rDst, 0, s.spelling, context))
+
+proc refused(why: Why): Setback =
+  Setback(kind: sbRefused, refusal: aboutSide(why, rDst))
+
+proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs: Observer;
+           stop: StopSignal; tr: Tracer; status: Option[Status]; open: DeviceOpener;
+           locks: LockPort; notice: Notice; alloc: BufAlloc): Result[void, Setback] =
+  ## Steps 2 to 7, each a return on its own way out; the finally in `writeSession`
+  ## reads `s` to know what to give back.
+  # 2. The pin on the write handle, against the one the guard cleared.
+  let pinRead = open.pin(s.dst, stop)
+  if pinRead.isErr: return err(Setback(kind: sbStopped))
+  if pinRead.get.isErr:
+    return err(setupFailure(s, "reading the disk identity on the write handle", pinRead.get.error))
+  if pinRead.get.get != c.clearance.pin: return err(refused(Why(kind: wTargetChanged)))
+
+  # 3. The plan, with the size refusal, before any lock.
+  let planned = plan(req, src.endpoint.info, s.dst.endpoint.info)
+  if planned.isErr: return err(Setback(kind: sbRefused, refusal: planned.error))
+  s.plan = planned.get
+  tr.emit TraceEvent(kind: teXfer, size: s.plan.transfer)
+
+  # 4. The locks. Whatever the verdict, every event the adapter made is traced,
+  # in its order; a failure or a stop has already given back what it held.
+  var run = lockSet(c.clearance.volumes, stop, locks)
+  for ev in run.events: tr.emit ev
+  if run.held.isErr: return err(run.held.error)
+  s.held = move(run.held.get)
+  s.holding = true
+
+  # 5. The volume set again, by the write handle's own device number.
+  let dn = open.deviceNumber(s.dst, stop)
+  if dn.isErr: return err(Setback(kind: sbStopped))
+  if dn.get.isErr:
+    return err(setupFailure(s, "reading the device number of the write handle", dn.get.error))
+  let now = open.volumesOn(dn.get.get)
+  if now.isErr: return err(setupFailure(s, now.error.step, now.error.cause))
+  if sorted(now.get) != guids(c.clearance.volumes):
+    return err(refused(Why(kind: wVolumesChanged)))
+
+  # 6. The one line.
+  if status != some(stNone):
+    let line = lockedLine(c.clearance.volumes)
+    if line.len > 0: notice(line)
+
+  # 7. The copy. From here the finally flushes, verifies and updates.
+  s.copied = true
+  s.fin.outcome = copy(s.plan, src, s.dst, obs, stop, alloc)
+  ok()
+
+proc cleanup(s: var Session; stop: StopSignal; tr: Tracer; afterFlush: AfterFlush;
+             open: DeviceOpener) =
+  ## Steps 8 to 12, as far as the steps got (the table in the module doc). Under
+  ## `shielded`: a Ctrl+C that lands here cancels nothing, and the flush, the
+  ## verify, the update and the unlocks run to their end.
+  shielded(stop, quiet):
+    if s.copied:
+      let fl = open.flush(s.dst)
+      if fl.isErr:
+        s.fin.flush = some(inContext(fl.error, opFlush, rDst, 0, s.spelling))
+      else:
+        tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
+      if afterFlush != nil:
+        tr.emit TraceEvent(kind: teVerify)
+        afterFlush(s.dst, s.plan, s.fin.outcome)
+      let up = open.update(s.dst)
+      if up.isErr: s.fin.updateFailed = some(up.error)
+      else: tr.emit TraceEvent(kind: teUpdate, updateDisk: s.disk)
+    if s.holding:
+      for ev in release(s.held): tr.emit ev
+      s.holding = false
+    # `quiet` goes to nothing: release takes no signal and the handle ops are
+    # synchronous; the shield (no cancel reaches them) is what matters here.
+    open.close(s.dst)
+
+proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: PlanRequest;
+                   src: Ended[rSrc]; obs: Observer; stop: StopSignal; tr: Tracer;
+                   status: Option[Status]; afterFlush: AfterFlush = nil;
+                   open: DeviceOpener = realOpener; locks: LockPort = realPort;
+                   notice: Notice = sayErr; alloc: BufAlloc = newAlignedBuf
+                   ): Result[Finished, Setback] =
+  ## The session (the module doc has the steps and the table). `spelling` is
+  ## what the user typed for the target, for the errors and the `open` trace
+  ## line; `writeThrough` is oflag=sync, which the plan carries and nothing
+  ## forces; `status` decides the stderr line; `alloc` is the engine's buffer
+  ## allocator (the seam build's fault allocator, else the real one). An err is
+  ## a setback before the copy: nothing was written. An ok is a copy that was
+  ## entered, however it ended: the outcome, the flush and the update say how.
+  let dplan = deviceWritePlan(c, writeThrough)
+  # A write plan is built from `c`, so its disk is always the confirmed one; the
+  # default is unreachable and only keeps the read total.
+  let disk = dplan.disk.get(c.clearance.disk.number)
+  let opened = open.open(dplan, disk, spelling, stop)
+  if opened.isErr: return err(opened.error)
+  var s = Session(dst: opened.get, disk: disk, spelling: spelling)
+  tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
+  var early: Result[void, Setback]
+  try:
+    early = steps(s, c, req, src, obs, stop, tr, status, open, locks, notice, alloc)
+  finally:
+    # A Defect propagating through here is a bug: no ioctl is made on a disk in an
+    # unknown state, and process exit closes the handles, which unlocks the volumes.
+    if getCurrentException() == nil:
+      cleanup(s, stop, tr, afterFlush, open)
+  if early.isErr: return err(early.error)
+  ok(s.fin)

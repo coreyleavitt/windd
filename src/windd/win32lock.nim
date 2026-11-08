@@ -26,7 +26,7 @@ include "warnings.inc"
 import std/strutils
 import vendor/results
 import devquery, errors, inventory, lockplan, setback, stop, stopwait, trace, wide, win32,
-       win32error, win32own, wincodes
+       win32own, wincodes
 
 {.push raises: [].}
 

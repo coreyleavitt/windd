@@ -384,6 +384,29 @@ proc firstOffset(v: VolumeInfo; disk: int): int64 =
   for e in v.extents:
     if e.disk == disk: result = min(result, e.off)
 
+proc volumeGuidsOn*(disk: int; elevated: Elevated = processIsElevated): Result[seq[string], ListFailure] =
+  ## The GUID paths of every volume with an extent on `disk`, sorted: what the
+  ## write session (RFC-0002 s8b) compares with the confirmed set's `guids` once
+  ## the locks are held. Only `disk`'s partition table is read for a volume
+  ## that refuses the zero-access open (a locked, dismounted one may), so a
+  ## refused volume of another disk maps to nothing here, which is not on `disk`
+  ## either way. A volume whose extents could not be read is on no disk, so a
+  ## set that lost one reads as changed: the check fails closed.
+  var table: PartitionTable
+  var tableRead = false
+  let partitions: Partitions = proc (): PartitionTable =
+    if not tableRead:
+      table = partitionTable([disk])
+      tableRead = true
+    table
+  let vols = enumerateVolumes(partitions, elevated)
+  if vols.isErr: return err(vols.error)
+  var found: seq[string] = @[]
+  for v in vols.get:
+    if firstOffset(v, disk) != high(int64): found.add v.guidPath
+  found.sort()
+  ok(found)
+
 proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListFailure] =
   let setup = diskNumbersFromSetup(elevated)
   if setup.isErr: return err(setup.error)

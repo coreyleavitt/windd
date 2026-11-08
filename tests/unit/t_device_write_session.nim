@@ -1,0 +1,498 @@
+## RFC-0002 s8b gate: the device write session over an in-memory disk, a fake
+## `DeviceOpener` and a fake `LockPort` (the s7b test's, with scratch-file
+## handles). Every path asserts the exact call order, the trace lines and that
+## the handle is closed exactly once; the table at the end runs "fail at step k"
+## for every step and checks the finally against the module doc's table.
+
+import std/[options, os, sequtils, strutils, tables, unittest]
+import vendor/results
+import windd/[devicewrite, devquery, endpoint, engine, errors, inventory, lockplan, openplan,
+              operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
+              win32error, win32lock, win32own]
+import ../support/[confirmed, memendpoint, scratch, teststop]
+
+{.push raises: [].}  # the fakes only; the suites below may raise
+
+const
+  volA = confirmedVolume              # \\?\Volume{a}\ : the confirmed disk's one volume, E:
+  volB = "\\\\?\\Volume{b}\\"
+  devA = "\\\\?\\Volume{a}"           # the device win32lock opens for it
+  unit = 512
+  diskBytes = 8 * unit
+
+type
+  Script = object
+    ## What the fakes answer. The zero value is the success path.
+    openFail: bool
+    pinChanged, pinFail, pinStop: bool
+    lockCode: uint32          ## every lock attempt's code: 0 held, 5 busy, 87 a failure
+    stopOnLock, stopOnWait: bool
+    devNum: int               ## what the write handle says its disk is
+    volumesNow: seq[string]   ## what the enumeration finds on that disk
+    volumesFail: bool
+    volumesDefect: bool       ## a bug in the enumeration: a Defect
+    flushCode, updateCode, unlockCode: uint32
+    failWriteAt: Option[int64]
+    stopAfterWrite: int       ## trigger the stop after this many writes (0: never)
+
+var
+  sc: Script
+  log: seq[string]                  # every call, in order
+  target: MemEndpoint
+  owner: Table[pointer, string]     # volume handle to its device
+  scratchFile: string
+  ts: TestStop
+
+proc code(c: uint32): Cause = systemCause(Win32Code(c))
+
+proc fakeOpen(dplan: DevicePlan; disk: int; spelling: string;
+              stop: StopSignal): Result[Ended[rDst], Setback] =
+  let rw = (DWORD(dplan.plan.access) and DWORD(GENERIC_WRITE)) != 0
+  log.add "open disk " & $disk & (if rw: " rw " else: " ro ") & spelling
+  if sc.openFail:
+    return err(Setback(kind: sbFailed, err: WinddError(op: opOpen, role: rDst,
+                                                       endpoint: spelling, cause: code(5))))
+  ok(Endpoint(target).asEnd(rDst))
+
+proc fakePin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
+  log.add "pin"
+  if sc.pinStop: return err(Stopped())
+  if sc.pinFail: return failed(code(21))
+  var p = confirmedPin
+  if sc.pinChanged: p.serial = "OTHER"
+  answered(p)
+
+proc fakeDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
+  log.add "devnum"
+  answered(sc.devNum)
+
+proc fakeVolumesOn(disk: int): Result[seq[string], ListFailure] =
+  log.add "volumes " & $disk
+  doAssert not sc.volumesDefect, "a bug in the enumeration"
+  if sc.volumesFail:
+    return err(ListFailure(step: "enumerating volumes (FindFirstVolumeW)", cause: code(5)))
+  ok(sc.volumesNow)
+
+proc fakeFlush(dst: Ended[rDst]): Result[void, Cause] =
+  log.add "flush"
+  if sc.flushCode != 0: return err(code(sc.flushCode))
+  ok()
+
+proc fakeUpdate(dst: Ended[rDst]): Result[void, Cause] =
+  log.add "update"
+  if sc.updateCode != 0: return err(code(sc.updateCode))
+  ok()
+
+proc fakeClose(dst: Ended[rDst]) =
+  log.add "close"
+
+const fakeOpener = DeviceOpener(open: fakeOpen, pin: fakePin, deviceNumber: fakeDeviceNumber,
+                                volumesOn: fakeVolumesOn, flush: fakeFlush, update: fakeUpdate,
+                                close: fakeClose)
+
+proc codeResult(c: uint32): Called[void] =
+  if c == 0: ok(Result[void, Cause].ok())
+  else: ok(Result[void, Cause].err(code(c)))
+
+proc lockOpen(device: string): Result[Owned[WinFileHandle], Cause] =
+  log.add "vopen " & device
+  let w = toWide(scratchFile)
+  var made = adopt(createFile(unsafeAddr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL))
+  doAssert made.isOk
+  owner[pointer(borrow(made.get))] = device
+  result = move(made)
+
+proc lockControl(h: WinFileHandle; c: VolumeControl; stop: StopSignal): Called[void] =
+  let dev = owner.getOrDefault(pointer(h), "?")
+  if uint32(c) == uint32(ctlLock):
+    log.add "lock " & dev
+    if sc.stopOnLock: return err(Stopped())
+    return codeResult(sc.lockCode)
+  if uint32(c) == uint32(ctlDismount):
+    log.add "dismount " & dev
+    return codeResult(0)
+  log.add "unlock " & dev
+  codeResult(sc.unlockCode)
+
+proc lockWait(ms: int; stop: StopSignal): bool =
+  log.add "wait"
+  if sc.stopOnWait: trigger(ts)
+  stop.stopped
+
+const fakePort = LockPort(open: lockOpen, control: lockControl, wait: lockWait)
+
+proc fakeNotice(line: string) =
+  log.add "notice " & line
+
+{.pop.}
+
+proc pattern(n: int; seed = 0): seq[byte] =
+  result = newSeq[byte](n)
+  for i in 0 ..< n:
+    result[i] = byte(((uint64(i + seed) + 1) * 2654435761'u64 shr 7) mod 255 + 1)
+
+proc reset() =
+  sc = Script(devNum: 3, volumesNow: @[volA])
+  log = @[]
+  owner.clear()
+
+type Run = object
+  res: Result[Finished, Setback]
+  trace: seq[string]
+  src: seq[byte]
+
+proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
+  ## One session over a fresh disk of `diskBytes`, from a source of `srcBytes`.
+  ts = newTestStop()
+  target = newMemEndpoint(pattern(diskBytes, 7), unit, role = rDst, caps = {cRead, cWrite})
+  target.failAt = sc.failWriteAt
+  target.onWrite = proc (e: MemEndpoint; writes: int) =
+    {.cast(gcsafe).}:
+      log.add "write " & $e.writeLog[^1].off
+      if writes == sc.stopAfterWrite: trigger(ts)
+  result.src = pattern(srcBytes)
+  let src = newMemEndpoint(result.src, unit, role = rSrc, caps = {cRead})
+  let tracePath = scratchPath("s8b", "trace.txt")
+  removeFile(tracePath)
+  let tr = newTracer(tracePath)
+  let req = PlanRequest(srcOff: Pos[rSrc](0), dstOff: Pos[rDst](0), count: none(int64),
+                        transferSize: 2 * unit, eof: eofTruncate)
+  var hook: AfterFlush = nil
+  if withHook:
+    hook = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) =
+      {.cast(gcsafe).}:
+        log.add "verify bytes=" & $outcome.bytesOut & " locked=" & $(log.count("unlock " & devA) == 0)
+  result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), nil, ts.sig,
+                            tr, status, hook, fakeOpener, fakePort, fakeNotice)
+  tr.close()
+  if fileExists(tracePath):
+    result.trace = readFile(tracePath).splitLines.filterIt(it.len > 0)
+
+const
+  opened = "open disk 3 rw disk:3"
+  noticed = "notice locked and dismounted E: on disk 3"
+  writes = @["write 0", "write 1024", "write 2048", "write 3072"]
+  lockLine = "lock vol=" & volA & " disk=3 attempt=1"
+  dismountLine = "dismount vol=" & volA
+  unlockLine = "unlock vol=" & volA
+  ops = spelled("img.bin", "disk:3")
+
+proc refusalWords(r: Run): string =
+  doAssert r.res.isErr and r.res.error.kind == sbRefused
+  render(r.res.error, ops)
+
+proc failure(r: Run): WinddError =
+  doAssert r.res.isErr and r.res.error.kind == sbFailed
+  r.res.error.err
+
+proc finished(r: Run): Finished =
+  doAssert r.res.isOk, "the copy was not entered"
+  r.res.get
+
+proc exitOf(r: Run): ExitClass =
+  ## cli's classification of a finished session, as s9c will make it.
+  copyClass(finished(r).outcome.ending, finished(r).flush)
+
+suite "the device write session":
+  setup:
+    reset()
+    scratchFile = scratchDir("windd-s8b", "f") / "f.bin"
+    writeFile(scratchFile, "x")
+
+  test "success: the order of every call, the trace, the bytes, exit 0":
+    let r = run()
+    let f = finished(r)
+    check f.outcome.ending.kind == ekEnded
+    check f.outcome.bytesOut == diskBytes
+    check f.flush.isNone
+    check f.updateFailed.isNone
+    check exitOf(r) == ecOk
+    check target.contents == r.src
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
+                   "devnum", "volumes 3", noticed] & writes &
+                 @["flush", "update", "unlock " & devA, "close"]
+    check r.trace.len == 7
+    check r.trace[0].startsWith("open role=dst ")
+    check r.trace[1 .. ^1] == @["xfer size=1024", lockLine, dismountLine, "flush role=dst",
+                                "update disk=3", unlockLine]
+
+  test "status=none prints no line; the rest is the same":
+    let r = run(status = some(stNone))
+    check r.res.isOk
+    check log.filterIt(it.startsWith("notice")).len == 0
+    check "flush" in log and "close" in log
+
+  test "the open plan carries GENERIC_WRITE and the confirmed disk's number":
+    discard run()
+    check log[0] == opened
+
+  test "open failed: nothing else runs, nothing is traced":
+    sc.openFail = true
+    let r = run()
+    check failure(r).op == opOpen
+    check classOf(r.res.error) == ecOpen
+    check log == @[opened]
+    check r.trace.len == 0
+
+  test "pin changed on the write handle: wTargetChanged, no lock line, the handle closed":
+    sc.pinChanged = true
+    let r = run()
+    check refusalWords(r) == "target changed while opening: disk:3"
+    check classOf(r.res.error) == ecUsage
+    check log == @[opened, "pin", "close"]
+    check r.trace.len == 1 and r.trace[0].startsWith("open role=dst ")
+
+  test "pin unreadable: a set-up failure about the target, the handle closed":
+    sc.pinFail = true
+    let r = run()
+    let e = failure(r)
+    check e.op == opOpen and e.role == rDst and e.endpoint == "disk:3"
+    check e.context == "reading the disk identity on the write handle"
+    check classOf(r.res.error) == ecOpen
+    check log == @[opened, "pin", "close"]
+
+  test "a stop answered by the pin read is the stop":
+    sc.pinStop = true
+    let r = run()
+    check r.res.isErr and r.res.error.kind == sbStopped
+    check log == @[opened, "pin", "close"]
+
+  test "too small (s4): refused before the lock, no xfer line, the handle closed":
+    let r = run(srcBytes = 2 * diskBytes)
+    check refusalWords(r) == "the write needs 8192 bytes of the target but it holds 4096"
+    check log == @[opened, "pin", "close"]
+    check r.trace.len == 1
+
+  test "lock busy through the schedule: exit 2 naming the volume, every attempt traced, nothing held":
+    sc.lockCode = 5
+    let r = run()
+    let e = failure(r)
+    check e.op == opLock and e.endpoint == volA
+    check classOf(r.res.error) == ecOpen
+    var want = @[opened, "pin"]
+    for k in 1 .. maxAttempts:
+      want.add "vopen " & devA
+      want.add "lock " & devA
+      if k < maxAttempts: want.add "wait"
+    want.add "close"
+    check log == want
+    check r.trace.len == 2 + maxAttempts
+    for k in 1 .. maxAttempts:
+      check r.trace[1 + k] == "lock vol=" & volA & " disk=3 attempt=" & $k
+    check r.trace.filterIt(it.startsWith("dismount") or it.startsWith("unlock")).len == 0
+
+  test "lock failed: one attempt, exit 2, the handle closed":
+    sc.lockCode = 87
+    let r = run()
+    check failure(r).op == opLock
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "close"]
+    check r.trace[1 .. ^1] == @["xfer size=1024", lockLine]
+
+  test "a stop answered by the lock call: exit 4, nothing held, the handle closed":
+    sc.stopOnLock = true
+    let r = run()
+    check r.res.isErr and r.res.error.kind == sbStopped
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "close"]
+
+  test "a stop during the backoff wait: exit 4 after the one attempt":
+    sc.lockCode = 5
+    sc.stopOnWait = true
+    let r = run()
+    check r.res.isErr and r.res.error.kind == sbStopped
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "wait", "close"]
+
+  test "volumes changed: refused with its own words, released, nothing flushed or updated":
+    sc.volumesNow = @[volA, volB]
+    let r = run()
+    check refusalWords(r) ==
+      "refused: the disk's volumes are not the ones confirmed (the set changed before the " &
+      "lock was held), so nothing was written: disk:3"
+    check classOf(r.res.error) == ecUsage
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
+                   "devnum", "volumes 3", "unlock " & devA, "close"]
+    check r.trace[1 .. ^1] == @["xfer size=1024", lockLine, dismountLine, unlockLine]
+
+  test "the volumes are enumerated by the write handle's device number, not the confirmed one":
+    sc.devNum = 5
+    sc.volumesNow = @[]
+    let r = run()
+    check r.res.isErr and r.res.error.kind == sbRefused
+    check "volumes 5" in log
+
+  test "a volume set that could not be read fails closed, as a set-up failure":
+    sc.volumesFail = true
+    let r = run()
+    let e = failure(r)
+    check e.op == opOpen and e.context == "enumerating volumes (FindFirstVolumeW)"
+    check classOf(r.res.error) == ecOpen
+    check log[^2 .. ^1] == @["unlock " & devA, "close"]
+    check "flush" notin log and "update" notin log
+
+  test "copy failure: exit 3, and the whole finally still runs":
+    sc.failWriteAt = some(1024'i64)
+    let r = run()
+    let f = finished(r)
+    check f.outcome.ending.kind == ekFailed
+    check f.outcome.bytesOut == 1024
+    check exitOf(r) == ecCopy
+    check log[^4 .. ^1] == @["flush", "update", "unlock " & devA, "close"]
+    check r.trace[^3 .. ^1] == @["flush role=dst", "update disk=3", unlockLine]
+
+  test "a stop during the copy: the in-flight write completes, then flush, update, unlock; exit 4":
+    sc.stopAfterWrite = 1
+    let r = run()
+    let f = finished(r)
+    check f.outcome.ending.kind == ekStopped
+    check f.outcome.bytesOut == 1024
+    check f.flush.isNone
+    check exitOf(r) == ecStopped
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
+                   "devnum", "volumes 3", noticed, "write 0",
+                   "flush", "update", "unlock " & devA, "close"]
+
+  test "flush failure beats the stop: exit 3, the flush error in Finished, no flush line":
+    sc.stopAfterWrite = 1
+    sc.flushCode = 1117
+    let r = run()
+    let f = finished(r)
+    check f.outcome.ending.kind == ekStopped
+    check f.flush.isSome
+    check f.flush.get.op == opFlush and f.flush.get.role == rDst and f.flush.get.endpoint == "disk:3"
+    check exitOf(r) == ecCopy
+    check log[^4 .. ^1] == @["flush", "update", "unlock " & devA, "close"]
+    check r.trace.filterIt(it.startsWith("flush")).len == 0
+    check r.trace[^2 .. ^1] == @["update disk=3", unlockLine]
+
+  test "afterFlush runs after the flush, under the locks, before the update, traced as verify":
+    let r = run(withHook = true)
+    check r.res.isOk
+    check log[^5 .. ^1] == @["flush", "verify bytes=4096 locked=true", "update",
+                             "unlock " & devA, "close"]
+    check r.trace[^4 .. ^1] == @["flush role=dst", "verify", "update disk=3", unlockLine]
+
+  test "afterFlush runs after a failed flush too, and knows the outcome of a stopped copy":
+    sc.stopAfterWrite = 1
+    sc.flushCode = 1117
+    let r = run(withHook = true)
+    check r.res.isOk
+    check "verify bytes=1024 locked=true" in log
+    check r.trace[^3 .. ^1] == @["verify", "update disk=3", unlockLine]
+
+  test "no hook, no verify line":
+    let r = run()
+    check r.trace.filterIt(it == "verify").len == 0
+
+  test "a failed update is a warning in Finished with exit 0, no update line, the unlock still runs":
+    sc.updateCode = 1
+    let r = run()
+    let f = finished(r)
+    check f.outcome.ending.kind == ekEnded
+    check f.updateFailed.isSome
+    check f.updateFailed.get.isWin32(Win32Code(1))
+    check exitOf(r) == ecOk
+    check log[^4 .. ^1] == @["flush", "update", "unlock " & devA, "close"]
+    check r.trace[^2 .. ^1] == @["flush role=dst", unlockLine]
+
+  test "a failed unlock is harmless: exit 0 and the unlock line as always":
+    sc.unlockCode = 2
+    let r = run()
+    check exitOf(r) == ecOk
+    check finished(r).updateFailed.isNone
+    check r.trace[^1] == unlockLine
+    check log[^1] == "close"
+
+  test "a Defect skips the finally's calls: nothing flushed, unlocked or closed (process exit does)":
+    sc.volumesDefect = true
+    expect AssertionDefect:
+      discard run()
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
+                   "devnum", "volumes 3"]
+    # The fake's volume handle is leaked here as the real one would be until exit;
+    # the owner table is cleared by the next setup.
+
+suite "the words":
+  test "the locked line names letters, or the GUID path of a member without one; empty for no member":
+    var s = VolumeSet(disk: 2)
+    check lockedLine(s) == ""
+    s.members.add VolumeMember(guidPath: volA, device: "\\Device\\HarddiskVolume5", letter: some('E'))
+    s.members.add VolumeMember(guidPath: volB, device: "\\Device\\HarddiskVolume6", letter: some('F'))
+    check lockedLine(s) == "locked and dismounted E:, F: on disk 2"
+    s.members.add VolumeMember(guidPath: "\\\\?\\Volume{c}\\", device: "\\Device\\HarddiskVolume7")
+    check lockedLine(s) == "locked and dismounted E:, F:, \\\\?\\Volume{c}\\ on disk 2"
+
+  test "wVolumesChanged is sided and has its own words":
+    check render(aboutSide(Why(kind: wVolumesChanged), rDst), ops) ==
+      "refused: the disk's volumes are not the ones confirmed (the set changed before the " &
+      "lock was held), so nothing was written: disk:3"
+
+# ---- fail at step k: the finally against the module doc's table ------------------
+
+type Row = object
+  name: string
+  prep: proc ()                 ## sets the script
+  srcBytes: int
+  copied, held, opened: bool    ## what the finally must do: flush+update, unlock, close
+
+proc rows(): seq[Row] =
+  @[Row(name: "1 open failed", prep: proc () = sc.openFail = true, srcBytes: diskBytes),
+    Row(name: "2 pin changed", prep: proc () = sc.pinChanged = true, srcBytes: diskBytes, opened: true),
+    Row(name: "2 pin failed", prep: proc () = sc.pinFail = true, srcBytes: diskBytes, opened: true),
+    Row(name: "2 pin stopped", prep: proc () = sc.pinStop = true, srcBytes: diskBytes, opened: true),
+    Row(name: "3 too small", prep: proc () = discard, srcBytes: 2 * diskBytes, opened: true),
+    Row(name: "4 lock busy", prep: proc () = sc.lockCode = 5, srcBytes: diskBytes, opened: true),
+    Row(name: "4 lock failed", prep: proc () = sc.lockCode = 87, srcBytes: diskBytes, opened: true),
+    Row(name: "4 lock stopped", prep: proc () = sc.stopOnLock = true, srcBytes: diskBytes, opened: true),
+    Row(name: "4 wait stopped", prep: proc () = (sc.lockCode = 5; sc.stopOnWait = true),
+        srcBytes: diskBytes, opened: true),
+    Row(name: "5 volumes changed", prep: proc () = sc.volumesNow = @[volB], srcBytes: diskBytes,
+        held: true, opened: true),
+    Row(name: "5 volumes failed", prep: proc () = sc.volumesFail = true, srcBytes: diskBytes,
+        held: true, opened: true),
+    Row(name: "7 copy ended", prep: proc () = discard, srcBytes: diskBytes,
+        copied: true, held: true, opened: true),
+    Row(name: "7 copy failed", prep: proc () = sc.failWriteAt = some(1024'i64), srcBytes: diskBytes,
+        copied: true, held: true, opened: true),
+    Row(name: "7 copy stopped", prep: proc () = sc.stopAfterWrite = 2, srcBytes: diskBytes,
+        copied: true, held: true, opened: true),
+    Row(name: "8 flush failed", prep: proc () = sc.flushCode = 1117, srcBytes: diskBytes,
+        copied: true, held: true, opened: true),
+    Row(name: "10 update failed", prep: proc () = sc.updateCode = 1, srcBytes: diskBytes,
+        copied: true, held: true, opened: true),
+    Row(name: "11 unlock failed", prep: proc () = sc.unlockCode = 2, srcBytes: diskBytes,
+        copied: true, held: true, opened: true)]
+
+proc at(what: string): int = log.find(what)
+
+suite "fail at step k":
+  test "every row: close exactly once after an open, flush+update iff copied, unlock iff held, in order":
+    scratchFile = scratchDir("windd-s8b", "t") / "f.bin"
+    writeFile(scratchFile, "x")
+    for row in rows():
+      reset()
+      row.prep()
+      let r = run(srcBytes = row.srcBytes, withHook = true)
+      let problems = block:
+        var p: seq[string]
+        if log.count("close") != (if row.opened: 1 else: 0): p.add "close count"
+        if ("flush" in log) != row.copied: p.add "flush"
+        if ("update" in log) != row.copied: p.add "update"
+        if log.anyIt(it.startsWith("verify")) != row.copied: p.add "verify"
+        if log.anyIt(it.startsWith("notice")) != row.copied: p.add "notice"
+        if log.anyIt(it.startsWith("write")) != row.copied: p.add "write"
+        if log.count("unlock " & devA) != (if row.held: 1 else: 0): p.add "unlock count"
+        if r.res.isOk != row.copied: p.add "result kind"
+        if row.copied:
+          if not (at("flush") < at("verify bytes=" & $finished(r).outcome.bytesOut & " locked=true") and
+                  at("verify bytes=" & $finished(r).outcome.bytesOut & " locked=true") < at("update") and
+                  at("update") < at("unlock " & devA) and at("unlock " & devA) < at("close")):
+            p.add "finally order"
+          if log.filterIt(it.startsWith("write")).anyIt(at(it) > at("flush")): p.add "write after flush"
+        if row.held and not row.copied:
+          if not (at("volumes 3") < at("unlock " & devA) and at("unlock " & devA) < at("close")):
+            p.add "release order"
+        if row.opened and log[^1] != "close": p.add "close is not last"
+        p
+      if problems.len > 0:
+        echo row.name, ": ", problems.join(", "), "\n  log: ", log.join(" | ")
+      check problems.len == 0

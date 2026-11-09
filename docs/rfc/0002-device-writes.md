@@ -216,21 +216,21 @@ body  = "Under d2, this slice opens with a half-day spike on the host: the handl
 [[slice]]
 id    = "s15"
 title = "A stop during a device write is the stop: the cancellable region is each blocking call, not the session"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_device_write_session.nim"
 body  = "Found by the wiring audit (2026-11-08, lens 1). cli.nim:302 wraps the whole writeSession, copy included, in `cancellable`, while every other path keeps the region one blocking call wide (cli.nim:65-73 blockingStep; cli.nim:225 copyToFile runs copy outside it; interrupt.nim:13-16 states the invariant).\nConsequences on a real run:\n- A Ctrl+C during step 5's re-enumeration (devicewrite.nim:178 realVolumesOn -> win32inventory.volumesOn, stop-less synchronous calls through devquery's noStop) aborts a call with 995. That surfaces as setupFailure (devicewrite.nim:332), exit 2 'enumerating volumes ... (error 995)', instead of exit 4 'interrupted before the copy started'.\n- During the copy the repeated cancel can abort WriteConsoleW (output.nim:40-61), so a progress or notice line can vanish.\nWire: the region moves into writeSession around each blocking call (open, pin and extent reads, each lock control and wait, the device-number read), and volumesOn and step 7 stay outside it, as copyToFile does. Step 2 and step 5 failures are built through setback.setbackOf(err, stop), so an aborted call under the stop is sbStopped.\nDone when t_device_write_session shows a stop raised inside step 5's port ends as the stop (exit 4 class, nothing written, locks released), and cli no longer wraps writeSession."
 
 [[slice]]
 id    = "s16"
 title = "An unread boot fact refuses every disk it could be about"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_guards.nim"
 body  = "Found by the wiring audit (2026-11-08, lens 2). The RFC's Guards section (0002 'It fails closed: a fact it could not read refuses the disks it could be about') and guard.nim:8-12 declare fail-closed. But unreadOf (guard.nim:112-113) refuses an unread boot fact only on the disk hosting the system volume, which gkSystem already refuses (guard.nim:130-133). So boot = none refuses nothing; t_guards.nim:416 pins the narrowing.\nOn a machine whose firmware system partition is on another disk (a second-disk ESP, a BIOS-era boot disk), a failed SystemPartition read plus a failed \\\\ArcName fallback leaves that disk clearable through --allow-fixed and the prompt.\nWire: unreadOf treats sys.boot.isNone like the other facts, refusing every disk as ukFact srBoot. refusal.nim's unreadWords and t_guards' oracle and its :416 test follow.\nDone when t_guards shows boot = none refuses a disk that hosts neither the system nor the boot volume."
 
 [[slice]]
 id    = "s17"
 title = "The phase says 'during the copy' only once the copy has begun"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_device_write_session.nim"
 body  = "Found by the wiring audit (2026-11-08, lens 1). cli.nim:301 sets phase = phDuringCopy before writeSession, so a Defect at the open, pin, plan, lock or re-enumeration prints 'internal error during the copy ...; the target may be partial' (errors.nim:149) with nothing written. The fact that step 7 began is Session.copied (devicewrite.nim:267, 342), read only by cleanup. The s9c handoff bullet recorded the over-claim; it was not closed.\nWire: the session advances the phase at step 7, through a var Phase parameter or a port beside notice, and cli sets phDuringCopy only through it. Natural to land with s15, which reshapes the same call.\nDone when a Defect raised by a pre-copy port reads as before the copy and one raised in the copy reads as during it."
 

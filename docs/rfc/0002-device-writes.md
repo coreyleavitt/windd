@@ -279,7 +279,7 @@ body  = "Found by the second wiring audit (2026-11-09, lenses 2 and 3). Kind 7.\
 [[slice]]
 id    = "s24"
 title = "The RFC, the script headers and the module headers say what the code does (second audit)"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "Found by the second wiring audit (2026-11-09, lens 3). Text, no behaviour change.\n- device_write_e2e.ps1:71-72 and device_guard_e2e.ps1:72 still say the mutations are not yet measured and need a local elevated run. Point them at the RFC's Mutation table and mutation.yml.\n- The s8b body's writeSession signature (Locker, realLocks, an exported realOpen) does not exist. Match devicewrite.nim:399-404. The Design block's parameter order follows.\n- The s8b body's step 10 and Phase order step 15 state IOCTL_DISK_UPDATE_PROPERTIES unconditionally. A volume target skips it (devicewrite.nim:388).\n- 'What the user sees' lists a verify trace line. windd.exe never writes one, because cli passes no afterFlush (RFC-0004's seam). Say so.\n- cli.nim:1 says it is 'the only module that prints'. devicewrite's default notice sayErr prints the locked-and-dismounted line. Reword the header, or have cli pass the notice.\n- The s6 body's verdict list lacks vStopped (lockplan.nim:75), which the Exit table's stop row depends on.\nDone when each line above matches the cited code, and t_golden is green (unchanged unless the help moves)."
 

@@ -264,8 +264,7 @@ func unreadWords(u: Unread): string =
   of ukFact:
     case u.role
     of srSystem: "the system volume could not be found, so no disk can be cleared"
-    of srBoot:
-      "the boot partition could not be found, so the system volume's disk cannot be cleared"
+    of srBoot: "the boot partition could not be found, so no disk can be cleared"
     of srPagefile: "the pagefile list could not be read, so no disk can be cleared"
     of srDump: "the dedicated dump file's volume could not be read, so no disk can be cleared"
     of srHost: "the booted VHD's host volume could not be read, so no disk can be cleared"

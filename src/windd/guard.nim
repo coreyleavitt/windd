@@ -8,9 +8,8 @@
 ## It fails closed: a fact that was not read refuses every disk it could be
 ## about. An unread descriptor, attributes or partition table refuses the disk;
 ## an unread volume device, or an unmapped volume that could still be on a disk,
-## refuses every disk; an unread system volume, pagefile list, dump or VHD host
-## fact refuses every disk; an unread boot partition refuses the system
-## volume's disk. The priority is `GuardKind`'s order: the verdict is the first
+## refuses every disk; an unread system volume, boot partition, pagefile list,
+## dump or VHD host fact refuses every disk. The priority is `GuardKind`'s order: the verdict is the first
 ## member that fires.
 
 include "warnings.inc"
@@ -109,7 +108,7 @@ func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): O
   for v in unmapped:
     if unmappedUnread(v): return some(Unread(kind: ukVolume))
   if sys.system.isNone: return some(Unread(kind: ukFact, role: srSystem))
-  if sys.boot.isNone and hostsDevice(t, sys.system.get):
+  if sys.boot.isNone:
     return some(Unread(kind: ukFact, role: srBoot))
   if sys.pagefiles.isNone: return some(Unread(kind: ukFact, role: srPagefile))
   if sys.dump.isNone: return some(Unread(kind: ukFact, role: srDump))

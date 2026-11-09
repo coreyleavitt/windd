@@ -141,7 +141,7 @@ proc oracle(t: DiskInfo; unmapped: seq[VolumeInfo]; sys: SystemFacts;
   for v in unmapped:
     if v.problem.len > 0 and not notDiskBacked(v.device): return unreadV(Unread(kind: ukVolume))
   if sys.system.isNone: return unreadV(Unread(kind: ukFact, role: srSystem))
-  if sys.boot.isNone and hostsDevice(t, sys.system.get):
+  if sys.boot.isNone:
     return unreadV(Unread(kind: ukFact, role: srBoot))
   if sys.pagefiles.isNone: return unreadV(Unread(kind: ukFact, role: srPagefile))
   if sys.dump.isNone: return unreadV(Unread(kind: ukFact, role: srDump))
@@ -413,16 +413,17 @@ suite "the priority order":
       p.fire(k)
       p.flags.allowFixed = true
       check kindOf(p) == k
-  test "an unread boot refuses the system volume's disk, and no other":
+  test "an unread boot refuses every disk, including one hosting neither system nor boot":
     var s = clean()
     s.sys.boot = none(string)
-    check kindOf(s) == gkOk
+    check kindOf(s) == gkUnread
     s.sys.system = some(devA)
     check kindOf(s) == gkSystem       # hosting the system outranks the unread boot
     var other = clean()
     other.sys.boot = none(string)
     other.sys.system = some(devX)
-    check kindOf(other) == gkOk
+    check kindOf(other) == gkUnread
+    check "no disk can be cleared" in words(refusalOf(verdict(other.t, other.unmapped, other.sys, other.flags)))
 
 # ---- guard: the pin, the places, the clearance --------------------------------
 

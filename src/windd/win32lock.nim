@@ -36,8 +36,10 @@ type
   LockPort* = object
     ## The three calls the adapter makes. Proc fields, not closures: a test's
     ## fake keeps its record in a global.
-    open*: proc (device: string): Result[Owned[WinFileHandle], Cause] {.nimcall, raises: [].}
+    open*: proc (device: string; stop: StopSignal): Result[Owned[WinFileHandle], Cause] {.nimcall, raises: [].}
       ## The volume device, GENERIC_READ and GENERIC_WRITE, sharing read and write.
+      ## A cancellable region of its own, like `control`: a cancelled open comes
+      ## back 995 under the stop.
     control*: proc (h: WinFileHandle; code: VolumeControl; stop: StopSignal): Called[void]
       {.nimcall, raises: [].}
     wait*: proc (ms: int; stop: StopSignal): bool {.nimcall, raises: [].}
@@ -85,10 +87,10 @@ func deviceName*(guidPath: string): string =
   result = guidPath
   result.removeSuffix('\\')
 
-proc realOpen(device: string): Result[Owned[WinFileHandle], Cause] =
+proc realOpen(device: string; stop: StopSignal): Result[Owned[WinFileHandle], Cause] =
   let w = toWide(device)
-  adopt(createFile(unsafeAddr w[0], GENERIC_READ or GENERIC_WRITE,
-                   FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING, NO_FLAGS))
+  cancellable(stop, adopt(createFile(unsafeAddr w[0], GENERIC_READ or GENERIC_WRITE,
+                                     FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING, NO_FLAGS)))
 
 proc realControl(h: WinFileHandle; code: VolumeControl; stop: StopSignal): Called[void] =
   cancellable(stop, call(h, code, stop))
@@ -163,8 +165,13 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
         events.add TraceEvent(kind: teLock, lockVol: vol, lockDisk: s.disk, attempt: attempt)
         var outcome = locked()
         var opened = if on.lent: Result[Owned[WinFileHandle], Cause].ok(Owned[WinFileHandle]())
-                     else: port.open(deviceName(vol))
+                     else: port.open(deviceName(vol), stop)
         if opened.isErr:
+          if stop.aborted(opened.error):
+            # The open came back cancelled under the stop: the stop, not a failure.
+            setbackOut = Setback(kind: sbStopped)
+            finished = true
+            continue
           outcome = outcomeOf(opened.error)
         else:
           let h = if on.lent: on.handle else: borrow(opened.get)

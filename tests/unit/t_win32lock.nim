@@ -27,6 +27,7 @@ var
   owner: Table[pointer, string]          # handle to its device
   scratchFile: string
   stopOnWait: TestStop                   # triggered by the first wait
+  stopOnOpen: TestStop                   # triggered by an open that fails (the cancel's 995)
   stopOnControl: string                  # "lock:<dev>" or "dismount:<dev>": stop answer
   nextIn: Table[string, int]
 
@@ -42,10 +43,12 @@ proc codeResult(code: uint32): Called[void] =
   if code == 0: ok(Result[void, Cause].ok())
   else: ok(Result[void, Cause].err(systemCause(Win32Code(code))))
 
-proc fakeOpen(device: string): Result[Owned[WinFileHandle], Cause] =
+proc fakeOpen(device: string; stop: StopSignal): Result[Owned[WinFileHandle], Cause] =
   log.add "open " & device
   let code = nextCode(openCodes, "open:" & device)
-  if code != 0: return Result[Owned[WinFileHandle], Cause].err(systemCause(Win32Code(code)))
+  if code != 0:
+    if stopOnOpen != nil: trigger(stopOnOpen)
+    return Result[Owned[WinFileHandle], Cause].err(systemCause(Win32Code(code)))
   let w = toWide(scratchFile)
   var made = adopt(createFile(unsafeAddr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL))
@@ -79,6 +82,7 @@ proc clearAll() =
   openCodes.clear(); lockCodes.clear(); dismountCodes.clear(); unlockCodes.clear()
   owner.clear(); nextIn.clear()
   stopOnWait = nil
+  stopOnOpen = nil
   stopOnControl = ""
 
 proc setOf(guids: varargs[string]): VolumeSet =
@@ -202,6 +206,24 @@ suite "win32lock through the port":
     check classOf(run.held.error) == ecStopped
     check exitCode(classOf(run.held.error)) == 4
     check log.count("wait 100") == 1
+    check lines(run.events)[^1] == "unlock vol=" & volA
+
+  test "an open that fails 995 under the stop is exit 4 and unlocks what it held":
+    openCodes["open:" & devB] = @[995'u32]
+    stopOnOpen = newTestStop()
+    let run = lockSet(setOf(volA, volB), stopOnOpen.sig, fakePort)
+    check run.held.isErr
+    check run.held.error.kind == sbStopped
+    check classOf(run.held.error) == ecStopped
+    check log == @["open " & devA, "lock " & devA, "open " & devB, "unlock " & devA]
+    check lines(run.events)[^1] == "unlock vol=" & volA
+
+  test "the same 995 with no stop is still a lock failure, exit 2":
+    openCodes["open:" & devB] = @[995'u32]
+    let run = lockSet(setOf(volA, volB), noStop(), fakePort)
+    let e = failureOf(run)
+    check e.op == opLock
+    check exitCode(failureClass(e)) == 2
     check lines(run.events)[^1] == "unlock vol=" & volA
 
   test "a stop answered by the lock call is exit 4, with no more calls":

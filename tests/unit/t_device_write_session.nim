@@ -155,7 +155,7 @@ proc codeResult(c: uint32): Called[void] =
   if c == 0: ok(Result[void, Cause].ok())
   else: ok(Result[void, Cause].err(code(c)))
 
-proc lockOpen(device: string): Result[Owned[WinFileHandle], Cause] =
+proc lockOpen(device: string; stop: StopSignal): Result[Owned[WinFileHandle], Cause] =
   log.add "vopen " & device
   let w = toWide(scratchFile)
   var made = adopt(createFile(unsafeAddr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,

@@ -70,6 +70,21 @@ Device targets (RFC-0002): the disk is probed with no access and refused
   dismounted, on the handle that writes it, and the table is left alone.
   conv=excl is refused; conv=nocreat, conv=notrunc and oflag=direct have no
   effect.
+  A volume in use is tried 12 times over about 15 s; if it stays in use the
+  exit is 2 and the message names the processes that hold it. Once locked,
+  windd says `locked and dismounted E:, F: on disk N` on stderr (not with
+  status=none). If the table cannot be re-read after a good flush, exit 0
+  with a warning: the data is written; unplug and replug the disk.
+
+GUARD column of `list` (the word is also the refusal's):
+  system, boot, pagefile, dump, host   the disk hosts that volume (host: the
+                      volume holding the booted VHD); always refused
+  unread              a fact that decides the disk could not be read; refused
+  pool, spanned       a Storage Spaces or dynamic disk; a volume with extents
+                      on another disk; refused
+  read-only, offline  refused until the disk is writable and online
+  fixed               not removable, USB or SD: needs --allow-fixed
+  ok                  may be written
 """
   ## The device-target paragraph; t_golden pins it with the rest of the help.
 

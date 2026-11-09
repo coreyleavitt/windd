@@ -71,7 +71,7 @@ id    = "s2a"
 title = "Guard: one pure decision over the target, the source place, the system facts and the flags"
 state = "done"
 gate  = "tests/unit/t_guards.nim"
-body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nverdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts; flags: GuardFlags): GuardVerdict is the pure classification that `windd list` (s2b) and guard share, so the column and the refusal cannot drift.\nguard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] adds the pin compare and the source places, and mints Clearance. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nOne Why arm, wGuard(verdict), sided rDst, carries the verdict (hosts: set[SystemRole]; what was unread), so the GUARD column and the refusal read one value. Refused, in this order:\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3b's source-place hit, or an unread place;\n- a disk hosting the system, boot, pagefile, dump or VHD host volume (GuardKind system, boot, pagefile, dump, host);\n- a disk with an unread fact that decides it: its descriptor (which carries the bus), its pool membership, or one of its volumes' devices (unread). An unread global fact refuses only the disks it could be about: an unread pagefile list or VHD host refuses every disk, an unread system volume refuses every disk, and an unread boot partition refuses the system volume's disk;\n- a Storage Spaces pool member or an LDM dynamic disk (pool), which --allow-fixed does not override;\n- a volume with extents on another disk (spanned, s3a's predicate);\n- a read-only or offline disk, with its remedy (read-only, offline);\n- a fixed disk without --allow-fixed (fixed). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table in refusal.nim, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
+body  = "New pure module guard.nim (the pure rules.list set: raises, tags, effect, poison, strict).\nverdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts; flags: GuardFlags): GuardVerdict is the pure classification that `windd list` (s2b) and guard share, so the column and the refusal cannot drift.\nguard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] adds the pin compare and the source places, and mints Clearance. Clearance is requiresInit with private fields; it is read through exported accessors (disk, pin, volumes) and is never minted outside this module.\nOne Why arm, wGuard(verdict), sided rDst, carries the verdict (hosts: set[SystemRole]; what was unread), so the GUARD column and the refusal read one value. Refused, in this order:\n- a probe pin that differs from the inventory row's (wTargetChanged);\n- s3b's source-place hit, or an unread place;\n- a disk hosting the system, boot, pagefile, dump or VHD host volume (GuardKind system, boot, pagefile, dump, host);\n- a disk with an unread fact that decides it: its descriptor (which carries the bus), its pool membership, or one of its volumes' devices (unread). An unread global fact refuses only the disks it could be about: an unread pagefile list or VHD host refuses every disk, an unread system volume refuses every disk, and an unread boot partition refuses every disk (the firmware system partition may be on another disk);\n- a Storage Spaces pool member or an LDM dynamic disk (pool), which --allow-fixed does not override;\n- a volume with extents on another disk (spanned, s3a's predicate);\n- a read-only or offline disk, with its remedy (read-only, offline);\n- a fixed disk without --allow-fixed (fixed). Under d1, removable media, BusTypeUsb and BusTypeSd pass.\nOne table in refusal.nim, guardWord: array[GuardKind, string], gives both the refusal words and the GUARD column's word, so the two cannot drift. Every combination of the inputs is tested in the container."
 
 [[slice]]
 id    = "s2b"
@@ -84,8 +84,8 @@ body  = "render(inv, width, guards: openArray[string]) takes the words as a para
 id    = "s2c"
 title = "A write-protected medium is read-only to the guard: IOCTL_DISK_IS_WRITABLE"
 state = "done"
-gate  = "tests/unit/t_guard.nim"
-body  = "Found by the first host run (2026-11-08): the guard's read-only fact was only partmgr's DISK_ATTRIBUTE_READ_ONLY, so a medium write-protected without the attribute (a VHD attached read-only, a locked SD card, a write-protected USB stick) read 'fixed' or 'ok', and the write failed at its first transfer with error 19 instead of being refused up front. IOCTL_DISK_IS_WRITABLE (FILE_ANY_ACCESS, answers ERROR_WRITE_PROTECT on a zero-access handle) becomes a second source of gkReadOnly in DiskInfo, read beside the attributes; an unread answer is unread, never writable. The words say which: the disk attribute, or the medium is write-protected. Gates: t_guard and t_inventory_render for the facts and words; list_e2e.ps1's GUARD vectors, whose fixtures are attached read-only, then read 'read-only', and the oracle becomes the attribute word or Get-Disk IsReadOnly (IS_WRITABLE's view), then offline, then fixed."
+gate  = "tests/unit/t_guards.nim"
+body  = "Found by the first host run (2026-11-08): the guard's read-only fact was only partmgr's DISK_ATTRIBUTE_READ_ONLY, so a medium write-protected without the attribute (a VHD attached read-only, a locked SD card, a write-protected USB stick) read 'fixed' or 'ok', and the write failed at its first transfer with error 19 instead of being refused up front. IOCTL_DISK_IS_WRITABLE (FILE_ANY_ACCESS, answers ERROR_WRITE_PROTECT on a zero-access handle) becomes a second source of gkReadOnly in DiskInfo, read beside the attributes; an unread answer is unread, never writable. The words say which: the disk attribute, or the medium is write-protected. Gates: t_guards and t_inventory_render for the facts and words; list_e2e.ps1's GUARD vectors, whose fixtures are attached read-only, then read 'read-only', and the oracle becomes the attribute word or Get-Disk IsReadOnly (IS_WRITABLE's view), then offline, then fixed."
 
 [[slice]]
 id    = "s4"
@@ -106,7 +106,7 @@ id    = "s6"
 title = "Lock plan: the lock, retry and dismount sequence as a pure Need/answer machine"
 state = "done"
 gate  = "tests/unit/t_lockplan.nim"
-body  = "New pure module lockplan.nim, shaped like openplan.nim: start(n), afterLock(i, attempt, outcome), afterDismount(i, outcome), with Needs nLock(i), nDismount(i), nWait(ms) and a Verdict of vHeld, vBusy(i) or vFailed(i, cause). The backoff schedule is a const table whose total is stated and kept under 30 s, so the contention script fits its 300 s cap. Every path, including a stop between attempts, is tested in the container."
+body  = "New pure module lockplan.nim, shaped like openplan.nim: start(n), afterLock(n, i, attempt, outcome), afterWait(i, attempt, stopped), afterDismount(n, i, outcome), with Needs nLock(i), nDismount(i), nWait(ms) and a Verdict of vHeld, vBusy(i) or vFailed(i, cause). The backoff schedule is a const table whose total is stated and kept under 30 s, so the contention script fits its 300 s cap. Every path, including a stop between attempts, is tested in the container."
 
 [[slice]]
 id    = "s7a"
@@ -120,7 +120,7 @@ id    = "s7b"
 title = "Volume lock adapter: lock, dismount, hold, release"
 state = "done"
 gate  = "tests/unit/t_win32lock.nim"
-body  = "New I/O module win32lock.nim drives lockplan:\n- Opens each volume of the set with GENERIC_READ and GENERIC_WRITE, sharing read and write.\n- Sends FSCTL_LOCK_VOLUME, then FSCTL_DISMOUNT_VOLUME.\n- Holds the handles in Held, an object holding seq[Owned[WinFileHandle]], so =copy is an error by construction.\n- release(h: var Held) sends FSCTL_UNLOCK_VOLUME to each volume and closes it. It is idempotent; a failed unlock is recorded but is never an error, because IOCTL_DISK_UPDATE_PROPERTIES may have removed the device.\n- It returns its events as data; the session (s8b) traces them, since the trace is written by its owner.\nContainer gate: a failed lock, of any cause, maps to an exit-2 failure that names the volume. The container's volume is wcifs-backed, so the cause is not asserted. The success path is s11's."
+body  = "New I/O module win32lock.nim drives lockplan:\n- Opens each volume of the set with GENERIC_READ and GENERIC_WRITE, sharing read and write.\n- Sends FSCTL_LOCK_VOLUME, then FSCTL_DISMOUNT_VOLUME.\n- Holds the handles in Held, an object holding seq[Owned[WinFileHandle]], so =copy is an error by construction.\n- release(h: var Held) sends FSCTL_UNLOCK_VOLUME to each volume and closes it. It is idempotent; a failed unlock is ignored (its result is discarded; the unlock event is traced either way) and is never an error, because IOCTL_DISK_UPDATE_PROPERTIES may have removed the device.\n- It returns its events as data; the session (s8b) traces them, since the trace is written by its owner.\nContainer gate: a failed lock, of any cause, maps to an exit-2 failure that names the volume. The container's volume is wcifs-backed, so the cause is not asserted. The success path is s11's."
 
 [[slice]]
 id    = "s8a"
@@ -183,7 +183,7 @@ id    = "s11"
 title = "The load-bearing property end to end: a disk with a mounted NTFS volume, imaged byte-exact through windd.exe"
 state = "done"
 gate  = "tests/host/device_write_e2e.ps1"
-body  = "The gate of property 1.\nSetup:\n- The target is New-FixedVhd's NTFS VHD, mounted with a letter and holding known.bin. Test-VhdDiskIdentity agrees before anything is written.\n- A background job reads E:\\ in a loop during the copy.\n- The image is the raw bytes of a second VHD formatted with a different partition offset and label, so the write carries a new partition table.\nAsserted:\n- exit 0, and a byte-exact readback through Read-VhdSlice after detach;\n- in the trace, every lock and dismount line comes before the first write, and flush comes before update, which comes before every unlock;\n- the 'locked and dismounted' line on stderr;\n- afterward Windows has re-read the table: the new volume mounts and its file reads back, and the old volume and known.bin are gone.\nMutation row, measured in this slice and recorded in the mutation table with its run: with the lock set removed, the first write inside the mounted volume fails with ERROR_ACCESS_DENIED, exit 3."
+body  = "The gate of property 1.\nSetup:\n- The target is New-FixedVhd's NTFS VHD, mounted with a letter and holding known.bin. Test-VhdDiskIdentity agrees before anything is written.\n- A background job reads E:\\ in a loop during the copy.\n- The image is the raw bytes of a second VHD formatted with a different partition offset and label, so the write carries a new partition table.\nAsserted:\n- exit 0, and after detach a byte-exact readback through Read-VhdSlice of the bytes ahead of the partition, the bytes past its end and image.bin's data extents (the whole disk is not asserted: the update mounts the new volume and NTFS rewrites its metadata; s13a holds the whole partition);\n- in the trace, xfer comes before every lock, which comes before the dismount, then flush, then update, then every unlock (the trace has no write event; step 7 is the copy by construction, and the mutation row below is the causal half);\n- the 'locked and dismounted' line on stderr;\n- afterward Windows has re-read the table: the new volume mounts and its file reads back, and the old volume and known.bin are gone.\nMutation row, measured in this slice and recorded in the mutation table with its run: with the lock set removed, the first write inside the mounted volume fails with ERROR_ACCESS_DENIED, exit 3."
 
 [[slice]]
 id    = "s12"
@@ -395,13 +395,23 @@ a tool that can wipe disks owes its user.
 ## Load-bearing properties
 
 1. **Writing an image to a physical disk that has a mounted volume succeeds
-   and is byte-exact, because windd locks and dismounts every volume on that
-   disk before the first write and holds the locks until the last write is
-   flushed.**
-   - **Observable through windd.exe:** exit 0, a byte-exact readback, and a
-     trace in which every `lock` and `dismount` line comes before the first
-     write, and `flush` comes before `update`, which comes before every
-     `unlock`.
+   and the image lands intact, because windd locks and dismounts every volume
+   on that disk before the first write and holds the locks until the last
+   write is flushed.**
+   - **Observable through windd.exe:** exit 0; after detach, a byte-exact
+     readback of the bytes ahead of the partition (the table), the bytes past
+     its end, and image.bin's data extents. The whole disk is not asserted
+     byte-exact in s11: windd's own update step makes Windows mount the new
+     volume, and NTFS rewrites its metadata on a mount
+     (device_write_e2e.ps1:25-31). The whole-partition byte-exactness is
+     s13a's RAW vector (a pattern written over a volume, read back over the
+     whole partition, trailing sectors included).
+   - **The trace:** the gate checks the order `xfer` < every `lock` <
+     `dismount` < `flush` < `update` < every `unlock`. The trace has no write
+     event, so "every lock and dismount comes before the first write" is
+     inferred: step 7 is the copy by construction (devicewrite.nim), and the
+     first `xfer` line is the earliest evidence of it. The causal half, that
+     the locks are what let the write through, is the s11 mutation row.
    - **The cause:** a measured mutation shows the *because*. Without the
      lock set, the first write inside the mounted volume fails with
      `ERROR_ACCESS_DENIED`.
@@ -426,8 +436,10 @@ a tool that can wipe disks owes its user.
 windd.exe, built in the container, run elevated on a local host and on
 host.yml, must do all of this:
 
-- image a file onto a VHD with a mounted NTFS volume, byte-exact, with the
-  trace order of property 1, after which the new partition table mounts;
+- image a file onto a VHD with a mounted NTFS volume, intact as property 1
+  states it (the bytes outside the partition and the image's extents
+  byte-exact), with the trace order of property 1, after which the new
+  partition table mounts;
 - refuse the real system disk with no write handle and no lock;
 - refuse a renumbered disk before any byte is written;
 - carry a mutation table whose every row is measured, with the slice and
@@ -441,12 +453,14 @@ A green suite alone is not done. `wiring` moves to `proven` only through
 ### Phase order
 
 1. Resolve the operands.
-2. Open the source, and find where it lives (s3b).
-3. Probe the target with zero access: the device number and the pin.
+2. Probe the target with zero access: the device number and the pin (cli
+   probes the source and then the target, both before the source is opened).
+3. Open the source, and find where it lives (s3b).
 4. Read the inventory and SystemFacts.
 5. **Guard**, which includes the self-destruct check.
 6. **Confirmation.**
-7. Write-open, sharing read only.
+7. Write-open: a disk shares read only, a volume shares read and write
+   (see Sharing).
 8. Check the pin on the write handle.
 9. **Plan**, with the size refusal.
 10. **Lock and dismount** the volume set.
@@ -469,7 +483,8 @@ The order rests on four points:
 - **The guard keys on the device number** read from a handle, never on the
   spelling (0007:1581). So `\\.\PhysicalDriveN`, GLOBALROOT and
   `\\?\Volume{GUID}` targets meet the same guard as `disk:N`.
-- **The prompt prints the canonical `disk:N`.**
+- **The prompt names the target as `to write disk N:`** (or `volume E: on
+  disk N` for a volume target), never as the spelling the operand used.
 
 ### Types: the one write plan for a device needs a `Confirmed`
 
@@ -619,9 +634,10 @@ and a zstd frame's size is optional) cannot be checked up front.
 | Write or flush failed | 3; the target is the confirmed prefix | engine, s8b |
 | `IOCTL_DISK_UPDATE_PROPERTIES` failed after a good flush | 0 and a warning line. The bytes are on the media; replug, or for a fixed disk `Update-HostStorageCache` | s8b |
 | Unlock failed (the device is already gone) | not an error | s7b |
+| Ctrl+C before the copy, inside the session (open, pin, plan, lock, re-enumeration) | 4, `interrupted before the copy started`; nothing written, the locks released | s15 |
 | Ctrl+C | 4. The in-flight write completes, then flush, verify, update and unlock run on the quiet signal (`shielded`), then the summary | s8b, s12 |
 | Second Ctrl+C | the process ends at once (help says so). Process exit closes the handles and so unlocks the volumes; the update does not run, so replug | s8b |
-| Defect | 6, the message only. Process exit closes the handles and unlocks the volumes | s8b |
+| Defect | 6, the message only; it reads `before the copy started` until step 7 begins (the session advances the phase there), `during the copy` after. Process exit closes the handles and unlocks the volumes | s8b |
 
 ### Confirmation
 
@@ -708,7 +724,8 @@ and contention is s14.
 Host E2E reuses RFC-0001's VHD fixture:
 
 - `New-FixedVhd` (Storage cmdlets, NTFS, a letter);
-- `Mount-TestVhd -ReadWrite -WaitForVolume`;
+- `Mount-TestVhd -ReadWrite`, then `Set-FixtureWritable` (device_write_e2e.ps1),
+  which clears the read-only fact and polls until the disk is writable;
 - `Test-VhdDiskIdentity`, before anything is written.
 
 The image is a second formatted VHD's bytes, so the write carries a real

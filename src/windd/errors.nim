@@ -120,7 +120,8 @@ const exitDoc*: array[ExitClass, string] = [
   ecUsage: "usage error or refusal (a disk the guard refuses, a confirmation not\n" &
            "     given); nothing was written",
   ecOpen: "open, permission, sharing, excl or nocreat failure, a failed truncate\n" &
-          "     before the copy, a volume that could not be locked or dismounted,\n" &
+          "     before the copy, a volume that could not be locked or dismounted\n" &
+          "     (one in use is tried for about 15 s, then its holders are named),\n" &
           "     or no memory for the transfer buffers (" & allocRemedy & ")",
   ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
   ecStopped: "interrupted; the target is exactly the confirmed prefix",

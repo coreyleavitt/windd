@@ -237,7 +237,7 @@ body  = "Found by the wiring audit (2026-11-08, lens 1). cli.nim:301 sets phase 
 [[slice]]
 id    = "s18"
 title = "The system disk by its volume spellings on the host"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_guard_e2e.ps1"
 body  = "Found by the wiring audit (2026-11-08, lens 2). Property 2's gate s12 is 'the real system disk by every spelling', and the RFC (Identity) says volume spellings meet the same guard. device_guard_e2e.ps1:390 runs three disk spellings only: no vol:C, \\\\.\\C: or \\\\?\\Volume{...} vector against the system disk. The product path is wired (admit.nim:60-65 -> guardTarget(tkVolume) -> guard over the whole disk -> gkSystem) and t_guards holds it in the container. But the host has never shown 'refused (system)' for a volume spelling, nor that the volume probe's diskPinThroughDisk (probe.nim:65) reads a real system disk's pin.\nWire: add the system volume's letter (vol:C and \\\\.\\C:) and its GUID path to $spellings, with the same assertions: a probe line with devnum=N, no prompt, no open role=dst, no lock.\nDone when host.yml shows the volume vectors green."
 

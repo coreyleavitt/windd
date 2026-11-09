@@ -75,6 +75,22 @@ function Get-ListRows([string] $text) {
   , $rows.ToArray()
 }
 
+# The roles disk $Number hosts, in guard.nim's order, as the guard's words.
+# IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
+# firmware system partition's disk (the RFC's boot role); the pagefile is the
+# disk of each Win32_PageFileUsage drive. dump and host are not derived.
+function Get-HostedRoles([int] $Number) {
+  $d = Get-Disk -Number $Number
+  if ($d.IsBoot) { 'system' }
+  if ($d.IsSystem) { 'boot' }
+  $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.Name -match '^(?<l>[A-Za-z]):') {
+      Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+    }
+  })
+  if ($pf -contains $Number) { 'pagefile' }
+}
+
 # The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER GUARD then the
 # free text. SIZE and MAXXFER are IEC text ("64 MiB", "512 B"; MAXXFER "-" when
 # unknown). $null when the row does not have the shape.
@@ -249,7 +265,7 @@ try {
   # DISK_ATTRIBUTES through DiskOracle) or Get-Disk's IsReadOnly (which
   # reports a write-protected medium): read-only ranks first, then offline,
   # then 'fixed' (the --allow-fixed word). Both inputs are printed. The
-  # Get-Disk IsSystem disk reads 'system'.
+  # disk that hosts a role reads the first of its roles (Get-HostedRoles).
   foreach ($fx in @(@{ Tag = 'raw'; N = $rawN }, @{ Tag = 'formatted'; N = $fmtN })) {
     $gd = Get-Disk -Number $fx.N
     $at = Get-DiskAttributes $fx.N
@@ -260,11 +276,14 @@ try {
     Vector "$($fx.Tag) fixture: disk:$($fx.N) GUARD is $want (disk attributes 0x$($at.Attributes.ToString('X')): offline=$($at.Offline) read-only=$($at.ReadOnly); Get-Disk IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
       ($null -ne $gc -and $gc.Guard -eq $want) ($grow | ForEach-Object Line)
   }
-  foreach ($sd in @(Get-Disk | Where-Object IsSystem)) {
+  # The expected word is the first role the disk hosts, in guard.nim's order.
+  foreach ($sd in @(Get-Disk | Sort-Object Number)) {
+    $roles = @(Get-HostedRoles $sd.Number)
+    if ($roles.Count -eq 0) { continue }
     $srow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $sd.Number })
     $sc = if ($srow.Count -eq 1) { Get-DiskColumns $srow[0].Line } else { $null }
-    Vector "system disk:$($sd.Number) (Get-Disk IsSystem) GUARD is system" `
-      ($null -ne $sc -and $sc.Guard -eq 'system') ($srow | ForEach-Object Line)
+    Vector "role disk:$($sd.Number) (hosts $($roles -join ', ')) GUARD is $($roles[0])" `
+      ($null -ne $sc -and $sc.Guard -eq $roles[0]) ($srow | ForEach-Object Line)
   }
 
   # ---------------- the spellings are pasteable ----------------

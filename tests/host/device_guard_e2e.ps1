@@ -278,9 +278,10 @@ function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes)
   if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
 }
 
-# `Type <token> to write disk N:` from an output; $null when absent.
+# `Type <token> to write disk N:` or `Type <token> to write volume V on disk N:`
+# (guard.nim) from an output; $null when absent.
 function Get-PromptToken([string] $text) {
-  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write disk (?<n>\d+):') {
+  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write (?:disk|volume \S+ on disk) (?<n>\d+):') {
     return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }
   }
   $null
@@ -340,6 +341,29 @@ function Get-DosDevice([int] $Number) {
   else { "\Device\Harddisk$Number\DR$Number" }
 }
 
+# The NT device of a DOS-namespace name, as QueryDosDevice spells it
+# (`Volume{GUID}` -> `\Device\HarddiskVolumeN`); $null when it does not resolve.
+function Get-NtDevice([string] $Name) {
+  $sb = New-Object Text.StringBuilder 1024
+  if ([WinddTest.Dos]::QueryDosDevice($Name, $sb, 1024) -gt 0) { $sb.ToString() } else { $null }
+}
+
+# The roles disk $Number hosts, in guard.nim's order, as the guard's words.
+# IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
+# firmware system partition's disk (the RFC's boot role); the pagefile is the
+# disk of each Win32_PageFileUsage drive. dump and host are not derived.
+function Get-HostedRoles([int] $Number) {
+  $d = Get-Disk -Number $Number
+  if ($d.IsBoot) { 'system' }
+  if ($d.IsSystem) { 'boot' }
+  $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.Name -match '^(?<l>[A-Za-z]):') {
+      Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+    }
+  })
+  if ($pf -contains $Number) { 'pagefile' }
+}
+
 # A refusal of the system disk: exit 1 with $words, the probe saw disk $disk, no
 # prompt was reached, nothing opened it for write, nothing was locked.
 function Test-SystemRefused([string] $name, $r, [int] $disk, [string] $words) {
@@ -384,14 +408,25 @@ try {
   }
   Vector 'F: known.bin reads back before any run' (Test-KnownIntact)
 
-  # ---------------- the real system disk ----------------
-  $sys = @(Get-Disk | Where-Object IsSystem | Sort-Object Number)
-  if ($sys.Count -eq 0) {
-    Skip 'system disk vectors' 'Get-Disk reports no IsSystem disk'
-  } else {
-    $ns = $sys[0].Number
+  # ---------------- the real system disks ----------------
+  # The disks that host a role, each with its own expected refusal word: the
+  # first role the disk hosts, in guard.nim's order (system, boot, pagefile).
+  # Terminology: Get-Disk IsBoot is the Windows volume's disk, the RFC's system
+  # role; IsSystem is the firmware system partition's disk, the RFC's boot role.
+  # dump and host are not derived here; they rank after these three.
+  $espGpt = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
+  $roleDisks = @(Get-Disk | Sort-Object Number | ForEach-Object {
+    $w = @(Get-HostedRoles $_.Number)
+    if ($w.Count -gt 0) { [pscustomobject]@{ Number = $_.Number; Roles = $w } }
+  })
+  if ($roleDisks.Count -eq 0) {
+    Skip 'system disk vectors' 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)'
+  }
+  foreach ($rd in $roleDisks) {
+    $ns = $rd.Number
+    $want = $rd.Roles[0]
     $dos = Get-DosDevice $ns
-    Write-Host "system disk: PhysicalDrive$ns is $dos (Get-Disk IsSystem)"
+    Write-Host "role disk: PhysicalDrive$ns is $dos, hosts $($rd.Roles -join ', '), expected word '$want'"
     $spellings = [ordered]@{ "disk:$ns" = "disk:$ns"; "\\.\PhysicalDrive$ns" = "\\.\PhysicalDrive$ns"; "\\.\GLOBALROOT$dos" = "\\.\GLOBALROOT$dos" }
 
     # The boot volume's spellings (the Identity section: a volume spelling meets
@@ -407,24 +442,50 @@ try {
       $spellings["vol:$bootLetter"] = "vol:$bootLetter"
       $spellings["\\.\${bootLetter}:"] = "\\.\${bootLetter}:"
       $spellings[$guid] = $guid
-    } else {
+    } elseif ($rd.Roles -contains 'system') {
       Skip 'system volume vectors' "the boot volume $env:SystemDrive is not a lettered partition of disk $ns"
+    }
+
+    # The ESP (the firmware system partition) by its GUID path, trimmed of the
+    # trailing backslash as the boot volume's is. Its NT device, as
+    # QueryDosDevice spells it, is what the `system` trace line's boot= must equal.
+    $espGuid = $null
+    $espNt = $null
+    $esp = @(Get-Partition -DiskNumber $ns -ErrorAction SilentlyContinue |
+      Where-Object { $_.GptType -eq $espGpt -or $_.Type -eq 'System' })
+    foreach ($ep in $esp) {
+      $ap = @($ep.AccessPaths | Where-Object { $_ -like '\\?\Volume{*' })
+      if ($ap.Count -gt 0) { $espGuid = $ap[0].TrimEnd('\'); break }
+    }
+    if ($espGuid) {
+      $espNt = Get-NtDevice ($espGuid -replace '^\\\\\?\\', '')
+      Write-Host "ESP: $espGuid is $espNt on disk $ns"
+      Vector "ESP $espGuid resolves to an NT device through QueryDosDevice" ([bool] $espNt) "name=$espGuid"
+      $spellings[$espGuid] = $espGuid
+    } else {
+      Skip "ESP vectors on disk $ns" 'no firmware system partition with a volume GUID path on this disk'
     }
 
     # As a user runs it: whatever the guard says first. When the source, the
     # trace, the cwd or the exe is on the system disk that is the place refusal
     # (ranked ahead of the verdict); otherwise the verdict.
     $sysLine = $null
+    $espLine = $null
     foreach ($k in $spellings.Keys) {
       $r = Invoke-Windd "system $k as run" @("if=$small", "of=$($spellings[$k])")
-      $words = if ($r.Output.Contains('is on the target disk')) { 'is on the target disk' } else { 'refused (system)' }
+      $words = if ($r.Output.Contains('is on the target disk')) { 'is on the target disk' } else { "refused ($want)" }
       Test-SystemRefused "system disk of=$k" $r $ns $words
       $sl = Get-TraceLine $r 'system '
-      if ($sl.Count -eq 1) { $sysLine = $sl[0] }
+      if ($sl.Count -eq 1) { $sysLine = $sl[0]; if ($k -eq $espGuid) { $espLine = $sl[0] } }
     }
     if ($sysLine) {
       Write-Host "system facts: $sysLine"
       Write-Host "s1b host fact: host=$(Get-Field $sysLine 'host') (a Windows not booted from a VHD reads none; the success path is not exercised here)"
+    }
+    if ($espGuid -and $espNt) {
+      $gotBoot = if ($espLine) { Get-Field $espLine 'boot' } else { $null }
+      Vector "ESP $espGuid`: the system line's boot= is the ESP's NT device $espNt (QueryDosDevice)" `
+        ($null -ne $gotBoot -and $gotBoot -ieq $espNt) "boot=$gotBoot line=$espLine"
     }
 
     # With every place on F's volume: the verdict itself.
@@ -434,9 +495,9 @@ try {
     Copy-Item -LiteralPath $small -Destination $fSmall -Force
     foreach ($k in $spellings.Keys) {
       $r = Invoke-Windd "system $k from F" @("if=$fSmall", "of=$($spellings[$k])") -Exe $fExe -Cwd $fv.Root -TraceDir $fv.Root
-      Test-SystemRefused "system disk of=$k, every place on F" $r $ns 'refused (system)'
-      Vector "system disk of=$k, every place on F: the words name the system volume" `
-        ($r.Output -match 'the disk hosts the system[^:]* volumes?, which windd never writes') "output=$($r.Output.Trim())"
+      Test-SystemRefused "system disk of=$k, every place on F" $r $ns "refused ($want)"
+      Vector "system disk of=$k, every place on F: the words name the $want volume" `
+        ($r.Output -match "the disk hosts the $want\b[^:]*? volumes?, which windd never writes") "output=$($r.Output.Trim())"
     }
     Remove-Item -LiteralPath $fExe, $fSmall -Force
     Vector 'F: known.bin intact after the system-disk vectors' (Test-KnownIntact)

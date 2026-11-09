@@ -76,8 +76,10 @@
 #     "needs a console" instead of the guard's words. The vectors never pass
 #     --yes on the system disk, so the red is the prompt, not a write.
 #   * Pin compare on the write handle removed: in src/windd/devicewrite.nim
-#     `steps`, delete the `wTargetChanged` return. The race vector goes red when
-#     it reproduces: exit 0 and B's bytes are A's image.
+#     `steps` (step 2), delete the disk-pin compare, the `wTargetChanged` return
+#     after the pin read (`pinRead.get.get != c.clearance.pin`); not the volume
+#     extent compare (`ex.get.get != extent.get`), which is s13a's row. The race
+#     vector goes red when it reproduces: exit 0 and B's bytes are A's image.
 #   * Flush made conditional on conv=fsync: in devicewrite.nim `cleanup`, run
 #     `open.flush` only under a flag the vectors do not pass. The Ctrl+C vector's
 #     trace order goes red: no `flush role=dst` line before `update`.

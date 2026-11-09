@@ -258,14 +258,14 @@ body  = "Found by the wiring audit (2026-11-08, lens 3 and lens 1). Text fixes, 
 [[slice]]
 id    = "s21"
 title = "A Defect after a device copy reads as after the copy"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_device_write_session.nim"
 body  = "Found by the second wiring audit (2026-11-09, lens 1). Kind 2, partial consumer set. The file path sets phase = phAfterCopy the moment copy returns (cli.nim:226). The device session returns from steps after copy (devicewrite.nim:370) with the phase still phDuringCopy, and cli sets phAfterCopy only after writeSession returns (cli.nim:315), after flush, update, release and close have run. So a Defect in cleanup (the flush, the afterFlush hook, the update ioctl, release) prints 'internal error during the copy ...; the target may be partial' (errors.nim:149) when every byte was written. RFC-0007 promises the message says whether the copy phase had completed.\nWire: the session sets phase = phAfterCopy right after copy returns, before cleanup, and the module doc's phase sentence follows.\nDone when a t_device_write_session row with a Defect raised in a cleanup port (flush or update) reads phAfterCopy, and the s17 rows still read phBeforeCopy and phDuringCopy."
 
 [[slice]]
 id    = "s22"
 title = "The lock's own volume open is a cancellable region"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_win32lock.nim"
 body  = "Found by the second wiring audit (2026-11-09, lens 1). Kind 2. devicewrite.nim:48-51 and interrupt.nim:8-11 state the rule: every blocking call of the pre-copy phase is its own cancellable region. s15 wrapped every session read and win32lock.realControl (win32lock.nim:94). But a disk target's per-volume CreateFileW in lockSet (win32lock.nim:166, port.open -> realOpen:88, synchronous, no stop) is outside any region, and LockPort.open takes no stop. A Ctrl+C while that open blocks (a volume mid-mount, a device going away) is seen only after the open returns.\nWire: LockPort.open takes the stop. realOpen runs createFile under cancellable(stop, ...), as realControl does. lockSet classes stop.aborted(opened.error) as stopped, not as outcomeOf's vFailed (exit 2).\nDone when a fake-port row in t_win32lock shows an open failing with 995 under the stop ends the lock set as stopped, with every lock already held released, and the same failure without a stop is still vFailed."
 

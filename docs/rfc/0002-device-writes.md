@@ -106,7 +106,7 @@ id    = "s6"
 title = "Lock plan: the lock, retry and dismount sequence as a pure Need/answer machine"
 state = "done"
 gate  = "tests/unit/t_lockplan.nim"
-body  = "New pure module lockplan.nim, shaped like openplan.nim: start(n), afterLock(n, i, attempt, outcome), afterWait(i, attempt, stopped), afterDismount(n, i, outcome), with Needs nLock(i), nDismount(i), nWait(ms) and a Verdict of vHeld, vBusy(i) or vFailed(i, cause). The backoff schedule is a const table whose total is stated and kept under 30 s, so the contention script fits its 300 s cap. Every path, including a stop between attempts, is tested in the container."
+body  = "New pure module lockplan.nim, shaped like openplan.nim: start(n), afterLock(n, i, attempt, outcome), afterWait(i, attempt, stopped), afterDismount(n, i, outcome), with Needs nLock(i), nDismount(i), nWait(ms) and a Verdict of vHeld, vBusy(i), vFailed(i, cause) or vStopped. The backoff schedule is a const table whose total is stated and kept under 30 s, so the contention script fits its 300 s cap. Every path, including a stop between attempts, is tested in the container."
 
 [[slice]]
 id    = "s7a"
@@ -134,7 +134,7 @@ id    = "s8b"
 title = "Device write session: the one scope that opens, pins, plans, locks, copies, flushes and releases"
 state = "done"
 gate  = "tests/unit/t_device_write_session.nim"
-body  = "New module devicewrite.nim (a raises row):\nproc writeSession*(c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs: Observer; stop: StopSignal; tr: Tracer; afterFlush: AfterFlush = nil; open: DeviceOpener = realOpen; locks: Locker = realLocks): Result[Finished, Setback]\nFinished is (outcome: Outcome, flush: Option[WinddError], updateFailed: Option[Cause]).\nIn order:\n1. Open (s8a).\n2. Re-read the pin on the write handle and compare it with the Clearance's: wTargetChanged.\n3. Plan (s4).\n4. Lock (s7b).\n5. Enumerate the volumes again by the write handle's device number and compare the GUID set: wVolumesChanged, a new arm with its own words.\n6. Print to stderr, unless status=none, 'locked and dismounted E:, F: on disk N'.\n7. Copy.\nThen, in one finally that runs on every exit:\n8. Flush. It is unconditional for a device target; its error goes back in Finished for cli's copyClass to class, so exit 3 still beats a stop.\n9. afterFlush, RFC-0004's verify seam: it runs while the locks are held and is traced as a verify line.\n10. IOCTL_DISK_UPDATE_PROPERTIES on the disk handle. A failure is a warning, never an exit class.\n11. release(held).\n12. Close the disk handle explicitly. The session owns it, not a ref endpoint's destructor (RFC-0007: cleanup lives in a finally).\nA Defect (exit 6) skips the finally's ioctls; process exit closes the handles, and that releases the file-object-scoped locks.\nContainer gate: an in-memory target and a fake opener and locker. It asserts the call order on every path, the failed-update warning with exit 0, a failed unlock that is harmless, and the stop order."
+body  = "New module devicewrite.nim (a raises row):\nproc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: PlanRequest; src: Ended[rSrc]; obs: Observer; stop: StopSignal; tr: Tracer; status: Option[Status]; phase: var Phase; afterFlush: AfterFlush = nil; open: DeviceOpener = realOpener; locks: LockPort = realPort; notice: Notice = sayErr; alloc: BufAlloc = newAlignedBuf; walk: HolderWalk = findHolders): Result[Finished, Setback]\nFinished is (outcome: Outcome, flush: Option[WinddError], updateFailed: Option[Cause]).\nIn order:\n1. Open (s8a).\n2. Re-read the pin on the write handle and compare it with the Clearance's: wTargetChanged.\n3. Plan (s4).\n4. Lock (s7b).\n5. Enumerate the volumes again by the write handle's device number and compare the GUID set: wVolumesChanged, a new arm with its own words.\n6. Print to stderr, unless status=none, 'locked and dismounted E:, F: on disk N'.\n7. Copy.\nThen, in one finally that runs on every exit:\n8. Flush. It is unconditional for a device target; its error goes back in Finished for cli's copyClass to class, so exit 3 still beats a stop.\n9. afterFlush, RFC-0004's verify seam: it runs while the locks are held and is traced as a verify line. cli passes none today, so windd.exe never writes that line.\n10. IOCTL_DISK_UPDATE_PROPERTIES on the disk handle, for a disk target only (a volume target skips it). A failure is a warning, never an exit class.\n11. release(held).\n12. Close the disk handle explicitly. The session owns it, not a ref endpoint's destructor (RFC-0007: cleanup lives in a finally).\nA Defect (exit 6) skips the finally's ioctls; process exit closes the handles, and that releases the file-object-scoped locks.\nContainer gate: an in-memory target and a fake opener and locker. It asserts the call order on every path, the failed-update warning with exit 0, a failed unlock that is harmless, and the stop order."
 
 [[slice]]
 id    = "s9a"
@@ -496,7 +496,7 @@ A green suite alone is not done. `wiring` moves to `proven` only through
 12. Copy.
 13. Flush.
 14. `afterFlush` (the verify seam).
-15. `IOCTL_DISK_UPDATE_PROPERTIES`.
+15. `IOCTL_DISK_UPDATE_PROPERTIES`, for a disk target only; a volume target skips it.
 16. Unlock, and close.
 17. The summary.
 
@@ -527,7 +527,8 @@ answer*(c: Clearance; yes: bool; typed: Option[string]):
 # openplan.nim (pure)
 deviceWritePlan*(c: Confirmed): OpenPlan                                 # s8a
 # devicewrite.nim (I/O)
-writeSession*(c: Confirmed; req: PlanRequest; src: Ended[rSrc]; ...):
+writeSession*(c: Confirmed; spelling: string; writeThrough: bool;
+              req: PlanRequest; src: Ended[rSrc]; ...):
        Result[Finished, Setback]                                         # s8b
 ```
 
@@ -690,7 +691,8 @@ Monitor.
   - the `probe` line gains `devnum=`;
   - new lines: `lock vol=\\?\Volume{G} disk=N attempt=K`, `dismount vol=`,
     `verify`, `update disk=N` and `unlock vol=` (s7a). The session (s8b)
-    writes them.
+    writes them. `verify` appears only when a caller passes `afterFlush`;
+    cli passes none (RFC-0004's seam), so windd.exe never writes it.
 - **Stderr**, unless `status=none`: `locked and dismounted E:, F: on disk N`
   before the copy, and a warning line if the update fails.
 - **`windd list`**: the GUARD column (s2b).

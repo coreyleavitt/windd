@@ -68,8 +68,8 @@
 #     commit, `dev.ps1 build`, run this script elevated. The s11 vectors go
 #     red; the `s11: exit 0` FAIL line prints the code, stderr and trace that
 #     are the measurement (code=3, `(error 5)`, no `lock` or `dismount` line).
-#     Record the run in the RFC's table and delete the branch. Not yet
-#     measured: this needs an elevated host.
+#     The measured results are in the RFC's Mutation table; the rows run in
+#     CI through .github/workflows/mutation.yml.
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()

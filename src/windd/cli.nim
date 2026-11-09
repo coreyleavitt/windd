@@ -1,5 +1,6 @@
-## The only module that prints: argv in, messages out, an exit code back to
-## the entry point. The operand grammar itself is operands.nim's; which opener
+## The module that prints the run's messages: argv in, messages out, an exit
+## code back to the entry point. devicewrite's default notice (sayErr) prints
+## the one locked-and-dismounted line itself. The operand grammar itself is operands.nim's; which opener
 ## an operand gets, or why none, is admit.nim's; every exit number is
 ## errors.exitCode's.
 

@@ -68,8 +68,9 @@
 #
 # Mutation record (RFC-0002 mutation table, s12 rows; host only). Each is
 # measured against a mutant exe from a throwaway branch: edit, commit,
-# `dev.ps1 build`, run this script elevated, record the red lines in the RFC's
-# table, delete the branch. Not yet measured: this needs an elevated host.
+# `dev.ps1 build`, run this script elevated. The measured results are in the
+# RFC's Mutation table; the rows run in CI through
+# .github/workflows/mutation.yml.
 #   * Guard call removed: in src/windd/guard.nim `guard`, return the minted
 #     clearance before the verdict is consulted. The system-disk vectors go red:
 #     the prompt block (`Type ... to write disk N`) appears and the refusal is

@@ -38,6 +38,7 @@ type
     stopInVolumes: bool       ## the stop lands inside the enumeration
     volumesAborted: bool      ## ... and the enumeration's call comes back 995
     copyDefect: bool          ## a bug in the copy (the observer): a Defect
+    flushDefect, updateDefect: bool  ## a bug in a cleanup port: a Defect after the copy
     flushCode, updateCode, unlockCode: uint32
     failWriteAt: Option[int64]
     stopAfterWrite: int       ## trigger the stop after this many writes (0: never)
@@ -132,11 +133,13 @@ proc fakeVolumesOn(disk: int): Result[seq[VolumeInfo], ListFailure] =
 
 proc fakeFlush(dst: Ended[rDst]): Result[void, Cause] =
   log.add "flush"
+  doAssert not sc.flushDefect, "a bug in the flush"
   if sc.flushCode != 0: return err(code(sc.flushCode))
   ok()
 
 proc fakeUpdate(dst: Ended[rDst]): Result[void, Cause] =
   log.add "update"
+  doAssert not sc.updateDefect, "a bug in the update"
   if sc.updateCode != 0: return err(code(sc.updateCode))
   ok()
 
@@ -444,6 +447,18 @@ suite "the device write session":
     expect AssertionDefect:
       discard run()
     check lastPhase == phDuringCopy
+
+  test "a Defect in the flush reads as after the copy":
+    sc.flushDefect = true
+    expect AssertionDefect:
+      discard run()
+    check lastPhase == phAfterCopy
+
+  test "a Defect in the update reads as after the copy":
+    sc.updateDefect = true
+    expect AssertionDefect:
+      discard run()
+    check lastPhase == phAfterCopy
 
   test "volumes changed: refused with its own words, released, nothing flushed or updated":
     sc.volumesNow = @[volA, volB]

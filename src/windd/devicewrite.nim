@@ -51,7 +51,9 @@
 ## waits end on the stop's wake, the volume enumeration (step 5) is stop-less and
 ## synchronous so it stays outside, and so does the copy. A stop seen between
 ## the calls, or before step 7, ends the session as `sbStopped`: nothing was
-## written. The caller's `Phase` becomes `phDuringCopy` at step 7 only.
+## written. The caller's `Phase` becomes `phDuringCopy` at step 7 and `phAfterCopy`
+## the moment the copy returns, before the flush, the update and the release, so
+## a Defect in the cleanup reads as after the copy.
 ##
 ## What the finally runs depends only on how far the steps got. The handle is
 ## closed exactly once on every exit after the open succeeded:
@@ -368,6 +370,7 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   phase = phDuringCopy
   s.copied = true
   s.fin.outcome = copy(s.plan, src, s.dst, obs, stop, alloc)
+  phase = phAfterCopy
   ok()
 
 proc cleanup(s: var Session; stop: StopSignal; tr: Tracer; afterFlush: AfterFlush;
@@ -410,8 +413,9 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
   ## the holder walk a busy-exhausted lock is answered with. An err is a setback
   ## before the copy: nothing was written. An ok is a copy that was entered,
   ## however it ended: the outcome, the flush and the update say how. `phase` is
-  ## the caller's, advanced to `phDuringCopy` when step 7 begins and not before,
-  ## so a Defect before it reads as before the copy.
+  ## the caller's, advanced to `phDuringCopy` when step 7 begins and to
+  ## `phAfterCopy` when the copy returns, so a Defect before the copy reads as
+  ## before it and one in the cleanup as after it.
   let dplan = deviceWritePlan(c, writeThrough)
   # A write plan is built from `c`, so its disk is always the confirmed one; the
   # default is unreachable and only keeps the read total.

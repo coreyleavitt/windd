@@ -1,0 +1,109 @@
+name: mutation
+
+# A measurement, not a gate (RFC-0002 s19, the mutation table). Builds
+# bin\windd.exe from the dispatched ref and runs ONE host script against it,
+# elevated, with no container gates and no rules sweep in between: a mutation
+# that a unit test would catch still reaches the host script, and the run costs
+# the build plus one script instead of host.yml's full hour and a half.
+#
+# Dispatched against a throwaway `mut/<row>` branch that carries one mutation
+# from the RFC's mutation table, with the row's gate script:
+#   gh workflow run mutation.yml --ref mut/<row> -f script=device_write_e2e
+# The job's conclusion is the script's: a FAILING run, with the row's vectors
+# red in the transcript, is the row measured (the mutant is KILLED); a passing
+# run is a mutant the gate does not see (SURVIVED). The marker line is
+# `MUTATION-GATE <script>: KILLED (exit N)` or `... SURVIVED (exit 0)`.
+#
+# host.yml stays the certifying gate: nothing here runs on a push, no merge is
+# gated by this workflow, and it is never dispatched against main.
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'The host script to run, by base name (tests/host/<script>.ps1)'
+        required: true
+        type: string
+
+# Least privilege, as host.yml: nothing here writes to the repository.
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: windows-2025
+    # The image pull and the build (host.yml's container step budgets 35 min for
+    # the build and every container gate) plus one script under the same 300 s
+    # cap host.yml gives each.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # bin\windd.exe and bin\ptyrun.exe only (tools/container.ps1 exits after
+      # the build): no container test runs.
+      - name: Build windd.exe
+        timeout-minutes: 30
+        run: pwsh dev.ps1 build
+
+      # The runner is an administrator, so the script runs elevated. The script
+      # name comes through the environment, not spliced into the script text,
+      # and is held to a base name under tests/host.
+      - name: Mutation gate
+        timeout-minutes: 10
+        env:
+          MUTATION_SCRIPT: ${{ inputs.script }}
+        run: |
+          $name = $env:MUTATION_SCRIPT
+          if ($name -notmatch '^[A-Za-z0-9_]+$') {
+            Write-Host "MUTATION-GATE: '$name' is not a host script base name"
+            exit 2
+          }
+          $script = Join-Path (Get-Location) "tests/host/$name.ps1"
+          if (-not (Test-Path -LiteralPath $script)) {
+            Write-Host "MUTATION-GATE: no $script"
+            exit 2
+          }
+          $perScriptSeconds = 300
+          $transcripts = Join-Path (Get-Location) 'testresults/transcripts'
+          New-Item -ItemType Directory -Force $transcripts | Out-Null
+          $outFile = Join-Path $transcripts "$name.out.txt"
+          $errFile = Join-Path $transcripts "$name.err.txt"
+          $p = Start-Process -FilePath (Get-Command pwsh).Source -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
+            -ArgumentList @('-NoProfile', '-File', $script)
+          $null = $p.Handle   # cache the handle so ExitCode is readable after exit
+          $timedOut = -not $p.WaitForExit($perScriptSeconds * 1000)
+          if ($timedOut) {
+            & taskkill.exe /T /F /PID $p.Id | Out-Host
+            $p.WaitForExit(30000) | Out-Null
+          }
+          Write-Host "::group::$name transcript"
+          foreach ($f in @($outFile, $errFile)) {
+            if (Test-Path $f) { Get-Content -LiteralPath $f | Write-Host }
+          }
+          Write-Host '::endgroup::'
+          if ($timedOut) {
+            Write-Host "MUTATION-GATE ${name}: KILLED (timeout after ${perScriptSeconds}s)"
+            exit 1
+          }
+          $code = $p.ExitCode
+          if ($code -ne 0) {
+            Write-Host "MUTATION-GATE ${name}: KILLED (exit $code)"
+          } else {
+            Write-Host "MUTATION-GATE ${name}: SURVIVED (exit 0)"
+          }
+          exit $code
+
+      # Always: the per-script transcript and the traces are the measurement.
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: testresults
+          path: testresults/
+          if-no-files-found: ignore

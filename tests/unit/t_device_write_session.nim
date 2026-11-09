@@ -35,6 +35,9 @@ type
     extentChanged, extentFail: bool
     diskPinChanged, diskPinFail: bool
     volumesDefect: bool       ## a bug in the enumeration: a Defect
+    stopInVolumes: bool       ## the stop lands inside the enumeration
+    volumesAborted: bool      ## ... and the enumeration's call comes back 995
+    copyDefect: bool          ## a bug in the copy (the observer): a Defect
     flushCode, updateCode, unlockCode: uint32
     failWriteAt: Option[int64]
     stopAfterWrite: int       ## trigger the stop after this many writes (0: never)
@@ -60,6 +63,7 @@ var
   scratchFile: string
   ts: TestStop
   walkSkipped: uint32               # the skipPid the last walk was given
+  lastPhase: Phase                  # the caller's phase, as the session left it
 
 proc code(c: uint32): Cause = systemCause(Win32Code(c))
 
@@ -114,6 +118,9 @@ proc fakeDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
 proc fakeVolumesOn(disk: int): Result[seq[VolumeInfo], ListFailure] =
   log.add "volumes " & $disk
   doAssert not sc.volumesDefect, "a bug in the enumeration"
+  if sc.stopInVolumes: trigger(ts)
+  if sc.volumesAborted:
+    return err(ListFailure(step: "enumerating volumes (FindFirstVolumeW)", cause: code(995)))
   if sc.volumesFail:
     return err(ListFailure(step: "enumerating volumes (FindFirstVolumeW)", cause: code(5)))
   var vols: seq[VolumeInfo] = @[]
@@ -215,18 +222,24 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
   let tr = newTracer(tracePath)
   let req = PlanRequest(srcOff: Pos[rSrc](0), dstOff: Pos[rDst](0), count: none(int64),
                         transferSize: 2 * unit, eof: eofTruncate)
+  var obs: Observer = nil
+  if sc.copyDefect:
+    obs = proc (dstOff: Pos[rDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
+      doAssert false, "a bug in the copy"
+  lastPhase = phBeforeCopy
   var hook: AfterFlush = nil
   if withHook:
     hook = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) =
       {.cast(gcsafe).}:
         log.add "verify bytes=" & $outcome.bytesOut & " locked=" & $(log.count("unlock " & devA) == 0)
   if sc.volumeTarget:
-    result.res = writeSession(confirmedVolumeTarget(3), "vol:E", false, req, src.asEnd(rSrc), nil,
-                              ts.sig, tr, status, hook, fakeOpener, fakePort, fakeNotice,
+    result.res = writeSession(confirmedVolumeTarget(3), "vol:E", false, req, src.asEnd(rSrc), obs,
+                              ts.sig, tr, status, lastPhase, hook, fakeOpener, fakePort, fakeNotice,
                               walk = fakeWalk)
   else:
-    result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), nil, ts.sig,
-                              tr, status, hook, fakeOpener, fakePort, fakeNotice, walk = fakeWalk)
+    result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), obs, ts.sig,
+                              tr, status, lastPhase, hook, fakeOpener, fakePort, fakeNotice,
+                              walk = fakeWalk)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
@@ -396,6 +409,41 @@ suite "the device write session":
     let r = run()
     check r.res.isErr and r.res.error.kind == sbStopped
     check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "wait", "close"]
+
+  test "a stop raised inside the re-enumeration is the stop: nothing written, the locks released":
+    sc.stopInVolumes = true
+    let r = run()
+    check r.res.isErr and r.res.error.kind == sbStopped
+    check classOf(r.res.error) == ecStopped
+    check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
+                   "devnum", "volumes 3", "unlock " & devA, "close"]
+    check target.contents == pattern(diskBytes, 7)
+    check lastPhase == phBeforeCopy
+
+  test "an enumeration aborted with 995 under the stop is the stop, not a set-up failure":
+    sc.stopInVolumes = true
+    sc.volumesAborted = true
+    let r = run()
+    check r.res.isErr and r.res.error.kind == sbStopped
+    check log[^2 .. ^1] == @["unlock " & devA, "close"]
+    check "flush" notin log
+
+  test "a 995 with no stop is still an ordinary set-up failure":
+    sc.volumesAborted = true
+    let r = run()
+    check failure(r).op == opOpen
+
+  test "a Defect before the copy reads as before it":
+    sc.volumesDefect = true
+    expect AssertionDefect:
+      discard run()
+    check lastPhase == phBeforeCopy
+
+  test "a Defect in the copy reads as during it":
+    sc.copyDefect = true
+    expect AssertionDefect:
+      discard run()
+    check lastPhase == phDuringCopy
 
   test "volumes changed: refused with its own words, released, nothing flushed or updated":
     sc.volumesNow = @[volA, volB]

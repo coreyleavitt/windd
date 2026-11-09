@@ -45,6 +45,14 @@
 ## 12. close the disk handle, explicitly: the session owns it, not the ref
 ##     endpoint's destructor.
 ##
+## The cancellable region is each blocking call, never the session: the open,
+## the pin and extent reads, each lock control (win32lock) and the device-number
+## read are regions of their own, and the stop is checked before each. The lock
+## waits end on the stop's wake, the volume enumeration (step 5) is stop-less and
+## synchronous so it stays outside, and so does the copy. A stop seen between
+## the calls, or before step 7, ends the session as `sbStopped`: nothing was
+## written. The caller's `Phase` becomes `phDuringCopy` at step 7 only.
+##
 ## What the finally runs depends only on how far the steps got. The handle is
 ## closed exactly once on every exit after the open succeeded:
 ##
@@ -267,16 +275,26 @@ type
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
 
-proc setupFailure(s: Session; context: string; c: Cause): Setback =
+proc setupFailure(s: Session; stop: StopSignal; context: string; c: Cause): Setback =
   ## A query of the write handle that failed: a set-up failure (opOpen, exit 2)
-  ## about the target, with what was being asked of it.
-  Setback(kind: sbFailed, err: inContext(c, opOpen, rDst, 0, s.spelling, context))
+  ## about the target, with what was being asked of it. A call that came back
+  ## cancelled under the stop is the stop (`setbackOf`), not a failure.
+  setbackOf(inContext(c, opOpen, rDst, 0, s.spelling, context), stop)
+
+template blocking(stop: StopSignal; call: untyped): untyped =
+  ## One blocking call of the session, and only that call, is the cancellable
+  ## region (cli's `blockingStep` is the same rule): a press cancels it, and
+  ## nothing between two calls can be cancelled. The stop is checked first: once
+  ## it is up the call is not made and the session ends as the stop. For use in
+  ## a proc returning Result[_, Setback].
+  if stop.stopped: return err(Setback(kind: sbStopped))
+  cancellable(stop, call)
 
 proc refused(why: Why): Setback =
   Setback(kind: sbRefused, refusal: aboutSide(why, rDst))
 
 proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs: Observer;
-           stop: StopSignal; tr: Tracer; status: Option[Status]; open: DeviceOpener;
+           phase: var Phase; stop: StopSignal; tr: Tracer; status: Option[Status]; open: DeviceOpener;
            locks: LockPort; walk: HolderWalk; notice: Notice; alloc: BufAlloc): Result[void, Setback] =
   ## Steps 2 to 7, each a return on its own way out; the finally in `writeSession`
   ## reads `s` to know what to give back.
@@ -285,15 +303,16 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   # the disk's pin through the disk (the disk under it is the one confirmed).
   let extent = c.clearance.extent
   if extent.isSome:
-    let ex = open.extent(s.dst, stop)
+    let ex = blocking(stop, open.extent(s.dst, stop))
     if ex.isErr: return err(Setback(kind: sbStopped))
     if ex.get.isErr:
-      return err(setupFailure(s, "reading the volume extent on the write handle", ex.get.error))
+      return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
     if ex.get.get != extent.get: return err(refused(Why(kind: wTargetChanged)))
-  let pinRead = if extent.isSome: open.pinOfDisk(s.disk, stop) else: open.pin(s.dst, stop)
+  let pinRead = if extent.isSome: blocking(stop, open.pinOfDisk(s.disk, stop))
+                else: blocking(stop, open.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
-    return err(setupFailure(s, "reading the disk identity on the write handle", pinRead.get.error))
+    return err(setupFailure(s, stop, "reading the disk identity on the write handle", pinRead.get.error))
   if pinRead.get.get != c.clearance.pin: return err(refused(Why(kind: wTargetChanged)))
 
   # 3. The plan, with the size refusal, before any lock.
@@ -324,12 +343,16 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   s.holding = true
 
   # 5. The volume set again, by the write handle's own device number.
-  let dn = open.deviceNumber(s.dst, stop)
+  let dn = blocking(stop, open.deviceNumber(s.dst, stop))
   if dn.isErr: return err(Setback(kind: sbStopped))
   if dn.get.isErr:
-    return err(setupFailure(s, "reading the device number of the write handle", dn.get.error))
+    return err(setupFailure(s, stop, "reading the device number of the write handle", dn.get.error))
+  # The enumeration is stop-less and synchronous: outside the region, as cli's
+  # copyToFile keeps its copy. Its own failure under the stop is the stop, and a
+  # stop that arrived meanwhile is seen here.
   let now = open.volumesOn(dn.get.get)
-  if now.isErr: return err(setupFailure(s, now.error.step, now.error.cause))
+  if now.isErr: return err(setupFailure(s, stop, now.error.step, now.error.cause))
+  if stop.stopped: return err(Setback(kind: sbStopped))
   if not stillConfirmed(now.get, c.clearance):
     return err(refused(Why(kind: wVolumesChanged)))
 
@@ -338,7 +361,11 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
     let line = lockedLine(c.clearance.volumes)
     if line.len > 0: notice(line)
 
-  # 7. The copy. From here the finally flushes, verifies and updates.
+  # 7. The copy. From here the finally flushes, verifies and updates, and a
+  # Defect is a Defect during the copy. A stop seen here ends the session before
+  # any byte: nothing was written.
+  if stop.stopped: return err(Setback(kind: sbStopped))
+  phase = phDuringCopy
   s.copied = true
   s.fin.outcome = copy(s.plan, src, s.dst, obs, stop, alloc)
   ok()
@@ -371,7 +398,7 @@ proc cleanup(s: var Session; stop: StopSignal; tr: Tracer; afterFlush: AfterFlus
 
 proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: PlanRequest;
                    src: Ended[rSrc]; obs: Observer; stop: StopSignal; tr: Tracer;
-                   status: Option[Status]; afterFlush: AfterFlush = nil;
+                   status: Option[Status]; phase: var Phase; afterFlush: AfterFlush = nil;
                    open: DeviceOpener = realOpener; locks: LockPort = realPort;
                    notice: Notice = sayErr; alloc: BufAlloc = newAlignedBuf;
                    walk: HolderWalk = findHolders): Result[Finished, Setback] =
@@ -382,18 +409,20 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
   ## allocator (the seam build's fault allocator, else the real one); `walk` is
   ## the holder walk a busy-exhausted lock is answered with. An err is a setback
   ## before the copy: nothing was written. An ok is a copy that was entered,
-  ## however it ended: the outcome, the flush and the update say how.
+  ## however it ended: the outcome, the flush and the update say how. `phase` is
+  ## the caller's, advanced to `phDuringCopy` when step 7 begins and not before,
+  ## so a Defect before it reads as before the copy.
   let dplan = deviceWritePlan(c, writeThrough)
   # A write plan is built from `c`, so its disk is always the confirmed one; the
   # default is unreachable and only keeps the read total.
   let disk = dplan.disk.get(c.clearance.disk.number)
-  let opened = open.open(dplan, disk, spelling, stop)
+  let opened = blocking(stop, open.open(dplan, disk, spelling, stop))
   if opened.isErr: return err(opened.error)
   var s = Session(dst: opened.get, disk: disk, volume: dplan.volume.isSome, spelling: spelling)
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]
   try:
-    early = steps(s, c, req, src, obs, stop, tr, status, open, locks, walk, notice, alloc)
+    early = steps(s, c, req, src, obs, phase, stop, tr, status, open, locks, walk, notice, alloc)
   finally:
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.

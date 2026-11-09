@@ -298,19 +298,21 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   if sw.isSome: emit(sErr, sw.get & "\n")
 
   var r = startRunning()
-  phase = phDuringCopy
-  let fin = cancellable(stop, writeSession(confirmed.get, a.dst, pol.writeThrough, req, srcEnd,
-                                           observer(addr r, a), stop, tr, a.status,
-                                           alloc = allocatorFor(a.dst)))
-  phase = phAfterCopy
+  # The session's own blocking calls are its cancellable regions, and it advances
+  # `phase` to phDuringCopy when its copy begins (step 7), not before.
+  let fin = writeSession(confirmed.get, a.dst, pol.writeThrough, req, srcEnd,
+                         observer(addr r, a), stop, tr, a.status, phase,
+                         alloc = allocatorFor(a.dst))
   emit(sErr, r.prog.finish())
   if fin.isErr:
-    # A setback before the copy: nothing was written. A stop inside the session
-    # (at the pin read, a lock wait) is the pre-copy stop.
+    # A setback before the copy: nothing was written, and `phase` still says so.
+    # A stop inside the session (a pin read, a lock wait, between its steps) is
+    # the pre-copy stop.
     if fin.error.kind == sbStopped: return stoppedBeforeCopy(a.dst, false)
     var failure = fin.error
     if failure.kind == sbFailed: failure.err = withWriteHint(failure.err, true, true)
     return report(failure, rDst, ops)
+  phase = phAfterCopy
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
   if f.updateFailed.isSome and a.status != some(stNone):

@@ -91,7 +91,7 @@ proc realOpen(device: string): Result[Owned[WinFileHandle], Cause] =
                    FILE_SHARE_READ or FILE_SHARE_WRITE, OPEN_EXISTING, NO_FLAGS))
 
 proc realControl(h: WinFileHandle; code: VolumeControl; stop: StopSignal): Called[void] =
-  call(h, code, stop)
+  cancellable(stop, call(h, code, stop))
 
 proc realWait(ms: int; stop: StopSignal): bool =
   if stop.stopped: return true

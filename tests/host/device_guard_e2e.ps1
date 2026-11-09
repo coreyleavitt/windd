@@ -18,8 +18,11 @@
 #
 # Vectors, in order:
 #   * The real system disk (Get-Disk IsSystem) as disk:N, \\.\PhysicalDriveN and
-#     \\.\GLOBALROOT<its DOS device>: exit 1, the guard's words, a `probe role=dst`
-#     line with devnum=N, no prompt, no `open role=dst`, no `lock`. Twice: as a
+#     \\.\GLOBALROOT<its DOS device>, and its boot volume as vol:C, \\.\C: and
+#     \\?\Volume{GUID} (the guard judges a volume's whole disk, and a volume's
+#     probe line carries its disk's number): exit 1, the guard's words, a
+#     `probe role=dst` line with devnum=N, no prompt, no `open role=dst`, no
+#     `lock`. Twice: as a
 #     user would run it (the source, trace, cwd and windd.exe where they are;
 #     when any of them is on the system disk the guard's first word is the place
 #     refusal, which it ranks ahead of the verdict), and with all four moved onto
@@ -388,6 +391,23 @@ try {
     $dos = Get-DosDevice $ns
     Write-Host "system disk: PhysicalDrive$ns is $dos (Get-Disk IsSystem)"
     $spellings = [ordered]@{ "disk:$ns" = "disk:$ns"; "\\.\PhysicalDrive$ns" = "\\.\PhysicalDrive$ns"; "\\.\GLOBALROOT$dos" = "\\.\GLOBALROOT$dos" }
+
+    # The boot volume's spellings (the Identity section: a volume spelling meets
+    # the same guard, over its whole disk): its letter as vol:C and \\.\C:, and
+    # its GUID path without the trailing backslash (with it the open is the root
+    # directory, not the volume).
+    $bootLetter = $env:SystemDrive.TrimEnd(':')
+    $bootVol = Get-Volume -DriveLetter $bootLetter -ErrorAction SilentlyContinue
+    $bootPart = @(Get-Partition -DiskNumber $ns | Where-Object { "$($_.DriveLetter)" -eq $bootLetter })
+    if ($bootPart.Count -eq 1 -and $bootVol -and $bootVol.Path) {
+      $guid = $bootVol.Path.TrimEnd('\')
+      Write-Host "boot volume: ${bootLetter}: is $guid on disk $ns"
+      $spellings["vol:$bootLetter"] = "vol:$bootLetter"
+      $spellings["\\.\${bootLetter}:"] = "\\.\${bootLetter}:"
+      $spellings[$guid] = $guid
+    } else {
+      Skip 'system volume vectors' "the boot volume $env:SystemDrive is not a lettered partition of disk $ns"
+    }
 
     # As a user runs it: whatever the guard says first. When the source, the
     # trace, the cwd or the exe is on the system disk that is the place refusal

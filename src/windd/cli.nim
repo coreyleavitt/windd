@@ -313,7 +313,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
     var failure = fin.error
     if failure.kind == sbFailed: failure.err = withWriteHint(failure.err, true, true)
     return report(failure, rDst, ops)
-  # An ok session set `phase` to phAfterCopy itself, the moment the copy returned.
+  # An ok session set `phase` to phAfterDeviceCopy itself, the moment the copy returned.
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
   if f.updateFailed.isSome and a.status != some(stNone):

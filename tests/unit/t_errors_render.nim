@@ -32,6 +32,10 @@ suite "the internal error":
     check internalErrorMessage("boom", phAfterCopy) ==
       "windd: internal error after the copy: boom; the copy loop had finished, " &
       "the final flush or the summary did not"
+    check internalErrorMessage("boom", phAfterDeviceCopy) ==
+      "windd: internal error after the copy: boom; the copy loop had finished, but " &
+      "the flush, the partition-table update or the unlock may not have run: " &
+      "replug the device (or detach and reattach it) before using it"
 
 suite "rendering":
   test "a read names the operation, the endpoint, the offset and the code":

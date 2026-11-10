@@ -448,17 +448,19 @@ suite "the device write session":
       discard run()
     check lastPhase == phDuringCopy
 
-  test "a Defect in the flush reads as after the copy":
+  test "a Defect in the flush reads as after a device copy, in the device's words":
     sc.flushDefect = true
     expect AssertionDefect:
       discard run()
-    check lastPhase == phAfterCopy
+    check lastPhase == phAfterDeviceCopy
+    check "replug the device" in internalErrorMessage("boom", lastPhase)
 
-  test "a Defect in the update reads as after the copy":
+  test "a Defect in the update reads as after a device copy, in the device's words":
     sc.updateDefect = true
     expect AssertionDefect:
       discard run()
-    check lastPhase == phAfterCopy
+    check lastPhase == phAfterDeviceCopy
+    check "replug the device" in internalErrorMessage("boom", lastPhase)
 
   test "volumes changed: refused with its own words, released, nothing flushed or updated":
     sc.volumesNow = @[volA, volB]

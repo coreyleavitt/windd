@@ -136,6 +136,7 @@ type
     phBeforeCopy    ## a copy, before its first transfer: an open may have created the target
     phDuringCopy    ## inside the engine
     phAfterCopy     ## the engine returned; the final flush and the summary are still ahead
+    phAfterDeviceCopy ## a device write's engine returned; its flush, its partition-table update and its unlock are still ahead
 
 func internalErrorMessage*(msg: string; phase: Phase): string =
   ## What exit 6 prints: the Defect's own text and what it means for the target.
@@ -151,6 +152,11 @@ func internalErrorMessage*(msg: string; phase: Phase): string =
   of phAfterCopy:
     "windd: internal error after the copy: " & msg &
       "; the copy loop had finished, the final flush or the summary did not"
+  of phAfterDeviceCopy:
+    "windd: internal error after the copy: " & msg &
+      "; the copy loop had finished, but the flush, the partition-table update or " &
+      "the unlock may not have run: replug the device (or detach and reattach it) " &
+      "before using it"
 
 func failureClass*(e: WinddError): ExitClass =
   ## The class of an error value, a function of the value alone. An error before

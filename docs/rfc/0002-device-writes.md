@@ -497,8 +497,9 @@ a tool that can wipe disks owes its user.
      first write: exit 1, `wTargetChanged`, no `lock` line, and the other
      disk's bytes unchanged.
    - **Gates:** s2a in the container (every combination of the guard's
-     inputs) and s12 on the host (the real system disk by every spelling,
-     and the race). The container has no physical disk, so the guard is
+     inputs) and s12 on the host (the system disk by six spellings: `disk:N`,
+     `\\.\PhysicalDriveN`, `\\.\GLOBALROOT<DOS device>`, `vol:C`, `\\.\C:`
+     and `\\?\Volume{GUID}`; and the race). The container has no physical disk, so the guard is
      never reached through the exe there.
 
 ## Definition of done
@@ -567,7 +568,7 @@ guard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: Source
 answer*(c: Clearance; yes: bool; typed: Option[string]):
        Result[Confirmed, Refusal]                                        # s5
 # openplan.nim (pure)
-deviceWritePlan*(c: Confirmed): OpenPlan                                 # s8a
+deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan         # s8a
 # devicewrite.nim (I/O)
 writeSession*(c: Confirmed; spelling: string; writeThrough: bool;
               req: PlanRequest; src: Ended[rSrc]; ...):
@@ -595,8 +596,9 @@ and the write handle.
   them.
 - **Inventory against probe:** the guard compares the inventory row's pin
   with the probe's (s9b). The two are joined by device number.
-- **Probe against write handle:** the session re-reads the pin on the write
-  handle (s8b).
+- **Probe against write handle:** for a disk target the session re-reads
+  the pin on the write handle (s8b). A volume target reads its extent on the
+  write handle, and the disk's pin through a zero-access open by number.
 - **Once the locks are held:** the volume set is enumerated again by the
   write handle's device number. It must name the same GUID set
   (`wVolumesChanged`).
@@ -712,13 +714,15 @@ and a zstd frame's size is optional) cannot be checked up front.
 
 ### Confirmation
 
-The prompt shows the disk exactly as `windd list` does, with its volumes,
-then `Type <token> to write disk N:`.
+The prompt shows the disk as `windd list` does, with its volumes, then
+`Type <token> to write disk N:`. Its GUARD cell always says `ok`, and its
+default width is 80 columns where `windd list` uses 120.
 
 - **The token (d3):** cut from the SERIAL cell as printed, or the SIZE cell
   when the serial is `-`. The user only repeats what is shown.
 - **A Ctrl+C at the prompt** exits 4.
-- **`--yes`** skips the prompt but prints the same block to stderr.
+- **`--yes`** skips the prompt but prints the same block to stderr, unless
+  `status=none`.
 
 ### Contention
 
@@ -795,9 +799,11 @@ and contention is s14.
 
 Host E2E reuses RFC-0001's VHD fixture:
 
-- `New-FixedVhd` (Storage cmdlets, NTFS, a letter);
+- `New-FixedVhd` (a raw fixed VHD) or `New-FormattedVhd` (Storage cmdlets,
+  NTFS, a letter);
 - `Mount-TestVhd -ReadWrite`, then `Set-FixtureWritable` (device_write_e2e.ps1),
-  which clears the read-only fact and polls until the disk is writable;
+  which checks the disk's identity, clears the offline and read-only flags,
+  and checks again, without polling;
 - `Test-VhdDiskIdentity`, before anything is written.
 
 The image is a second formatted VHD's bytes, so the write carries a real

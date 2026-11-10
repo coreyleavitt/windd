@@ -3,9 +3,11 @@
 # (to attach the fixtures and to start the demoted process) and bin\windd.exe
 # (dev.ps1 build).
 #
-# Fixtures, both fixed VHDs attached read-only, detached in `finally`:
+# Fixtures, fixed VHDs detached in `finally`; the first two attached read-only:
 #   raw        5 MiB, no partition table
 #   formatted  64 MiB, one NTFS volume with a drive letter
+#   writable   5 MiB, no partition table, attached read-write, online and
+#              writable: the one disk whose GUARD cell is 'fixed' (s29)
 # `windd list` runs through Invoke-Demoted (the token ci_probe selected: UAC
 # linked, SAFER, or a standard local user), which is first proven not to carry
 # the high integrity label. The listing must show each fixture's disk:N with
@@ -21,6 +23,9 @@
 #   * a wrong or dropped BUS/REM/LOG/PHYS/MAXXFER cell in win32inventory.nim
 #     or the renderer (for example logical and physical sector swapped, bus
 #     not mapped, maxTransfer left 0): the matching column vector goes red.
+#   * windd list judging with GuardFlags(allowFixed: true) (cli.nim, aList):
+#     the writable fixture's GUARD reads ok, and its 'fixed' vector goes red
+#     (mutation branch mut/s29-fixed).
 #   * diskExtents returning no extents or the wrong disk: the vol:C and
 #     fixture-volume placement vectors go red (the volume lands in the
 #     "not mapped" section or under another disk).
@@ -131,6 +136,20 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-list-' + [guid]::NewGuid().T
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
 $rawVhd = Join-Path $tmp 'raw.vhd'
 $fmtVhd = Join-Path $tmp 'fmt.vhd'
+$rwVhd = Join-Path $tmp 'rw.vhd'
+
+# Online and writable, or the guard's verdict is offline/read-only, which it
+# ranks ahead of fixed. The identity is checked before and after (as in
+# device_guard_e2e).
+function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
+  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
+  $d = Get-Disk -Number $Number
+  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
+  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
+  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
+  $d = Get-Disk -Number $Number
+  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
+}
 
 try {
   # ---------------- fixtures ----------------
@@ -169,6 +188,20 @@ try {
     $volSpell = 'vol:' + $mf.Volume.Path.TrimEnd('\').Substring('\\?\Volume'.Length)
   }
   Write-Host "formatted fixture: PhysicalDrive$fmtN, $fmtBytes bytes, $volSpell, partition offset $($fmt.PartitionOffset) size $($fmt.PartitionSize)"
+
+  # The writable fixture: read-write, then online and writable. Nothing in the
+  # verdict outranks 'fixed' for it: it is not read-only or offline, hosts no
+  # role, has no volume and is no pool member; FileVirt is neither removable nor
+  # USB or SD. So guard.nim's verdict ends at gkFixed, whose word is 'fixed'.
+  $rwBytes = 5MB
+  $rwPayload = New-Object byte[] $rwBytes
+  [Random]::new(2929).NextBytes($rwPayload)
+  $rwPayload[510] = 0; $rwPayload[511] = 0
+  New-FixedVhd -Path $rwVhd -Payload $rwPayload | Out-Null
+  $rw = Mount-TestVhd -Path $rwVhd -ReadWrite
+  $rwN = $rw.Number
+  Set-FixtureWritable -Path $rwVhd -Number $rwN -SizeBytes $rwBytes
+  Write-Host "writable fixture: PhysicalDrive$rwN, $rwBytes bytes"
 
   # ---------------- the demoted run ----------------
   $who = Invoke-Demoted -FilePath 'whoami.exe' -ArgumentList '/groups'
@@ -286,6 +319,16 @@ try {
     Vector "$($fx.Tag) fixture: disk:$($fx.N) GUARD is $want (disk attributes 0x$($at.Attributes.ToString('X')): offline=$($at.Offline) read-only=$($at.ReadOnly); Get-Disk IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
       ($null -ne $gc -and $gc.Guard -eq $want) ($grow | ForEach-Object Line)
   }
+  # A writable fixed disk hosting no role is 'fixed': the one cell where list's
+  # GuardFlags() (no --allow-fixed) shows. A list that passed allowFixed would
+  # print ok here.
+  $at = Get-DiskAttributes $rwN
+  $gd = Get-Disk -Number $rwN
+  Vector "writable fixture: disk:$rwN hosts no role, is online and writable (attributes 0x$($at.Attributes.ToString('X')); IsOffline=$($gd.IsOffline) IsReadOnly=$($gd.IsReadOnly))" `
+    (@(Get-HostedRoles $rwN).Count -eq 0 -and -not $at.Offline -and -not $at.ReadOnly -and -not $gd.IsOffline -and -not $gd.IsReadOnly)
+  $wrow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $rwN })
+  $wc = if ($wrow.Count -eq 1) { Get-DiskColumns $wrow[0].Line } else { $null }
+  Vector "writable fixture: disk:$rwN GUARD is fixed" ($null -ne $wc -and $wc.Guard -eq 'fixed') ($wrow | ForEach-Object Line)
   # The expected word is the first role the disk hosts, in guard.nim's order.
   $roleDiskCount = 0
   foreach ($sd in @(Get-Disk | Sort-Object Number)) {
@@ -315,7 +358,7 @@ try {
   $failures++
 } finally {
   try { Remove-DemotionUser } catch { Write-Host "warning: Remove-DemotionUser: $($_.Exception.Message)" }
-  foreach ($v in @($rawVhd, $fmtVhd)) {
+  foreach ($v in @($rawVhd, $fmtVhd, $rwVhd)) {
     try { Dismount-TestVhd -Path $v } catch { Write-Host "warning: could not detach ${v}: $($_.Exception.Message)" }
   }
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

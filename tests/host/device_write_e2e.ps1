@@ -316,6 +316,19 @@ try {
     ($probeOk -and (Get-TraceLine $r 'open role=dst').Count -eq 0 -and (Get-TraceLine $r 'lock ').Count -eq 0) "trace=$($r.Trace -join ' | ')"
   Vector 'without --allow-fixed: the disk is unchanged' ((Get-Hash (Read-PhysicalDisk $n $rawBytes)) -eq $payloadHash)
 
+  # RFC-0002 s25: an image larger than the target, its length known (a file), is
+  # refused before the prompt: exit 1 with the planner's size words, no prompt
+  # block, nothing opened for write. No --yes and no console: had the prompt run,
+  # the refusal would have been the no-terminal one, after the prompt block.
+  $bigPath = Join-Path $tmp 'image_big.bin'
+  $big = New-RandomImage $bigPath 2003 ($rawBytes + 1MB)
+  $r = Invoke-Windd 'image larger than the target' @("if=$bigPath", "of=disk:$n", '--allow-fixed')
+  Vector 'image larger than the target: refused before the prompt' `
+    ($r.Code -eq 1 -and $r.Output -match 'the write needs \d+ bytes of the target but it holds \d+' -and
+     $null -eq (Get-PromptToken $r.Output) -and $r.Output -notmatch 'Type .* to write' -and
+     (Get-TraceLine $r 'open role=dst').Count -eq 0) "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  Vector 'image larger than the target: the disk is unchanged' ((Get-Hash (Read-PhysicalDisk $n $rawBytes)) -eq $payloadHash)
+
   # A wrong token, typed at the real prompt through ptyrun.
   Assert-VhdDisk -Path $rawVhd -DiskNumber $n -SizeBytes $rawBytes
   $r = Invoke-WinddPty 'wrong token' 'wrong' @("if=$img1Path", "of=disk:$n", '--allow-fixed')

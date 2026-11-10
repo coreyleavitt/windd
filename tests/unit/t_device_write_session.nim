@@ -6,8 +6,8 @@
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, lockplan,
-              openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
+import windd/[cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, lockplan,
+              openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
 import ../support/[confirmed, memendpoint, scratch, teststop]
 
@@ -768,3 +768,81 @@ suite "fail at step k":
       if problems.len > 0:
         echo row.name, ": ", problems.join(", "), "\n  log: ", log.join(" | ")
       check problems.len == 0
+
+suite "an image too big for the target is refused before the prompt (RFC-0002 s25)":
+  ## The pre-prompt phase (cli.confirmCleared) over the confirmed disk (64 MiB),
+  ## with the console stood in for: a counter for each thing it may do there.
+  let diskSize = 64 * 1024 * 1024
+  var shown, reads: int
+  proc showIt(text: string) {.raises: [].} = inc shown
+  proc readToken(stop: StopSignal): Answer[Option[string]] {.raises: [].} =
+    inc reads
+    ok(some("never"))
+  proc readNothing(stop: StopSignal): Answer[Option[string]] {.raises: [].} =
+    inc reads
+    ok(none(string))
+  let io = PromptIo(show: showIt, read: readToken)
+  let noConsole = PromptIo(show: showIt, read: readNothing)
+
+  proc srcOf(length: Extent): EndpointInfo =
+    EndpointInfo(geo: Geometry(length: length, unit: Unit(512), maxTransfer: boundedBytes(1 shl 20)),
+                 caps: {cRead})
+
+  proc operandsFor(extra: openArray[string]): CopyOperands =
+    let parsed = parse(@["if=img.bin", "of=disk:3"] & @extra)
+    doAssert parsed.isOk
+    parsed.get.copy
+
+  proc ask(a: CopyOperands; src: EndpointInfo; io: PromptIo): Result[Confirmed, Reported] =
+    shown = 0
+    reads = 0
+    let nobody = newTestStop().sig
+    confirmCleared(confirmedDisk(3).clearance, a, toPlanRequest(a), src,
+                   spelled(a.src, a.dst), nobody, io)
+
+  test "a known-length source larger than the disk: exit 1, no prompt, no token read":
+    let a = operandsFor(["bs=512"])
+    let r = ask(a, srcOf(knownExtent(diskSize + 512)), io)
+    check r.isErr
+    check shown == 0 and reads == 0
+    if r.isErr: check int(r.error) == exitCode(ecUsage)
+
+  test "--yes refuses the same way: no prompt block under --yes either":
+    let a = operandsFor(["bs=512", "--yes"])
+    let r = ask(a, srcOf(knownExtent(diskSize + 512)), io)
+    check r.isErr
+    check shown == 0 and reads == 0
+    if r.isErr: check int(r.error) == exitCode(ecUsage)
+
+  test "no console: the size refusal comes first, not the no-terminal one":
+    let a = operandsFor(["bs=512"])
+    let r = ask(a, srcOf(knownExtent(diskSize + 512)), noConsole)
+    check r.isErr
+    check shown == 0 and reads == 0
+    if r.isErr: check int(r.error) == exitCode(ecUsage)
+
+  test "seek= counts: an image that fits at zero is refused at an offset past the room":
+    let a = operandsFor(["bs=512", "seek=" & $(diskSize div 512 - 1)])
+    let r = ask(a, srcOf(knownExtent(1024)), io)
+    check r.isErr and shown == 0 and reads == 0
+
+  test "an image that fits is prompted for as before":
+    let a = operandsFor(["bs=512"])
+    let r = ask(a, srcOf(knownExtent(diskSize)), io)
+    check shown == 1 and reads == 1
+    check r.isErr          # the read answer "never" is not the token: the confirmation's refusal
+
+  test "a source of unknown length keeps today's behaviour: prompted, the size left to step 3":
+    let a = operandsFor(["bs=512", "count=" & $(diskSize div 512 + 1)])
+    let r = ask(a, srcOf(Extent(kind: bkOpen)), io)
+    check shown == 1 and reads == 1
+
+  test "the pure check names the planner's words and holds nothing else":
+    let c = confirmedDisk(3).clearance
+    let req = toPlanRequest(operandsFor(["bs=512"]))
+    let big = sizeCheck(c, req, srcOf(knownExtent(diskSize + 512)))
+    check big.isErr
+    if big.isErr:
+      check render(big.error, spelled("img.bin", "disk:3")) ==
+        "the write needs " & $(diskSize + 512) & " bytes of the target but it holds " & $diskSize
+    check sizeCheck(c, req, srcOf(knownExtent(diskSize))).isOk

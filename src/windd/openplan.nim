@@ -9,7 +9,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, guard, identity, inventory, openinfo, probetypes, refusal, win32types
+import errors, guard, identity, inventory, openinfo, plan, probetypes, refusal, win32types
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -336,3 +336,21 @@ func afterInfo*(plan: OpenPlan; identity: Identity): Verdict =
       if sameFile(identity.file, plan.expect.id): Verdict(kind: vAccept)
       else: Verdict(kind: vChanged)
     of idNotApplicable, idUnverifiable: Verdict(kind: vChanged)
+
+func sizeCheck*(c: Clearance; req: PlanRequest; src: EndpointInfo): Result[void, Refusal] =
+  ## The refusal `plan` will make at session step 3, asked before the prompt
+  ## (RFC-0002 Phase order: nobody types a token for a copy that is then
+  ## refused). It is `plan` itself, over the target as the clearance knows it:
+  ## the volume's extent length for a volume target, else the pinned disk size,
+  ## at the disk's logical sector (512 when it did not say, which can only
+  ## under-refuse). A source of unknown length (a stream) is not checked here:
+  ## ok, and step 3 stays the check, and the backstop for a target that changed.
+  if src.geo.length.kind != bkBytes: return ok()
+  let size = if c.extent.isSome: c.extent.get.len else: c.pin.size
+  let unit = if c.disk.logicalSector.isSome: c.disk.logicalSector.get else: Unit(512)
+  let dst = EndpointInfo(geo: Geometry(length: knownExtent(size), unit: unit,
+                                       maxTransfer: TransferLimit(kind: bkOpen)),
+                         caps: {cRead, cWrite})
+  let planned = plan(req, src, dst)
+  if planned.isErr: return err(planned.error)
+  ok()

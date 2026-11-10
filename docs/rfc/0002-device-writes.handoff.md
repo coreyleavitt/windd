@@ -1,20 +1,17 @@
 # RFC-0002 safe device writes — handoff
 
-- **Stage:** 3.5 wiring audit, third run (2026-11-10, at 51afa4c; two lenses on Opus, because Fable was rate-limited): write path, guards and claims.
-  - Verdict: both load-bearing properties are live, and s21-s24 are complete as built.
-  - Not complete: six gap slices s25-s30 were added, so the stage goes back to 3 (tdd). wiring stays unproven.
-  - **Round:** architect rounds 1 and 2 closed (011c889, state ready)
+- **Stage:** 3 (tdd), grinding the third audit's gap slices s25-s30. The audit's verdict is recorded below, and wiring stays unproven.
+  - **Round:** architect rounds 1 and 2 closed (011c889)
 - **Slices:** the fence is the ledger. Order: s0a, s1a, s1b, s3a, s3b, s2a, s2b, s4, s5, s6, s7a, s7b, s8a, s8b, s9a, s9b, s9c, s9d, s10a, s10, s11, s12, s13a, s13b, s14; s0b, s0c, s0d off the critical path after s0a.
 - **Progress:** All 29 slices done and certified (2026-11-08). Proven on the host by host.yml run 42485021051 (green, at 858645d): every one of the 14 host scripts, including device_contention_e2e (s14, disk and volume targets) and dd_differential (s0c). Earlier runs: 42465223482 (green, at f4ad900) proved s10, s11, s12, s13a, s2c; 42451899339, 42455054794, 42461165073, 42463345267 found the t_endpoints devnum=none case, the $Exe shadowing, the post-mount readback, the GUARD oracle, the mid-copy words and a 20 min container step limit (now 35); 42469943517 found the volume target opened FILE_SHARE_READ hit a sharing violation before the lock (fixed f1e6966: shared read and write, the lock is the exclusion) and a whole-disk hash that is no oracle on a mounted volume (8d461ff); 42476704468 passed s14 but timed out device_guard_e2e's second-writer copy (64 MiB at 512 B took 157-243 s; now 16 MiB, 51 s, 858645d). s0b and s0c found no product bug; s0d (Z3) dropped, see its Facts bullet. No open forks on 0002. RFC-0008 (platform adapter, seed, 426ab2a) has two forks for Corey, proof-shape and start-gate. Mutation rows for s11/s12 remain unmeasured (they need an elevated throwaway branch). Wiring-audit gaps: s15, s16, s17 done (container); s18 awaits its first host.yml run; s20 done; s18 green on host.yml 42661942545; s19 done: every Mutation-table row KILLED. 11 rows on mutation.yml runs 42666475747-42667264698, at 069b0f2 plus one mutation each; 2 s13a rows by t_device_write_session in the container. The mut/* branches are deleted. 35 of 35 done; the second wiring audit added s21-s24, so 35 of 39; s24 done since, 36 of 39; s21 and s22 done since, 38 of 39; s23 done since: 39 of 39. host.yml run 42688057362 at e01e52d is green on every script, and the row-2 mutation re-run 42688166401 is KILLED. Third audit (2026-11-10) added s25-s30: 39 of 45.
-- **Resume:** `/loop implement the next unimplemented RFC-0002 slice with /tdd, following the standing rules; after each slice report one progress line; stop when every slice is implemented`.
-  - Slices: s25-s30. s26 and s27 are container-only. s25 is container plus one host vector. s28 and s29 need host.yml plus mutation.yml runs. s30 is text.
+- **Resume:** grinding s25-s30 (2026-11-10). The header state is in-progress again.
+  - In flight: four sonnet worktree agents for s25, s26, s27 and s28. Merge each branch as it returns, then certify main and push.
+  - s29 and s30 start after s28 merges, because they touch the same scripts.
+  - s28 also leaves a local branch mut/s28-boot: push it and run `gh workflow run mutation.yml --ref mut/s28-boot -f script=device_guard_e2e`; it must come back KILLED.
+  - s29 needs its own mutation.yml run. s25, s28 and s29 need a host.yml run.
+  - The agents leave all RFC text edits to the control loop: the exit-table Defect row (s27), the Phase order point (s25), the Mutation-table rows (s26, s28, s29) and s30's list.
   - Then re-run `/wiring-audit docs/rfc/0002-device-writes.md`, then `/code-review`.
   - Re-read this file and MEMORY.md first.
-  1. Certify main and push it.
-  2. Dispatch host.yml. s23's ESP vectors, its boot= vector and list_e2e's role GUARD vector must be green.
-  3. Re-run Mutation row 2: cherry-pick commit 4b331e3 (the guard call removed) onto the new main as mut/s12-guard, push, and run `gh workflow run mutation.yml --ref mut/s12-guard -f script=device_guard_e2e`. The volume spellings' no-prompt vectors must now go red. Record the run id in row 2 and delete the branch.
-  4. Set s21, s22 and s23 done.
-  5. Re-run `/wiring-audit docs/rfc/0002-device-writes.md`, then `/code-review`.
 Re-read this file and MEMORY.md first.
 - **Open forks:** none. Decisions d1 (guard policy), d2 (holder naming), d3 (confirm token) are settled; do not reopen. Not a fork but awaiting Corey: an up-front elevation check with a hint to use Windows sudo in inline mode, offered as a slice after the review.
 

@@ -29,7 +29,7 @@ proc report(s: Setback; role: Role; ops: Spellings; note = ""): int =
   of sbFailed: complain(s.err, ops[role], note)
   exitCode(classOf(s))
 
-type Reported = distinct int
+type Reported* = distinct int
   ## An exit code whose message has already been printed: the failure side of
   ## the pre-copy phase, so a code that still has to be reported cannot be
   ## mistaken for one that has.
@@ -242,8 +242,37 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
 
 # ---- a disk or volume target (RFC-0002 s9c, s13a) -----------------------------
 
+type PromptIo* = object
+  ## The two things the prompt phase does at the console, so a test can stand in:
+  ## print the prompt block, and read the answer (one blocking call).
+  show*: proc (text: string) {.raises: [].}
+  read*: proc (stop: StopSignal): Answer[Option[string]] {.raises: [].}
+
+proc confirmCleared*(c: Clearance; a: CopyOperands; req: PlanRequest; src: EndpointInfo;
+                     ops: Spellings; stop: StopSignal; io: PromptIo): Result[Confirmed, Reported] =
+  ## Phase 6 of RFC-0002, the confirmation, over a cleared target. An image the
+  ## target cannot hold is refused first, whenever the source length is known
+  ## (`sizeCheck`, the planner's own refusal, same words and exit as session step
+  ## 3, which stays as the race backstop): no prompt is shown and no token is
+  ## read, under --yes or with no console alike.
+  let big = sizeCheck(c, req, src)
+  if big.isErr: return err(halt(report(Setback(kind: sbRefused, refusal: big.error), rDst, ops)))
+  # The prompt block: shown when asking, and under --yes unless status=none.
+  # The answer is read as one blocking call: a press at the prompt is exit 4.
+  var typed = none(string)
+  if a.yes:
+    if promptToStderr(a.yes, a.status): io.show(promptText(c, consoleWidthOr(sErr, 80)))
+  else:
+    io.show(promptText(c, consoleWidthOr(sErr, 80)))
+    let read = blockingStep(stop, a.dst, io.read(stop))
+    if read.isErr: return err(halt(stoppedBeforeCopy(a.dst, false)))
+    typed = read.get
+  let confirmed = answer(c, a.yes, typed)
+  if confirmed.isErr: return err(halt(usageFail(render(confirmed.error, ops))))
+  ok(confirmed.get)
+
 proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended[rSrc];
-                   tr: Tracer; stop: StopSignal): Result[Confirmed, Reported] =
+                   req: PlanRequest; tr: Tracer; stop: StopSignal): Result[Confirmed, Reported] =
   ## Phases 4 to 6 of RFC-0002: the inventory and the system facts, read once;
   ## the guard over the probed target (the whole disk, for a volume too) and
   ## where this run's handles live; the confirmation. Nothing here opens the
@@ -262,21 +291,8 @@ proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended
   let cleared = guardTarget(probed, inv.get.disks, inv.get.unmapped, places, sys,
                             GuardFlags(allowFixed: a.allowFixed), kind)
   if cleared.isErr: return err(halt(usageFail(render(cleared.error, ops))))
-  let c = cleared.get
-
-  # The prompt block: shown when asking, and under --yes unless status=none.
-  # The answer is read as one blocking call: a press at the prompt is exit 4.
-  var typed = none(string)
-  if a.yes:
-    if promptToStderr(a.yes, a.status): emit(sErr, promptText(c, consoleWidthOr(sErr, 80)))
-  else:
-    emit(sErr, promptText(c, consoleWidthOr(sErr, 80)))
-    let read = blockingStep(stop, a.dst, readAnswer(stop))
-    if read.isErr: return err(halt(stoppedBeforeCopy(a.dst, false)))
-    typed = read.get
-  let confirmed = answer(c, a.yes, typed)
-  if confirmed.isErr: return err(halt(usageFail(render(confirmed.error, ops))))
-  ok(confirmed.get)
+  confirmCleared(cleared.get, a, req, src.endpoint.info, ops, stop,
+                 PromptIo(show: proc (text: string) = emit(sErr, text), read: readAnswer))
 
 proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc];
                  req: PlanRequest; pol: CopyPolicy; tr: Tracer; stop: StopSignal;
@@ -290,7 +306,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   let ops = spelled(a.src, a.dst)
   if pol.disposition == tdCreateNew:
     return usageFail("conv=excl: the target exists (a device cannot be created): " & a.dst)
-  let confirmed = confirmDevice(a, probed, kind, srcEnd, tr, stop)
+  let confirmed = confirmDevice(a, probed, kind, srcEnd, req, tr, stop)
   if confirmed.isErr: return int(confirmed.error)
   if stop.stopped: return stoppedBeforeCopy(a.dst, false)
   let src = srcEnd.endpoint

@@ -529,11 +529,15 @@ A green suite alone is not done. `wiring` moves to `proven` only through
 3. Open the source, and find where it lives (s3b).
 4. Read the inventory and SystemFacts.
 5. **Guard**, which includes the self-destruct check.
-6. **Confirmation.**
+6. **Confirmation.** When the source length is known, the size refusal
+   runs first (openplan.sizeCheck, which is plan() against the clearance's
+   disk or volume size, the source length and `seek=`). A refused copy shows
+   no prompt and reads no token, also under `--yes` and with no console.
 7. Write-open: a disk shares read only, a volume shares read and write
    (see Sharing).
 8. Check the pin on the write handle.
-9. **Plan**, with the size refusal.
+9. **Plan**, with the size refusal again: the backstop for a target that
+   changed, and the only size check for a source of unknown length (a stream).
 10. **Lock and dismount** the volume set.
 11. Re-check the volume set by the write handle's device number.
 12. Copy.
@@ -546,7 +550,10 @@ A green suite alone is not done. `wiring` moves to `proven` only through
 The order rests on four points:
 
 - **Nothing disruptive before the confirmation.** Nobody types a token for a
-  copy that is then refused.
+  copy the size check would refuse, when the source length is known (s25:
+  device_write_e2e's 'image larger than the target: refused before the
+  prompt' and 'the disk is unchanged'). A stream source is refused only at
+  step 9, after the token.
 - **A write-open with nothing written is harmless.** Opening
   `PhysicalDriveN` for write with `FILE_SHARE_READ` succeeds while volumes
   are mounted: the volume stack holds no file objects on the disk. The

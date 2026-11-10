@@ -4,11 +4,11 @@
 ## which fails for whatever reason the container's file system gives, and the test
 ## asserts the class and the volume's name, never the cause. The success path is s11's.
 
-import std/[os, sequtils, strutils, tables, unittest]
+import std/[atomics, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[devquery, errors, inventory, lockplan, setback, stop, trace, wide, win32, win32error,
+import windd/[devquery, errors, interrupt, inventory, lockplan, setback, stop, trace, wide, win32, win32error,
               win32lock, win32own, wincodes]
-import ../support/[scratch, teststop]
+import ../support/[press, scratch, teststop]
 
 {.push raises: [].}  # the fakes only; the suites below may raise
 
@@ -226,6 +226,15 @@ suite "win32lock through the port":
     check exitCode(failureClass(e)) == 2
     check lines(run.events)[^1] == "unlock vol=" & volA
 
+  test "a stop already up opens nothing: exit 4, no call at all":
+    let up = newTestStop()
+    trigger(up)
+    let run = lockSet(setOf(volA, volB), up.sig, fakePort)
+    check run.held.isErr
+    check run.held.error.kind == sbStopped
+    check classOf(run.held.error) == ecStopped
+    check log.len == 0
+
   test "a stop answered by the lock call is exit 4, with no more calls":
     stopOnControl = "lock:" & devA
     let run = lockSet(setOf(volA, volB), noStop(), fakePort)
@@ -270,3 +279,69 @@ suite "win32lock against the container's own volume":
       check e.op == opLock
       check exitCode(failureClass(e)) == 2
       check guid in $e
+
+var openReturned: Atomic[bool]
+
+proc watchdog(h: WinFileHandle) {.thread.} =
+  ## Without the region nothing cancels the open: after the bound, closing the
+  ## holder lets it through, so the test fails on its assert instead of waiting
+  ## out the suite's 300 s.
+  var waited = 0
+  while waited < 8000 and not openReturned.load():
+    sleep(20)
+    waited += 20
+  discard closeHandle(h)
+
+suite "the real port's open is a cancellable region":
+  ## `realOpen` runs under `cancellable`: a press cancels a volume open that
+  ## blocks. The block is an oplock break: a handle holds a read-write-handle
+  ## oplock on a file, so another open of it waits for the holder to
+  ## acknowledge. The real handler is installed, the press comes on its own
+  ## thread, and the open must come back 995 with the stop up. Without the
+  ## region the handler never cancels and the open waits out the break (the
+  ## kernel's own timeout), then succeeds.
+  ##
+  ## `realControl` has no such block to drive: its codes are the three volume
+  ## controls, which a file handle refuses at once, so only a real volume
+  ## could hold one blocked, and the host tests own that.
+
+  test "a press releases an open blocked on an oplock break with 995, under the stop":
+    let dir = scratchDir("windd-s26", "f")
+    let path = dir / "blocked.bin"
+    writeFile(path, newString(4096))
+    let w = toWide(path)
+    let holder = createFile(unsafeAddr w[0], GENERIC_READ,
+                            FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED)
+    doAssert pointer(holder) != invalidHandleValue
+    var input: array[12, byte]
+    input[0] = 1                                   # StructureVersion
+    input[2] = 12                                  # StructureLength
+    input[4] = 7                                   # read, write and handle
+    input[8] = 1                                   # REQUEST_OPLOCK_INPUT_FLAG_REQUEST
+    var output: array[24, byte]
+    var n: DWORD
+    var ov = Overlapped()
+    doAssert deviceIoControl(holder, FSCTL_REQUEST_OPLOCK, addr input[0], 12, addr output[0],
+                             24, addr n, addr ov) == 0 and lastError() == errIoPending
+
+    let me = getCurrentProcess()
+    var dup: ThreadHandle
+    doAssert duplicateHandle(me, getCurrentThread(), me, addr dup, 0, 0,
+                             DUPLICATE_SAME_ACCESS) != 0
+    initInterrupt(dup)
+    let sig = stopSignal()
+    var p: Press
+    var dog: Thread[WinFileHandle]
+    createThread(dog, watchdog, holder)
+    pressAsync(addr p, CTRL_C_EVENT)
+    openReturned.store(false)
+    var opened = realPort.open(path, sig)
+    openReturned.store(true)
+    release(addr p)                                # interruptDone, join
+    joinThread(dog)                                # closes the holder, ending the request
+    check opened.isErr
+    if opened.isErr:
+      check opened.error.aborted
+      check sig.aborted(opened.error)
+      check sig.stopped

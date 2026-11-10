@@ -14,8 +14,9 @@
 
 import std/[atomics, importutils, os, unittest]
 import vendor/results
-import windd/[errors, stop, stopwait, wide, win32, win32io, win32own]
+import windd/[errors, stop, stopwait, wide, win32, win32own]
 import windd/interrupt {.all.}
+import ../support/press
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc ConnectNamedPipe(h: WinFileHandle; ov: pointer): int32 {.importc.}
@@ -35,28 +36,6 @@ const
     ## bound, and an absence cannot be proved, only watched. Used only after
     ## `awaitInCall` has shown the call is in flight.
 
-type
-  Press = object
-    kind: uint32
-    result: Atomic[int]     # -1 pending, 0 false, 1 true
-    done: EventHandle       # manual-reset, set when handleCtrl returned
-    thread: Thread[ptr Press]
-
-proc pressMain(p: ptr Press) {.thread.} =
-  p.result.store(if handleCtrl(p.kind): 1 else: 0)
-  discard setEvent(p.done)
-
-proc pressAsync(p: ptr Press; kind: uint32) =
-  p.kind = kind
-  p.result.store(-1)
-  p.done = createEventW(nil, 1, 0, nil)
-  createThread(p.thread, pressMain, p)
-
-proc release(p: ptr Press) =
-  ## Release a handler still waiting for the main thread, then join.
-  interruptDone()
-  joinThread(p.thread)
-  discard closeHandle(p.done)
 
 proc ownThreadHandle(): ThreadHandle =
   let me = getCurrentProcess()

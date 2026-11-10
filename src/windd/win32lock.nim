@@ -164,6 +164,11 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
         let vol = s.members[i].guidPath
         events.add TraceEvent(kind: teLock, lockVol: vol, lockDisk: s.disk, attempt: attempt)
         var outcome = locked()
+        if stop.stopped:
+          # None starts once the flag is up (interrupt.nim): not even the open.
+          setbackOut = Setback(kind: sbStopped)
+          finished = true
+          continue
         var opened = if on.lent: Result[Owned[WinFileHandle], Cause].ok(Owned[WinFileHandle]())
                      else: port.open(deviceName(vol), stop)
         if opened.isErr:

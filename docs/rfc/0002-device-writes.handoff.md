@@ -12,7 +12,6 @@
   - The agents leave all RFC text edits to the control loop: the exit-table Defect row (s27), the Phase order point (s25), the Mutation-table rows (s26, s28, s29) and s30's list.
   - Then re-run `/wiring-audit docs/rfc/0002-device-writes.md`, then `/code-review`.
   - Re-read this file and MEMORY.md first.
-Re-read this file and MEMORY.md first.
 - **Open forks:** none. Decisions d1 (guard policy), d2 (holder naming), d3 (confirm token) are settled; do not reopen. Not a fork but awaiting Corey: an up-front elevation check with a hint to use Windows sudo in inline mode, offered as a slice after the review.
 
 ## Grind method

@@ -78,7 +78,16 @@ function Get-ListRows([string] $text) {
 # The roles disk $Number hosts, in guard.nim's order, as the guard's words.
 # IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
 # firmware system partition's disk (the RFC's boot role); the pagefile is the
-# disk of each Win32_PageFileUsage drive. dump and host are not derived.
+# disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
+# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
+# absent or empty value is none; the path's volume is its drive letter's).
+# host is not derived: a runner is not booted from a VHD.
+function Get-DumpDisk {
+  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
+  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
+    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+  }
+}
 function Get-HostedRoles([int] $Number) {
   $d = Get-Disk -Number $Number
   if ($d.IsBoot) { 'system' }
@@ -89,6 +98,7 @@ function Get-HostedRoles([int] $Number) {
     }
   })
   if ($pf -contains $Number) { 'pagefile' }
+  if (@(Get-DumpDisk) -contains $Number) { 'dump' }
 }
 
 # The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER GUARD then the
@@ -277,13 +287,20 @@ try {
       ($null -ne $gc -and $gc.Guard -eq $want) ($grow | ForEach-Object Line)
   }
   # The expected word is the first role the disk hosts, in guard.nim's order.
+  $roleDiskCount = 0
   foreach ($sd in @(Get-Disk | Sort-Object Number)) {
     $roles = @(Get-HostedRoles $sd.Number)
     if ($roles.Count -eq 0) { continue }
+    $roleDiskCount++
     $srow = @($erows | Where-Object { $_.Kind -eq 'disk' -and $_.Disk -eq $sd.Number })
     $sc = if ($srow.Count -eq 1) { Get-DiskColumns $srow[0].Line } else { $null }
     Vector "role disk:$($sd.Number) (hosts $($roles -join ', ')) GUARD is $($roles[0])" `
       ($null -ne $sc -and $sc.Guard -eq $roles[0]) ($srow | ForEach-Object Line)
+  }
+  if ($roleDiskCount -eq 0) {
+    # The windows-2025 runner always has a system disk: there a miss is a failure.
+    if ($env:GITHUB_ACTIONS) { Vector 'role disk GUARD vectors ran' $false 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)' }
+    else { Write-Host 'skip role disk GUARD vectors (no disk hosts the system, boot or pagefile role)' }
   }
 
   # ---------------- the spellings are pasteable ----------------

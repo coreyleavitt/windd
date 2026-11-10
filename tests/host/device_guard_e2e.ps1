@@ -17,7 +17,9 @@
 #      the write handle for some 20 s.
 #
 # Vectors, in order:
-#   * The real system disk (Get-Disk IsSystem) as disk:N, \\.\PhysicalDriveN and
+#   * Every disk that hosts a role (the role-disk loop: Get-Disk IsBoot is the
+#     system role's disk, IsSystem the ESP's, the boot role's, plus the pagefile
+#     and dump disks) as disk:N, \\.\PhysicalDriveN and
 #     \\.\GLOBALROOT<its DOS device>, and its boot volume as vol:C, \\.\C: and
 #     \\?\Volume{GUID} (the guard judges a volume's whole disk, and a volume's
 #     probe line carries its disk's number): exit 1, the guard's words, a
@@ -26,7 +28,15 @@
 #     user would run it (the source, trace, cwd and windd.exe where they are;
 #     when any of them is on the system disk the guard's first word is the place
 #     refusal, which it ranks ahead of the verdict), and with all four moved onto
-#     F's volume, where the verdict itself is reached: `refused (system)`.
+#     F's volume, where the verdict itself is reached: `refused (<first role>)`
+#     and the exact roles phrase built from every role the disk hosts ("the
+#     system and boot volumes": the ESP shares disk 0 with C:).
+#   * The ESP vectors: its GUID path as a spelling, and the `system` trace line's
+#     boot= equal to its NT device. On GitHub Actions a missing role disk or ESP
+#     fails the run instead of skipping.
+#   * The dump role, through the exe: DedicatedDumpFile pointed at F's volume for
+#     the duration of the vector (restored, or removed when it was absent), then
+#     `refused (dump)` for disk:F and `GUARD dump` in `windd list`.
 #   * The place refusals against F: a source file on F's volume, WINDD_TRACE on
 #     it, a current directory on it, and a disk-backed source on the target
 #     itself (if=disk:F of=disk:F, the device-source place s3b owed): each exit 1
@@ -117,6 +127,12 @@ function Vector([string] $name, [bool] $ok, [string] $detail = '') {
 function Skip([string] $name, [string] $reason) {
   Write-Host "skip $name ($reason)"
   $script:skips++
+}
+# A precondition the GitHub windows-2025 runner always meets: there a miss is a
+# failure, not a skip; off CI it is a skip.
+function Skip-OrFail([string] $name, [string] $reason) {
+  if ($env:GITHUB_ACTIONS) { Vector $name $false "precondition missing on the runner: $reason" }
+  else { Skip $name $reason }
 }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-devguard-' + [guid]::NewGuid().ToString('N'))
@@ -352,7 +368,16 @@ function Get-NtDevice([string] $Name) {
 # The roles disk $Number hosts, in guard.nim's order, as the guard's words.
 # IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
 # firmware system partition's disk (the RFC's boot role); the pagefile is the
-# disk of each Win32_PageFileUsage drive. dump and host are not derived.
+# disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
+# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
+# absent or empty value is none; the path's volume is its drive letter's).
+# host is not derived: a runner is not booted from a VHD.
+function Get-DumpDisk {
+  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
+  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
+    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+  }
+}
 function Get-HostedRoles([int] $Number) {
   $d = Get-Disk -Number $Number
   if ($d.IsBoot) { 'system' }
@@ -363,6 +388,15 @@ function Get-HostedRoles([int] $Number) {
     }
   })
   if ($pf -contains $Number) { 'pagefile' }
+  if (@(Get-DumpDisk) -contains $Number) { 'dump' }
+}
+
+# refusal.nim rolesWords: "the system volume", "the system and boot volumes",
+# "the system, boot and dump volumes", in the order Get-HostedRoles returns.
+function Format-RolesWords([string[]] $Roles) {
+  if ($Roles.Count -eq 0) { return 'no volume' }
+  if ($Roles.Count -eq 1) { return "the $($Roles[0]) volume" }
+  "the $($Roles[0..($Roles.Count - 2)] -join ', ') and $($Roles[-1]) volumes"
 }
 
 # A refusal of the system disk: exit 1 with $words, the probe saw disk $disk, no
@@ -381,6 +415,7 @@ $bVhd = Join-Path $tmp 'b.vhd'
 $cVhd = Join-Path $tmp 'c.vhd'
 $pty = $null
 $first = $null
+$raceNote = 'race vector did not run'
 $savedInterval = $env:WINDD_PROGRESS_INTERVAL_MS
 try {
   $small = Join-Path $tmp 'small.bin'
@@ -421,13 +456,14 @@ try {
     if ($w.Count -gt 0) { [pscustomobject]@{ Number = $_.Number; Roles = $w } }
   })
   if ($roleDisks.Count -eq 0) {
-    Skip 'system disk vectors' 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)'
+    Skip-OrFail 'system disk vectors' 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)'
   }
   foreach ($rd in $roleDisks) {
     $ns = $rd.Number
     $want = $rd.Roles[0]
     $dos = Get-DosDevice $ns
-    Write-Host "role disk: PhysicalDrive$ns is $dos, hosts $($rd.Roles -join ', '), expected word '$want'"
+    $rolesPhrase = "the disk hosts $(Format-RolesWords $rd.Roles), which windd never writes"
+    Write-Host "role disk: PhysicalDrive$ns is $dos, hosts $($rd.Roles -join ', '), expected word '$want', phrase '$rolesPhrase'"
     $spellings = [ordered]@{ "disk:$ns" = "disk:$ns"; "\\.\PhysicalDrive$ns" = "\\.\PhysicalDrive$ns"; "\\.\GLOBALROOT$dos" = "\\.\GLOBALROOT$dos" }
 
     # The boot volume's spellings (the Identity section: a volume spelling meets
@@ -464,7 +500,7 @@ try {
       Vector "ESP $espGuid resolves to an NT device through QueryDosDevice" ([bool] $espNt) "name=$espGuid"
       $spellings[$espGuid] = $espGuid
     } else {
-      Skip "ESP vectors on disk $ns" 'no firmware system partition with a volume GUID path on this disk'
+      Skip-OrFail "ESP vectors on disk $ns" 'no firmware system partition with a volume GUID path on this disk'
     }
 
     # As a user runs it: whatever the guard says first. When the source, the
@@ -497,12 +533,40 @@ try {
     foreach ($k in $spellings.Keys) {
       $r = Invoke-Windd "system $k from F" @("if=$fSmall", "of=$($spellings[$k])") -Exe $fExe -Cwd $fv.Root -TraceDir $fv.Root
       Test-SystemRefused "system disk of=$k, every place on F" $r $ns "refused ($want)"
-      Vector "system disk of=$k, every place on F: the words name the $want volume" `
-        ($r.Output -match "the disk hosts the $want\b[^:]*? volumes?, which windd never writes") "output=$($r.Output.Trim())"
+      Vector "system disk of=$k, every place on F: the words name every hosted role ($($rd.Roles -join ', '))" `
+        ($r.Output.Contains($rolesPhrase)) "want '$rolesPhrase' output=$($r.Output.Trim())"
     }
     Remove-Item -LiteralPath $fExe, $fSmall -Force
     Vector 'F: known.bin intact after the system-disk vectors' (Test-KnownIntact)
   }
+
+  # ---------------- the dump role, through the exe ----------------
+  # DedicatedDumpFile pointed at a path on F's volume (nothing is created there;
+  # only the value is read), set for these vectors alone: while it is set F's disk
+  # reads dump before read-only, which the later F vectors do not expect.
+  $crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
+  $dumpWasSet = $null -ne (Get-ItemProperty -LiteralPath $crashKey -ErrorAction SilentlyContinue).PSObject.Properties['DedicatedDumpFile']
+  $dumpOld = if ($dumpWasSet) { (Get-ItemProperty -LiteralPath $crashKey).DedicatedDumpFile } else { $null }
+  try {
+    Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value ($fv.Root + 'windd-dedicated.dmp') -Type String
+    $fRoles = @(Get-HostedRoles $nf)
+    Vector "dump: Get-HostedRoles reads dump for disk $nf from DedicatedDumpFile" ($fRoles -contains 'dump') "roles=$($fRoles -join ', ')"
+    $dumpWords = "the disk hosts $(Format-RolesWords $fRoles), which windd never writes"
+    $r = Invoke-Windd 'dump disk' @("if=$small", "of=disk:$nf", '--allow-fixed')
+    Vector "dump: disk:$nf exit 1 with 'refused (dump)' and '$dumpWords'" `
+      ($r.Code -eq 1 -and $r.Output.Contains('refused (dump)') -and $r.Output.Contains($dumpWords)) "code=$($r.Code) output=$($r.Output.Trim())"
+    Vector 'dump: probe role=dst, no prompt, no open role=dst, no lock' `
+      ((Test-ProbeOf $r $nf) -and $null -eq (Get-PromptToken $r.Output) -and (Test-NoWrite $r)) "trace=$($r.Trace -join ' | ')"
+    $r = Invoke-Windd 'dump list' @('list')
+    Vector "dump: windd list shows GUARD dump for disk:$nf" `
+      ($r.Code -eq 0 -and $r.Output -match "(?m)^disk:$nf\s.*\s(?:-|\d+(?:\.\d+)? [A-Za-z]+)\s+dump(?:\s|$)") "code=$($r.Code) output=$($r.Output.Trim())"
+  } finally {
+    if ($dumpWasSet) { Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $dumpOld -Type String }
+    else { Remove-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -ErrorAction SilentlyContinue }
+  }
+  Vector 'dump: DedicatedDumpFile is back to what it was' `
+    ($dumpWasSet -eq ($null -ne (Get-ItemProperty -LiteralPath $crashKey -ErrorAction SilentlyContinue).PSObject.Properties['DedicatedDumpFile'])) "wasSet=$dumpWasSet old='$dumpOld'"
+  Vector 'F: known.bin intact after the dump vectors' (Test-KnownIntact)
 
   # ---------------- the places, against F ----------------
   $fSrc = $fv.Root + 'src.bin'
@@ -607,6 +671,7 @@ try {
   Write-Host "B: PhysicalDrive$nb, $bBytes bytes, serial '$($db.SerialNumber)' (A was PhysicalDrive$na)"
   Vector 'race: B reads back its payload before the answer' ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
   $reproduced = ($nb -eq $na)
+  $raceNote = if ($reproduced) { "race reproduced (B got A's number $na; the pin vector ran)" } else { "race NOT reproduced (A $na, B $nb; the pin vector did not run)" }
   New-Item -ItemType File -Path $resume | Out-Null
   $r = Wait-Run $pty
   $pty = $null
@@ -741,4 +806,4 @@ try {
 }
 
 if ($failures -gt 0) { Write-Host "DEVICE-GUARD-E2E: FAIL ($failures)"; exit 1 }
-Write-Host "DEVICE-GUARD-E2E: PASS ($skips skipped)"
+Write-Host "DEVICE-GUARD-E2E: PASS ($skips skipped; $raceNote)"

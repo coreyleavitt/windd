@@ -293,14 +293,14 @@ body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). The RFC (Phas
 [[slice]]
 id    = "s26"
 title = "The lock does not open a volume once the stop is up, and a test holds the real lock open and controls as cancellable regions"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_win32lock.nim"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 1, findings F1 and F2.\n- F2: win32lock.nim:167-168 calls port.open with no stop.stopped check, unlike blocking (devicewrite.nim:286-293) and ioctl (devquery.nim:60). interrupt.nim:14 states 'none starts once the flag is up'. Add the check: sbStopped, finished, continue. Add a fake-port row where the stop is already up and the log shows no open.\n- F1: no gate holds that realOpen and realControl (win32lock.nim:90-96) run under cancellable. The s22 row's fakeOpen trips the stop itself. Add a t_win32lock row that drives realPort.open on a path whose open blocks, using teststop.nim's oplock helper and t_interrupt_handler's press helpers, with the real handler installed. Assert 995 and stop.aborted.\n- Add a Mutation-table row that drops cancellable from realOpen, measured KILLED in the container."
 
 [[slice]]
 id    = "s27"
 title = "An internal error after a device copy says what may not have run: the flush, the partition-table update or the unlock"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_errors_render.nim"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 1, finding F3. errors.nim:151-153 phAfterCopy says 'the final flush or the summary did not'. Since s21, a device write reaches phAfterCopy before cleanup, which also runs the update and the unlock (devicewrite.nim:391-397).\n- Give the device path its own words: the flush, the update or the unlock may not have run; replug the device before using it. Either carry the endpoint kind into internalErrorMessage (src/windd.nim:23,28 are its only callers), or reword phAfterCopy to cover both paths. The clear-best is the one that keeps the file path's message exact.\n- Fix the RFC exit table's Defect row, which still says 'during the copy' after step 7.\n- Fix devicewrite.nim:48-50's region list, which omits the lock's volume open."
 
@@ -314,7 +314,7 @@ body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 2, findi
 [[slice]]
 id    = "s29"
 title = "list's GUARD column shows fixed for a writable fixed disk, observed through the exe"
-state = "pending"
+state = "done"
 gate  = "tests/host/list_e2e.ps1"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 2, finding 4. cli.nim:391 passes GuardFlags() to verdict. But list_e2e's fixtures are attached read-only (read-only outranks fixed), and role disks outrank everything, so no gate sees 'fixed' or 'ok' in list. A mutant passing allowFixed: true in list survives.\n- Add a third fixture attached -ReadWrite and made writable, expecting GUARD fixed.\n- Add a Mutation-table row (list passes allowFixed: true) and measure it on mutation.yml."
 
@@ -708,7 +708,7 @@ and a zstd frame's size is optional) cannot be checked up front.
 | Ctrl+C before the copy, inside the session (open, pin, plan, lock, re-enumeration) | 4, `interrupted before the copy started`; nothing written, the locks released | s15 |
 | Ctrl+C | 4. The in-flight write completes, then flush, verify, update and unlock run on the quiet signal (`shielded`), then the summary | s8b, s12 |
 | Second Ctrl+C | the process ends at once (help says so). Process exit closes the handles and so unlocks the volumes; the update does not run, so replug | s8b |
-| Defect | 6, the message only; it reads `before the copy started` until step 7 begins (the session advances the phase there), `during the copy` after. Process exit closes the handles and unlocks the volumes | s8b |
+| Defect | 6, the message only. It reads `before the copy started` until step 7 begins, and `during the copy` while the copy runs. Once the copy returns, it reads `after the copy`. For a device target, it also says that the flush, the partition-table update (disk targets) or the unlock may not have run, and to replug the device before using it (`phAfterDeviceCopy`, s27). Process exit closes the handles and unlocks the volumes | s8b, s21, s27 |
 
 ### Confirmation
 
@@ -847,3 +847,5 @@ names the container test that is red instead.
 | wNoTerminal dropped (`readAnswer` reads a non-console stdin instead of refusing) | the redirected-stdin vector is refused as `not confirmed` (the read gives no line) or blocks, not `needs a console` | s10 | KILLED: mutation.yml run 42666845283 (2026-11-09, at 069b0f2 plus the one mutation). Gate `device_write_e2e`; the red is `redirected stdin without --yes: exit 1, needs a console` |
 | Prompt block printed to stdout under `--yes` (cli.nim's `confirmDevice`) | the `--yes` vector finds the block on stdout | s10 | KILLED: mutation.yml run 42666475747 (2026-11-09, at 069b0f2 plus the one mutation). Gate `device_write_e2e`; the red is `--yes: the prompt block is on stderr, with the table header and the token line` and `--yes: nothing on stdout` (and `s11: nothing on stdout`) |
 | Fixed verdict waved through without `--allow-fixed` (`verdict`'s gkFixed return deleted) | the fixture, a fixed disk, reaches the prompt without the flag: the refusal is `needs a console`, not the fixed words. The vector passes no `--yes`, so nothing is written | s10 (d1) | KILLED: mutation.yml run 42667153084 (2026-11-09, at 069b0f2 plus the one mutation). Gate `device_write_e2e`; the red is `without --allow-fixed: exit 1 with the guard's fixed words` |
+| The lock's volume open outside its cancellable region (`cancellable` dropped from win32lock `realOpen`) | a press during an open blocked on an oplock break does not release it: the open returns only when the holder closes | s26 | KILLED in the container (2026-11-10, at 98ff99a with the one mutation): `t_win32lock` is red at `check opened.isErr` in 'a press releases an open blocked on an oplock break with 995, under the stop'; the open returned only when the 8 s watchdog closed the holder. A container row because no host vector presses during a lock open |
+| `--list` judges with `--allow-fixed` (cli.nim's list passes `GuardFlags(allowFixed: true)`) | the writable fixture's GUARD cell reads `ok`, not `fixed` | s29 | KILLED: mutation.yml run 42838165640 (2026-11-10, at d812361 plus the one mutation). Gate `list_e2e`; the one red vector is `writable fixture: disk:N GUARD is fixed` |

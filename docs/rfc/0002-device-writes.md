@@ -283,6 +283,48 @@ state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "Found by the second wiring audit (2026-11-09, lens 3). Text, no behaviour change.\n- device_write_e2e.ps1:71-72 and device_guard_e2e.ps1:72 still say the mutations are not yet measured and need a local elevated run. Point them at the RFC's Mutation table and mutation.yml.\n- The s8b body's writeSession signature (Locker, realLocks, an exported realOpen) does not exist. Match devicewrite.nim:399-404. The Design block's parameter order follows.\n- The s8b body's step 10 and Phase order step 15 state IOCTL_DISK_UPDATE_PROPERTIES unconditionally. A volume target skips it (devicewrite.nim:388).\n- 'What the user sees' lists a verify trace line. windd.exe never writes one, because cli passes no afterFlush (RFC-0004's seam). Say so.\n- cli.nim:1 says it is 'the only module that prints'. devicewrite's default notice sayErr prints the locked-and-dismounted line. Reword the header, or have cli pass the notice.\n- The s6 body's verdict list lacks vStopped (lockplan.nim:75), which the Exit table's stop row depends on.\nDone when each line above matches the cited code, and t_golden is green (unchanged unless the help moves)."
 
+[[slice]]
+id    = "s25"
+title = "Nobody types a token for a copy the size check then refuses: the size refusal runs before the prompt when the source length is known"
+state = "pending"
+gate  = "tests/unit/t_device_write_session.nim"
+body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). The RFC (Phase order, 'Nothing disruptive before the confirmation') says nobody types a token for a copy that is then refused. But the size refusal runs in session step 3 (devicewrite.nim:320-322), after answer (cli.nim:277). An image too big for the disk is refused with 'the write needs N bytes' only after the token is typed.\n- Wire the same plan() check against the clearance's disk or volume size, the source length and seek=, before promptText, whenever the source length is known.\n- Step 3 stays, as the race backstop.\n- A source of unknown length (a stream) keeps today's behaviour, and the RFC says so.\nDone when:\n- a container row (the confirm or session seam) shows a too-big known-length source refused with no prompt and no token read;\n- device_write_e2e gains a vector 'image larger than the target: refused before the prompt';\n- the RFC sentence is true as written."
+
+[[slice]]
+id    = "s26"
+title = "The lock does not open a volume once the stop is up, and a test holds the real lock open and controls as cancellable regions"
+state = "pending"
+gate  = "tests/unit/t_win32lock.nim"
+body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 1, findings F1 and F2.\n- F2: win32lock.nim:167-168 calls port.open with no stop.stopped check, unlike blocking (devicewrite.nim:286-293) and ioctl (devquery.nim:60). interrupt.nim:14 states 'none starts once the flag is up'. Add the check: sbStopped, finished, continue. Add a fake-port row where the stop is already up and the log shows no open.\n- F1: no gate holds that realOpen and realControl (win32lock.nim:90-96) run under cancellable. The s22 row's fakeOpen trips the stop itself. Add a t_win32lock row that drives realPort.open on a path whose open blocks, using teststop.nim's oplock helper and t_interrupt_handler's press helpers, with the real handler installed. Assert 995 and stop.aborted.\n- Add a Mutation-table row that drops cancellable from realOpen, measured KILLED in the container."
+
+[[slice]]
+id    = "s27"
+title = "An internal error after a device copy says what may not have run: the flush, the partition-table update or the unlock"
+state = "pending"
+gate  = "tests/unit/t_errors_render.nim"
+body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 1, finding F3. errors.nim:151-153 phAfterCopy says 'the final flush or the summary did not'. Since s21, a device write reaches phAfterCopy before cleanup, which also runs the update and the unlock (devicewrite.nim:391-397).\n- Give the device path its own words: the flush, the update or the unlock may not have run; replug the device before using it. Either carry the endpoint kind into internalErrorMessage (src/windd.nim:23,28 are its only callers), or reword phAfterCopy to cover both paths. The clear-best is the one that keeps the file path's message exact.\n- Fix the RFC exit table's Defect row, which still says 'during the copy' after step 7.\n- Fix devicewrite.nim:48-50's region list, which omits the lock's volume open."
+
+[[slice]]
+id    = "s28"
+title = "The guard host vectors name every role a disk hosts, the dump role is exercised through the exe, and a missing precondition fails on the runner instead of skipping"
+state = "pending"
+gate  = "tests/host/device_guard_e2e.ps1"
+body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 2, findings 1 to 3.\n- device_guard_e2e.ps1:500-501 asserts only the first role, so a regression that dropped srBoot from hostsOf (guard.nim:81-92) stays green: the ESP shares disk 0 with C:. Assert the exact roles phrase built from all of Get-HostedRoles, for example 'the system and boot volumes'. Derive dump from CrashControl DedicatedDumpFile so the phrase cannot go falsely red.\n- Exercise dump: set DedicatedDumpFile to a path on F for the run, expect 'refused (dump)' for F's disk and 'GUARD dump' in list, and restore it in finally. host stays container-only (t_guards), as the script says at :64-67.\n- Under GITHUB_ACTIONS, the role-disk-count skip (:423-425), the no-ESP skip (:467) and list_e2e's empty role-disk loop (:280-287) fail instead of skipping. host.yml's PASS prefix also matches 'PASS (N skipped)'.\n- The race vector (:619) prints in the marker whether it reproduced.\n- Done when host.yml is green with these vectors, and one mutation.yml run that drops srBoot from hostsOf is KILLED (a new Mutation-table row)."
+
+[[slice]]
+id    = "s29"
+title = "list's GUARD column shows fixed for a writable fixed disk, observed through the exe"
+state = "pending"
+gate  = "tests/host/list_e2e.ps1"
+body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 2, finding 4. cli.nim:391 passes GuardFlags() to verdict. But list_e2e's fixtures are attached read-only (read-only outranks fixed), and role disks outrank everything, so no gate sees 'fixed' or 'ok' in list. A mutant passing allowFixed: true in list survives.\n- Add a third fixture attached -ReadWrite and made writable, expecting GUARD fixed.\n- Add a Mutation-table row (list passes allowFixed: true) and measure it on mutation.yml."
+
+[[slice]]
+id    = "s30"
+title = "The RFC and the script headers say what the code does (third audit)"
+state = "pending"
+gate  = "tests/unit/t_golden.nim"
+body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Text only.\n- s8a's deviceWritePlan signature: the code is deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan (openplan.nim:156).\n- 'The session re-reads the pin on the write handle' holds for a disk only. A volume target reads its extent on the write handle, and the disk pin through a zero-access open by number (devicewrite.nim:135-137, 313).\n- 'The prompt shows the disk exactly as windd list does': the prompt's GUARD cell is ok (guard.nim:302), and the width defaults differ (80 against 120).\n- '--yes prints the same block to stderr': leaves out the status=none exception (guard.nim:305-308).\n- 'The real system disk by every spelling': narrow it to the six spellings run, or add vol:{G} and GLOBALROOT HarddiskVolumeN in s28.\n- The Testing section: New-FixedVhd is the raw builder and New-FormattedVhd the NTFS one; Set-FixtureWritable does not poll.\n- device_guard_e2e.ps1:20's header: IsSystem is the boot role, and it should mention the role-disk loop, the ESP and the boot= vectors.\nDone when each line matches the cited code, and t_golden is green."
+
 [[item]]
 id       = "guard-policy"
 title    = "Which disks may be written without an override flag?"

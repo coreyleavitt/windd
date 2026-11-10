@@ -500,7 +500,13 @@ try {
       Vector "ESP $espGuid resolves to an NT device through QueryDosDevice" ([bool] $espNt) "name=$espGuid"
       $spellings[$espGuid] = $espGuid
     } else {
-      Skip-OrFail "ESP vectors on disk $ns" 'no firmware system partition with a volume GUID path on this disk'
+      # Only the disk hosting the boot role must carry the ESP; another role
+      # disk (a pagefile disk, say) has none, and that is not a fault.
+      if ($rd.Roles -contains 'boot') {
+        Skip-OrFail "ESP vectors on disk $ns" 'the disk hosts the boot role, but no firmware system partition with a volume GUID path was found on it'
+      } else {
+        Skip "ESP vectors on disk $ns" 'the disk does not host the boot role, so it carries no ESP'
+      }
     }
 
     # As a user runs it: whatever the guard says first. When the source, the

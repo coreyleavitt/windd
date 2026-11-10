@@ -321,7 +321,7 @@ body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 2, findi
 [[slice]]
 id    = "s30"
 title = "The RFC and the script headers say what the code does (third audit)"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Text only.\n- s8a's deviceWritePlan signature: the code is deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan (openplan.nim:156).\n- 'The session re-reads the pin on the write handle' holds for a disk only. A volume target reads its extent on the write handle, and the disk pin through a zero-access open by number (devicewrite.nim:135-137, 313).\n- 'The prompt shows the disk exactly as windd list does': the prompt's GUARD cell is ok (guard.nim:302), and the width defaults differ (80 against 120).\n- '--yes prints the same block to stderr': leaves out the status=none exception (guard.nim:305-308).\n- 'The real system disk by every spelling': narrow it to the six spellings run, or add vol:{G} and GLOBALROOT HarddiskVolumeN in s28.\n- The Testing section: New-FixedVhd is the raw builder and New-FormattedVhd the NTFS one; Set-FixtureWritable does not poll.\n- device_guard_e2e.ps1:20's header: IsSystem is the boot role, and it should mention the role-disk loop, the ESP and the boot= vectors.\nDone when each line matches the cited code, and t_golden is green."
 

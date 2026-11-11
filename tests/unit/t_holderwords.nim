@@ -85,3 +85,19 @@ suite "holdersWords":
     var two = r
     two.stalled = 2
     check holdersWords("E:", two).endsWith("; 2 handles could not be named in time")
+
+suite "hostile names":
+  const esc = "\x1b]0;pwned\x07\xe2\x80\xae\xc2\x9b"
+  proc clean(s: string): bool =
+    for c in s:
+      if c < ' ' or c == '\x7f': return false
+    "\xe2\x80\xae" notin s and "\xc2\x9b" notin s
+  test "image names, paths and the volume word print without control runes":
+    let r = HoldersReport(snapshotOk: true,
+                          holders: @[holder(1, "C:\\x\\evil" & esc & ".exe", dev4 & "\\a" & esc)],
+                          uninspectable: @[Uninspectable(pid: 2, image: "sys" & esc)])
+    let w = holdersWords("E" & esc, r)
+    check clean(w)
+    check "evil?]0;pwned???.exe (1)" in w
+    check clean(holdersWords("E" & esc, HoldersReport()))
+    check clean(imageWord("a" & esc))

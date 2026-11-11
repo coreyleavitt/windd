@@ -69,7 +69,7 @@ include "strict.inc"
 import std/[algorithm, options, strutils]
 from std/unicode import runeLen, runeSubStr
 import vendor/results
-import diskpin, errors, openinfo, refusal, summary, units
+import diskpin, errors, openinfo, printable, refusal, summary, units
 
 export diskpin
 
@@ -187,7 +187,7 @@ func volumeSpelling*(v: VolumeInfo): string =
   if g.len > 0:
     "vol:" & g
   else:
-    v.guidPath
+    printable(v.guidPath)
 
 func clean(s: string): string =
   ## One printable line of ASCII text; "-" when there is nothing. The free-text
@@ -353,6 +353,12 @@ func unmappedUnread*(v: VolumeInfo): bool =
       return false
   true
 
+func volumeUnread*(v: VolumeInfo): Unread =
+  ## The unread verdict's item for a volume: its spelling, then why it is unread
+  ## (its problem, or that it names no device).
+  let why = if v.problem.len > 0: v.problem else: "no device name"
+  Unread(kind: ukVolume, item: volumeSpelling(v) & ": " & why)
+
 func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal] =
   ## The volumes of `d`, or why there is no set. Refused as unread (about the
   ## target): a volume of the disk with no device name or a problem, and any
@@ -363,11 +369,11 @@ func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet,
   for v in unmapped:
     if unmappedUnread(v):
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                 unread: Unread(kind: ukVolume))).aboutSide(rDst))
+                 unread: volumeUnread(v))).aboutSide(rDst))
   for v in d.volumes:
     if v.device.len == 0 or v.problem.len > 0:
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                 unread: Unread(kind: ukVolume))).aboutSide(rDst))
+                 unread: volumeUnread(v))).aboutSide(rDst))
   for v in d.volumes:
     if spansOtherDisks(v, d.number):
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)).aboutSide(rDst))
@@ -399,17 +405,17 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
     if unmapped.len > 0:
       result.add "\nvolumes not mapped to a disk:\n"
       for v in unmapped:
-        var mounts = v.mountPoints.join(", ")
+        var mounts = printable(v.mountPoints.join(", "))
         if mounts.len == 0: mounts = "-"
-        let why = if v.problem.len > 0: v.problem else: "not on a disk"
+        let why = if v.problem.len > 0: printable(v.problem) else: "not on a disk"
         let spell = volumeSpelling(v)
         result.add clip(indent & spell & colSep & mounts & colSep & why,
                         width, indent.len + spell.len) & "\n"
     if unreadable.len > 0:
       result.add "\ndisk interfaces that could not be read:\n"
       for u in unreadable:
-        result.add clip(indent & u.name & colSep & u.problem, width,
-                        indent.len + u.name.len) & "\n"
+        result.add clip(indent & printable(u.name) & colSep & printable(u.problem), width,
+                        indent.len + printable(u.name).len) & "\n"
   if disks.len == 0:
     return "no disks found\n" & trailing()
 
@@ -450,11 +456,11 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
   for i, d in disks:
     result.add clip(line(rows[i]), width, spellW) & "\n"
     if d.problem.len > 0:
-      result.add clip(indent & "! " & d.problem, width, indent.len) & "\n"
+      result.add clip(indent & "! " & printable(d.problem), width, indent.len) & "\n"
     for v in d.volumes:
       let spell = volumeSpelling(v)
       let others = otherDisks(v, d.number)
-      var mounts = v.mountPoints.join(", ")
+      var mounts = printable(v.mountPoints.join(", "))
       if mounts.len == 0: mounts = "-"
       for e in extentsOn(v, d.number):
         var l = indent & alignLeft(spell, volW) & colSep &
@@ -463,7 +469,7 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
           l.add colSep & "spanned with disk" & (if others.len > 1: "s " else: " ") &
                 others.join(",")
         l.add colSep & mounts
-        if v.problem.len > 0: l.add colSep & "! " & v.problem
+        if v.problem.len > 0: l.add colSep & "! " & printable(v.problem)
         result.add clip(l, width, indent.len + spell.len) & "\n"
   result.add trailing()
 

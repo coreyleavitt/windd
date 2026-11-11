@@ -101,12 +101,15 @@ func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): O
   ## What was not read that decides `t`: the disk's own facts, then its volumes
   ## (and any unmapped volume that could be on it), then the system's, in role
   ## order. None when everything that decides the disk was read.
-  if t.problem.len > 0 or t.pin.isNone or t.attrs.isNone or writableUnread(t) or t.pool.isNone:
-    return some(Unread(kind: ukDisk))
+  if t.problem.len > 0: return some(Unread(kind: ukDisk, item: t.problem))
+  if t.pin.isNone: return some(Unread(kind: ukDisk, item: "its identity pin was not read"))
+  if t.attrs.isNone: return some(Unread(kind: ukDisk, item: "its attributes were not read"))
+  if writableUnread(t): return some(Unread(kind: ukDisk, item: "IS_WRITABLE was not read"))
+  if t.pool.isNone: return some(Unread(kind: ukDisk, item: "its pool membership was not read"))
   for v in t.volumes:
-    if v.device.len == 0 or v.problem.len > 0: return some(Unread(kind: ukVolume))
+    if v.device.len == 0 or v.problem.len > 0: return some(volumeUnread(v))
   for v in unmapped:
-    if unmappedUnread(v): return some(Unread(kind: ukVolume))
+    if unmappedUnread(v): return some(volumeUnread(v))
   if sys.system.isNone: return some(Unread(kind: ukFact, role: srSystem))
   if sys.boot.isNone:
     return some(Unread(kind: ukFact, role: srBoot))
@@ -225,7 +228,8 @@ func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
     for m in c.volumes.members:
       if m.guidPath == v.get.guidPath:
         return ok(mint(c.disk, c.pin, VolumeSet(disk: c.volumes.disk, members: @[m]), some(extent)))
-  refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread, unread: Unread(kind: ukVolume))))
+  refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread, unread: Unread(kind: ukVolume,
+    item: "the volume the target names is not among the disk's volumes"))))
 
 func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
                   src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind = tkDisk
@@ -244,7 +248,8 @@ func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArra
     # `guard` has already refused it. Kept so the `.get` below is checked.
     if probed.extent.isNone:
       return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                                                          unread: Unread(kind: ukVolume))))
+                                                          unread: Unread(kind: ukVolume,
+                                                            item: "the probe read no volume extent"))))
     narrowed(c, probed.extent.get)
 
 # ---- confirmation (RFC-0002 s5) -------------------------------------------------

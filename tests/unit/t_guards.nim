@@ -119,7 +119,7 @@ suite "the words":
       of srBoot: f.boot = none(string)
       of srPagefile: f.pagefiles = none(seq[string])
       of srDump: f.dump = none(Option[string])
-      of srHost: f.host = none(Option[string])
+      of srHost: f.host = none(seq[string])
       check $r in words(refusalOf(verdict(cleanDisk(), noVols, f, GuardFlags())))
   test "hostile names in an unread item print without control runes":
     let bad = vol("z", devX, [], problem = "x\x1b[2J\xe2\x80\xaeevil")

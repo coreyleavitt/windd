@@ -286,7 +286,7 @@ body  = "Found by the second wiring audit (2026-11-09, lens 3). Text, no behavio
 [[slice]]
 id    = "s25"
 title = "Nobody types a token for a copy the size check then refuses: the size refusal runs before the prompt when the source length is known"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_device_write_session.nim"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). The RFC (Phase order, 'Nothing disruptive before the confirmation') says nobody types a token for a copy that is then refused. But the size refusal runs in session step 3 (devicewrite.nim:320-322), after answer (cli.nim:277). An image too big for the disk is refused with 'the write needs N bytes' only after the token is typed.\n- Wire the same plan() check against the clearance's disk or volume size, the source length and seek=, before promptText, whenever the source length is known.\n- Step 3 stays, as the race backstop.\n- A source of unknown length (a stream) keeps today's behaviour, and the RFC says so.\nDone when:\n- a container row (the confirm or session seam) shows a too-big known-length source refused with no prompt and no token read;\n- device_write_e2e gains a vector 'image larger than the target: refused before the prompt';\n- the RFC sentence is true as written."
 
@@ -307,7 +307,7 @@ body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 1, findi
 [[slice]]
 id    = "s28"
 title = "The guard host vectors name every role a disk hosts, the dump role is exercised through the exe, and a missing precondition fails on the runner instead of skipping"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_guard_e2e.ps1"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Lens 2, findings 1 to 3.\n- device_guard_e2e.ps1:500-501 asserts only the first role, so a regression that dropped srBoot from hostsOf (guard.nim:81-92) stays green: the ESP shares disk 0 with C:. Assert the exact roles phrase built from all of Get-HostedRoles, for example 'the system and boot volumes'. Derive dump from CrashControl DedicatedDumpFile so the phrase cannot go falsely red.\n- Exercise dump: set DedicatedDumpFile to a path on F for the run, expect 'refused (dump)' for F's disk and 'GUARD dump' in list, and restore it in finally. host stays container-only (t_guards), as the script says at :64-67.\n- Under GITHUB_ACTIONS, the role-disk-count skip (:423-425), the no-ESP skip (:467) and list_e2e's empty role-disk loop (:280-287) fail instead of skipping. host.yml's PASS prefix also matches 'PASS (N skipped)'.\n- The race vector (:619) prints in the marker whether it reproduced.\n- Done when host.yml is green with these vectors, and one mutation.yml run that drops srBoot from hostsOf is KILLED (a new Mutation-table row)."
 

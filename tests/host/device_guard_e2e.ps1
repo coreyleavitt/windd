@@ -256,6 +256,61 @@ function Test-SystemRefused([string] $name, $r, [int] $disk, [string] $words) {
     ($probeOk -and $noPrompt -and (Test-NoWrite $r)) "probeOk=$probeOk noPrompt=$noPrompt trace=$($r.Trace -join ' | ')"
 }
 
+# ---------------- CrashControl DedicatedDumpFile ----------------
+# The dump vectors change a machine-wide registry value. A run killed between
+# the change and the restore would leave it changed, so the original is written
+# to a sidecar at a FIXED path (a per-run path could not be found by the next
+# run) before the value is touched, the restore reads the sidecar, and a
+# sidecar left by a killed earlier run is restored from at script start.
+$crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
+$dumpSidecar = Join-Path ([IO.Path]::GetTempPath()) 'windd-guard-e2e-dumpfile.restore.json'
+
+# Existed, Kind (RegistryValueKind as text) and Value, unexpanded, as the
+# registry holds them.
+function Get-DumpFileState {
+  $key = Get-Item -LiteralPath $crashKey
+  if ($key.GetValueNames() -notcontains 'DedicatedDumpFile') {
+    return [pscustomobject]@{ Existed = $false; Kind = ''; Value = $null }
+  }
+  $kind = $key.GetValueKind('DedicatedDumpFile')
+  $v = $key.GetValue('DedicatedDumpFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if ($kind -eq 'Binary') { $v = [Convert]::ToBase64String([byte[]]$v) }
+  elseif ($kind -eq 'MultiString') { $v = @($v) }
+  [pscustomobject]@{ Existed = $true; Kind = "$kind"; Value = $v }
+}
+
+function Test-DumpFileStateEqual($a, $b) {
+  if ($a.Existed -ne $b.Existed) { return $false }
+  if (-not $a.Existed) { return $true }
+  $a.Kind -eq $b.Kind -and (@($a.Value) -join "`0") -ceq (@($b.Value) -join "`0")
+}
+
+# Puts the value back as the state says: its own type, or absent.
+function Set-DumpFileState($s) {
+  if (-not $s.Existed) {
+    Remove-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -ErrorAction SilentlyContinue
+    return
+  }
+  $v = $s.Value
+  if ($s.Kind -eq 'Binary') { $v = [Convert]::FromBase64String([string]$v) }
+  elseif ($s.Kind -eq 'MultiString') { $v = [string[]]@($v) }
+  elseif ($s.Kind -eq 'DWord') { $v = [int]$v }
+  elseif ($s.Kind -eq 'QWord') { $v = [long]$v }
+  Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $v -Type $s.Kind
+}
+
+function Restore-DumpFileFromSidecar {
+  if (-not (Test-Path -LiteralPath $dumpSidecar)) { return $false }
+  $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json
+  Set-DumpFileState $s
+  Remove-Item -LiteralPath $dumpSidecar -Force
+  $true
+}
+
+if (Restore-DumpFileFromSidecar) {
+  Write-Host "note: restored CrashControl DedicatedDumpFile from a killed earlier run ($dumpSidecar)"
+}
+
 $fVhd = Join-Path $tmp 'f.vhd'
 $aVhd = Join-Path $tmp 'a.vhd'
 $bVhd = Join-Path $tmp 'b.vhd'
@@ -397,10 +452,9 @@ try {
   # DedicatedDumpFile pointed at a path on F's volume (nothing is created there;
   # only the value is read), set for these vectors alone: while it is set F's disk
   # reads dump before read-only, which the later F vectors do not expect.
-  $crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
-  $dumpWasSet = $null -ne (Get-ItemProperty -LiteralPath $crashKey -ErrorAction SilentlyContinue).PSObject.Properties['DedicatedDumpFile']
-  $dumpOld = if ($dumpWasSet) { (Get-ItemProperty -LiteralPath $crashKey).DedicatedDumpFile } else { $null }
+  $dumpBefore = Get-DumpFileState
   try {
+    ConvertTo-Json -InputObject $dumpBefore -Compress | Set-Content -LiteralPath $dumpSidecar -Encoding utf8
     Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value ($fv.Root + 'windd-dedicated.dmp') -Type String
     $fRoles = @(Get-HostedRoles $nf)
     Vector "dump: Get-HostedRoles reads dump for disk $nf from DedicatedDumpFile" ($fRoles -contains 'dump') "roles=$($fRoles -join ', ')"
@@ -414,11 +468,11 @@ try {
     Vector "dump: windd list shows GUARD dump for disk:$nf" `
       ($r.Code -eq 0 -and $r.Output -match "(?m)^disk:$nf\s.*\s(?:-|\d+(?:\.\d+)? [A-Za-z]+)\s+dump(?:\s|$)") "code=$($r.Code) output=$($r.Output.Trim())"
   } finally {
-    if ($dumpWasSet) { Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $dumpOld -Type String }
-    else { Remove-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -ErrorAction SilentlyContinue }
+    $null = Restore-DumpFileFromSidecar
   }
-  Vector 'dump: DedicatedDumpFile is back to what it was' `
-    ($dumpWasSet -eq ($null -ne (Get-ItemProperty -LiteralPath $crashKey -ErrorAction SilentlyContinue).PSObject.Properties['DedicatedDumpFile'])) "wasSet=$dumpWasSet old='$dumpOld'"
+  $dumpAfter = Get-DumpFileState
+  Vector 'dump: DedicatedDumpFile is back to what it was (existence, type and value)' `
+    (Test-DumpFileStateEqual $dumpBefore $dumpAfter) "before=$(ConvertTo-Json -InputObject $dumpBefore -Compress) after=$(ConvertTo-Json -InputObject $dumpAfter -Compress)"
   Vector 'F: known.bin intact after the dump vectors' (Test-KnownIntact)
 
   # ---------------- the places, against F ----------------

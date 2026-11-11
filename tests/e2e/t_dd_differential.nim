@@ -9,7 +9,9 @@
 ## instead: a refused spelling exits 1 and leaves the target alone; a parse
 ## that GNU 8.32 reads differently, or a target GNU 8.32 handles differently,
 ## must match the GNU-documented model windd implements (the pure oracle below,
-## over windd's own operand resolution). Every table entry cites where the
+## over windd's operand resolution, except that the refused spellings are a
+## literal list and a B-suffixed skip, seek or count is read from a hand-written
+## table, so neither deviation takes its oracle from windd's own parse). Every table entry cites where the
 ## docs state the behaviour, and every entry must be hit by the corpus, so a
 ## stale entry fails. A difference no entry claims is a failure: a windd bug,
 ## or a deviation nobody wrote down.
@@ -20,10 +22,10 @@
 ## Trap: unittest's `check` inside a helper does not fail the test; the helpers
 ## return values and the test body checks them.
 
-import std/[options, os, sequtils, strutils, tables, unittest]
+import std/[algorithm, options, os, sequtils, strutils, tables, unittest]
 import std/sha1
 import vendor/results
-import windd/[operands, plan, probetypes, units]
+import windd/[operands, plan, probetypes]
 import ../support/[scratch, spawn]
 
 const corpusPath = currentSourcePath().parentDir.parentDir / "fuzz" / "dd_differential.corpus"
@@ -109,15 +111,54 @@ proc readCorpus(path: string): Corpus =
 
 # ---- the GNU-documented model windd implements --------------------------------
 
-proc oracle(old: Option[string]; src: string; c: CopyOperands): string =
+type ModelOps = object
+  ## The operands the oracle reads, in bytes.
+  srcOff, dstOff: int64
+  count: Option[int64]
+  eof: EofPolicy
+
+let bSuffixBytes = {
+  # Operand text (the part after `skip=`, `seek=` or `count=`) to the bytes it
+  # names, written by hand from GNU coreutils parse_integer: a value with a B
+  # counts bytes, and `kB` is 1000 where `K` is 1024. The B spellings the
+  # generator in tests/host/dd_differential.ps1 produces ($offsets and $counts:
+  # 512B and 1kB), plus the other forms the rule covers.
+  "512B": 512'i64,
+  "1B": 1'i64,
+  "1kB": 1000'i64,
+  "2kB": 2000'i64,
+  "1KB": 1000'i64,
+  "1KiB": 1024'i64,
+  "2KiB": 2048'i64,
+  "1MB": 1_000_000'i64,
+  "1MiB": 1_048_576'i64}.toTable
+
+proc modelOps(args: seq[string]; ops: CopyOperands): ModelOps =
+  ## windd's resolution of everything but a B-suffixed skip, seek or count; those
+  ## come from `bSuffixBytes` by operand text, so a wrong multiplier in windd's
+  ## parser shows as a disagreement. The last occurrence of an operand wins.
+  result = ModelOps(srcOff: int64(ops.srcOff), dstOff: int64(ops.dstOff),
+                    count: ops.count, eof: ops.eof)
+  for a in args:
+    for name in ["skip=", "seek=", "count="]:
+      if a.startsWith(name) and 'B' in a:
+        let text = a[name.len .. ^1]
+        doAssert text in bSuffixBytes, "no hand-written byte value for " & a
+        let v = bSuffixBytes[text]
+        case name
+        of "skip=": result.srcOff = v
+        of "seek=": result.dstOff = v
+        else: result.count = some(v)
+
+proc oracle(old: Option[string]; src: string; c: ModelOps): string =
   ## What the target holds after the copy, by the documented semantics
   ## (RFC-0001 "Length of the target"): a copy of `count` bytes (or to the
   ## source's end) from `skip` to `seek`; the default cuts the target at the seek
   ## offset before the write (bytes below it kept, a gap zero-filled), notrunc
   ## never shortens it. The same oracle as tests/e2e/t_copy_edges.nim, over
   ## windd's own operand resolution.
-  let s = int(int64(c.srcOff))
-  let d = int(int64(c.dstOff))
+  let s = int(c.srcOff)
+  let d = int(c.dstOff)
   let cnt = if c.count.isSome: int(min(c.count.get, int64(high(int32)))) else: high(int)
   let l = max(0, min(cnt, src.len - s))
   let o = old.get("")
@@ -152,7 +193,16 @@ proc flagMembers(arg: string): seq[string] =
   if name notin ["conv", "iflag", "oflag", "status"]: return @[arg]
   arg[eq + 1 .. ^1].split(',').mapIt(name & "=" & it)
 
-let refusedFlags = refusedSpellings()
+const refusedFlags = [
+  # The spellings the "refused spelling" deviation covers, written out here and
+  # not read from windd: src/windd/help.nim notSupportedText (`windd --help`,
+  # "Not supported (refused with exit 1)"), which names conv=noerror and
+  # conv=sync (RFC-0005), conv=sparse (RFC-0006), the data conversions
+  # ascii, ebcdic, ibm, block, unblock, lcase, ucase and swab, and oflag=append
+  # (out of scope). A test below holds windd's table to this list.
+  "conv=noerror", "conv=sync", "conv=sparse", "conv=ascii", "conv=ebcdic",
+  "conv=ibm", "conv=block", "conv=unblock", "conv=lcase", "conv=ucase",
+  "conv=swab", "oflag=append"]
 
 let deviations = @[
   Deviation(name: "refused spelling", kind: dvRefused,
@@ -252,7 +302,7 @@ proc replay(c: Case; hits: var CountTable[string]): string =
       if r.code != 0:
         return describe(c) & ": claimed by \"" & d.name & "\" but windd exited " & $r.code & " (" & said & ")"
       let old = if c.dst.present: some(bytes(c.dst.size, c.dst.seed)) else: none(string)
-      let want = outcomeOfBytes(oracle(old, bytes(c.src.size, c.src.seed), ops.get))
+      let want = outcomeOfBytes(oracle(old, bytes(c.src.size, c.src.seed), modelOps(c.args, ops.get)))
       if after != want:
         return describe(c) & ": claimed by \"" & d.name & "\" but windd left " & $after &
           ", the model says " & $want
@@ -269,6 +319,9 @@ suite "dd differential: the corpus replayed against windd":
   test "the corpus is a few hundred cases with both outcomes":
     check corpus.cases.len >= 200
     check corpus.cases.anyIt(it.gnuOk) and corpus.cases.anyIt(not it.gnuOk)
+
+  test "the refused-spelling model is windd's table, no more and no less":
+    check sorted(@refusedFlags) == sorted(refusedSpellings())
 
   test "both halves generate the same bytes":
     check corpus.prngCheck.sha1.len == 40

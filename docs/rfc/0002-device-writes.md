@@ -4,7 +4,7 @@ id         = "0002"
 title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
 state      = "in-progress"
 profile    = "rfc-flow@6"
-wiring     = "unproven"
+wiring     = "proven"
 review     = "unreviewed"
 size       = "l"
 value      = "high"
@@ -342,7 +342,7 @@ body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba). Lens 1, find
 [[slice]]
 id    = "s33"
 title = "The RFC, the guard host script and host.yml say what the code does (fourth audit)"
-state = "pending"
+state = "done"
 gate  = "tests/host/device_guard_e2e.ps1"
 body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba).\n- Lens 1, F2: the RFC's 'What else refuses: Too large' (0002:688-690) and the Exit-classes row 'Target too small' (:711) still place the size refusal after the write-open. Reword both to the two-stage statement in the Phase order: a known-length source is refused before the prompt with nothing opened (s25); a stream or a changed target is refused after the open, nothing written (s4, s8b).\n- Lens 2, F1: device_guard_e2e.ps1:483 skips the system volume vectors with Skip, not Skip-OrFail. On the runner that drops four spellings from the role loop and still prints PASS. Use Skip-OrFail, as s28 does for the other runner preconditions.\n- Lens 2, F2: host.yml:21's budget comment says 35 + 25 + 70 min; the host step limit is 75 (host.yml:68).\nDone when host.yml is green and each line matches the cited code."
 
@@ -467,6 +467,15 @@ state    = "settled"
 date     = 2026-11-06
 reason   = "Operator pick (confirm-token.B), on the condition that windd shows the token and the user only repeats it. The prompt prints the token on its own line ('Type 7F3A to write disk 3:'), taken from the same disk block it shows; the user never has to find or derive it. The answer is compared case-insensitively with surrounding whitespace trimmed."
 resolves = ["confirm-token"]
+
+[[audit]]
+id = "wiring-1"
+closes = "wiring"
+verdict = "proven"
+at = "11eb10668617acfbcbc46dfaae378ff7bfb269a2"
+owner = "corey"
+date = 2026-11-11
+reason = "Fourth wiring audit (2026-11-11, at 5c05dba; two lenses). Property 1 traced runCli > admitOperands > writeDevice > confirmDevice > confirmCleared (sizeCheck before the prompt) > writeSession with every port at its product default; device_write_e2e asserts open < xfer < locks < dismount < flush < update < unlock and the byte-exact readback. Property 2 traced every spelling to guardTarget, verdict shared by --list and the write, the pin on the write handle; device_guard_e2e asserts the full roles phrase per role disk. Its five gaps became s31-s33, done at 11eb106 (certified); host.yml run 43031532221 at 11eb106 is green on every script."
 +++
 
 # RFC-0002 — Safe device writes: lock, dismount, guard

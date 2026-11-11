@@ -88,9 +88,11 @@ raises | devicewrite.nim | - | push | raise | can raise an unlisted exception: r
 raises | holders.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | holderwords.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | printable.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | writecheck.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | counter.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | holderwords.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 tags | printable.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | writecheck.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 
 effect | plan.nim | - | push | effect | can have side effects
 effect | admit.nim | - | push | effect | can have side effects
@@ -120,6 +122,7 @@ effect | units.nim | - | push | effect | can have side effects
 effect | role.nim | - | push | effect | can have side effects
 effect | holderwords.nim | - | push | effect | can have side effects
 effect | printable.nim | - | push | effect | can have side effects
+effect | writecheck.nim | - | push | effect | can have side effects
 # One global row, not one per pure module: the compiler refusal of a global read is the
 # same noSideEffect push the effect rows hold on every pure module (pushProblem checks the
 # push on each), so this row proves the compiler holds the rule, and the push applies it.
@@ -154,6 +157,7 @@ poison | units.nim | winddPure | pure | import | impure import in a pure module
 poison | role.nim | winddPure | pure | import | impure import in a pure module
 poison | holderwords.nim | winddPure | pure | import | impure import in a pure module
 poison | printable.nim | winddPure | pure | import | impure import in a pure module
+poison | writecheck.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
 # RFC-0002 s2a: a Clearance is minted only by guard.nim's private `mint` (its one field is
 # private too, so no other module can name it); a default one is refused.
@@ -262,7 +266,10 @@ strict | role.nim | - | strict:strictCaseObjects | strict | field access outside
 strict | role.nim | - | strict:strictFuncs | strict | can have side effects
 strict | holderwords.nim | - | strict:strictDefs | strict | [Uninit]
 strict | printable.nim | - | strict:strictDefs | strict | [Uninit]
+strict | writecheck.nim | - | strict:strictDefs | strict | [Uninit]
 strict | holderwords.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | printable.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | writecheck.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | holderwords.nim | - | strict:strictFuncs | strict | can have side effects
 strict | printable.nim | - | strict:strictFuncs | strict | can have side effects
+strict | writecheck.nim | - | strict:strictFuncs | strict | can have side effects

@@ -8,7 +8,7 @@ import std/options
 import vendor/results
 from openplan import probePlan, openFlags
 from spelling import SpecKind
-import devdesc, devquery, diskpin, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32own
+import devdesc, devquery, diskpin, endpoint, errors, probetypes, setback, stop, wide, win32, win32error, win32handle, win32inventory, win32own
 
 {.push raises: [].}
 
@@ -63,16 +63,10 @@ proc reclassify*(h: WinFileHandle; role: Role; stop: StopSignal): Asked[Probed] 
   failed(e)
 
 proc diskPinThroughDisk(disk: int; stop: StopSignal): Answer[Option[DiskPin]] =
-  ## The pin of `\\.\PhysicalDrive<disk>` through its own zero-access open: what
-  ## a volume target's probe reads for its disk. None when the open or any part
+  ## What a volume target's probe reads for its disk (`readDiskPinOf`, the one
+  ## read of a disk's pin by number). None when the open or any part
   ## of the read failed (the guard refuses an unread pin); a stop is the stop.
-  let w = toWide("\\\\.\\PhysicalDrive" & $disk)
-  let plan = probePlan(rDst)
-  var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
-                              openFlags(plan, buffered = true)))
-  if made.isErr: return ok(none(DiskPin))
-  let owner = move(made.get)
-  let pin = ?readDiskPin(borrow(owner), stop)
+  let pin = ?readDiskPinOf(disk, stop)
   ok(if pin.isOk: some(pin.get) else: none(DiskPin))
 
 proc probeSteps*(path: string; role: Role; stop: StopSignal; spec = esPath): Asked[Probed] =

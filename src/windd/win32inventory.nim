@@ -45,7 +45,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, elevation, errors, inventory, openinfo, units, wide, win32, win32error, win32own
+import devdesc, devquery, diskpin, elevation, errors, inventory, openinfo, stop, units, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -56,6 +56,15 @@ proc openZero*(path: string): Result[Owned[WinFileHandle], Cause] =
   let w = toWide(path)
   adopt(createFile(addr w[0], NO_ACCESS, FILE_SHARE_READ or FILE_SHARE_WRITE,
                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL))
+
+proc readDiskPinOf*(disk: int; stop: StopSignal): Called[DiskPin] =
+  ## The pin of `\\.\PhysicalDrive<disk>` through its own zero-access open: a
+  ## volume target's disk, whose layout its volume handle cannot read. The one
+  ## read of a disk's pin by its number, for the probe and the write session: a
+  ## failed open is the cause, and so is a failed read; a stop is the stop.
+  let z = openZero("\\\\.\\PhysicalDrive" & $disk)
+  if z.isErr: return failed(z.error)
+  readDiskPin(borrow(z.get), stop)
 
 proc listError(code: Win32Code; what: string): ListFailure =
   ListFailure(step: what, cause: systemCause(code))

@@ -115,10 +115,18 @@ func sourcePlan*(): OpenPlan =
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
 type
+  WriteTarget = object
+    ## What a confirmation was for, as its clearance's kind says: the disk by
+    ## number, and for a volume also its GUID path. One place; `disk` and
+    ## `volume` below read it.
+    disk: int
+    case kind: ClearanceKind
+    of ckDisk: discard
+    of ckVolume: guidPath: string
+
   DevicePlanFields = object
     plan: OpenPlan
-    disk: Option[int]
-    volume: Option[string]
+    target: Option[WriteTarget]   ## none for a read
 
   DevicePlanBody = distinct DevicePlanFields
     ## Behind a distinct type, as guard.nim's Cleared: the compiler holds a
@@ -137,13 +145,21 @@ type DevicePlan* {.requiresInit.} = object
 
 func plan*(d: DevicePlan): lent OpenPlan = DevicePlanFields(d.body).plan
 
-func disk*(d: DevicePlan): Option[int] = DevicePlanFields(d.body).disk
+func disk*(d: DevicePlan): Option[int] =
   ## The disk the confirmation was for; none for a read.
+  let t = DevicePlanFields(d.body).target
+  if t.isSome: some(t.get.disk) else: none(int)
 
-func volume*(d: DevicePlan): Option[string] = DevicePlanFields(d.body).volume
+func volume*(d: DevicePlan): Option[string] =
   ## The GUID path (`\\?\Volume{G}\`) of the volume the confirmation was for
   ## (RFC-0002 s13a): the write opens that volume, on `disk`, and locks it on
   ## the handle it writes through. None for a disk target or a read.
+  let t = DevicePlanFields(d.body).target
+  if t.isNone: return none(string)
+  let w = t.get
+  case w.kind
+  of ckVolume: some(w.guidPath)
+  of ckDisk: none(string)
 
 func devicePlan*(): DevicePlan =
   ## A disk, volume or CD-ROM read as a source: shares read and write, not
@@ -169,15 +185,17 @@ func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
   ## `writeThrough` is the user's oflag=sync, which the caller that read the
   ## flags passes in.
   let c0 = c.clearance
-  let volume =
-    if c0.extent.isSome and c0.volumes.members.len == 1: some(c0.volumes.members[0].guidPath)
-    else: none(string)
-  let share = if volume.isSome: FILE_SHARE_READ or FILE_SHARE_WRITE else: FILE_SHARE_READ
+  let target = case c0.kind
+    of ckVolume: WriteTarget(disk: c0.disk.number, kind: ckVolume, guidPath: c0.member.guidPath)
+    of ckDisk: WriteTarget(disk: c0.disk.number, kind: ckDisk)
+  let share = case c0.kind
+    of ckVolume: FILE_SHARE_READ or FILE_SHARE_WRITE
+    of ckDisk: FILE_SHARE_READ
   DevicePlan(body: DevicePlanBody(DevicePlanFields(
     plan: OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
                    share: share, createDisposition: OPEN_EXISTING,
                    flags: baseFlags, writeThrough: writeThrough),
-    disk: some(c0.disk.number), volume: volume)))
+    target: some(target))))
 
 func probePlan*(role: Role): OpenPlan =
   ## The classifying open: no access, so it cannot write; backup semantics, so a
@@ -346,7 +364,9 @@ func sizeCheck*(c: Clearance; req: PlanRequest; src: EndpointInfo): Result[void,
   ## under-refuse). A source of unknown length (a stream) is not checked here:
   ## ok, and step 3 stays the check, and the backstop for a target that changed.
   if src.geo.length.kind != bkBytes: return ok()
-  let size = if c.extent.isSome: c.extent.get.len else: c.pin.size
+  let size = case c.kind
+             of ckVolume: c.extent.len
+             of ckDisk: c.pin.size
   let unit = if c.disk.logicalSector.isSome: c.disk.logicalSector.get else: Unit(512)
   let dst = EndpointInfo(geo: Geometry(length: knownExtent(size), unit: unit,
                                        maxTransfer: TransferLimit(kind: bkOpen)),

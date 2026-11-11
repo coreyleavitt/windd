@@ -219,14 +219,15 @@ func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
   ## target: a volume with the confirmed GUID path still sits at the confirmed
   ## extent (another volume at that extent, or the GUID gone or moved, is a
   ## change); the disk's other volumes are not this write's.
-  if c.extent.isNone:
+  case c.kind
+  of ckDisk:
     var found: seq[string] = @[]
     for v in now: found.add v.guidPath
     return sorted(found) == guids(c.volumes)
-  if c.volumes.members.len != 1: return false
-  let e = c.extent.get
+  of ckVolume: discard
+  let e = c.extent
   for v in now:
-    if v.guidPath == c.volumes.members[0].guidPath:
+    if v.guidPath == c.member.guidPath:
       return v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
   false
 
@@ -310,14 +311,14 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   # 2. The pin on the write handle, against the one the guard cleared. A volume
   # handle gives its own extent first (the volume itself has not moved), then
   # the disk's pin through the disk (the disk under it is the one confirmed).
-  let extent = c.clearance.extent
-  if extent.isSome:
+  let isVolume = c.clearance.kind == ckVolume
+  if isVolume:
     let ex = blocking(stop, open.extent(s.dst, stop))
     if ex.isErr: return err(Setback(kind: sbStopped))
     if ex.get.isErr:
       return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
-    if ex.get.get != extent.get: return err(refused(Why(kind: wTargetChanged)))
-  let pinRead = if extent.isSome: blocking(stop, open.pinOfDisk(s.disk, stop))
+    if ex.get.get != c.clearance.extent: return err(refused(Why(kind: wTargetChanged)))
+  let pinRead = if isVolume: blocking(stop, open.pinOfDisk(s.disk, stop))
                 else: blocking(stop, open.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:

@@ -256,13 +256,23 @@ func holdersEvent*(busy: VolumeMember; r: HoldersReport): TraceEvent =
              uninspectable: r.uninspectable.len, stalled: r.stalled, visited: r.visited,
              named: r.named)
 
-func updateFailedLine*(disk: int; c: Cause): string =
-  ## The warning after a good flush whose IOCTL_DISK_UPDATE_PROPERTIES failed
-  ## (exit 0: the bytes are on the media; Windows has not re-read the partition
-  ## table).
-  "warning: disk " & $disk & " was written and flushed, but Windows did not re-read its " &
-    "partition table (" & $c & "): unplug and replug it, or for a fixed disk run " &
-    "Update-HostStorageCache"
+func writtenAndFlushed*(f: Finished): bool =
+  ## Whether the session may say the disk was written and flushed: the copy
+  ## ran to its end and the flush was good.
+  f.outcome.ending.kind == ekEnded and f.flush.isNone
+
+func updateFailedLine*(disk: int; c: Cause; wroteAndFlushed: bool): string =
+  ## The warning when IOCTL_DISK_UPDATE_PROPERTIES failed (a warning, never an
+  ## exit class; printed under every status=). After a good write and flush
+  ## (`writtenAndFlushed`) it says so; otherwise it claims neither, only that
+  ## Windows did not re-read the partition table.
+  let how = " (" & $c & "): unplug and replug it, or for a fixed disk run Update-HostStorageCache"
+  if wroteAndFlushed:
+    "warning: disk " & $disk & " was written and flushed, but Windows did not re-read its " &
+      "partition table" & how
+  else:
+    "warning: Windows did not re-read disk " & $disk & "'s partition table" & how &
+      " before using it"
 
 # ---- the session ---------------------------------------------------------------
 

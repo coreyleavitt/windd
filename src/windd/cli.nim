@@ -332,8 +332,9 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   # An ok session set `phase` to phAfterDeviceCopy itself, the moment the copy returned.
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
-  if f.updateFailed.isSome and a.status != some(stNone):
-    say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.disk.number, f.updateFailed.get))
+  if f.updateFailed.isSome:      # a fault, like the flush error: under every status=
+    say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.disk.number, f.updateFailed.get,
+                                           writtenAndFlushed(f)))
   reportCopy(a, f.outcome, f.flush, true, bufferedNotice(src.facts), r)
 
 proc runCopy(a: CopyOperands; phase: var Phase): int =

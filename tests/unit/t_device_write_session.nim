@@ -554,6 +554,12 @@ suite "the device write session":
     check log[^4 .. ^1] == @["flush", "update", "unlock " & devA, "close"]
     check r.trace[^2 .. ^1] == @["flush role=dst", unlockLine]
 
+  test "a failed update is still in Finished under status=none (cli prints it under every status=)":
+    sc.updateCode = 1
+    let r = run(status = some(stNone))
+    check finished(r).updateFailed.isSome
+    check exitOf(r) == ecOk
+
   test "a failed unlock is harmless: exit 0 and the unlock line as always":
     sc.unlockCode = 2
     let r = run()
@@ -686,6 +692,22 @@ suite "the re-enumeration check":
     check not stillConfirmed([], vol)
 
 suite "the words":
+  test "the update-failed warning claims a good write and flush only after one":
+    let c = code(1)
+    let ok = Finished(outcome: Outcome(ending: Ending(kind: ekEnded)), updateFailed: some(c))
+    check writtenAndFlushed(ok)
+    check updateFailedLine(3, c, true).startsWith("warning: disk 3 was written and flushed, but Windows did not re-read its partition table (")
+    var failedFlush = ok
+    failedFlush.flush = some(WinddError(op: opFlush, role: rDst, endpoint: "disk:3", cause: code(5)))
+    var stopped = ok
+    stopped.outcome.ending = Ending(kind: ekStopped)
+    for f in [failedFlush, stopped]:
+      check not writtenAndFlushed(f)
+    let line = updateFailedLine(3, c, false)
+    check line.startsWith("warning: Windows did not re-read disk 3's partition table (")
+    check "replug" in line
+    check "written" notin line and "flushed" notin line
+
   test "the locked line names letters, or the GUID path of a member without one; empty for no member":
     var s = VolumeSet(disk: 2)
     check lockedLine(s) == ""

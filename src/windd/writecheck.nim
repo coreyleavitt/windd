@@ -22,13 +22,10 @@ type
     flush*: Option[WinddError]
     updateFailed*: Option[Cause]
 
-func volumeExtentMatches*(got: VolumePin; c: Clearance): bool =
+func volumeExtentMatches*(got, cleared: VolumePin): bool =
   ## Step 2 of a volume target: whether the extent read on the write handle is
-  ## the one the guard cleared (the volume itself has not moved). A disk
-  ## clearance has no extent, so nothing matches it.
-  case c.kind
-  of ckVolume: got == c.extent
-  of ckDisk: false
+  ## the one the guard cleared (the volume itself has not moved).
+  got == cleared
 
 func diskPinMatches*(got: DiskPin; c: Clearance): bool =
   ## Step 2: whether the pin read for the write is the one the guard cleared
@@ -42,17 +39,18 @@ func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
   ## target: a volume with the confirmed GUID path still sits at the confirmed
   ## extent (another volume at that extent, or the GUID gone or moved, is a
   ## change); the disk's other volumes are not this write's.
-  case c.kind
-  of ckDisk:
+  let t = c.target
+  case t.kind
+  of tkDisk:
     var found: seq[string] = @[]
     for v in now: found.add v.guidPath
-    return sorted(found) == guids(c.volumes)
-  of ckVolume: discard
-  let e = c.extent
-  for v in now:
-    if v.guidPath == c.member.guidPath:
-      return v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
-  false
+    sorted(found) == guids(c.volumes)
+  of tkVolume:
+    let e = t.extent
+    for v in now:
+      if v.guidPath == t.member.guidPath:
+        return v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
+    false
 
 # ---- the words -----------------------------------------------------------------
 

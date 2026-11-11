@@ -27,12 +27,18 @@ suite "the step-2 identity checks":
 
   test "the extent matches only the cleared one; a disk clearance has none to match":
     let vol = confirmedVolumeTarget(3).clearance
-    check volumeExtentMatches(confirmedExtent, vol)
-    for moved in [VolumePin(disk: 4, off: confirmedExtent.off, len: confirmedExtent.len),
-                  VolumePin(disk: 3, off: confirmedExtent.off + 1, len: confirmedExtent.len),
-                  VolumePin(disk: 3, off: confirmedExtent.off, len: confirmedExtent.len - 1)]:
-      check not volumeExtentMatches(moved, vol)
-    check not volumeExtentMatches(confirmedExtent, confirmedDisk(3).clearance)
+    let t = vol.target
+    check t.kind == tkVolume
+    case t.kind
+    of tkVolume:
+      check volumeExtentMatches(confirmedExtent, t.extent)
+      for moved in [VolumePin(disk: 4, off: confirmedExtent.off, len: confirmedExtent.len),
+                    VolumePin(disk: 3, off: confirmedExtent.off + 1, len: confirmedExtent.len),
+                    VolumePin(disk: 3, off: confirmedExtent.off, len: confirmedExtent.len - 1)]:
+        check not volumeExtentMatches(moved, t.extent)
+    of tkDisk: discard
+    let d = confirmedDisk(3).clearance.target
+    check d.kind == tkDisk   # a disk clearance has no extent: the type holds none
 
 suite "the re-enumeration check":
   test "a disk target: the GUID set, exactly; a volume target: the confirmed GUID at the confirmed extent":

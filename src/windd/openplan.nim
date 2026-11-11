@@ -120,9 +120,9 @@ type
     ## number, and for a volume also its GUID path. One place; `disk` and
     ## `volume` below read it.
     disk: int
-    case kind: ClearanceKind
-    of ckDisk: discard
-    of ckVolume: guidPath: string
+    case kind: TargetKind
+    of tkDisk: discard
+    of tkVolume: guidPath: string
 
   DevicePlanFields = object
     plan: OpenPlan
@@ -158,8 +158,8 @@ func volume*(d: DevicePlan): Option[string] =
   if t.isNone: return none(string)
   let w = t.get
   case w.kind
-  of ckVolume: some(w.guidPath)
-  of ckDisk: none(string)
+  of tkVolume: some(w.guidPath)
+  of tkDisk: none(string)
 
 func devicePlan*(): DevicePlan =
   ## A disk, volume or CD-ROM read as a source: shares read and write, not
@@ -185,12 +185,13 @@ func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
   ## `writeThrough` is the user's oflag=sync, which the caller that read the
   ## flags passes in.
   let c0 = c.clearance
-  let target = case c0.kind
-    of ckVolume: WriteTarget(disk: c0.disk.number, kind: ckVolume, guidPath: c0.member.guidPath)
-    of ckDisk: WriteTarget(disk: c0.disk.number, kind: ckDisk)
-  let share = case c0.kind
-    of ckVolume: FILE_SHARE_READ or FILE_SHARE_WRITE
-    of ckDisk: FILE_SHARE_READ
+  let ct = c0.target
+  let target = case ct.kind
+    of tkVolume: WriteTarget(disk: c0.disk.number, kind: tkVolume, guidPath: ct.member.guidPath)
+    of tkDisk: WriteTarget(disk: c0.disk.number, kind: tkDisk)
+  let share = case ct.kind
+    of tkVolume: FILE_SHARE_READ or FILE_SHARE_WRITE
+    of tkDisk: FILE_SHARE_READ
   DevicePlan(body: DevicePlanBody(DevicePlanFields(
     plan: OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
                    share: share, createDisposition: OPEN_EXISTING,

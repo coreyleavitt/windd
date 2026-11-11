@@ -839,6 +839,25 @@ suite "an image too big for the target is refused before the prompt (RFC-0002 s2
     let r = ask(a, srcOf(Extent(kind: bkOpen)), io)
     check shown == 1 and reads == 1
 
+  proc askVolume(a: CopyOperands; src: EndpointInfo; io: PromptIo): Result[Confirmed, Reported] =
+    shown = 0
+    reads = 0
+    let nobody = newTestStop().sig
+    confirmCleared(confirmedVolumeTarget(3).clearance, a, toPlanRequest(a), src,
+                   spelled(a.src, a.dst), nobody, io)
+
+  test "a volume target is sized by its extent: a source that fits the disk but not the volume is refused":
+    let a = operandsFor(["bs=512"])
+    let r = askVolume(a, srcOf(knownExtent(diskSize)), io)
+    check r.isErr and shown == 0 and reads == 0
+    if r.isErr: check int(r.error) == exitCode(ecUsage)
+
+  test "a volume target: a source that fits the extent is prompted for":
+    let a = operandsFor(["bs=512"])
+    let r = askVolume(a, srcOf(knownExtent(diskSize - 1024 * 1024)), io)
+    check shown == 1 and reads == 1
+    check r.isErr          # the read answer "never" is not the token
+
   test "the pure check names the planner's words and holds nothing else":
     let c = confirmedDisk(3).clearance
     let req = toPlanRequest(operandsFor(["bs=512"]))

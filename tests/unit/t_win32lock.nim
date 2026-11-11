@@ -234,6 +234,7 @@ suite "win32lock through the port":
     check run.held.error.kind == sbStopped
     check classOf(run.held.error) == ecStopped
     check log.len == 0
+    check run.events.len == 0      # no lock line for an attempt the stop prevents
 
   test "a stop answered by the lock call is exit 4, with no more calls":
     stopOnControl = "lock:" & devA

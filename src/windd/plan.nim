@@ -297,7 +297,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     let room = fits(span.dstOff, span.len, span.unit, dst.geo.length)
     if room.isErr: return err(room.error)
 
-  var p = CopyPlan(srcOff: r.srcOff, dstOff: span.dstOff, len: len,
+  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
                    oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: span.unit, transfer: transfer,
                    eof: if growable: r.eof else: eofKeep,
                    srcEnd: span.srcEnd)

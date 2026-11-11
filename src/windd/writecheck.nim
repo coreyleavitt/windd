@@ -49,7 +49,7 @@ func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
     let e = t.extent
     for v in now:
       if v.guidPath == t.member.guidPath:
-        return v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
+        return holdsExactly(v, e)
     false
 
 # ---- the words -----------------------------------------------------------------

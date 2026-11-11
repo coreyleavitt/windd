@@ -198,8 +198,8 @@ proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], u
     discard setupDiGetDeviceInterfaceDetailW(devs, addr ifd, nil, 0, addr need, nil)
     if need < 8:
       let why = lastCause()
-      bad.add Unreadable(name: "disk interface " & $(index - 1),
-                         problem: problemText("reading the interface path", why))
+      bad.add unreadableOf("disk interface " & $(index - 1),
+                         problemText("reading the interface path", why))
       continue
     # The path follows the head, whose cbSize is the head's size, not the buffer's.
     var detail = newSeq[byte](int(need))
@@ -208,20 +208,20 @@ proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], u
     if setupDiGetDeviceInterfaceDetailW(devs, addr ifd, addr detail[0], need,
                                         nil, nil) == 0:
       let why = lastCause()
-      bad.add Unreadable(name: "disk interface " & $(index - 1),
-                         problem: problemText("reading the interface path", why))
+      bad.add unreadableOf("disk interface " & $(index - 1),
+                         problemText("reading the interface path", why))
       continue
     let path = wideAt(detail, offsetOf(SpDeviceInterfaceDetail, devicePath))
     let z = openZero(path)
     if z.isErr:
-      bad.add Unreadable(name: path,
-                         problem: openProblem("opening", z.error,
+      bad.add unreadableOf(path,
+                         openProblem("opening", z.error,
                                               elevationHintFor(z.error, true, elevated).get("")))
       continue
     let sdnQuery = call(borrow(z.get), ioctlDeviceNumber)
     if sdnQuery.isErr:
-      bad.add Unreadable(name: path,
-                         problem: problemText("reading the device number", sdnQuery.error))
+      bad.add unreadableOf(path,
+                         problemText("reading the device number", sdnQuery.error))
       continue
     let dn = sdnQuery.get
     if isDiskType(dn.deviceType):
@@ -381,7 +381,7 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
     if deviceProblem.len > 0:
       if v.problem.len == 0: v.problem = deviceProblem
       else: v.problem.add "; " & deviceProblem
-    vols.add v
+    vols.add v.sanitized
     if findNextVolumeW(fh, addr name[0], DWORD(name.len)) == 0:
       let e = lastError()
       if e != errNoMoreFiles:
@@ -447,7 +447,7 @@ proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListF
   numbers.sort()
   for num in numbers:
     let n = num
-    var info = describeDisk(n, elevated, layoutOf)
+    var info = describeDisk(n, elevated, layoutOf).sanitized
     for v in vols.get:
       if firstOffset(v, n) != high(int64): info.volumes.add v
     info.volumes.sort(proc (a, b: VolumeInfo): int =

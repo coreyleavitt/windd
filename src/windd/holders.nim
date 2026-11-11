@@ -349,7 +349,7 @@ proc findHolders*(devices: openArray[string]; stop: StopSignal; skipPid: uint32)
         if p == pid:
           image = name
           break
-      result.uninspectable.add Uninspectable(pid: pid, image: image)
+      result.uninspectable.add uninspectableOf(pid, image)
   if items.len == 0: return
   let w = sharedWalk(items, devices)
   let clean = runWorkers(w, stop, result.stalled)
@@ -363,10 +363,10 @@ proc findHolders*(devices: openArray[string]; stop: StopSignal; skipPid: uint32)
     var found = false
     for h in result.holders.mitems:
       if h.pid == it.pid:
-        h.paths.add name
+        h.addPath name
         found = true
         break
     if not found:
-      result.holders.add Holder(pid: it.pid, image: imageOf(OpenedProcess(it.process)), paths: @[name])
+      result.holders.add holderOf(it.pid, imageOf(OpenedProcess(it.process)), name)
     if clean: deallocShared(m.name)
   if clean: freeWalk(w)

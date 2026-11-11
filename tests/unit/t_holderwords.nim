@@ -3,7 +3,8 @@
 ## units the worker compares, and every shape of the words. Pure.
 
 import std/[strutils, unittest]
-import windd/holderwords
+from std/unicode import runeLen, validateUtf8
+import windd/[holderwords, inventory]
 
 proc units(s: string): seq[uint16] =
   for c in s: result.add uint16(c)
@@ -32,7 +33,9 @@ suite "onVolume":
     check not onVolume(units("\\Device\\HarddiskVolume40"), units(dev4))
 
 proc holder(pid: uint32; image: string; paths: varargs[string]): Holder =
-  Holder(pid: pid, image: image, paths: @paths)
+  ## Built the way the walk builds one: `holderOf`, then `addPath`.
+  result = holderOf(pid, image, paths[0])
+  for p in paths[1 .. ^1]: result.addPath p
 
 suite "holdersWords":
   test "a failed snapshot is the Resource Monitor sentence":
@@ -92,12 +95,27 @@ suite "hostile names":
     for c in s:
       if c < ' ' or c == '\x7f': return false
     "\xe2\x80\xae" notin s and "\xc2\x9b" notin s
-  test "image names, paths and the volume word print without control runes":
+  test "image names and paths entering through the constructors print without control runes":
+    # The words print what they are given: `holderOf`, `addPath` and
+    # `uninspectableOf` sanitise where the walk's system text enters.
     let r = HoldersReport(snapshotOk: true,
                           holders: @[holder(1, "C:\\x\\evil" & esc & ".exe", dev4 & "\\a" & esc)],
-                          uninspectable: @[Uninspectable(pid: 2, image: "sys" & esc)])
-    let w = holdersWords("E" & esc, r)
+                          uninspectable: @[uninspectableOf(2, "sys" & esc)])
+    let w = holdersWords("E:", r)
     check clean(w)
     check "evil?]0;pwned???.exe (1)" in w
-    check clean(holdersWords("E" & esc, HoldersReport()))
-    check clean(imageWord("a" & esc))
+    check "sys?]0;pwned???" in w
+    check clean(imageWord(uninspectableOf(3, "a" & esc).image))
+  test "the volume word is the member's, printable":
+    let word = memberWord(VolumeMember(guidPath: "\\\\?\\Volume{c}" & esc, device: dev4))
+    check clean(word)
+    check clean(holdersWords(word, HoldersReport()))
+    check clean(inUseWords(word, HoldersReport()))
+  test "a path word is cut to maxPathRunes with a marker":
+    let long = dev4 & "\\" & repeat("\xc3\xa9", 300)
+    let h = holder(1, "a.exe", long, dev4 & "\\short")
+    check h.paths[0].runeLen == maxPathRunes
+    check h.paths[0].endsWith("~")
+    check h.paths[1] == dev4 & "\\short"
+    check validateUtf8(h.paths[0]) == -1
+    check holdersWords("E:", HoldersReport(snapshotOk: true, holders: @[h])).len < 400

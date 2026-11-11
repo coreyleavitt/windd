@@ -13,19 +13,22 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[sequtils, strutils]
+from std/unicode import runeLen, runeSubStr
 import printable
 
 {.push raises: [], tags: [], noSideEffect.}
 
 type
   Holder* = object
+    ## Display-only: built by `holderOf` and `addPath`, which sanitise the system
+    ## text once where it enters, so every word below prints it as it is.
     pid*: uint32
-    image*: string        ## QueryFullProcessImageNameW's path; "" when it failed
-    paths*: seq[string]   ## the NT names of its handles on the set, in table order
+    image*: string        ## QueryFullProcessImageNameW's path, printable; "" when it failed
+    paths*: seq[string]   ## the NT names of its handles on the set, in table order, printable and capped
 
   Uninspectable* = object
     pid*: uint32
-    image*: string        ## the kernel's ImageName, a file name; "" when it has none
+    image*: string        ## the kernel's ImageName, a file name, printable; "" when it has none
 
   HoldersReport* = object
     snapshotOk*: bool     ## the handle table was read and windd's own handle was in
@@ -42,6 +45,7 @@ const
   maxHoldersShown* = 5
   maxPathsShown* = 2
   maxUninspectableNamed* = 4
+  maxPathRunes* = 120
   resourceMonitorHint* = "see Resource Monitor > CPU > Associated Handles for "
 
 func onVolume*[T: char | uint16](name, device: openArray[T]): bool =
@@ -57,16 +61,34 @@ func onVolume*[T: char | uint16](name, device: openArray[T]): bool =
     if a != b: return false
   name.len == device.len or int(name[device.len]) == ord('\\')
 
+func displayPath(name: string): string =
+  ## A handle's NT name as the words show it: printable, and cut to
+  ## `maxPathRunes` characters with a trailing `~` (a path can be 32k long).
+  result = printable(name)
+  if result.runeLen > maxPathRunes:
+    result = result.runeSubStr(0, maxPathRunes - 1) & "~"
+
+func holderOf*(pid: uint32; image, path: string): Holder =
+  ## The first handle of a holder, its system text made printable.
+  Holder(pid: pid, image: printable(image), paths: @[displayPath(path)])
+
+func addPath*(h: var Holder; path: string) =
+  h.paths.add displayPath(path)
+
+func uninspectableOf*(pid: uint32; image: string): Uninspectable =
+  Uninspectable(pid: pid, image: printable(image))
+
 func imageWord*(image: string): string =
-  ## The file name of an image path; "?" for a process with none.
+  ## The file name of an image path (already printable, see `Holder`); "?" for
+  ## a process with none.
   if image.len == 0: return "?"
   let i = image.rfind('\\')
-  printable(if i < 0: image else: image[i + 1 .. ^1])
+  if i < 0: image else: image[i + 1 .. ^1]
 
 func holderWords(h: Holder): string =
   result = imageWord(h.image) & " (" & $h.pid & ")"
   if h.paths.len > 0:
-    result.add " " & h.paths[0 ..< min(h.paths.len, maxPathsShown)].mapIt(printable(it)).join(", ")
+    result.add " " & h.paths[0 ..< min(h.paths.len, maxPathsShown)].join(", ")
     if h.paths.len > maxPathsShown:
       result.add " +" & $(h.paths.len - maxPathsShown) & " more"
 
@@ -86,9 +108,9 @@ func uninspectableWords(u: seq[Uninspectable]): string =
 func holdersWords*(volume: string; r: HoldersReport): string =
   ## The sentence after vBusy's "is in use": who holds it, who could not be
   ## asked, and where to look when the walk has no answer. `volume` is the word
-  ## the message calls the volume (its letter or GUID path).
+  ## the message calls the volume: `memberWord`'s, which is already printable.
   if not r.snapshotOk:
-    return "windd could not read the system handle table; " & resourceMonitorHint & printable(volume)
+    return "windd could not read the system handle table; " & resourceMonitorHint & volume
   var parts: seq[string] = @[]
   if r.holders.len > 0:
     var held = "held by: " &
@@ -102,10 +124,10 @@ func holdersWords*(volume: string; r: HoldersReport): string =
   if r.stalled > 0:
     parts.add $r.stalled & (if r.stalled == 1: " handle" else: " handles") &
               " could not be named in time"
-  if r.holders.len == 0: parts.add resourceMonitorHint & printable(volume)
+  if r.holders.len == 0: parts.add resourceMonitorHint & volume
   parts.join("; ")
 
 func inUseWords*(volume: string; r: HoldersReport): string =
   ## The hint vBusy's error carries after its code: the volume is in use, then
   ## `holdersWords`. "E: is in use; held by: pwsh.exe (51000) ...".
-  printable(volume) & " is in use; " & holdersWords(volume, r)
+  volume & " is in use; " & holdersWords(volume, r)

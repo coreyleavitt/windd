@@ -614,10 +614,28 @@ suite "hostile names":
       if (c < ' ' and c != '\n') or c == '\x7f': return false
     "\xe2\x80\xae" notin s and "\xc2\x9b" notin s and validateUtf8(s) == -1
   test "mount points, unreadable names and problems print without control runes":
-    let v = vol(guidA, @["E:\\", "F:\\dir" & esc & "\\"], @[(disk: 1, off: 0'i64, len: 4096'i64)])
-    let um = vol(guidB, @["G:\\m" & esc & "\\"], @[])
-    let u = Unreadable(name: "\\\\?\\usb" & esc, problem: "opening" & esc)
+    # The renderer prints system text as it is: the producer's entry points
+    # (`sanitized`, `unreadableOf`) make it printable once.
+    let v = vol(guidA, @["E:\\", "F:\\dir" & esc & "\\"], @[(disk: 1, off: 0'i64, len: 4096'i64)]).sanitized
+    var umRaw = vol(guidB, @["G:\\m" & esc & "\\"], @[])
+    umRaw.problem = "mapping" & esc
+    let um = umRaw.sanitized
+    let u = unreadableOf("\\\\?\\usb" & esc, "opening" & esc)
+    var dk = disk(1, mib64, vols = @[v])
+    dk.problem = "geometry" & esc
+    dk = dk.sanitized
     for width in [0, 80, 300]:
-      let t = rend(@[disk(1, mib64, vols = @[v])], width, @[um], @[u])
+      let t = rend(@[dk], width, @[um], @[u])
       check clean(t)
     check "dir?]0;pwned???" in rend(@[disk(1, mib64, vols = @[v])], 0)
+  test "an identity shown through its spelling is printable, and the identity is kept":
+    var v = vol(guidA, @[], @[])
+    v.guidPath = "\\\\?\\usb" & esc
+    check clean(volumeSpelling(v))
+    check v.guidPath == "\\\\?\\usb" & esc
+    check clean(memberWord(VolumeMember(guidPath: v.guidPath, device: "\\Device\\X")))
+    check "?" notin memberWord(VolumeMember(guidPath: guidA, device: "\\Device\\X"))
+  test "a volume's device name is not sanitised on entry":
+    var v = vol(guidA, @[], @[])
+    v.device = "\\Device\\HarddiskVolume1" & esc
+    check v.sanitized.device == v.device

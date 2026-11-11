@@ -139,7 +139,7 @@ func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): O
   if writableUnread(t): return some(Unread(kind: ukDisk, item: "IS_WRITABLE was not read"))
   if t.pool.isNone: return some(Unread(kind: ukDisk, item: "its pool membership was not read"))
   for v in t.volumes:
-    if v.device.len == 0 or v.problem.len > 0: return some(volumeUnread(v))
+    if isUnread(v): return some(volumeUnread(v))
   for v in unmapped:
     if unmappedUnread(v): return some(volumeUnread(v))
   if sys.system.isNone: return some(Unread(kind: ukFact, role: srSystem))
@@ -209,7 +209,7 @@ func volumeAt(t: DiskInfo; extent: VolumePin): Option[VolumeInfo] =
   ## is no such volume or more than one claims it.
   var found = none(VolumeInfo)
   for v in t.volumes:
-    if v.extents == @[(disk: extent.disk, off: extent.off, len: extent.len)]:
+    if holdsExactly(v, extent):
       if found.isSome: return none(VolumeInfo)
       found = some(v)
   found

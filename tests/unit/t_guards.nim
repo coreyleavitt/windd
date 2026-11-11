@@ -122,7 +122,9 @@ suite "the words":
       of srHost: f.host = none(seq[string])
       check $r in words(refusalOf(verdict(cleanDisk(), noVols, f, GuardFlags())))
   test "hostile names in an unread item print without control runes":
-    let bad = vol("z", devX, [], problem = "x\x1b[2J\xe2\x80\xaeevil")
+    # The words print the item as given; the producer's `sanitized` is where the
+    # system text becomes printable.
+    let bad = vol("z", devX, [], problem = "x\x1b[2J\xe2\x80\xaeevil").sanitized
     let vw = words(refusalOf(verdict(cleanDisk(), [bad], readFacts(), GuardFlags())))
     check "\x1b" notin vw
     check "\xe2\x80\xae" notin vw

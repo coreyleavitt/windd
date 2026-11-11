@@ -88,17 +88,21 @@ type
     btScm = "SCM", btUfs = "UFS"
 
   VolumeInfo* = object
+    ## Where system text enters: `guidPath` and `device` are identities (opened,
+    ## compared with the system's other names) and stay byte-exact, shown only
+    ## through `volumeSpelling` / `memberWord`; `mountPoints` and `problem` are
+    ## display-only and `sanitized` makes them printable once, in the producer.
     guidPath*: string                    ## \\?\Volume{GUID}\ as FindFirstVolumeW gives it
-    mountPoints*: seq[string]            ## E:\ and folder mounts, as the OS reports them
+    mountPoints*: seq[string]            ## E:\ and folder mounts, as the OS reports them (printable)
     extents*: seq[tuple[disk: int, off, len: int64]]
     device*: string                      ## the volume's NT device name, `\Device\HarddiskVolumeN` (QueryDosDeviceW of its link); "" = unread
-    problem*: string                     ## the failing step, rendered ("" when none)
+    problem*: string                     ## the failing step, rendered ("" when none; printable)
 
   Unreadable* = object
     ## A disk interface the device tree names but that could not be opened or
     ## queried, so there is no disk number to list it under.
-    name*: string                        ## the interface path
-    problem*: string
+    name*: string                        ## the interface path (printable, see `unreadableOf`)
+    problem*: string                     ## printable
 
   ListFailure* = object
     ## Why `windd list` could not enumerate at all (the device tree or the
@@ -137,7 +141,7 @@ type
     attrs*: Option[DiskAttrs]            ## none when the attributes were not read (never "false")
     writable*: Option[bool]              ## IOCTL_DISK_IS_WRITABLE: some(false) is a write-protected medium; none when not read (never "true")
     pool*: Option[PoolKind]              ## none when the layout was not read (never "pkNone")
-    problem*: string                     ## the failing step, rendered ("" when none)
+    problem*: string                     ## the failing step, rendered ("" when none; printable, see `sanitized`)
 
   PartitionEntry* = object
     ## One used entry of a disk's partition table, with the device object its
@@ -146,6 +150,23 @@ type
     disk*, number*: int
     off*, len*: int64
     device*: string
+
+func sanitized*(v: VolumeInfo): VolumeInfo =
+  ## `v` with its display-only system text made printable: the one place a
+  ## volume's mount points and problem are sanitised (the producer calls it);
+  ## the identities `guidPath` and `device` are kept exactly.
+  result = v
+  for m in result.mountPoints.mitems: m = printable(m)
+  result.problem = printable(v.problem)
+
+func sanitized*(d: DiskInfo): DiskInfo =
+  ## `d` with its problem text made printable (its volumes are `sanitized` one
+  ## by one by their producer).
+  result = d
+  result.problem = printable(d.problem)
+
+func unreadableOf*(name, problem: string): Unreadable =
+  Unreadable(name: printable(name), problem: printable(problem))
 
 func partitionLinkName*(disk, number: int): string =
   ## The object manager link of partition `number` on disk `disk`.
@@ -329,8 +350,8 @@ type
 
 func memberWord*(m: VolumeMember): string =
   ## What a message calls a member: its drive letter (`E:`), or its GUID path
-  ## when it has none.
-  if m.letter.isSome: m.letter.get & ":" else: m.guidPath
+  ## when it has none, printable: the one way a member is shown.
+  if m.letter.isSome: m.letter.get & ":" else: printable(m.guidPath)
 
 func driveLetter(v: VolumeInfo): Option[char] =
   for m in v.mountPoints:
@@ -343,6 +364,15 @@ func guids*(s: VolumeSet): seq[string] =
   result = @[]
   for m in s.members: result.add m.guidPath
   result.sort()
+
+func holdsExactly*(v: VolumeInfo; e: VolumePin): bool =
+  ## Whether the volume's one extent is `e` (disk, offset, length): the volume
+  ## at that extent, as the target probe and the write re-check name it.
+  v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
+
+func isUnread*(v: VolumeInfo): bool =
+  ## Whether the volume was not read: it names no device, or a step failed.
+  v.device.len == 0 or v.problem.len > 0
 
 func unmappedUnread*(v: VolumeInfo): bool =
   ## Whether an unmapped volume refuses every disk: its extents were not read
@@ -376,7 +406,7 @@ func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet,
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
                  unread: volumeUnread(v))).aboutSide(rDst))
   for v in d.volumes:
-    if v.device.len == 0 or v.problem.len > 0:
+    if isUnread(v):
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
                  unread: volumeUnread(v))).aboutSide(rDst))
   for v in d.volumes:
@@ -410,17 +440,17 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
     if unmapped.len > 0:
       result.add "\nvolumes not mapped to a disk:\n"
       for v in unmapped:
-        var mounts = printable(v.mountPoints.join(", "))
+        var mounts = v.mountPoints.join(", ")
         if mounts.len == 0: mounts = "-"
-        let why = if v.problem.len > 0: printable(v.problem) else: "not on a disk"
+        let why = if v.problem.len > 0: v.problem else: "not on a disk"
         let spell = volumeSpelling(v)
         result.add clip(indent & spell & colSep & mounts & colSep & why,
                         width, indent.len + spell.len) & "\n"
     if unreadable.len > 0:
       result.add "\ndisk interfaces that could not be read:\n"
       for u in unreadable:
-        result.add clip(indent & printable(u.name) & colSep & printable(u.problem), width,
-                        indent.len + printable(u.name).len) & "\n"
+        result.add clip(indent & u.name & colSep & u.problem, width,
+                        indent.len + u.name.len) & "\n"
   if disks.len == 0:
     return "no disks found\n" & trailing()
 
@@ -461,11 +491,11 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
   for i, d in disks:
     result.add clip(line(rows[i]), width, spellW) & "\n"
     if d.problem.len > 0:
-      result.add clip(indent & "! " & printable(d.problem), width, indent.len) & "\n"
+      result.add clip(indent & "! " & d.problem, width, indent.len) & "\n"
     for v in d.volumes:
       let spell = volumeSpelling(v)
       let others = otherDisks(v, d.number)
-      var mounts = printable(v.mountPoints.join(", "))
+      var mounts = v.mountPoints.join(", ")
       if mounts.len == 0: mounts = "-"
       for e in extentsOn(v, d.number):
         var l = indent & alignLeft(spell, volW) & colSep &
@@ -474,7 +504,7 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
           l.add colSep & "spanned with disk" & (if others.len > 1: "s " else: " ") &
                 others.join(",")
         l.add colSep & mounts
-        if v.problem.len > 0: l.add colSep & "! " & printable(v.problem)
+        if v.problem.len > 0: l.add colSep & "! " & v.problem
         result.add clip(l, width, indent.len + spell.len) & "\n"
   result.add trailing()
 

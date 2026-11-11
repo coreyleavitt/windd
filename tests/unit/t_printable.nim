@@ -26,6 +26,10 @@ suite "printable":
               "\xe2\x81\xa9", "\xd8\x9c", "\xe2\x80\x8b", "\xef\xbb\xbf", "\xe2\x80\xa8",
               "\xc2\xad", "\xf3\xa0\x80\x81"]:
       check printable("x" & s & "y") == "x?y"
+  test "invisible filler runes become ?":
+    # U+115F, U+1160, U+3164, U+FFA0 (Hangul fillers) and U+2800 (blank braille)
+    for s in ["\xe1\x85\x9f", "\xe1\x85\xa0", "\xe3\x85\xa4", "\xef\xbe\xa0", "\xe2\xa0\x80"]:
+      check printable("x" & s & "y") == "x?y"
   test "invalid UTF-8 becomes ?":
     check printable("a\xffb") == "a?b"
     check printable("a\xc3") == "a??".substr(0, 1) or printable("a\xc3") == "a?"

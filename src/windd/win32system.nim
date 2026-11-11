@@ -171,8 +171,9 @@ proc pagefileVolumes(system: Option[string]): Option[seq[string]] =
   var devices: seq[string]
   for p in paths.get:
     var dev: Option[string]
-    if onSystemVolume(p): dev = system
-    else: dev = deviceOfPath(p)
+    let w = winPath(p)
+    if onSystemVolume(w): dev = system
+    elif resolvablePath(w): dev = deviceOfPath(w)     # else it would resolve against the cwd: unread
     if dev.isNone: return none(seq[string])     # one unmapped file: the list is unread
     if dev.get notin devices: devices.add dev.get
   some(devices)
@@ -182,8 +183,9 @@ proc dumpVolume(): Option[Option[string]] =
   let v = regValue(crashKey, "DedicatedDumpFile", RRF_RT_REG_SZ)
   if v.isNone: return none(Option[string])
   if v.get.isNone: return some(none(string))
-  let path = parseRegSz(v.get.get)
+  let path = winPath(parseRegSz(v.get.get))
   if path.len == 0: return some(none(string))
+  if not resolvablePath(path): return none(Option[string])
   let dev = deviceOfPath(path)
   if dev.isNone: return none(Option[string])
   some(dev)

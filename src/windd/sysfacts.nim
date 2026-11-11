@@ -77,8 +77,24 @@ func parseMultiSz*(b: openArray[byte]): seq[string] =
 # ---- path forms ----
 
 func winPath*(p: string): string =
-  ## The Win32 spelling of an NT path: `\??\C:\x` is `C:\x`.
-  if p.startsWith("\\??\\"): p[4 .. ^1] else: p
+  ## The Win32 spelling of an NT path: `\??\C:\x` is `C:\x`, and
+  ## `\??\Volume{GUID}\x` is `\\?\Volume{GUID}\x` (stripped, it would be a
+  ## relative path).
+  if p.startsWith("\\??\\Volume{"): "\\\\?\\" & p[4 .. ^1]
+  elif p.startsWith("\\??\\"): p[4 .. ^1]
+  else: p
+
+func resolvablePath*(p: string): bool =
+  ## Whether a Win32 path names its volume by itself: `X:\...` or
+  ## `\\?\Volume{...}\...`. Any other shape (relative, drive-relative, rooted,
+  ## UNC, GLOBALROOT) would be resolved against the current directory or not
+  ## at all, so no volume may be read from it.
+  if p.len >= 3 and p[0] in Letters and p[1] == ':' and p[2] == '\\': return true
+  const head = "\\\\?\\Volume{"
+  if p.startsWith(head):
+    let close = p.find('}', head.len)
+    return close > head.len and close + 1 < p.len and p[close + 1] == '\\'
+  false
 
 func pagingPath*(entry: string): string =
   ## The path of a PagingFiles entry. The entry is `path initial maximum`

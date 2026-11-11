@@ -77,6 +77,21 @@ suite "path forms":
   test "the NT prefix is stripped":
     check winPath("\\??\\C:\\pagefile.sys") == "C:\\pagefile.sys"
     check winPath("C:\\pagefile.sys") == "C:\\pagefile.sys"
+  test "a volume-GUID NT path becomes the Win32 volume path":
+    check winPath("\\??\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys") ==
+      "\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys"
+  test "only a drive-absolute or volume-GUID path is resolvable":
+    check resolvablePath("C:\\pagefile.sys")
+    check resolvablePath("d:\\x\\dump.sys")
+    check resolvablePath("\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys")
+    check not resolvablePath("Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys")
+    check not resolvablePath("pagefile.sys")
+    check not resolvablePath("C:pagefile.sys")                    # drive-relative
+    check not resolvablePath("\\pagefile.sys")                    # current-drive rooted
+    check not resolvablePath("\\\\server\\share\\pagefile.sys")
+    check not resolvablePath("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\pagefile.sys")
+    check not resolvablePath("\\\\?\\Volume{x\\pagefile.sys")      # no closing brace
+    check not resolvablePath("")
   test "a PagingFiles entry is its path, without the sizes":
     check pagingPath("?:\\pagefile.sys") == "?:\\pagefile.sys"
     check pagingPath("D:\\pagefile.sys 0 0") == "D:\\pagefile.sys"

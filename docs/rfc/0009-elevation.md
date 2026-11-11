@@ -112,7 +112,7 @@ id    = "elevation-path.c4"
 of    = "elevation-path"
 text  = "The s15/s22 rule: every blocking call of the pre-copy phase is its own cancellable region, the stop is checked before each, and the copy's stop is the engine's. Under C that machinery runs unchanged in the child, which is attached to the console that delivers Ctrl+C; the parent's one blocking call is a wait for the child and is deliberately not a region, because the child must finish its orderly stop first."
 basis = "read"
-ev    = ["src/windd/devicewrite.nim#/The cancellable region is each blocking call, never the session/", "src/windd/cli.nim#/template blockingStep/", "src/windd/interrupt.nim#/A second press/"]
+ev    = ["src/windd/devicewrite.nim#/The cancellable region is each blocking call, never the session/", "src/windd/stop.nim#/template blocking/", "src/windd/interrupt.nim#/A second press/"]
 
 [[claim]]
 id    = "elevation-path.c5"

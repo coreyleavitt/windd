@@ -63,15 +63,11 @@ proc stoppedBeforeCopy(target: string; created: bool): int =
              (if created: emptyTargetNote(target) else: "") & "\n")
   exitCode(ecStopped)
 
-template blockingStep(stop: StopSignal; target: string; call: untyped): untyped =
-  ## One blocking call of the pre-copy phase, and only that call, is the
-  ## cancellable region: a press cancels it, and nothing the caller does with
-  ## its result (a report, a usage failure, a trace line) can be cancelled.
-  ## The stop is checked first: once it is up, the call is not made and the
-  ## phase ends as "interrupted before the copy started" (exit 4). For use in a
-  ## proc returning Result[_, Reported]. A step not made created nothing.
-  if stop.stopped: return err(halt(stoppedBeforeCopy(target, false)))
-  cancellable(stop, call)
+template stoppedEarly(target: string): untyped =
+  ## What a pre-copy `blocking` call (stop.nim) returns when the stop was up
+  ## before it: "interrupted before the copy started", exit 4. A step not made
+  ## created nothing. For a proc returning Result[_, Reported].
+  err(halt(stoppedBeforeCopy(target, false)))
 
 proc tracedProbe(tr: Tracer; role: Role; r: Result[Probed, Setback]
                 ): Result[Probed, Setback] =
@@ -127,16 +123,16 @@ type Admitted = object
 proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; tr: Tracer; stop: StopSignal
                    ): Result[Admitted, Reported] =
   ## The pre-copy phase's first half: probe and admit both operands. Each
-  ## blocking call is its own cancellable region (`blockingStep`: a stop aborts
+  ## blocking call is its own cancellable region (`blocking`: a stop aborts
   ## it, and is checked before it); reports, usage failures and trace lines
   ## run outside any region. err carries the exit code, the failure already
   ## reported. A target's refusal comes before the source is opened.
   let ops = spelled(a.src, a.dst)
-  let sp = tracedProbe(tr, rSrc, blockingStep(stop, a.dst, probe(ss.path, rSrc, stop, ss.spec.kind)))
+  let sp = tracedProbe(tr, rSrc, blocking(stop, stoppedEarly(a.dst), probe(ss.path, rSrc, stop, ss.spec.kind)))
   if sp.isErr: return err(halt(reportProbe(sp.error, rSrc, ss, ops)))
   let srcRoute = admitSource(sp.get.kind)
   if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error, ops))))
-  let dp = tracedProbe(tr, rDst, blockingStep(stop, a.dst, probe(ds.path, rDst, stop, ds.spec.kind)))
+  let dp = tracedProbe(tr, rDst, blocking(stop, stoppedEarly(a.dst), probe(ds.path, rDst, stop, ds.spec.kind)))
   if dp.isErr: return err(halt(reportProbe(dp.error, rDst, ds, ops)))
   let dstRoute = admitTarget(dp.get, ds.spec.kind)
   if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error, ops))))
@@ -146,7 +142,7 @@ proc openSourceStep(a: CopyOperands; adm: Admitted; ss: OpenSpec; pol: CopyPolic
                     tr: Tracer; stop: StopSignal): Result[Ended[rSrc], Reported] =
   ## The source open. Its line is traced as soon as it is open, so a target that
   ## fails to open, or is refused by the guard, keeps it.
-  let so = blockingStep(stop, a.dst, openSource(adm.srcRoute, ss, adm.srcProbed, pol, stop))
+  let so = blocking(stop, stoppedEarly(a.dst), openSource(adm.srcRoute, ss, adm.srcProbed, pol, stop))
   if so.isErr: return err(halt(report(so.error, rSrc, spelled(a.src, a.dst))))
   tr.emit TraceEvent(kind: teOpen, info: so.get.endpoint.facts)
   ok(so.get)
@@ -155,7 +151,7 @@ proc openTargetStep(a: CopyOperands; route: StreamRoute; ds: OpenSpec; pol: Copy
                     src: Ended[rSrc]; tr: Tracer; stop: StopSignal): Result[Ended[rDst], Reported] =
   ## The target open of a file or nul route, traced before any refusal below, so
   ## a refused copy still shows where each side's identity came from.
-  let to = blockingStep(stop, a.dst, openTarget(route, ds, pol, src, stop))
+  let to = blocking(stop, stoppedEarly(a.dst), openTarget(route, ds, pol, src, stop))
   if to.isErr: return err(halt(reportTargetOpen(to.error, spelled(a.src, a.dst))))
   tr.emit TraceEvent(kind: teOpen, info: to.get.endpoint.facts)
   ok(to.get)
@@ -261,7 +257,7 @@ proc confirmCleared*(c: Clearance; a: CopyOperands; req: PlanRequest; src: Endpo
     if promptToStderr(a.yes, a.status): io.show(promptText(c, consoleWidthOr(sErr, 80)))
   else:
     io.show(promptText(c, consoleWidthOr(sErr, 80)))
-    let read = blockingStep(stop, a.dst, io.read(stop))
+    let read = blocking(stop, stoppedEarly(a.dst), io.read(stop))
     if read.isErr: return err(halt(stoppedBeforeCopy(a.dst, false)))
     typed = read.get
   let confirmed = answer(c, a.yes, typed)
@@ -314,9 +310,11 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   var r = startRunning()
   # The session's own blocking calls are its cancellable regions, and it advances
   # `phase` to phDuringCopy when its copy begins (step 7), not before.
-  let fin = writeSession(confirmed.get, a.dst, pol.writeThrough, req, srcEnd,
-                         observer(addr r, a), stop, tr, a.status, phase,
-                         alloc = allocatorFor(a.dst))
+  var ports = realPorts()
+  ports.alloc = allocatorFor(a.dst)
+  let job = WriteJob(spelling: a.dst, writeThrough: pol.writeThrough, plan: req,
+                     status: a.status, src: srcEnd, obs: observer(addr r, a))
+  let fin = writeSession(confirmed.get, job, stop, tr, phase, ports)
   emit(sErr, r.prog.finish())
   if fin.isErr:
     # A setback before the copy: nothing was written, and `phase` still says so.
@@ -347,7 +345,7 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   let ds = resolveOperand(a.dst, rDst)
   if ds.isErr: return usageFail(render(ds.error, ops))
   # The pre-copy phase is the one place a Ctrl+C aborts a blocked call, one
-  # call at a time (see blockingStep). A stop that lands after the last call
+  # call at a time (see blocking). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
   let stop = stopSignal()       # the run's one stop signal
   let adm = admitOperands(a, ss.get, ds.get, tr, stop)

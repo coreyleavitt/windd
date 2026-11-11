@@ -160,6 +160,15 @@ template cancellable*(stop: StopSignal; body: untyped): untyped =
   try: body
   finally: leaveRegion(entered)
 
+template blocking*(stop: StopSignal; whenStopped, call: untyped): untyped =
+  ## One blocking call of a phase, and only that call, is the cancellable
+  ## region: a press cancels it, and nothing the caller does between two calls
+  ## can be cancelled. The stop is checked first: once it is up the call is not
+  ## made and the enclosing proc returns `whenStopped` (an expression of its
+  ## own result type, evaluated only then). For use in a proc returning a Result.
+  if stop.stopped: return whenStopped
+  cancellable(stop, call)
+
 template shielded*(stop: StopSignal; quiet, body: untyped): untyped =
   ## Run `body` shielded from the handler's cancel, even inside the region, with
   ## `quiet` bound to `noStop()`: what it waits on or issues through `quiet` sees

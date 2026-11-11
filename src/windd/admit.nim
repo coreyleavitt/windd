@@ -8,7 +8,7 @@ include "strict.inc"
 
 import std/options
 import vendor/results
-import devdesc, errors, probetypes, refusal, spelling
+import devdesc, errors, guard, probetypes, refusal, spelling
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -16,19 +16,27 @@ type
   SrcRoute* = enum
     srFile      ## openFile: a file, present or yet to be created
     srDevice    ## openDevice: a disk or volume, read-only
+  StreamKind* = enum
+    skNull      ## the null endpoint
+    skFile      ## openFile: a file, present or yet to be created
+  StreamRoute* = object
+    ## A target the CLI opens itself: nul or a file.
+    case kind*: StreamKind
+    of skNull: discard
+    of skFile:
+      pin*: TargetPin   ## what the probe saw, which the open is held to
   DstKind* = enum
-    dsNull      ## the null endpoint
-    dsFile      ## openFile: a file, present or yet to be created
-    dsDisk      ## the device write session (RFC-0002): a disk, by the probe's
-                ## device number and pin, which the guard judges
-    dsVolume    ## the device write session over one volume of a disk (RFC-0002
-                ## s13a): by the probe's device number, extent and its disk's pin,
-                ## which the guard judges as the disk's
+    dsStream    ## nul or a file: opened by the CLI
+    dsDevice    ## the device write session (RFC-0002): a disk, by the probe's
+                ## device number and pin, or one volume of it (s13a), by device
+                ## number, extent and its disk's pin; the guard judges either as
+                ## the disk's, by the target kind the probe classified
   DstRoute* = object
     case kind*: DstKind
-    of dsNull, dsDisk, dsVolume: discard
-    of dsFile:
-      pin*: TargetPin   ## what the probe saw, which the open is held to
+    of dsStream:
+      stream*: StreamRoute
+    of dsDevice:
+      target*: TargetKind
 
 func streamsRefusal(role: Role): Refusal =
   aboutSide(Why(kind: wFeature, feature: fPipe), role)
@@ -52,16 +60,17 @@ func admitTarget*(probed: Probed; spec: SpecKind): Result[DstRoute, Refusal] =
   ## where the guard judges its disk. An absent device spelling never reaches
   ## here: its probe fails (exit 2).
   case probed.kind
-  of obFile: ok(DstRoute(kind: dsFile, pin: targetPin(probed.id)))
-  of obAbsent: ok(DstRoute(kind: dsFile, pin: TargetPin(seen: pkAbsent)))
-  of obNull: ok(DstRoute(kind: dsNull))
+  of obFile: ok(DstRoute(kind: dsStream, stream: StreamRoute(kind: skFile, pin: targetPin(probed.id))))
+  of obAbsent:
+    ok(DstRoute(kind: dsStream, stream: StreamRoute(kind: skFile, pin: TargetPin(seen: pkAbsent))))
+  of obNull: ok(DstRoute(kind: dsStream, stream: StreamRoute(kind: skNull)))
   of obStorageDevice:
     case spec
-    of esVolume: ok(DstRoute(kind: dsVolume))
-    of esDisk: ok(DstRoute(kind: dsDisk))
+    of esVolume: ok(DstRoute(kind: dsDevice, target: tkVolume))
+    of esDisk: ok(DstRoute(kind: dsDevice, target: tkDisk))
     of esPath:
       if probed.deviceNumber.isSome and isVolumeNumber(probed.deviceNumber.get):
-        ok(DstRoute(kind: dsVolume))
-      else: ok(DstRoute(kind: dsDisk))
+        ok(DstRoute(kind: dsDevice, target: tkVolume))
+      else: ok(DstRoute(kind: dsDevice, target: tkDisk))
   of obDirectory: err(aboutSide(Why(kind: wTargetDirectory), rDst))
   of obPipe, obCharDevice: err(streamsRefusal(rDst))

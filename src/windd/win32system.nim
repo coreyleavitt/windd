@@ -171,8 +171,9 @@ proc pagefileVolumes(system: Option[string]): Option[seq[string]] =
   var devices: seq[string]
   for p in paths.get:
     var dev: Option[string]
-    if onSystemVolume(p): dev = system
-    else: dev = deviceOfPath(p)
+    let w = winPath(p)
+    if onSystemVolume(w): dev = system
+    elif resolvablePath(w): dev = deviceOfPath(w)     # else it would resolve against the cwd: unread
     if dev.isNone: return none(seq[string])     # one unmapped file: the list is unread
     if dev.get notin devices: devices.add dev.get
   some(devices)
@@ -182,26 +183,27 @@ proc dumpVolume(): Option[Option[string]] =
   let v = regValue(crashKey, "DedicatedDumpFile", RRF_RT_REG_SZ)
   if v.isNone: return none(Option[string])
   if v.get.isNone: return some(none(string))
-  let path = parseRegSz(v.get.get)
+  let path = winPath(parseRegSz(v.get.get))
   if path.len == 0: return some(none(string))
+  if not resolvablePath(path): return none(Option[string])
   let dev = deviceOfPath(path)
   if dev.isNone: return none(Option[string])
   some(dev)
 
-proc hostVolume(): Option[Option[string]] =
+proc hostVolume(): Option[seq[string]] =
   ## GetStorageDependencyInformation on the system volume: not a VHD is
-  ## ERROR_VIRTDISK_NOT_VIRTUAL_DISK, a VHD names the volume holding it. Any
+  ## ERROR_VIRTDISK_NOT_VIRTUAL_DISK, a VHD names every volume holding its chain. Any
   ## other failure is unread, which refuses every disk.
   let dir = windowsDirectory()
-  if dir.isNone: return none(Option[string])
+  if dir.isNone: return none(seq[string])
   let root = volumeRoot(dir.get & "\\")
-  if root.isNone: return none(Option[string])
+  if root.isNone: return none(seq[string])
   let guid = volumeGuidPath(root.get)
-  if guid.isNone: return none(Option[string])
+  if guid.isNone: return none(seq[string])
   var name = guid.get
   name.removeSuffix('\\')
   let z = openZero(name)
-  if z.isErr: return none(Option[string])
+  if z.isErr: return none(seq[string])
   var buf = newSeq[byte](4096)
   for attempt in 0 ..< 4:
     for i in 0 ..< buf.len: buf[i] = 0
@@ -209,18 +211,20 @@ proc hostVolume(): Option[Option[string]] =
     var used: uint32
     let r = getStorageDependencyInformation(borrow(z.get), GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES,
                                             uint32(buf.len), addr buf[0], addr used)
-    if Win32Code(r) == errVirtdiskNotVirtualDisk: return some(none(string))
+    if Win32Code(r) == errVirtdiskNotVirtualDisk: return some(newSeq[string]())
     if Win32Code(r) == errMoreData or Win32Code(r) == errInsufficientBuffer:
       buf = newSeq[byte](max(buf.len * 2, int(used) + 4096))
       continue
-    if r != 0: return none(Option[string])
+    if r != 0: return none(seq[string])
     let hosts = parseHostVolumes(buf, int(used), cast[uint64](addr buf[0]))
-    if hosts.isNone: return none(Option[string])
-    if hosts.get.len == 0: return some(none(string))
-    let dev = deviceOfGuid(hosts.get[0])
-    if dev.isNone: return none(Option[string])
-    return some(dev)
-  none(Option[string])
+    if hosts.isNone: return none(seq[string])
+    var devs: seq[string]
+    for g in hosts.get:
+      let dev = deviceOfGuid(g)
+      if dev.isNone: return none(seq[string])     # one unresolved host: the fact is unread
+      if dev.get notin devs: devs.add dev.get
+    return some(devs)
+  none(seq[string])
 
 proc readSystemFacts*(): SystemFacts =
   ## Every fact, read now. Never raises and never refuses: what could not be

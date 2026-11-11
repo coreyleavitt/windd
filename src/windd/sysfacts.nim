@@ -6,7 +6,7 @@
 ## Every fact is an NT volume device name (`\Device\HarddiskVolume3`), never a
 ## drive letter or a disk number. An `Option` that is `none` is a fact that
 ## could not be read, never one that is absent: "no pagefile" is
-## `some(@[])`, "no dedicated dump" and "not booted from a VHD" are
+## `some(@[])` and so is "not booted from a VHD"; "no dedicated dump" is
 ## `some(none(string))`. The guard refuses the disks an unread fact could be
 ## about.
 
@@ -29,7 +29,7 @@ type
     boot*: Option[string]             ## the firmware system partition
     pagefiles*: Option[seq[string]]   ## the volumes holding a pagefile; @[] is none
     dump*: Option[Option[string]]     ## the DedicatedDumpFile volume; some(none) is no dedicated dump
-    host*: Option[Option[string]]     ## the volume holding the booted VHD; some(none) is not VHD-booted
+    host*: Option[seq[string]]        ## the volumes holding the booted VHD chain; @[] is not VHD-booted
 
 # ---- UTF-16 ----
 
@@ -77,8 +77,24 @@ func parseMultiSz*(b: openArray[byte]): seq[string] =
 # ---- path forms ----
 
 func winPath*(p: string): string =
-  ## The Win32 spelling of an NT path: `\??\C:\x` is `C:\x`.
-  if p.startsWith("\\??\\"): p[4 .. ^1] else: p
+  ## The Win32 spelling of an NT path: `\??\C:\x` is `C:\x`, and
+  ## `\??\Volume{GUID}\x` is `\\?\Volume{GUID}\x` (stripped, it would be a
+  ## relative path).
+  if p.startsWith("\\??\\Volume{"): "\\\\?\\" & p[4 .. ^1]
+  elif p.startsWith("\\??\\"): p[4 .. ^1]
+  else: p
+
+func resolvablePath*(p: string): bool =
+  ## Whether a Win32 path names its volume by itself: `X:\...` or
+  ## `\\?\Volume{...}\...`. Any other shape (relative, drive-relative, rooted,
+  ## UNC, GLOBALROOT) would be resolved against the current directory or not
+  ## at all, so no volume may be read from it.
+  if p.len >= 3 and p[0] in Letters and p[1] == ':' and p[2] == '\\': return true
+  const head = "\\\\?\\Volume{"
+  if p.startsWith(head):
+    let close = p.find('}', head.len)
+    return close > head.len and close + 1 < p.len and p[close + 1] == '\\'
+  false
 
 func pagingPath*(entry: string): string =
   ## The path of a PagingFiles entry. The entry is `path initial maximum`
@@ -161,6 +177,7 @@ func parseHostVolumes*(b: openArray[byte]; returned: int; base: uint64): Option[
     let name = pointedString(b, n, p, base, entriesAt + count * sizeof(StorageDependencyEntry2), -1)
     if name.isNone: return none(seq[string])
     if name.get.len > 0: hosts.add name.get
+  if count > 0 and hosts.len == 0: return none(seq[string])    # entries that name nothing are not "no host"
   some(hosts)
 
 # ---- the trace words ----
@@ -177,4 +194,4 @@ func factWords*(f: SystemFacts): string =
     if v.isNone: "unread" elif v.get.isNone: "none" else: v.get.get
   "system=" & one(f.system) & " boot=" & one(f.boot) & " pagefiles=" &
     (if f.pagefiles.isSome: devices(f.pagefiles.get) else: "unread") &
-    " dump=" & nested(f.dump) & " host=" & nested(f.host)
+    " dump=" & nested(f.dump) & " host=" & (if f.host.isSome: devices(f.host.get) else: "unread")

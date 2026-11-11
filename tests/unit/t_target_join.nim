@@ -35,7 +35,7 @@ proc probed(number: uint32; partition = 0'u32; deviceType = fileDeviceDisk;
          pin: pin)
 
 let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
-                        dump: some(none(string)), host: some(none(string)))
+                        dump: some(none(string)), host: some(newSeq[string]()))
 let nowhere = Place(kind: spNone)
 let places: SourcePlace = [whSource: nowhere, whTrace: nowhere, whCwd: nowhere, whImage: nowhere]
 

@@ -88,8 +88,9 @@ func hostsOf(t: DiskInfo; sys: SystemFacts): set[SystemRole] =
       if hostsDevice(t, p): result.incl srPagefile
   if sys.dump.isSome and sys.dump.get.isSome and hostsDevice(t, sys.dump.get.get):
     result.incl srDump
-  if sys.host.isSome and sys.host.get.isSome and hostsDevice(t, sys.host.get.get):
-    result.incl srHost
+  if sys.host.isSome:
+    for h in sys.host.get:
+      if hostsDevice(t, h): result.incl srHost
 
 func writableUnread(t: DiskInfo): bool =
   ## IS_WRITABLE was not read and nothing else already refuses the disk for it:

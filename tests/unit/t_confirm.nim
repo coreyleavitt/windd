@@ -23,7 +23,7 @@ proc diskWith(serial: string; size = 64'i64 * 1024 * 1024): DiskInfo =
 
 proc cleared(d: DiskInfo): Clearance =
   let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
-                          dump: some(none(string)), host: some(none(string)))
+                          dump: some(none(string)), host: some(newSeq[string]()))
   let nowhere = Place(kind: spNone)
   let r = guard(d, [], pin, [whSource: nowhere, whTrace: nowhere, whCwd: nowhere,
                              whImage: nowhere], facts, GuardFlags())

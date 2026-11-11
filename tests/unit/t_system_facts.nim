@@ -77,6 +77,21 @@ suite "path forms":
   test "the NT prefix is stripped":
     check winPath("\\??\\C:\\pagefile.sys") == "C:\\pagefile.sys"
     check winPath("C:\\pagefile.sys") == "C:\\pagefile.sys"
+  test "a volume-GUID NT path becomes the Win32 volume path":
+    check winPath("\\??\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys") ==
+      "\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys"
+  test "only a drive-absolute or volume-GUID path is resolvable":
+    check resolvablePath("C:\\pagefile.sys")
+    check resolvablePath("d:\\x\\dump.sys")
+    check resolvablePath("\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys")
+    check not resolvablePath("Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys")
+    check not resolvablePath("pagefile.sys")
+    check not resolvablePath("C:pagefile.sys")                    # drive-relative
+    check not resolvablePath("\\pagefile.sys")                    # current-drive rooted
+    check not resolvablePath("\\\\server\\share\\pagefile.sys")
+    check not resolvablePath("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\pagefile.sys")
+    check not resolvablePath("\\\\?\\Volume{x\\pagefile.sys")      # no closing brace
+    check not resolvablePath("")
   test "a PagingFiles entry is its path, without the sizes":
     check pagingPath("?:\\pagefile.sys") == "?:\\pagefile.sys"
     check pagingPath("D:\\pagefile.sys 0 0") == "D:\\pagefile.sys"
@@ -116,6 +131,9 @@ suite "the VHD host volumes":
   test "no entries is no host":
     let b = dependencyImage([])
     check parseHostVolumes(b, b.len, base) == some(newSeq[string]())
+  test "entries that all name nothing are unread, not no host":
+    let b = dependencyImage(["", ""])
+    check parseHostVolumes(b, b.len, base).isNone
   test "a version 1 reply, a short one or a stray pointer is unread":
     let hv = "\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\"
     let b = dependencyImage([hv])
@@ -131,10 +149,13 @@ suite "the trace words":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"),
                         boot: some("\\Device\\HarddiskVolume1"),
                         pagefiles: some(@["\\Device\\HarddiskVolume3", "\\Device\\HarddiskVolume4"]),
-                        dump: some(none(string)), host: some(none(string)))
+                        dump: some(none(string)), host: some(newSeq[string]()))
     check factWords(f) == "system=\\Device\\HarddiskVolume3 boot=\\Device\\HarddiskVolume1 " &
       "pagefiles=\\Device\\HarddiskVolume3|\\Device\\HarddiskVolume4 dump=none host=none"
     check factWords(SystemFacts(pagefiles: some(newSeq[string]()))).contains("pagefiles=none ")
+    check factWords(SystemFacts(host: some(@["\\Device\\HarddiskVolume5", "\\Device\\HarddiskVolume6"]))).endsWith(
+      "host=\\Device\\HarddiskVolume5|\\Device\\HarddiskVolume6")
+    check factWords(SystemFacts(host: some(newSeq[string]()))).endsWith("host=none")
     check factWords(SystemFacts(dump: some(some("\\Device\\HarddiskVolume9")))).contains(
       "dump=\\Device\\HarddiskVolume9 ")
 
@@ -152,7 +173,8 @@ suite "the real system (container)":
     if f.pagefiles.isSome:
       for p in f.pagefiles.get: check p.startsWith("\\Device\\")
     if f.dump.isSome and f.dump.get.isSome: check f.dump.get.get.startsWith("\\Device\\")
-    if f.host.isSome and f.host.get.isSome: check f.host.get.get.startsWith("\\Device\\")
+    if f.host.isSome:
+      for h in f.host.get: check h.startsWith("\\Device\\")
     check factWords(f).startsWith("system=\\Device\\")
   test "it is the same answer twice":
     check readSystemFacts() == readSystemFacts()

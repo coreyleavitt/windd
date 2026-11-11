@@ -174,15 +174,17 @@ suite "the guard over a volume probe":
     check c.isOk
     check c.get.disk.number == target
     check c.get.pin == rowPin
-    check c.get.extent == some(extentA)
+    check c.get.kind == ckVolume
+    check c.get.extent == extentA
+    check c.get.member.guidPath == "\\\\?\\Volume{a}\\"
     check c.get.volumes.disk == target
     check c.get.volumes.members.len == 1
     check c.get.volumes.members[0].guidPath == "\\\\?\\Volume{a}\\"
     check c.get.volumes.members[0].letter == some('E')
 
-  test "a disk target's clearance has no extent and the whole set":
+  test "a disk target's clearance is the disk kind with the whole set":
     let c = judged(probed(target))
-    check c.get.extent.isNone
+    check c.get.kind == ckDisk
 
   test "the disk's refusals apply: a changed pin, a fixed disk, the source on another volume of it":
     check words(judgedVolume(volumeProbe(pin = some(otherPin)))).startsWith("target changed")

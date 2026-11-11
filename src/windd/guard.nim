@@ -25,17 +25,22 @@ type
   GuardFlags* = object
     allowFixed*: bool   ## --allow-fixed: a fixed disk may be written (decision d1)
 
+  ClearanceKind* = enum
+    ckDisk     ## the whole disk is the target: every volume on it is locked
+    ckVolume   ## one volume of a disk (RFC-0002 s13a)
+
   ClearanceBody = object
     ## What a clearance holds: the row, the pin the probe read (which the write
     ## session compares with the write handle's) and the volumes a write locks.
     disk: DiskInfo
     pin: DiskPin
     volumes: VolumeSet
-    extent: Option[VolumePin]
-      ## Some for a volume target (RFC-0002 s13a): the extent the probe read of
-      ## the volume, which the write handle must read back; `volumes` is then the
-      ## set of that one member. None for a disk target: the whole disk, every
-      ## volume on it.
+    case kind: ClearanceKind
+    of ckDisk: discard
+    of ckVolume:
+      extent: VolumePin
+        ## The extent the probe read of the volume, which the write handle must
+        ## read back; `volumes` is then the set of that one member.
 
   Cleared = distinct ClearanceBody
     ## The body behind a distinct type. The compiler holds a field of a distinct
@@ -62,13 +67,32 @@ static:
 func mint(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet;
           extent: Option[VolumePin]): Clearance =
   ## The one constructor; private. The rules.list init row's positive control.
-  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes, extent: extent)))
+  ## A volume's extent makes a `ckVolume` clearance, none a `ckDisk` one.
+  if extent.isSome:
+    Clearance(body: Cleared(ClearanceBody(kind: ckVolume, disk: disk, pin: pin,
+                                          volumes: volumes, extent: extent.get)))
+  else:
+    Clearance(body: Cleared(ClearanceBody(kind: ckDisk, disk: disk, pin: pin, volumes: volumes)))
 
 func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
 func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
 func volumes*(c: Clearance): lent VolumeSet = ClearanceBody(c.body).volumes
-func extent*(c: Clearance): Option[VolumePin] = ClearanceBody(c.body).extent
-  ## The volume target's extent; none when the whole disk is the target.
+func kind*(c: Clearance): ClearanceKind = ClearanceBody(c.body).kind
+  ## Whether the target is the whole disk or one volume of it.
+
+func extent*(c: Clearance): VolumePin =
+  ## The volume target's extent. A Defect for a disk target: ask `kind` first.
+  let b = ClearanceBody(c.body)
+  case b.kind
+  of ckVolume: b.extent
+  of ckDisk: raiseAssert "extent of a disk clearance"
+
+func member*(c: Clearance): lent VolumeMember =
+  ## The volume target's one volume (the set `narrowed` built). A Defect for a
+  ## disk target: ask `kind` first.
+  doAssert ClearanceBody(c.body).kind == ckVolume and ClearanceBody(c.body).volumes.members.len == 1,
+    "member of a disk clearance"
+  ClearanceBody(c.body).volumes.members[0]
 
 func hostsDevice(t: DiskInfo; device: string): bool =
   ## Whether a volume of `t` is `device` (object names compare without case; an
@@ -296,8 +320,8 @@ func targetWords*(c: Clearance): string =
   ## What the prompt says is written: `disk N`, or for a volume target
   ## `volume E: on disk N` (the GUID path when the volume has no letter). The
   ## token stays the disk's (d3): the volume is named, the disk is confirmed.
-  if c.extent.isSome and c.volumes.members.len == 1:
-    let m = c.volumes.members[0]
+  if c.kind == ckVolume:
+    let m = c.member
     "volume " & (if m.letter.isSome: m.letter.get & ":" else: m.guidPath) & " on disk " &
       $c.disk.number
   else: "disk " & $c.disk.number

@@ -90,23 +90,17 @@
 
 include "warnings.inc"
 
-import std/[algorithm, options, sequtils, strutils]
+import std/options
 import vendor/results
 import alignedbuf, devdesc, devquery, endpoint, engine, errors, guard, holders, holderwords,
        inventory, openplan, operands, output, plan, refusal, setback, spelling, stop, trace,
-       tracewriter, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
+       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
 
 {.push raises: [].}
 
-type
-  Finished* = object
-    ## How the session ended once the copy had started: the engine's outcome, the
-    ## flush's error (cli's `copyClass` classes it with the ending) and the
-    ## update's failure, which is a warning line and exit 0.
-    outcome*: Outcome
-    flush*: Option[WinddError]
-    updateFailed*: Option[Cause]
+export writecheck
 
+type
   AfterFlush* = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) {.closure, raises: [], gcsafe.}
     ## RFC-0004's verify seam: called after the flush, while the volumes are
     ## locked and dismounted and the disk handle is open, whatever the flush
@@ -174,9 +168,7 @@ proc realExtent(dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] =
   readVolumePin(handleOf(dst), stop)
 
 proc realPinOfDisk(disk: int; stop: StopSignal): Called[DiskPin] =
-  let z = openZero("\\\\.\\PhysicalDrive" & $disk)
-  if z.isErr: return failed(z.error)
-  readDiskPin(borrow(z.get), stop)
+  readDiskPinOf(disk, stop)
 
 proc realHandle(dst: Ended[rDst]): WinFileHandle = handleOf(dst)
 
@@ -210,65 +202,6 @@ const realOpener* = DeviceOpener(open: realOpen, pin: realPin, extent: realExten
                                  flush: realFlush, update: realUpdate, close: realClose)
 
 proc sayErr(line: string) = say(sErr, line)
-
-# ---- the re-enumeration ---------------------------------------------------------
-
-func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
-  ## Whether the volumes enumerated once the locks are held are the ones
-  ## confirmed. A disk target: the same GUID set, exactly (`guids`). A volume
-  ## target: a volume with the confirmed GUID path still sits at the confirmed
-  ## extent (another volume at that extent, or the GUID gone or moved, is a
-  ## change); the disk's other volumes are not this write's.
-  case c.kind
-  of ckDisk:
-    var found: seq[string] = @[]
-    for v in now: found.add v.guidPath
-    return sorted(found) == guids(c.volumes)
-  of ckVolume: discard
-  let e = c.extent
-  for v in now:
-    if v.guidPath == c.member.guidPath:
-      return v.extents == @[(disk: e.disk, off: e.off, len: e.len)]
-  false
-
-# ---- the words -----------------------------------------------------------------
-
-func lockedLine*(s: VolumeSet): string =
-  ## `locked and dismounted E:, F: on disk N`: each member by `memberWord`.
-  ## Empty for a set with no member.
-  if s.members.len == 0: return ""
-  "locked and dismounted " & s.members.mapIt(memberWord(it)).join(", ") & " on disk " & $s.disk
-
-func withHolders*(e: WinddError; busy: VolumeMember; r: HoldersReport): WinddError =
-  ## The busy-exhausted lock error with the walk's words as its hint (after the
-  ## code): `locking target \\?\Volume{G}\: Access is denied (error 5); E: is in
-  ## use; held by: pwsh.exe (51000) \Device\HarddiskVolume4\held.bin; ...`.
-  result = e
-  result.hint = inUseWords(memberWord(busy), r)
-
-func holdersEvent*(busy: VolumeMember; r: HoldersReport): TraceEvent =
-  ## The `holders` trace line of the walk's report, for the busy member.
-  TraceEvent(kind: teHolders, holdersVol: busy.guidPath, found: r.holders.len,
-             uninspectable: r.uninspectable.len, stalled: r.stalled, visited: r.visited,
-             named: r.named)
-
-func writtenAndFlushed*(f: Finished): bool =
-  ## Whether the session may say the disk was written and flushed: the copy
-  ## ran to its end and the flush was good.
-  f.outcome.ending.kind == ekEnded and f.flush.isNone
-
-func updateFailedLine*(disk: int; c: Cause; wroteAndFlushed: bool): string =
-  ## The warning when IOCTL_DISK_UPDATE_PROPERTIES failed (a warning, never an
-  ## exit class; printed under every status=). After a good write and flush
-  ## (`writtenAndFlushed`) it says so; otherwise it claims neither, only that
-  ## Windows did not re-read the partition table.
-  let how = " (" & $c & "): unplug and replug it, or for a fixed disk run Update-HostStorageCache"
-  if wroteAndFlushed:
-    "warning: disk " & $disk & " was written and flushed, but Windows did not re-read its " &
-      "partition table" & how
-  else:
-    "warning: Windows did not re-read disk " & $disk & "'s partition table" & how &
-      " before using it"
 
 # ---- the session ---------------------------------------------------------------
 
@@ -316,13 +249,13 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
     if ex.isErr: return err(Setback(kind: sbStopped))
     if ex.get.isErr:
       return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
-    if ex.get.get != c.clearance.extent: return err(refused(Why(kind: wTargetChanged)))
+    if not volumeExtentMatches(ex.get.get, c.clearance): return err(refused(Why(kind: wTargetChanged)))
   let pinRead = if isVolume: blocking(stop, open.pinOfDisk(s.disk, stop))
                 else: blocking(stop, open.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
     return err(setupFailure(s, stop, "reading the disk identity on the write handle", pinRead.get.error))
-  if pinRead.get.get != c.clearance.pin: return err(refused(Why(kind: wTargetChanged)))
+  if not diskPinMatches(pinRead.get.get, c.clearance): return err(refused(Why(kind: wTargetChanged)))
 
   # 3. The plan, with the size refusal, before any lock.
   let planned = plan(req, src.endpoint.info, s.dst.endpoint.info)

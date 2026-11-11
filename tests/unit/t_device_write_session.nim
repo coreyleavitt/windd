@@ -691,48 +691,7 @@ suite "a volume target (RFC-0002 s13a)":
     check log[^3 .. ^1] == @["flush", "unlock write handle", "close"]
     check r.trace.filterIt(it.startsWith("update")).len == 0
 
-suite "the re-enumeration check":
-  test "a disk target: the GUID set, exactly; a volume target: the confirmed GUID at the confirmed extent":
-    let disk = confirmedDisk(3).clearance
-    let vol = confirmedVolumeTarget(3).clearance
-    proc v(g: string; off: int64): VolumeInfo =
-      VolumeInfo(guidPath: g, extents: @[(disk: 3, off: off, len: confirmedExtent.len)])
-    let at = confirmedExtent.off
-    check stillConfirmed([v(volA, at)], disk)
-    check not stillConfirmed([v(volA, at), v(volB, 0)], disk)
-    check not stillConfirmed([], disk)
-    check stillConfirmed([v(volA, at)], vol)
-    check stillConfirmed([v(volB, 0), v(volA, at)], vol)
-    check not stillConfirmed([v(volA, at + 1)], vol)
-    check not stillConfirmed([v(volB, at)], vol)
-    check not stillConfirmed([], vol)
-
 suite "the words":
-  test "the update-failed warning claims a good write and flush only after one":
-    let c = code(1)
-    let ok = Finished(outcome: Outcome(ending: Ending(kind: ekEnded)), updateFailed: some(c))
-    check writtenAndFlushed(ok)
-    check updateFailedLine(3, c, true).startsWith("warning: disk 3 was written and flushed, but Windows did not re-read its partition table (")
-    var failedFlush = ok
-    failedFlush.flush = some(WinddError(op: opFlush, role: rDst, endpoint: "disk:3", cause: code(5)))
-    var stopped = ok
-    stopped.outcome.ending = Ending(kind: ekStopped)
-    for f in [failedFlush, stopped]:
-      check not writtenAndFlushed(f)
-    let line = updateFailedLine(3, c, false)
-    check line.startsWith("warning: Windows did not re-read disk 3's partition table (")
-    check "replug" in line
-    check "written" notin line and "flushed" notin line
-
-  test "the locked line names letters, or the GUID path of a member without one; empty for no member":
-    var s = VolumeSet(disk: 2)
-    check lockedLine(s) == ""
-    s.members.add VolumeMember(guidPath: volA, device: "\\Device\\HarddiskVolume5", letter: some('E'))
-    s.members.add VolumeMember(guidPath: volB, device: "\\Device\\HarddiskVolume6", letter: some('F'))
-    check lockedLine(s) == "locked and dismounted E:, F: on disk 2"
-    s.members.add VolumeMember(guidPath: "\\\\?\\Volume{c}\\", device: "\\Device\\HarddiskVolume7")
-    check lockedLine(s) == "locked and dismounted E:, F:, \\\\?\\Volume{c}\\ on disk 2"
-
   test "wVolumesChanged is sided and has its own words":
     check render(aboutSide(Why(kind: wVolumesChanged), rDst), ops) ==
       "refused: the disk's volumes are not the ones confirmed (the set changed before the " &

@@ -132,9 +132,15 @@ function Skip([string] $name, [string] $reason) {
   $script:skips++
 }
 # A precondition the GitHub windows-2025 runner always meets: there a miss is a
-# failure, not a skip; off CI it is a skip.
+# failure, not a skip; off CI it is a skip. The CI line is `PRECONDITION <name>:
+# <reason>`, not a `FAIL <name>` vector line: the vector did not run, so
+# mutation.yml must not read it as the vector going red (MutationVerdict.psm1
+# calls any such line INCONCLUSIVE). It still counts as a failure of the script.
 function Skip-OrFail([string] $name, [string] $reason) {
-  if ($env:GITHUB_ACTIONS) { Vector $name $false "precondition missing on the runner: $reason" }
+  if ($env:GITHUB_ACTIONS) {
+    Write-Host "PRECONDITION $name`: $reason"
+    $script:failures++
+  }
   else { Skip $name $reason }
 }
 
@@ -301,9 +307,45 @@ function Set-DumpFileState($s) {
   Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $v -Type $s.Kind
 }
 
+# The sidecar sits in %TEMP%, where any local process can write, and its content
+# goes to HKLM: it is checked before it is believed. Existed is a bool; Kind is
+# one Get-DumpFileState writes; a string value is empty or a drive-absolute
+# path, a Binary value is base64, a DWord or QWord value is a number.
+function Test-DumpFileSidecar($s) {
+  if ($null -eq $s -or $s -isnot [pscustomobject]) { return 'not a JSON object' }
+  $names = @($s.PSObject.Properties.Name)
+  foreach ($n in 'Existed', 'Kind', 'Value') { if ($names -notcontains $n) { return "no $n" } }
+  if ($s.Existed -isnot [bool]) { return 'Existed is not a bool' }
+  if (-not $s.Existed) { return $null }
+  $kinds = @('String', 'ExpandString', 'MultiString', 'Binary', 'DWord', 'QWord')
+  if ($s.Kind -isnot [string] -or $s.Kind -cnotin $kinds) { return "Kind '$($s.Kind)' is not one of $($kinds -join ', ')" }
+  switch ($s.Kind) {
+    { $_ -in 'String', 'ExpandString', 'MultiString' } {
+      foreach ($v in @($s.Value)) {
+        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^[A-Za-z]:\\')) { return "Value '$v' is neither empty nor a drive-absolute path" }
+      }
+    }
+    'Binary' {
+      try { $null = [Convert]::FromBase64String([string]$s.Value) } catch { return 'Value is not base64' }
+    }
+    default {
+      if ($s.Value -isnot [int] -and $s.Value -isnot [long]) { return 'Value is not a number' }
+    }
+  }
+  $null
+}
+
 function Restore-DumpFileFromSidecar {
   if (-not (Test-Path -LiteralPath $dumpSidecar)) { return $false }
-  $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json
+  $s = $null
+  $bad = $null
+  try { $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json } catch { $bad = 'not valid JSON' }
+  if (-not $bad) { $bad = Test-DumpFileSidecar $s }
+  if ($bad) {
+    Write-Host "FAIL dump: sidecar $dumpSidecar refused, registry left alone ($bad); inspect it and delete it by hand"
+    $script:failures++
+    return $false
+  }
   Set-DumpFileState $s
   Remove-Item -LiteralPath $dumpSidecar -Force
   $true

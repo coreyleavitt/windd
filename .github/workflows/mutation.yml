@@ -18,6 +18,9 @@ name: mutation
 #   INCONCLUSIVE anything else (a timeout, a non-zero exit with no FAIL
 #                marker or without the expected vector red, a zero exit with no
 #                PASS marker); the job fails and the reason is on the marker line
+# A `PRECONDITION <name>: <reason>` line (a runner precondition a vector needs,
+# reported by Skip-OrFail) makes the run INCONCLUSIVE whatever else it holds.
+# The verdict logic is tests/host/MutationVerdict.psm1.
 # The marker line is `MUTATION-GATE <script>: KILLED (exit N)`, `... SURVIVED
 # (exit 0)` or `... INCONCLUSIVE (<reason>)`. KILLED and SURVIVED are
 # measurements; INCONCLUSIVE is a row that was not measured.
@@ -110,34 +113,17 @@ jobs:
             }
           }
           Write-Host '::endgroup::'
-          # The script's own markers (`<NAME>: FAIL (n)` / `<NAME>: PASS`) and a
-          # vector line (`FAIL <name> <detail>`), each at the start of a line.
-          $hasFailMarker = $text -match '(?m)^[A-Z][A-Z0-9-]*: FAIL\b'
-          $hasPassMarker = $text -match '(?m)^[A-Z][A-Z0-9-]*: PASS\b'
-          $hasExpected = $text -match ('(?m)^FAIL\s+' + [regex]::Escape($expect))
+          # The verdict is tests/host/MutationVerdict.psm1's, pinned by
+          # MutationVerdict_selftest. The marker name is not known here, so any
+          # script's `NAME: FAIL` / `NAME: PASS` line counts.
+          Import-Module (Join-Path (Get-Location) 'tests/host/MutationVerdict.psm1') -Force
           $code = if ($timedOut) { $null } else { $p.ExitCode }
-          $verdict = $null
-          $reason = $null
-          if ($timedOut) {
-            $reason = "timeout after ${perScriptSeconds}s"
-          } elseif ($code -ne 0) {
-            if (-not $hasFailMarker) {
-              $reason = "exit $code with no FAIL marker: a build, fixture or precondition failure"
-            } elseif (-not $hasExpected) {
-              $reason = "exit $code, FAIL marker present but no FAIL line for '$expect'"
-            } else {
-              $verdict = "KILLED (exit $code)"
-            }
-          } elseif ($hasPassMarker) {
-            $verdict = 'SURVIVED (exit 0)'
-          } else {
-            $reason = 'exit 0 with no PASS marker'
-          }
-          if ($verdict) {
-            Write-Host "MUTATION-GATE ${name}: $verdict"
+          $v = Get-MutationVerdict -Code $code -Lines ($text -split "`n") -Expect $expect -TimedOut:$timedOut
+          if ($v.Verdict -ne 'INCONCLUSIVE') {
+            Write-Host "MUTATION-GATE ${name}: $($v.Verdict) ($($v.Reason))"
             exit $code
           }
-          Write-Host "MUTATION-GATE ${name}: INCONCLUSIVE ($reason)"
+          Write-Host "MUTATION-GATE ${name}: INCONCLUSIVE ($($v.Reason))"
           exit 1
 
       # Always: the per-script transcript and the traces are the measurement.

@@ -104,7 +104,8 @@ suite "the target open plan":
   test "a device is written through a plan from a Confirmed: read and write, shared for read only":
     let d = deviceWritePlan(confirmedDisk(3))
     let p = d.plan
-    check d.disk == some(3)
+    check d.target.disk == 3
+    check d.target.kind == tkDisk
     check p.role == rDst
     check raw(p.access) == 0xC0000000'u32
     check raw(p.share) == 0x1'u32
@@ -120,12 +121,8 @@ suite "the target open plan":
     check p.writeThrough
     check raw(openFlags(p, buffered = false)) ==
       (0x80'u32 or 0x40000000'u32 or 0x20000000'u32 or 0x80000000'u32)
-    check devicePlan().disk.isNone
     check not devicePlan().plan.writeThrough
-
-  test "a disk write plan names no volume; a read plan names neither":
-    check deviceWritePlan(confirmedDisk(3)).volume.isNone
-    check devicePlan().volume.isNone
+    check deviceWritePlan(confirmedDisk(3), writeThrough = true).device.plan.writeThrough
 
   test "the volume arm (RFC-0002 s13a, s14): a confirmed volume is written by its GUID path, on its disk, shared for read and write":
     # A volume with files open on it refuses an open that excludes writers with
@@ -133,8 +130,10 @@ suite "the target open plan":
     # exclusion is FSCTL_LOCK_VOLUME on this handle, not the share mode, so the
     # volume arm shares read and write as the lock port's own volume opens do.
     let d = deviceWritePlan(confirmedVolumeTarget(3), writeThrough = true)
-    check d.volume == some(confirmedVolume)
-    check d.disk == some(3)
+    let t = d.target
+    check t.kind == tkVolume
+    if t.kind == tkVolume: check t.guidPath == confirmedVolume
+    check t.disk == 3
     let p = d.plan
     check p.role == rDst
     check raw(p.access) == 0xC0000000'u32

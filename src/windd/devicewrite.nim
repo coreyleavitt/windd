@@ -121,9 +121,10 @@ type
     ## The write handle and what is asked of it. Proc fields, not closures: a
     ## test's fake keeps its record in a global. Every op but `open` and
     ## `volumesOn` takes the endpoint `open` returned.
-    open*: proc (dplan: DevicePlan; disk: int; spelling: string;
+    open*: proc (wplan: DeviceWritePlan; spelling: string;
                  stop: StopSignal): Result[Ended[rDst], Setback] {.nimcall, raises: [].}
-      ## The disk opened by the plan; `spelling` is what the user typed for the target.
+      ## The disk or volume the plan names, opened; `spelling` is what the user
+      ## typed for the target.
     pin*: proc (dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] {.nimcall, raises: [].}
       ## The pin read on the write handle, built as the inventory builds it.
     extent*: proc (dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] {.nimcall, raises: [].}
@@ -181,16 +182,19 @@ proc handleOf(dst: Ended[rDst]): WinFileHandle =
   ## caller's mistake (an object conversion Defect), never a silent wrong handle.
   borrow(OverlappedEndpoint(dst.endpoint).fh)
 
-proc realOpen(dplan: DevicePlan; disk: int; spelling: string;
+proc realOpen(wplan: DeviceWritePlan; spelling: string;
               stop: StopSignal): Result[Ended[rDst], Setback] =
-  ## The disk by number, or the plan's volume by its GUID path as the device
+  ## The plan's disk by number, or its volume by its GUID path as the device
   ## (`\\?\Volume{G}`, as win32lock opens it): the volume spelling makes
   ## openDevice apply FSCTL_ALLOW_EXTENDED_DASD_IO, so the trailing sectors
   ## past the file system's end are written too.
-  let d = if dplan.volume.isSome:
-            openDevice(deviceName(dplan.volume.get), spelling, stop, spec = esVolume, dplan = dplan)
-          else:
-            openDevice("\\\\.\\PhysicalDrive" & $disk, spelling, stop, spec = esDisk, dplan = dplan)
+  let t = wplan.target
+  let dplan = wplan.device
+  let d = case t.kind
+    of tkVolume:
+      openDevice(deviceName(t.guidPath), spelling, stop, spec = esVolume, dplan = dplan)
+    of tkDisk:
+      openDevice("\\\\.\\PhysicalDrive" & $t.disk, spelling, stop, spec = esDisk, dplan = dplan)
   if d.isErr: return err(d.error)
   ok(Endpoint(d.get).asEnd(rDst))
 
@@ -244,7 +248,6 @@ type
   Session = object
     ## What the steps leave for the finally: how far they got, and what they hold.
     dst: Ended[rDst]
-    disk: int
     spelling: string
     plan: CopyPlan
     held: Held          ## nothing until the lock verdict was vHeld
@@ -283,7 +286,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
     if not volumeExtentMatches(ex.get.get, ct.extent): return err(refused(Why(kind: wTargetChanged)))
   of tkDisk: discard
   let pinRead = case ct.kind
-    of tkVolume: blocked(stop, ports.disks.pinOf(s.disk, stop))
+    of tkVolume: blocked(stop, ports.disks.pinOf(c.clearance.disk.number, stop))
     of tkDisk: blocked(stop, ports.device.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
@@ -303,7 +306,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # walk is traced. The stop reaches the walk, so a Ctrl+C ends it with what it
   # has; the exit stays 2, the lock's own.
   var run = case ct.kind
-    of tkVolume: lockLent(s.disk, ct.member, ports.device.handle(s.dst), stop, ports.locks)
+    of tkVolume: lockLent(c.clearance.disk.number, ct.member, ports.device.handle(s.dst), stop, ports.locks)
     of tkDisk: lockSet(c.clearance.volumes, stop, ports.locks)
   for ev in run.events: tr.emit ev
   if run.held.isErr:
@@ -348,11 +351,11 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   phase = phAfterDeviceCopy
   ok()
 
-proc cleanup(s: var Session; kind: TargetKind; stop: StopSignal; tr: Tracer;
+proc cleanup(s: var Session; kind: TargetKind; disk: int; stop: StopSignal; tr: Tracer;
              afterFlush: AfterFlush; dev: DeviceOpener) =
   ## Steps 8 to 12, as far as the steps got (the table in the module doc). `kind`
-  ## is the confirmed clearance's: a volume target is locked on the write handle
-  ## and re-reads no partition table. Under
+  ## and `disk` are the confirmed clearance's: a volume target is locked on the
+  ## write handle and re-reads no partition table. Under
   ## `shielded`: a Ctrl+C that lands here cancels nothing, and the flush, the
   ## verify, the update and the unlocks run to their end.
   shielded(stop, quiet):
@@ -368,7 +371,7 @@ proc cleanup(s: var Session; kind: TargetKind; stop: StopSignal; tr: Tracer;
       if kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
-        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: s.disk)
+        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: disk)
     if s.holding:
       for ev in release(s.held): tr.emit ev
       s.holding = false
@@ -385,13 +388,10 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
   ## the caller's, advanced to `phDuringCopy` when step 7 begins and to
   ## `phAfterDeviceCopy` when the copy returns, so a Defect before the copy reads as
   ## before it and one in the cleanup as after it.
-  let dplan = deviceWritePlan(c, job.writeThrough)
-  # A write plan is built from `c`, so its disk is always the confirmed one; the
-  # default is unreachable and only keeps the read total.
-  let disk = dplan.disk.get(c.clearance.disk.number)
-  let opened = blocked(stop, ports.device.open(dplan, disk, job.spelling, stop))
+  let wplan = deviceWritePlan(c, job.writeThrough)
+  let opened = blocked(stop, ports.device.open(wplan, job.spelling, stop))
   if opened.isErr: return err(opened.error)
-  var s = Session(dst: opened.get, disk: disk, spelling: job.spelling)
+  var s = Session(dst: opened.get, spelling: job.spelling)
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]
   try:
@@ -400,6 +400,6 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.
     if getCurrentException() == nil:
-      cleanup(s, c.clearance.target.kind, stop, tr, job.afterFlush, ports.device)
+      cleanup(s, c.clearance.target.kind, c.clearance.disk.number, stop, tr, job.afterFlush, ports.device)
   if early.isErr: return err(early.error)
   ok(s.fin)

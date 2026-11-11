@@ -164,8 +164,9 @@ init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct |
 init | guard.nim | - | init:Clearance=mintDisk(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()) | construct | requires the following fields to be initialized
 # RFC-0002 s5: a Confirmed is minted only by guard.nim's private `mintConfirmed`, which `answer` calls.
 init | guard.nim | - | init:Confirmed=mintConfirmed(mintDisk(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()), chYes) | construct | requires the following fields to be initialized
-# RFC-0002 s8a: a DevicePlan (the only plan win32device opens) is made by `devicePlan` and `deviceWritePlan`; a default one is refused.
+# RFC-0002 s8a: a DevicePlan (the only plan win32device opens) is made by `devicePlan` and a DeviceWritePlan, which `deviceWritePlan` (from a Confirmed) alone makes; a default one is refused.
 init | openplan.nim | - | init:DevicePlan=devicePlan() | construct | requires the following fields to be initialized
+init | openplan.nim | - | init:DeviceWritePlan=mintWritePlan(OpenPlan(), WriteTarget(kind: tkDisk)) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
 # row per warning in that file. The exe and a unit test compile the module itself, so they agree;

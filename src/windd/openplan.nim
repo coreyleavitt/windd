@@ -115,51 +115,54 @@ func sourcePlan*(): OpenPlan =
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
 type
-  WriteTarget = object
+  WriteTarget* = object
     ## What a confirmation was for, as its clearance's kind says: the disk by
-    ## number, and for a volume also its GUID path. One place; `disk` and
-    ## `volume` below read it.
-    disk: int
-    case kind: TargetKind
+    ## number, and for a volume also its GUID path (`\?\Volume{G}\`, RFC-0002
+    ## s13a): the write opens that volume, on `disk`, and locks it on the handle
+    ## it writes through.
+    disk*: int
+    case kind*: TargetKind
     of tkDisk: discard
-    of tkVolume: guidPath: string
+    of tkVolume: guidPath*: string
 
   DevicePlanFields = object
     plan: OpenPlan
-    target: Option[WriteTarget]   ## none for a read
 
   DevicePlanBody = distinct DevicePlanFields
     ## Behind a distinct type, as guard.nim's Cleared: the compiler holds a
     ## distinct field as one `requiresInit` must see initialized, a plain object
     ## field it does not.
 
+  WritePlanFields = object
+    plan: OpenPlan
+    target: WriteTarget
+
+  WritePlanBody = distinct WritePlanFields
+
 type DevicePlan* {.requiresInit.} = object
   ## The open plan of a device, the only plan win32device opens. `requiresInit`
   ## and the private body mean a DevicePlan is made by `devicePlan` and
-  ## `deviceWritePlan` here and nowhere else, and the second takes a
+  ## `DeviceWritePlan.device` here and nowhere else, and the second takes a
   ## `Confirmed`. So the one device open with GENERIC_WRITE comes from a
   ## confirmation. The claim is about the device open plan: an `OpenPlan` is a
   ## plain value (a file target's is built freely), and `Endpoint.init` is
   ## exported.
   body: DevicePlanBody
 
+type DeviceWritePlan* {.requiresInit.} = object
+  ## The plan of a device write: the open plan and what the confirmation was
+  ## for, made by `deviceWritePlan` from a `Confirmed` and nowhere else. A read
+  ## has no target, so it is a `DevicePlan` and not this.
+  body: WritePlanBody
+
 func plan*(d: DevicePlan): lent OpenPlan = DevicePlanFields(d.body).plan
 
-func disk*(d: DevicePlan): Option[int] =
-  ## The disk the confirmation was for; none for a read.
-  let t = DevicePlanFields(d.body).target
-  if t.isSome: some(t.get.disk) else: none(int)
+func plan*(w: DeviceWritePlan): lent OpenPlan = WritePlanFields(w.body).plan
 
-func volume*(d: DevicePlan): Option[string] =
-  ## The GUID path (`\\?\Volume{G}\`) of the volume the confirmation was for
-  ## (RFC-0002 s13a): the write opens that volume, on `disk`, and locks it on
-  ## the handle it writes through. None for a disk target or a read.
-  let t = DevicePlanFields(d.body).target
-  if t.isNone: return none(string)
-  let w = t.get
-  case w.kind
-  of tkVolume: some(w.guidPath)
-  of tkDisk: none(string)
+func target*(w: DeviceWritePlan): WriteTarget =
+  ## The disk the confirmation was for and, for a volume, its GUID path. Bind it
+  ## to a local and `case` on its kind.
+  WritePlanFields(w.body).target
 
 func devicePlan*(): DevicePlan =
   ## A disk, volume or CD-ROM read as a source: shares read and write, not
@@ -169,7 +172,16 @@ func devicePlan*(): DevicePlan =
     share: FILE_SHARE_READ or FILE_SHARE_WRITE,
     createDisposition: OPEN_EXISTING, flags: baseFlags))))
 
-func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
+func device*(w: DeviceWritePlan): DevicePlan =
+  ## The write plan as the open plan win32device takes.
+  DevicePlan(body: DevicePlanBody(DevicePlanFields(plan: plan(w))))
+
+func mintWritePlan(plan: OpenPlan; target: WriteTarget): DeviceWritePlan =
+  ## The one constructor of a write plan; private. The rules.list init row's
+  ## positive control.
+  DeviceWritePlan(body: WritePlanBody(WritePlanFields(plan: plan, target: target)))
+
+func deviceWritePlan*(c: Confirmed; writeThrough = false): DeviceWritePlan =
   ## A confirmed disk, or one confirmed volume of it, opened for write with read
   ## and write access. A disk is shared for read only: the volume stack holds no
   ## file objects on PhysicalDriveN, so the open succeeds while volumes are
@@ -192,11 +204,9 @@ func deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan =
   let share = case ct.kind
     of tkVolume: FILE_SHARE_READ or FILE_SHARE_WRITE
     of tkDisk: FILE_SHARE_READ
-  DevicePlan(body: DevicePlanBody(DevicePlanFields(
-    plan: OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
-                   share: share, createDisposition: OPEN_EXISTING,
-                   flags: baseFlags, writeThrough: writeThrough),
-    target: some(target))))
+  mintWritePlan(OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
+                         share: share, createDisposition: OPEN_EXISTING,
+                         flags: baseFlags, writeThrough: writeThrough), target)
 
 func probePlan*(role: Role): OpenPlan =
   ## The classifying open: no access, so it cannot write; backup semantics, so a

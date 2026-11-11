@@ -82,3 +82,27 @@ suite "a plan refusal names the empty target it left":
   test "a target that was already there gets no note":
     check render(aboutSrc, spelled("in.bin", "out.bin"), false) ==
       "the source does not support reading: in.bin"
+
+suite "the pre-prompt size rule is the planner's own":
+  let text = spelled("in.bin", "disk:3")
+
+  proc sized(r: PlanRequest; srcLen, dstLen: int64): tuple[plan, early: Result[void, Refusal]] =
+    let p = plan(r, side(length = knownExtent(srcLen)),
+                 side(fileId(2), length = knownExtent(dstLen)))
+    let planned = if p.isErr: Result[void, Refusal].err(p.error) else: Result[void, Refusal].ok()
+    (planned, fitsRefusal(r, knownExtent(srcLen), Unit(512), knownExtent(dstLen), Unit(512)))
+
+  test "an oversize source gives the same refusal, in the same words, on a disk and a volume":
+    let r = PlanRequest(transferSize: anyTransfer)
+    # A disk (64 KiB) and a volume (60 KiB) of the same disk, one source.
+    for dstLen in [65536'i64, 61440'i64]:
+      let both = sized(r, 65536 + 512, dstLen)
+      check both.plan.isErr and both.early.isErr
+      if both.plan.isErr and both.early.isErr:
+        check render(both.early.error, text) == render(both.plan.error, text)
+
+  test "an exact fit is ok for both":
+    let r = PlanRequest(transferSize: anyTransfer)
+    for dstLen in [65536'i64, 61440'i64]:
+      let both = sized(r, dstLen, dstLen)
+      check both.plan.isOk and both.early.isOk

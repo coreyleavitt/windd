@@ -87,6 +87,14 @@ func extent*(c: Clearance): VolumePin =
   of ckVolume: b.extent
   of ckDisk: raiseAssert "extent of a disk clearance"
 
+func capacity*(c: Clearance): Extent =
+  ## The bytes the target holds as the clearance knows them: the volume's extent
+  ## for a volume target, else the pinned disk's size.
+  let b = ClearanceBody(c.body)
+  case b.kind
+  of ckVolume: knownExtent(b.extent.len)
+  of ckDisk: knownExtent(b.pin.size)
+
 func member*(c: Clearance): lent VolumeMember =
   ## The volume target's one volume (the set `narrowed` built). A Defect for a
   ## disk target: ask `kind` first.

@@ -791,7 +791,12 @@ Monitor.
     writes them. `verify` appears only when a caller passes `afterFlush`;
     cli passes none (RFC-0004's seam), so windd.exe never writes it.
 - **Stderr**, unless `status=none`: `locked and dismounted E:, F: on disk N`
-  before the copy, and a warning line if the update fails.
+  before the copy.
+- **Stderr, under every `status=`:** a warning line if the update fails. It
+  reports a fault, not a statistic, as the flush error does (code review F4,
+  2026-11-11). It claims a written and flushed disk only after an ended copy
+  and a good flush; otherwise it says only that Windows did not re-read the
+  partition table, and to replug the disk.
 - **`windd list`**: the GUARD column (s2b).
 - **help**: the switches (s9a), the exit table from `exitDoc` (s9c), and a
   Notes line. After writing an image Windows cannot mount, Explorer's "format

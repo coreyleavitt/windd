@@ -5,7 +5,7 @@ title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "unreviewed"
+review     = "pending"
 size       = "l"
 value      = "high"
 blocked_by = ["0001", "0007"]
@@ -476,6 +476,16 @@ at = "11eb10668617acfbcbc46dfaae378ff7bfb269a2"
 owner = "corey"
 date = 2026-11-11
 reason = "Fourth wiring audit (2026-11-11, at 5c05dba; two lenses). Property 1 traced runCli > admitOperands > writeDevice > confirmDevice > confirmCleared (sizeCheck before the prompt) > writeSession with every port at its product default; device_write_e2e asserts open < xfer < locks < dismount < flush < update < unlock and the byte-exact readback. Property 2 traced every spelling to guardTarget, verdict shared by --list and the write, the pin on the write handle; device_guard_e2e asserts the full roles phrase per role disk. Its five gaps became s31-s33, done at 11eb106 (certified); host.yml run 43031532221 at 11eb106 is green on every script."
+
+[[audit]]
+id = "review-1"
+closes = "review"
+verdict = "pending"
+at = "27a9656d6e3a8acbfdcfcf2d1cbcf91991996082"
+owner = "corey"
+date = 2026-11-11
+reason = "All 48 RFC-0002 slices landed and wiring proven at 11eb106 (fourth audit); first code review, surface 011c889..27a9656."
+ledger = "0002-review"
 +++
 
 # RFC-0002 — Safe device writes: lock, dismount, guard

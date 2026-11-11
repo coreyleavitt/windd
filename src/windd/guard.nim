@@ -19,28 +19,35 @@ import std/[options, strutils]
 import vendor/results
 import devdesc, inventory, openinfo, operands, probetypes, refusal, sysfacts
 
+export probetypes.TargetKind
+
 {.push raises: [], tags: [], noSideEffect.}
 
 type
   GuardFlags* = object
     allowFixed*: bool   ## --allow-fixed: a fixed disk may be written (decision d1)
 
-  ClearanceKind* = enum
-    ckDisk     ## the whole disk is the target: every volume on it is locked
-    ckVolume   ## one volume of a disk (RFC-0002 s13a)
+  ClearanceTarget* = object
+    ## What a clearance is for, as a case value consumers `case` on: the whole
+    ## disk (every volume on it is locked), or one volume of it (RFC-0002 s13a).
+    ## Built by the private constructors below; a copy is a plain value.
+    case kind*: TargetKind
+    of tkDisk: discard
+    of tkVolume:
+      member*: VolumeMember
+        ## The one volume (the one member of `volumes`).
+      extent*: VolumePin
+        ## The extent the probe read of the volume, which the write handle must
+        ## read back.
 
   ClearanceBody = object
     ## What a clearance holds: the row, the pin the probe read (which the write
-    ## session compares with the write handle's) and the volumes a write locks.
+    ## session compares with the write handle's), the volumes a write locks and
+    ## what the target is.
     disk: DiskInfo
     pin: DiskPin
     volumes: VolumeSet
-    case kind: ClearanceKind
-    of ckDisk: discard
-    of ckVolume:
-      extent: VolumePin
-        ## The extent the probe read of the volume, which the write handle must
-        ## read back; `volumes` is then the set of that one member.
+    target: ClearanceTarget
 
   Cleared = distinct ClearanceBody
     ## The body behind a distinct type. The compiler holds a field of a distinct
@@ -64,43 +71,35 @@ static:
   for r in SystemRole:
     doAssert guardWord[GuardKind(ord(r))] == $r, "GuardKind and SystemRole have drifted apart"
 
-func mint(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet;
-          extent: Option[VolumePin]): Clearance =
-  ## The one constructor; private. The rules.list init row's positive control.
-  ## A volume's extent makes a `ckVolume` clearance, none a `ckDisk` one.
-  if extent.isSome:
-    Clearance(body: Cleared(ClearanceBody(kind: ckVolume, disk: disk, pin: pin,
-                                          volumes: volumes, extent: extent.get)))
-  else:
-    Clearance(body: Cleared(ClearanceBody(kind: ckDisk, disk: disk, pin: pin, volumes: volumes)))
+func mintDisk(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet): Clearance =
+  ## The constructor of a disk clearance; private. The rules.list init row's
+  ## positive control.
+  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes,
+                                        target: ClearanceTarget(kind: tkDisk))))
+
+func mintVolume(disk: DiskInfo; pin: DiskPin; member: VolumeMember; extent: VolumePin): Clearance =
+  ## The constructor of a volume clearance; private. Its volume set is the one
+  ## member (RFC-0002 s13a).
+  Clearance(body: Cleared(ClearanceBody(
+    disk: disk, pin: pin, volumes: VolumeSet(disk: disk.number, members: @[member]),
+    target: ClearanceTarget(kind: tkVolume, member: member, extent: extent))))
 
 func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
 func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
 func volumes*(c: Clearance): lent VolumeSet = ClearanceBody(c.body).volumes
-func kind*(c: Clearance): ClearanceKind = ClearanceBody(c.body).kind
-  ## Whether the target is the whole disk or one volume of it.
-
-func extent*(c: Clearance): VolumePin =
-  ## The volume target's extent. A Defect for a disk target: ask `kind` first.
-  let b = ClearanceBody(c.body)
-  case b.kind
-  of ckVolume: b.extent
-  of ckDisk: raiseAssert "extent of a disk clearance"
+func target*(c: Clearance): ClearanceTarget =
+  ## Whether the target is the whole disk or one volume of it, and for a volume
+  ## its member and extent. Bind it to a local and `case` on its kind.
+  ClearanceBody(c.body).target
 
 func capacity*(c: Clearance): Extent =
   ## The bytes the target holds as the clearance knows them: the volume's extent
   ## for a volume target, else the pinned disk's size.
   let b = ClearanceBody(c.body)
-  case b.kind
-  of ckVolume: knownExtent(b.extent.len)
-  of ckDisk: knownExtent(b.pin.size)
-
-func member*(c: Clearance): lent VolumeMember =
-  ## The volume target's one volume (the set `narrowed` built). A Defect for a
-  ## disk target: ask `kind` first.
-  doAssert ClearanceBody(c.body).kind == ckVolume and ClearanceBody(c.body).volumes.members.len == 1,
-    "member of a disk clearance"
-  ClearanceBody(c.body).volumes.members[0]
+  let t = b.target
+  case t.kind
+  of tkVolume: knownExtent(t.extent.len)
+  of tkDisk: knownExtent(b.pin.size)
 
 func hostsDevice(t: DiskInfo; device: string): bool =
   ## Whether a volume of `t` is `device` (object names compare without case; an
@@ -201,13 +200,9 @@ func guard*(t: DiskInfo; unmapped: openArray[VolumeInfo]; probe: DiskPin; src: S
   # The verdict fires on every reason volumeSet refuses, so this is never taken;
   # it is kept so a drift between the two fails closed.
   if vs.isErr: return err(vs.error)
-  ok(mint(t, probe, vs.get, none(VolumePin)))
+  ok(mintDisk(t, probe, vs.get))
 
 # ---- the probed target (RFC-0002 s9c, s13a) ----------------------------------------
-
-type TargetKind* = enum
-  tkDisk     ## the whole disk: disk:N, or a path whose device number is a disk's
-  tkVolume   ## one volume of a disk: vol:X, or a path whose device number is a partition's
 
 func volumeAt(t: DiskInfo; extent: VolumePin): Option[VolumeInfo] =
   ## The one volume of `t` whose extents are exactly `extent`; none when there
@@ -219,7 +214,23 @@ func volumeAt(t: DiskInfo; extent: VolumePin): Option[VolumeInfo] =
       found = some(v)
   found
 
-func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind = tkDisk): DiskInfo =
+type GuardTarget = object
+  ## The route's target as the guard takes it: the kind, and for a volume the
+  ## extent the probe read, together.
+  case kind: TargetKind
+  of tkDisk: discard
+  of tkVolume: extent: VolumePin
+
+func guardTargetOf(probed: Probed; kind: TargetKind): Option[GuardTarget] =
+  ## The route's kind with the probe's extent for a volume; none for a volume
+  ## probe that read no extent.
+  case kind
+  of tkDisk: some(GuardTarget(kind: tkDisk))
+  of tkVolume:
+    if probed.extent.isNone: none(GuardTarget)
+    else: some(GuardTarget(kind: tkVolume, extent: probed.extent.get))
+
+func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): DiskInfo =
   ## The inventory row the target's probe names: the disk whose number is the
   ## probe's, when the probe's device number is what the route claims (a whole
   ## disk's for `tkDisk`, `isWholeDisk`; a partition's for `tkVolume`,
@@ -240,14 +251,18 @@ func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind = tkDisk): Disk
     if not isWholeDisk(dn): return DiskInfo(number: n, problem: "the target is not a whole disk")
   of tkVolume:
     if not isVolumeNumber(dn): return DiskInfo(number: n, problem: "the target is not a volume")
-    if probed.extent.isNone:
-      return DiskInfo(number: n, problem: "the target volume's extent was not read")
+  let gt = guardTargetOf(probed, kind)
+  if gt.isNone: return DiskInfo(number: n, problem: "the target volume's extent was not read")
+  let t = gt.get
   for d in disks:
     if d.number == n:
       result = d
       if probed.pin.isNone: result.pin = none(DiskPin)
-      if kind == tkVolume and volumeAt(d, probed.extent.get).isNone:
-        return DiskInfo(number: n, problem: "the target volume was not found on disk " & $n)
+      case t.kind
+      of tkDisk: discard
+      of tkVolume:
+        if volumeAt(d, t.extent).isNone:
+          return DiskInfo(number: n, problem: "the target volume was not found on disk " & $n)
       return
   DiskInfo(number: n, problem: "disk " & $n & " is not in the inventory")
 
@@ -260,12 +275,12 @@ func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
   if v.isSome:
     for m in c.volumes.members:
       if m.guidPath == v.get.guidPath:
-        return ok(mint(c.disk, c.pin, VolumeSet(disk: c.volumes.disk, members: @[m]), some(extent)))
+        return ok(mintVolume(c.disk, c.pin, m, extent))
   refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread, unread: Unread(kind: ukVolume,
     item: "the volume the target names is not among the disk's volumes"))))
 
 func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
-                  src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind = tkDisk
+                  src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind: TargetKind
                   ): Result[Clearance, Refusal] =
   ## The guard over the target as the probe read it: `targetRow`, then `guard`
   ## with the probe's pin, over the whole disk whichever the route (every refusal
@@ -273,17 +288,16 @@ func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArra
   ## narrowed to that one volume. A probe with no pin reaches `guard` with a row
   ## whose pin is cleared, so the pin it is given is never compared and no
   ## clearance is minted; it is refused as unread.
-  let c = ?guard(targetRow(probed, disks, kind), unmapped, probed.pin.get(DiskPin()), src, sys, flags)
-  case kind
+  let cleared = guard(targetRow(probed, disks, kind), unmapped, probed.pin.get(DiskPin()), src, sys,
+                      flags)
+  # A volume probe with no extent has an unread row, which `guard` has refused.
+  let gt = guardTargetOf(probed, kind)
+  if gt.isNone or cleared.isErr: return cleared
+  let c = cleared.get
+  let t = gt.get
+  case t.kind
   of tkDisk: ok(c)
-  of tkVolume:
-    # Not reached: targetRow made the row of a probe with no extent unread, so
-    # `guard` has already refused it. Kept so the `.get` below is checked.
-    if probed.extent.isNone:
-      return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                                                          unread: Unread(kind: ukVolume,
-                                                            item: "the probe read no volume extent"))))
-    narrowed(c, probed.extent.get)
+  of tkVolume: narrowed(c, t.extent)
 
 # ---- confirmation (RFC-0002 s5) -------------------------------------------------
 
@@ -328,11 +342,13 @@ func targetWords*(c: Clearance): string =
   ## What the prompt says is written: `disk N`, or for a volume target
   ## `volume E: on disk N` (the GUID path when the volume has no letter). The
   ## token stays the disk's (d3): the volume is named, the disk is confirmed.
-  if c.kind == ckVolume:
-    let m = c.member
+  let t = c.target
+  case t.kind
+  of tkVolume:
+    let m = t.member
     "volume " & (if m.letter.isSome: m.letter.get & ":" else: m.guidPath) & " on disk " &
       $c.disk.number
-  else: "disk " & $c.disk.number
+  of tkDisk: "disk " & $c.disk.number
 
 func promptText*(c: Clearance; width: int): string =
   ## The disk's list block with its volumes, then the instruction. The block

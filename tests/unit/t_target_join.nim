@@ -40,7 +40,7 @@ let nowhere = Place(kind: spNone)
 let places: SourcePlace = [whSource: nowhere, whTrace: nowhere, whCwd: nowhere, whImage: nowhere]
 
 proc judged(p: Probed): Result[Clearance, Refusal] =
-  guardTarget(p, disks, [], places, facts, GuardFlags())
+  guardTarget(p, disks, [], places, facts, GuardFlags(), tkDisk)
 
 proc words(r: Result[Clearance, Refusal]): string =
   doAssert r.isErr, "cleared"
@@ -48,35 +48,35 @@ proc words(r: Result[Clearance, Refusal]): string =
 
 suite "the join":
   test "a whole disk's number with a row and a pin is that row":
-    let row = targetRow(probed(target), disks)
+    let row = targetRow(probed(target), disks, tkDisk)
     check row.number == target
     check row.pin == some(rowPin)
     check row.problem == ""
     check row.volumes.len == 1
 
   test "no device number is an unread row":
-    let row = targetRow(Probed(kind: obStorageDevice), disks)
+    let row = targetRow(Probed(kind: obStorageDevice), disks, tkDisk)
     check row.problem.len > 0
     check row.pin.isNone and row.attrs.isNone and row.pool.isNone
 
   test "a partition's number is an unread row, never the disk's":
-    let row = targetRow(probed(target, partition = 1), disks)
+    let row = targetRow(probed(target, partition = 1), disks, tkDisk)
     check row.problem.len > 0
     check row.volumes.len == 0
 
   test "a CD-ROM's number is an unread row, never the disk with that number":
-    let row = targetRow(probed(target, deviceType = fileDeviceCdRom, pin = none(DiskPin)), disks)
+    let row = targetRow(probed(target, deviceType = fileDeviceCdRom, pin = none(DiskPin)), disks, tkDisk)
     check row.problem.len > 0
     check row.volumes.len == 0
 
   test "a number with no row is an unread row":
-    let row = targetRow(probed(7), disks)
+    let row = targetRow(probed(7), disks, tkDisk)
     check row.number == 7
     check "7" in row.problem
     check row.pin.isNone
 
   test "a row joined by a probe that read no pin has its pin cleared":
-    let row = targetRow(probed(target, pin = none(DiskPin)), disks)
+    let row = targetRow(probed(target, pin = none(DiskPin)), disks, tkDisk)
     check row.number == target
     check row.pin.isNone
     check row.volumes.len == 1   # the rest of the row is kept: the hosts still rank first
@@ -114,12 +114,12 @@ suite "the guard over the probe":
     var fixed = disk(target)
     fixed.bus = btNvme
     let rows = @[fixed]
-    let refused = guardTarget(probed(target), rows, [], places, facts, GuardFlags())
+    let refused = guardTarget(probed(target), rows, [], places, facts, GuardFlags(), tkDisk)
     check "refused (fixed)" in render(refused.error, spelled("", "disk:3"))
-    check guardTarget(probed(target), rows, [], places, facts, GuardFlags(allowFixed: true)).isOk
+    check guardTarget(probed(target), rows, [], places, facts, GuardFlags(allowFixed: true), tkDisk).isOk
     let onTarget: SourcePlace = [whSource: Place(kind: spFile, device: devA), whTrace: nowhere,
                                  whCwd: nowhere, whImage: nowhere]
-    let hit = guardTarget(probed(target), disks, [], onTarget, facts, GuardFlags())
+    let hit = guardTarget(probed(target), disks, [], onTarget, facts, GuardFlags(), tkDisk)
     check "is on the target disk" in render(hit.error, spelled("", "disk:3"))
 
 # ---- the volume route (RFC-0002 s13a) ----------------------------------------------
@@ -174,9 +174,13 @@ suite "the guard over a volume probe":
     check c.isOk
     check c.get.disk.number == target
     check c.get.pin == rowPin
-    check c.get.kind == ckVolume
-    check c.get.extent == extentA
-    check c.get.member.guidPath == "\\\\?\\Volume{a}\\"
+    let t = c.get.target
+    check t.kind == tkVolume
+    case t.kind
+    of tkVolume:
+      check t.extent == extentA
+      check t.member.guidPath == "\\\\?\\Volume{a}\\"
+    of tkDisk: discard
     check c.get.volumes.disk == target
     check c.get.volumes.members.len == 1
     check c.get.volumes.members[0].guidPath == "\\\\?\\Volume{a}\\"
@@ -184,7 +188,8 @@ suite "the guard over a volume probe":
 
   test "a disk target's clearance is the disk kind with the whole set":
     let c = judged(probed(target))
-    check c.get.kind == ckDisk
+    let t = c.get.target
+    check t.kind == tkDisk
 
   test "the disk's refusals apply: a changed pin, a fixed disk, the source on another volume of it":
     check words(judgedVolume(volumeProbe(pin = some(otherPin)))).startsWith("target changed")

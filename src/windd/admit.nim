@@ -8,7 +8,7 @@ include "strict.inc"
 
 import std/options
 import vendor/results
-import devdesc, errors, guard, probetypes, refusal, spelling
+import devdesc, errors, probetypes, refusal, spelling
 
 {.push raises: [], tags: [], noSideEffect.}
 

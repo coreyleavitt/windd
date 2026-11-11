@@ -159,11 +159,11 @@ poison | holderwords.nim | winddPure | pure | import | impure import in a pure m
 poison | printable.nim | winddPure | pure | import | impure import in a pure module
 poison | writecheck.nim | winddPure | pure | import | impure import in a pure module
 init | progress.nim | - | init:Progress=initProgress(DurationZero) | construct | requires the following fields to be initialized
-# RFC-0002 s2a: a Clearance is minted only by guard.nim's private `mint` (its one field is
+# RFC-0002 s2a: a Clearance is minted only by guard.nim's private `mintDisk` and `mintVolume` (its one field is
 # private too, so no other module can name it); a default one is refused.
-init | guard.nim | - | init:Clearance=mint(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet(), none(VolumePin)) | construct | requires the following fields to be initialized
+init | guard.nim | - | init:Clearance=mintDisk(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()) | construct | requires the following fields to be initialized
 # RFC-0002 s5: a Confirmed is minted only by guard.nim's private `mintConfirmed`, which `answer` calls.
-init | guard.nim | - | init:Confirmed=mintConfirmed(mint(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet(), none(VolumePin)), chYes) | construct | requires the following fields to be initialized
+init | guard.nim | - | init:Confirmed=mintConfirmed(mintDisk(DiskInfo(), DiskPin(identity: DiskIdentity(kind: dikRaw)), VolumeSet()), chYes) | construct | requires the following fields to be initialized
 # RFC-0002 s8a: a DevicePlan (the only plan win32device opens) is made by `devicePlan` and `deviceWritePlan`; a default one is refused.
 init | openplan.nim | - | init:DevicePlan=devicePlan() | construct | requires the following fields to be initialized
 

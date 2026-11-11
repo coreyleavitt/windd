@@ -273,15 +273,18 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # 2. The pin on the write handle, against the one the guard cleared. A volume
   # handle gives its own extent first (the volume itself has not moved), then
   # the disk's pin through the disk (the disk under it is the one confirmed).
-  let isVolume = c.clearance.kind == ckVolume
-  if isVolume:
+  let ct = c.clearance.target
+  case ct.kind
+  of tkVolume:
     let ex = blocked(stop, ports.device.extent(s.dst, stop))
     if ex.isErr: return err(Setback(kind: sbStopped))
     if ex.get.isErr:
       return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
-    if not volumeExtentMatches(ex.get.get, c.clearance): return err(refused(Why(kind: wTargetChanged)))
-  let pinRead = if isVolume: blocked(stop, ports.disks.pinOf(s.disk, stop))
-                else: blocked(stop, ports.device.pin(s.dst, stop))
+    if not volumeExtentMatches(ex.get.get, ct.extent): return err(refused(Why(kind: wTargetChanged)))
+  of tkDisk: discard
+  let pinRead = case ct.kind
+    of tkVolume: blocked(stop, ports.disks.pinOf(s.disk, stop))
+    of tkDisk: blocked(stop, ports.device.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
     return err(setupFailure(s, stop, "reading the disk identity on the write handle", pinRead.get.error))
@@ -299,8 +302,9 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # the schedule's budget: the walk's words become the error's hint, and the
   # walk is traced. The stop reaches the walk, so a Ctrl+C ends it with what it
   # has; the exit stays 2, the lock's own.
-  var run = if isVolume: lockLent(s.disk, c.clearance.member, ports.device.handle(s.dst), stop, ports.locks)
-            else: lockSet(c.clearance.volumes, stop, ports.locks)
+  var run = case ct.kind
+    of tkVolume: lockLent(s.disk, ct.member, ports.device.handle(s.dst), stop, ports.locks)
+    of tkDisk: lockSet(c.clearance.volumes, stop, ports.locks)
   for ev in run.events: tr.emit ev
   if run.held.isErr:
     var setback = run.held.error
@@ -344,7 +348,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   phase = phAfterDeviceCopy
   ok()
 
-proc cleanup(s: var Session; kind: ClearanceKind; stop: StopSignal; tr: Tracer;
+proc cleanup(s: var Session; kind: TargetKind; stop: StopSignal; tr: Tracer;
              afterFlush: AfterFlush; dev: DeviceOpener) =
   ## Steps 8 to 12, as far as the steps got (the table in the module doc). `kind`
   ## is the confirmed clearance's: a volume target is locked on the write handle
@@ -361,7 +365,7 @@ proc cleanup(s: var Session; kind: ClearanceKind; stop: StopSignal; tr: Tracer;
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
         afterFlush(s.dst, s.plan, s.fin.outcome)
-      if kind == ckDisk:
+      if kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
         else: tr.emit TraceEvent(kind: teUpdate, updateDisk: s.disk)
@@ -396,6 +400,6 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.
     if getCurrentException() == nil:
-      cleanup(s, c.clearance.kind, stop, tr, job.afterFlush, ports.device)
+      cleanup(s, c.clearance.target.kind, stop, tr, job.afterFlush, ports.device)
   if early.isErr: return err(early.error)
   ok(s.fin)

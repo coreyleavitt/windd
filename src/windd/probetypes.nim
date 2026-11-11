@@ -40,6 +40,12 @@ type
     extent*: Option[VolumePin]   ## obStorageDevice on a volume only (a disk type with a partition
                                  ## number): its one extent (devquery.readVolumePin); none when unread.
 
+  TargetKind* = enum
+    ## What a device write targets: the one fact admit, the guard and the write
+    ## plan share.
+    tkDisk     ## the whole disk: disk:N, or a path whose device number is a disk's
+    tkVolume   ## one volume of a disk: vol:X, or a path whose device number is a partition's
+
   TargetDisposition* = enum
     tdAlways      ## the default and conv=notrunc
     tdCreateNew   ## conv=excl: an existing target fails

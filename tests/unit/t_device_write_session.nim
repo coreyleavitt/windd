@@ -832,8 +832,13 @@ suite "an image too big for the target is refused before the prompt (RFC-0002 s2
     check shown == 1 and reads == 1
     check r.isErr          # the read answer "never" is not the token: the confirmation's refusal
 
-  test "a source of unknown length keeps today's behaviour: prompted, the size left to step 3":
+  test "a source of unknown length and a count too big is refused before the prompt, as step 3 would":
     let a = operandsFor(["bs=512", "count=" & $(diskSize div 512 + 1)])
+    let r = ask(a, srcOf(Extent(kind: bkOpen)), io)
+    check r.isErr and shown == 0 and reads == 0
+
+  test "a source of unknown length and no count is prompted for, the rest left to step 3":
+    let a = operandsFor(["bs=512"])
     let r = ask(a, srcOf(Extent(kind: bkOpen)), io)
     check shown == 1 and reads == 1
 
@@ -856,12 +861,12 @@ suite "an image too big for the target is refused before the prompt (RFC-0002 s2
     check shown == 1 and reads == 1
     check r.isErr          # the read answer "never" is not the token
 
-  test "the pure check names the planner's words and holds nothing else":
+  test "the pre-prompt rule names the planner's words and holds nothing else":
     let c = confirmedDisk(3).clearance
     let req = toPlanRequest(operandsFor(["bs=512"]))
-    let big = sizeCheck(c, req, srcOf(knownExtent(diskSize + 512)))
+    let big = fitsRefusal(req, knownExtent(diskSize + 512), Unit(512), c.capacity, Unit(512))
     check big.isErr
     if big.isErr:
       check render(big.error, spelled("img.bin", "disk:3")) ==
         "the write needs " & $(diskSize + 512) & " bytes of the target but it holds " & $diskSize
-    check sizeCheck(c, req, srcOf(knownExtent(diskSize))).isOk
+    check fitsRefusal(req, knownExtent(diskSize), Unit(512), c.capacity, Unit(512)).isOk

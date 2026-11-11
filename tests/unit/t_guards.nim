@@ -40,7 +40,7 @@ proc cleanDisk(): DiskInfo =
 proc readFacts(): SystemFacts =
   ## Every fact read, none on the target.
   SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
-              dump: some(none(string)), host: some(none(string)))
+              dump: some(none(string)), host: some(newSeq[string]()))
 
 func words(r: Refusal): string = render(r, spelled("SRCNAME", "disk:3"))
 
@@ -123,8 +123,9 @@ proc oracle(t: DiskInfo; unmapped: seq[VolumeInfo]; sys: SystemFacts;
       if hostsDevice(t, p): roles.incl srPagefile
   if sys.dump.isSome and sys.dump.get.isSome and hostsDevice(t, sys.dump.get.get):
     roles.incl srDump
-  if sys.host.isSome and sys.host.get.isSome and hostsDevice(t, sys.host.get.get):
-    roles.incl srHost
+  if sys.host.isSome:
+    for h in sys.host.get:
+      if hostsDevice(t, h): roles.incl srHost
   # a disk hosting the system, boot, pagefile, dump or VHD host volume
   if srSystem in roles: return GuardVerdict(kind: gkSystem, hosts: roles)
   if srBoot in roles: return GuardVerdict(kind: gkBoot, hosts: roles)
@@ -195,7 +196,8 @@ type
   VolShape = enum vsNone, vsOne, vsNoDevice, vsProblem, vsSpanned, vsTwo
   Fact3 = enum f3Unread, f3Target, f3Other                 # system, boot
   FactPf = enum pfUnread, pfEmpty, pfTarget                # pagefiles (the target is devB, after devX)
-  FactN = enum fnUnread, fnAbsent, fnTarget                # dump, host
+  FactN = enum fnUnread, fnAbsent, fnTarget                # dump
+  FactH = enum fhUnread, fhEmpty, fhTarget                 # host (the target is devA, after devX)
   UnmappedShape = enum umNone, umProblem, umNoProblem, umCdProblem
 
 proc volumesOf(s: VolShape): seq[VolumeInfo] =
@@ -239,6 +241,12 @@ proc fn(f: FactN): Option[Option[string]] =
   of fnAbsent: some(none(string))
   of fnTarget: some(some(devA))
 
+proc fh(f: FactH): Option[seq[string]] =
+  case f
+  of fhUnread: none(seq[string])
+  of fhEmpty: some(newSeq[string]())
+  of fhTarget: some(@[devX, devA])
+
 proc unmappedOf(s: UnmappedShape): seq[VolumeInfo] =
   case s
   of umNone: @[]
@@ -260,9 +268,9 @@ suite "every combination":
       for b in Fact3:
         for p in FactPf:
           for d in FactN:
-            for h in FactN:
+            for h in FactH:
               facts.add SystemFacts(system: f3(s), boot: f3(b), pagefiles: fpf(p), dump: fn(d),
-                                    host: fn(h))
+                                    host: fh(h))
     var unmappeds: seq[seq[VolumeInfo]]
     for u in UnmappedShape: unmappeds.add unmappedOf(u)
     var disks: seq[DiskInfo]
@@ -329,10 +337,17 @@ suite "every combination":
     t.volumes.add onTarget("b", devB)
     let sys = SystemFacts(system: some(devX), boot: some(devA.toUpperAscii),
                           pagefiles: some(@[devX, devB.toLowerAscii]),
-                          dump: some(some(devA)), host: some(none(string)))
+                          dump: some(some(devA)), host: some(newSeq[string]()))
     let v = verdict(t, noVols, sys, GuardFlags())
     check v.kind == gkBoot
     check v.hosts == {srBoot, srPagefile, srDump}
+  test "a disk under any one of several VHD host volumes is a host":
+    let t = cleanDisk()
+    let sys = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
+                          dump: some(none(string)), host: some(@[devX, devA.toLowerAscii]))
+    let v = verdict(t, noVols, sys, GuardFlags())
+    check v.kind == gkHost
+    check v.hosts == {srHost}
 
 # ---- the priority order, pairwise ---------------------------------------------
 
@@ -351,7 +366,7 @@ proc fire(s: var Scene; k: GuardKind) =
   of gkBoot: s.sys.boot = some(devA)
   of gkPagefile: s.sys.pagefiles = some(@[devA])
   of gkDump: s.sys.dump = some(some(devA))
-  of gkHost: s.sys.host = some(some(devA))
+  of gkHost: s.sys.host = some(@[devX, devA])
   of gkUnread: s.t.problem = "x"
   of gkPool: s.t.pool = some(pkSpaces)
   of gkSpanned: s.t.volumes[0].extents.add (disk: 4, off: 0'i64, len: 10'i64)

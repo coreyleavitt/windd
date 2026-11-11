@@ -325,6 +325,27 @@ state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Text only.\n- s8a's deviceWritePlan signature: the code is deviceWritePlan*(c: Confirmed; writeThrough = false): DevicePlan (openplan.nim:156).\n- 'The session re-reads the pin on the write handle' holds for a disk only. A volume target reads its extent on the write handle, and the disk pin through a zero-access open by number (devicewrite.nim:135-137, 313).\n- 'The prompt shows the disk exactly as windd list does': the prompt's GUARD cell is ok (guard.nim:302), and the width defaults differ (80 against 120).\n- '--yes prints the same block to stderr': leaves out the status=none exception (guard.nim:305-308).\n- 'The real system disk by every spelling': narrow it to the six spellings run, or add vol:{G} and GLOBALROOT HarddiskVolumeN in s28.\n- The Testing section: New-FixedVhd is the raw builder and New-FormattedVhd the NTFS one; Set-FixtureWritable does not poll.\n- device_guard_e2e.ps1:20's header: IsSystem is the boot role, and it should mention the role-disk loop, the ESP and the boot= vectors.\nDone when each line matches the cited code, and t_golden is green."
 
+[[slice]]
+id    = "s31"
+title = "s25's size check is held for a volume target: an image that fits the disk but not the volume is refused before the prompt"
+state = "pending"
+gate  = "tests/unit/t_device_write_session.nim"
+body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba). Lens 1, finding F1. openplan.nim:349 sizes a volume target by its extent, else by the disk's pin. The s25 suite (t_device_write_session.nim:772-850) builds every case on confirmedDisk(3), and the s25 host vector is of=disk:N only, so a mutant that sizes every target by c.pin.size survives every gate: vol:E would again be prompted for an image larger than the volume but smaller than its disk.\n- Add a vector on confirmedVolumeTarget(3) (a 63 MiB extent on a 64 MiB disk) with a 64 MiB source: refused, nothing shown, no token read. Add a sibling: a 63 MiB source is prompted.\n- Add a Mutation-table row (sizeCheck sizes by c.pin.size) and measure it in the container."
+
+[[slice]]
+id    = "s32"
+title = "No lock trace line for an attempt the stop prevents"
+state = "pending"
+gate  = "tests/unit/t_win32lock.nim"
+body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba). Lens 1, finding F3. win32lock.nim:165 appends teLock before s26's stop check (:167-171), so a stop already up traces 'lock vol=... attempt=K' with no open and no FSCTL behind it, and no unlock after it. The s26 fake-port vector checks the call log but not run.events.\n- Emit teLock after the stop check, and assert run.events is empty in the 'a stop already up opens nothing' vector."
+
+[[slice]]
+id    = "s33"
+title = "The RFC, the guard host script and host.yml say what the code does (fourth audit)"
+state = "pending"
+gate  = "tests/host/device_guard_e2e.ps1"
+body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba).\n- Lens 1, F2: the RFC's 'What else refuses: Too large' (0002:688-690) and the Exit-classes row 'Target too small' (:711) still place the size refusal after the write-open. Reword both to the two-stage statement in the Phase order: a known-length source is refused before the prompt with nothing opened (s25); a stream or a changed target is refused after the open, nothing written (s4, s8b).\n- Lens 2, F1: device_guard_e2e.ps1:483 skips the system volume vectors with Skip, not Skip-OrFail. On the runner that drops four spellings from the role loop and still prints PASS. Use Skip-OrFail, as s28 does for the other runner preconditions.\n- Lens 2, F2: host.yml:21's budget comment says 35 + 25 + 70 min; the host step limit is 75 (host.yml:68).\nDone when host.yml is green and each line matches the cited code."
+
 [[item]]
 id       = "guard-policy"
 title    = "Which disks may be written without an override flag?"

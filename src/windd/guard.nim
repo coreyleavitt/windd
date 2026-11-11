@@ -101,6 +101,13 @@ func capacity*(c: Clearance): Extent =
   of tkVolume: knownExtent(t.extent.len)
   of tkDisk: knownExtent(b.pin.size)
 
+func unit*(c: Clearance): Unit =
+  ## The target's unit as the clearance knows it: the disk's logical sector, 512
+  ## when it did not say. The fallback can only under-refuse (no sector is
+  ## smaller), so a size check over it never refuses a write that would fit.
+  let d = ClearanceBody(c.body).disk
+  if d.logicalSector.isSome: d.logicalSector.get else: Unit(512)
+
 func hostsDevice(t: DiskInfo; device: string): bool =
   ## Whether a volume of `t` is `device` (object names compare without case; an
   ## unread device matches nothing).

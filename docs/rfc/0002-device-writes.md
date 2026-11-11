@@ -570,7 +570,7 @@ A green suite alone is not done. `wiring` moves to `proven` only through
 4. Read the inventory and SystemFacts.
 5. **Guard**, which includes the self-destruct check.
 6. **Confirmation.** When the source length is known, the size refusal
-   runs first (plan.fitsRefusal, the size rule plan() itself applies, over the clearance's
+   runs first (plan.spanOf and plan.fits, the derivation and size rule plan() itself applies, over the clearance's
    disk or volume size, the source length and `seek=`). A refused copy shows
    no prompt and reads no token, also under `--yes` and with no console.
 7. Write-open: a disk shares read only, a volume shares read and write
@@ -728,7 +728,7 @@ UEFI, so the common case is never "unread".
 - **Too large:** a write larger than the target is refused by plan (s4),
   in two places. For a copy of known length (a source of known length, or a
   stream bounded by `count=`) the refusal runs before the
-  prompt, with nothing opened for write (s25, plan.fitsRefusal). For a
+  prompt, with nothing opened for write (s25, plan.spanOf, plan.fits). For a
   stream with no `count=`, or a target that changed after the confirmation, it runs after
   the write-open and before any lock or byte. Both cover `seek=`, and a
   volume target is sized by its extent, not its disk.

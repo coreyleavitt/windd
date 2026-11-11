@@ -199,9 +199,20 @@ func compose*(t: Transfer; window: var openArray[byte]; stage: openArray[byte]) 
     let after = t.dstSkip + t.payload
     window.zeroed(after + t.tailMerge, t.len - after - t.tailMerge)
 
-func copyLen*(r: PlanRequest; srcLength: Extent): Option[int64] =
-  ## The bytes a copy moves, none when the source has no length and no count
-  ## bounds it (plan refuses that as wNoLength).
+type CopySpan* = object
+  ## What a request moves, derived once from the request and the two sides'
+  ## units: where it lands in the target, how many bytes, the unit it is
+  ## rounded to (the larger of the two) and the source's end (its length, capped
+  ## at maxCopyBytes, rounded up to its own unit).
+  dstOff*: Pos[rDst]
+  len*: int64
+  unit*: Unit
+  srcEnd*: Extent
+
+func spanOf*(r: PlanRequest; srcLength: Extent; srcUnit, dstUnit: Unit): Option[CopySpan] =
+  ## The one derivation of a copy's span, for `plan` and for the confirmation's
+  ## size check alike; none when the source has no length and no count bounds it
+  ## (plan refuses that as wNoLength).
   # GNU: a count past the source's end copies what is there.
   let capped = srcLength.cappedAt(maxCopyBytes)
   var len: int64
@@ -210,7 +221,7 @@ func copyLen*(r: PlanRequest; srcLength: Extent): Option[int64] =
     len = max(0'i64, Pos[rSrc](capped.bytes) - r.srcOff)
     if r.count.isSome: len = min(len, r.count.get)
   of bkOpen:
-    if r.count.isNone: return none(int64)
+    if r.count.isNone: return none(CopySpan)
     len = r.count.get
   # Overflow safety rests on this bound and on the cap on the source length above.
   # Operands holds both offsets to
@@ -222,20 +233,18 @@ func copyLen*(r: PlanRequest; srcLength: Extent): Option[int64] =
   # length, which no endpoint has yet. With it
   # `dstOff + len`, `srcOff + len` and the unit round-ups above them stay far
   # from int64's top whatever the endpoint reports.
-  some(min(len, maxCopyBytes))
+  some(CopySpan(dstOff: r.dstOff, len: min(len, maxCopyBytes),
+                unit: max(srcUnit, dstUnit), srcEnd: capped.roundedUp(srcUnit)))
 
-func fitsRefusal*(r: PlanRequest; srcLength: Extent; srcUnit: Unit;
-                  dstLength: Extent; dstUnit: Unit): Result[void, Refusal] =
+func fits*(dstOff: Pos[rDst]; len: int64; unit: Unit; capacity: Extent): Result[void, Refusal] =
   ## The one size rule (RFC-0002 "Write"): a target that cannot grow must hold the
-  ## whole write, to the end of its last unit (the larger of the two units).
-  ## `plan` applies it to a target that cannot grow; the confirmation asks it
-  ## before the prompt with only what the clearance knows of the target. A source
-  ## or target of unknown length is not refused here.
-  let len = copyLen(r, srcLength)
-  if len.isNone or len.get <= 0 or dstLength.kind != bkBytes: return ok()
-  let need = int64(ceilTo(r.dstOff + len.get, max(srcUnit, dstUnit)))
-  if need > dstLength.heldBytes:
-    return err(targetTooSmall(dstLength.heldBytes, need))
+  ## whole write, to the end of its last unit. `plan` applies it to a target that
+  ## cannot grow; the confirmation asks it before the prompt with only what the
+  ## clearance knows of the target. A target of unknown length is not refused here.
+  if len <= 0 or capacity.kind != bkBytes: return ok()
+  let need = int64(ceilTo(dstOff + len, unit))
+  if need > capacity.heldBytes:
+    return err(targetTooSmall(capacity.heldBytes, need))
   ok()
 
 func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
@@ -266,11 +275,11 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     return err(refusal(wTransferTooSmall))
   let transfer = cap.clampedTo(roundedUp(requested, unit), unit)
 
-  let srcLength = src.geo.length.cappedAt(maxCopyBytes)
-  let copied = copyLen(r, src.geo.length)
+  let spanned = spanOf(r, src.geo.length, src.geo.unit, dst.geo.unit)
   # No endpoint opens with an open source length yet: stdin is RFC-0006's.
-  if copied.isNone: return err(refusal(wNoLength))
-  let len = copied.get
+  if spanned.isNone: return err(refusal(wNoLength))
+  let span = spanned.get
+  let len = span.len
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
@@ -285,13 +294,13 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   # tail of the last unit keeps the target's old bytes, so it plans as eofKeep.
   let growable = cResize in dst.caps
   if not growable:
-    let fits = fitsRefusal(r, src.geo.length, src.geo.unit, dst.geo.length, dst.geo.unit)
-    if fits.isErr: return err(fits.error)
+    let room = fits(span.dstOff, span.len, span.unit, dst.geo.length)
+    if room.isErr: return err(room.error)
 
-  var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,
-                   oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: unit, transfer: transfer,
+  var p = CopyPlan(srcOff: r.srcOff, dstOff: span.dstOff, len: len,
+                   oldLen: Pos[rDst](dst.geo.length.heldBytes), unit: span.unit, transfer: transfer,
                    eof: if growable: r.eof else: eofKeep,
-                   srcEnd: srcLength.roundedUp(src.geo.unit))
+                   srcEnd: span.srcEnd)
   let needs = scheduleNeeds(p)
   p.needsTargetRead = needs.targetRead
   p.needsStage = needs.stage

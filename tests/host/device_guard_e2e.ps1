@@ -66,10 +66,12 @@
 # number>, now B, whose pin differs (B is a different size, so the pins cannot
 # agree). Asserted: exit 1 "target changed while opening", no `lock` line, B's
 # bytes unchanged (read through \\.\PhysicalDrive and, after detach, the VHD
-# file). When B gets another number the race was not reproduced: the vector is
-# printed as "skip ... race not reproduced (B got number M)", never as a pass,
-# the run is let finish and its code is printed as a note, and B's bytes are
-# still checked.
+# file). When B gets another number the race was not reproduced: the swap is
+# retried (up to five attempts, the run of a missed attempt is let finish and
+# its code printed as a note). If no attempt reproduces it, the pin vector is
+# "skip ... race not reproduced" locally and a FAILURE under GITHUB_ACTIONS
+# (Skip-OrFail), never a pass; B's bytes are checked only after a reproduced
+# race. The final marker names the race state and the attempt count.
 #
 # The s1b host fact (a Windows booted from a VHD): the `system` trace line's
 # host= field is printed from one run. On a machine not booted from a VHD it is
@@ -530,8 +532,18 @@ try {
   Vector 'read-only disk: known.bin intact once the disk is writable again' (Test-KnownIntact)
 
   # ---------------- the renumber race: A, then B in A's place ----------------
+  # Windows gives the lowest free number to a new attach, so B normally gets A's
+  # freed number, but that is not by contract: another disk attaching in the gap
+  # or a slow release makes B take another number. The swap is retried up to
+  # $raceMax times: five, because a miss is an occasional timing event (a second
+  # miss is already unusual) and each attempt costs only an attach, a detach and
+  # two short windd runs, about 15 s, so the worst case adds about a minute to a
+  # script that has 300 s on the runner. If no attempt reproduces it the pin
+  # vector cannot run: on the runner that is a failure (Skip-OrFail), locally a
+  # skip. B's bytes are checked only after a reproduced race.
   $aBytes = 5MB
   $bBytes = 8MB
+  $raceMax = 5
   $pa = New-Object byte[] $aBytes
   [Random]::new(4141).NextBytes($pa); $pa[510] = 0; $pa[511] = 0
   $pb = New-Object byte[] $bBytes
@@ -542,58 +554,71 @@ try {
   $imgA = Join-Path $tmp 'imageA.bin'
   $null = New-RandomImage $imgA 4343 $aBytes
 
-  $ma = Mount-TestVhd -Path $aVhd -ReadWrite
-  $na = $ma.Number
-  Set-FixtureWritable -Path $aVhd -Number $na -SizeBytes $aBytes
-  $da = Get-Disk -Number $na
-  Write-Host "A: PhysicalDrive$na, $aBytes bytes, serial '$($da.SerialNumber)'"
-  # A's token, from the prompt of a wrong-token run.
-  $r = Invoke-WinddPty 'A wrong token' @('--answer', 'wrong') @("if=$imgA", "of=disk:$na", '--allow-fixed')
-  $prompt = Get-PromptToken $r.Output
-  Vector "A: a wrong token is exit 1, not confirmed, and the prompt names disk $na" `
-    ($r.Code -eq 1 -and $r.Output.Contains('not confirmed') -and $null -ne $prompt -and $prompt.Disk -eq $na) "code=$($r.Code) output=$($r.Output.Trim())"
-  if ($null -eq $prompt) { throw 'no prompt line was printed for A; the race cannot run' }
-  $tokenA = $prompt.Token
-  Write-Host "A: token '$tokenA'"
+  $reproduced = $false
+  $attempt = 0
+  $na = -1
+  $nb = -1
+  while (-not $reproduced -and $attempt -lt $raceMax) {
+    $attempt++
+    $sfx = if ($attempt -gt 1) { " [attempt $attempt]" } else { '' }
+    $ma = Mount-TestVhd -Path $aVhd -ReadWrite
+    $na = $ma.Number
+    Set-FixtureWritable -Path $aVhd -Number $na -SizeBytes $aBytes
+    $da = Get-Disk -Number $na
+    Write-Host "A: PhysicalDrive$na, $aBytes bytes, serial '$($da.SerialNumber)'$sfx"
+    # A's token, from the prompt of a wrong-token run.
+    $r = Invoke-WinddPty 'A wrong token' @('--answer', 'wrong') @("if=$imgA", "of=disk:$na", '--allow-fixed')
+    $prompt = Get-PromptToken $r.Output
+    Vector "A: a wrong token is exit 1, not confirmed, and the prompt names disk $na$sfx" `
+      ($r.Code -eq 1 -and $r.Output.Contains('not confirmed') -and $null -ne $prompt -and $prompt.Disk -eq $na) "code=$($r.Code) output=$($r.Output.Trim())"
+    if ($null -eq $prompt) { throw 'no prompt line was printed for A; the race cannot run' }
+    $tokenA = $prompt.Token
+    Write-Host "A: token '$tokenA'"
 
-  # ptyrun pauses at A's prompt; the script swaps the disks; then the token.
-  $resume = Join-Path $tmp 'go'
-  Assert-VhdDisk -Path $aVhd -DiskNumber $na -SizeBytes $aBytes
-  $pty = Start-Run 'race' $ptyrun @('--answer', $tokenA, '--pause-at', 'to write disk', '--resume-file', $resume,
-                                   '--timeout', "$runSeconds", '--', $exe, "if=$imgA", "of=disk:$na", '--allow-fixed')
-  $deadline = [DateTime]::UtcNow.AddSeconds(60)
-  while (-not (Test-Path -LiteralPath "$resume.paused") -and -not $pty.Process.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-  Vector 'race: windd is paused at the prompt for A' (Test-Path -LiteralPath "$resume.paused") "exited=$($pty.Process.HasExited)"
-  if (-not (Test-Path -LiteralPath "$resume.paused")) {
-    $r = Wait-Run $pty 10
+    # ptyrun pauses at A's prompt; the script swaps the disks; then the token.
+    $resume = Join-Path $tmp "go$attempt"
+    Assert-VhdDisk -Path $aVhd -DiskNumber $na -SizeBytes $aBytes
+    $pty = Start-Run 'race' $ptyrun @('--answer', $tokenA, '--pause-at', 'to write disk', '--resume-file', $resume,
+                                     '--timeout', "$runSeconds", '--', $exe, "if=$imgA", "of=disk:$na", '--allow-fixed')
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not (Test-Path -LiteralPath "$resume.paused") -and -not $pty.Process.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Vector "race: windd is paused at the prompt for A$sfx" (Test-Path -LiteralPath "$resume.paused") "exited=$($pty.Process.HasExited)"
+    if (-not (Test-Path -LiteralPath "$resume.paused")) {
+      $r = Wait-Run $pty 10
+      $pty = $null
+      throw "the race run never reached the prompt: code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+    }
+
+    Dismount-TestVhd -Path $aVhd
+    $mb = Mount-TestVhd -Path $bVhd -ReadWrite
+    $nb = $mb.Number
+    Set-FixtureWritable -Path $bVhd -Number $nb -SizeBytes $bBytes
+    $db = Get-Disk -Number $nb
+    Write-Host "B: PhysicalDrive$nb, $bBytes bytes, serial '$($db.SerialNumber)' (A was PhysicalDrive$na)$sfx"
+    Vector "race: B reads back its payload before the answer$sfx" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
+    $reproduced = ($nb -eq $na)
+    New-Item -ItemType File -Path $resume | Out-Null
+    $r = Wait-Run $pty
     $pty = $null
-    throw "the race run never reached the prompt: code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+    if (-not $reproduced) {
+      Write-Host "note: race not reproduced on attempt $attempt of $raceMax (A $na, B $nb); the run against the vanished disk $na ended with code=$($r.Code): $($r.Output.Trim())"
+      Dismount-TestVhd -Path $bVhd
+    }
   }
 
-  Dismount-TestVhd -Path $aVhd
-  $mb = Mount-TestVhd -Path $bVhd -ReadWrite
-  $nb = $mb.Number
-  Set-FixtureWritable -Path $bVhd -Number $nb -SizeBytes $bBytes
-  $db = Get-Disk -Number $nb
-  Write-Host "B: PhysicalDrive$nb, $bBytes bytes, serial '$($db.SerialNumber)' (A was PhysicalDrive$na)"
-  Vector 'race: B reads back its payload before the answer' ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
-  $reproduced = ($nb -eq $na)
-  $raceNote = if ($reproduced) { "race reproduced (B got A's number $na; the pin vector ran)" } else { "race NOT reproduced (A $na, B $nb; the pin vector did not run)" }
-  New-Item -ItemType File -Path $resume | Out-Null
-  $r = Wait-Run $pty
-  $pty = $null
   if ($reproduced) {
+    $raceNote = "race reproduced (B got A's number $na on attempt $attempt of $raceMax; the pin vector ran)"
     $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
     Vector 'race: exit 1, target changed while opening' ($r.Code -eq 1 -and $r.Output.Contains('target changed while opening')) $detail
     Vector 'race: the write handle was opened and the pin re-read, nothing locked, no xfer' `
       ((Get-TraceLine $r 'open role=dst').Count -eq 1 -and (Get-TraceLine $r 'lock ').Count -eq 0 -and (Get-TraceLine $r 'xfer ').Count -eq 0) $detail
+    Vector "race: B's bytes are unchanged (PhysicalDrive$nb)" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
+    Dismount-TestVhd -Path $bVhd
+    Vector "race: B's bytes are unchanged (the VHD file after detach)" ((Get-Hash (Read-VhdSlice -Path $bVhd -Offset 0 -Length $bBytes)) -eq $pbHash)
   } else {
-    Skip 'race: exit 1, target changed while opening' "race not reproduced (B got number $nb, A had $na)"
-    Write-Host "note: the run against the vanished disk $na ended with code=$($r.Code): $($r.Output.Trim())"
+    $raceNote = "race NOT reproduced in $attempt attempts (last: A $na, B $nb; the pin vector did not run)"
+    Skip-OrFail 'race: exit 1, target changed while opening' "race not reproduced in $attempt attempts (last: B got number $nb, A had $na)"
   }
-  Vector "race: B's bytes are unchanged (PhysicalDrive$nb)" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
-  Dismount-TestVhd -Path $bVhd
-  Vector "race: B's bytes are unchanged (the VHD file after detach)" ((Get-Hash (Read-VhdSlice -Path $bVhd -Offset 0 -Length $bBytes)) -eq $pbHash)
 
   # ---------------- a second writer during a copy: C ----------------
   # 16 MiB at 512-byte writes runs about 40-60 s on a hosted runner (64 MiB took

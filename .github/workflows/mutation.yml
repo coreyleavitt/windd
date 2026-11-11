@@ -7,12 +7,20 @@ name: mutation
 # the build plus one script instead of host.yml's full hour and a half.
 #
 # Dispatched against a throwaway `mut/<row>` branch that carries one mutation
-# from the RFC's mutation table, with the row's gate script:
-#   gh workflow run mutation.yml --ref mut/<row> -f script=device_write_e2e
-# The job's conclusion is the script's: a FAILING run, with the row's vectors
-# red in the transcript, is the row measured (the mutant is KILLED); a passing
-# run is a mutant the gate does not see (SURVIVED). The marker line is
-# `MUTATION-GATE <script>: KILLED (exit N)` or `... SURVIVED (exit 0)`.
+# from the RFC's mutation table, with the row's gate script and the vector the
+# row says must go red:
+#   gh workflow run mutation.yml --ref mut/<row> -f script=device_write_e2e -f expect='<vector name prefix>'
+# The verdict is read from the transcript, not from the exit code alone, so a
+# build, fixture or precondition failure is not mistaken for a kill:
+#   KILLED       exit non-zero AND the script's `<NAME>: FAIL` marker AND a
+#                `FAIL <expect>...` vector line are in the transcript
+#   SURVIVED     exit 0 AND the script's `<NAME>: PASS` marker is present
+#   INCONCLUSIVE anything else (a timeout, a non-zero exit with no FAIL
+#                marker or without the expected vector red, a zero exit with no
+#                PASS marker); the job fails and the reason is on the marker line
+# The marker line is `MUTATION-GATE <script>: KILLED (exit N)`, `... SURVIVED
+# (exit 0)` or `... INCONCLUSIVE (<reason>)`. KILLED and SURVIVED are
+# measurements; INCONCLUSIVE is a row that was not measured.
 #
 # host.yml stays the certifying gate: nothing here runs on a push, no merge is
 # gated by this workflow, and it is never dispatched against main.
@@ -21,6 +29,10 @@ on:
     inputs:
       script:
         description: 'The host script to run, by base name (tests/host/<script>.ps1)'
+        required: true
+        type: string
+      expect:
+        description: 'Vector name prefix whose FAIL line proves the kill (a line starting "FAIL <expect>")'
         required: true
         type: string
 
@@ -57,10 +69,16 @@ jobs:
         timeout-minutes: 10
         env:
           MUTATION_SCRIPT: ${{ inputs.script }}
+          MUTATION_EXPECT: ${{ inputs.expect }}
         run: |
           $name = $env:MUTATION_SCRIPT
           if ($name -notmatch '^[A-Za-z0-9_]+$') {
             Write-Host "MUTATION-GATE: '$name' is not a host script base name"
+            exit 2
+          }
+          $expect = $env:MUTATION_EXPECT
+          if ($expect -notmatch '^[A-Za-z0-9_][A-Za-z0-9_ .:=/-]*$') {
+            Write-Host "MUTATION-GATE: expect '$expect' is not a safe vector name prefix"
             exit 2
           }
           $script = Join-Path (Get-Location) "tests/host/$name.ps1"
@@ -82,22 +100,45 @@ jobs:
             & taskkill.exe /T /F /PID $p.Id | Out-Host
             $p.WaitForExit(30000) | Out-Null
           }
+          $text = ''
           Write-Host "::group::$name transcript"
           foreach ($f in @($outFile, $errFile)) {
-            if (Test-Path $f) { Get-Content -LiteralPath $f | Write-Host }
+            if (Test-Path $f) {
+              $lines = @(Get-Content -LiteralPath $f)
+              $lines | Write-Host
+              $text += ($lines -join "`n") + "`n"
+            }
           }
           Write-Host '::endgroup::'
+          # The script's own markers (`<NAME>: FAIL (n)` / `<NAME>: PASS`) and a
+          # vector line (`FAIL <name> <detail>`), each at the start of a line.
+          $hasFailMarker = $text -match '(?m)^[A-Z][A-Z0-9-]*: FAIL\b'
+          $hasPassMarker = $text -match '(?m)^[A-Z][A-Z0-9-]*: PASS\b'
+          $hasExpected = $text -match ('(?m)^FAIL\s+' + [regex]::Escape($expect))
+          $code = if ($timedOut) { $null } else { $p.ExitCode }
+          $verdict = $null
+          $reason = $null
           if ($timedOut) {
-            Write-Host "MUTATION-GATE ${name}: KILLED (timeout after ${perScriptSeconds}s)"
-            exit 1
-          }
-          $code = $p.ExitCode
-          if ($code -ne 0) {
-            Write-Host "MUTATION-GATE ${name}: KILLED (exit $code)"
+            $reason = "timeout after ${perScriptSeconds}s"
+          } elseif ($code -ne 0) {
+            if (-not $hasFailMarker) {
+              $reason = "exit $code with no FAIL marker: a build, fixture or precondition failure"
+            } elseif (-not $hasExpected) {
+              $reason = "exit $code, FAIL marker present but no FAIL line for '$expect'"
+            } else {
+              $verdict = "KILLED (exit $code)"
+            }
+          } elseif ($hasPassMarker) {
+            $verdict = 'SURVIVED (exit 0)'
           } else {
-            Write-Host "MUTATION-GATE ${name}: SURVIVED (exit 0)"
+            $reason = 'exit 0 with no PASS marker'
           }
-          exit $code
+          if ($verdict) {
+            Write-Host "MUTATION-GATE ${name}: $verdict"
+            exit $code
+          }
+          Write-Host "MUTATION-GATE ${name}: INCONCLUSIVE ($reason)"
+          exit 1
 
       # Always: the per-script transcript and the traces are the measurement.
       - name: Upload test results

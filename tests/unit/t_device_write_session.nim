@@ -72,10 +72,13 @@ var
 
 proc code(c: uint32): Cause = systemCause(Win32Code(c))
 
-proc fakeOpen(dplan: DevicePlan; disk: int; spelling: string;
+proc fakeOpen(wplan: DeviceWritePlan; spelling: string;
               stop: StopSignal): Result[Ended[rDst], Setback] =
-  let rw = (DWORD(dplan.plan.access) and DWORD(GENERIC_WRITE)) != 0
-  let what = if dplan.volume.isSome: "volume " & dplan.volume.get else: "disk " & $disk
+  let rw = (DWORD(wplan.plan.access) and DWORD(GENERIC_WRITE)) != 0
+  let t = wplan.target
+  let what = case t.kind
+    of tkVolume: "volume " & t.guidPath
+    of tkDisk: "disk " & $t.disk
   log.add "open " & what & (if rw: " rw " else: " ro ") & spelling
   if sc.openFail:
     return err(Setback(kind: sbFailed, err: WinddError(op: opOpen, role: rDst,

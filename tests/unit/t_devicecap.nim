@@ -135,8 +135,8 @@ suite "deviceCaps":
     check devicePlan().plan.role == rSrc
   test "a device write is {cRead, cWrite}, a destination, and never cResize":
     let w = deviceWritePlan(confirmedDisk(3))
-    check deviceCaps(w) == {cRead, cWrite}
+    check deviceCaps(w.device) == {cRead, cWrite}
     check w.plan.role == rDst
     # plan.nim sizes a write by `cResize in dst.caps`: without it the target
     # must already hold the write and the plan is eofKeep (t_plan_edges).
-    check cResize notin deviceCaps(w)
+    check cResize notin deviceCaps(w.device)

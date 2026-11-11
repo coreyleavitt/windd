@@ -61,25 +61,8 @@ function Vector([string] $name, [bool] $ok, [string] $detail = '') {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-device-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
-$seq = 0
-
-# Runs windd with WINDD_TRACE set; keeps the trace for the CI artifact.
-function Invoke-Windd([string] $label, [string[]] $WinddArgs) {
-  $script:seq++
-  $trace = Join-Path $tmp ("trace{0}.txt" -f $script:seq)
-  $env:WINDD_TRACE = $trace
-  try {
-    $out = & $exe @WinddArgs 2>&1 | Out-String
-    $code = $LASTEXITCODE
-  } finally { Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue }
-  $lines = @()
-  if (Test-Path $trace) {
-    $lines = @(Get-Content -LiteralPath $trace | Where-Object { $_ })
-    $safe = ($label -replace '[^A-Za-z0-9._-]', '_')
-    Copy-Item -LiteralPath $trace -Destination (Join-Path $results ("device_e2e_{0:D2}_{1}.trace" -f $script:seq, $safe)) -Force
-  }
-  [pscustomobject]@{ Code = $code; Output = $out; Trace = $lines }
-}
+$outSeq = 0
+Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'device_e2e'
 
 # True when the src open line has the wanted kind, mode bit 0x8
 # (FILE_NO_INTERMEDIATE_BUFFERING, read back from the kernel) and buffered=0.
@@ -110,7 +93,8 @@ function Get-Slice([byte[]] $b, [long] $off, [long] $len) {
 
 # Runs windd, then compares the output file with the wanted bytes.
 function Test-Image([string] $name, [string[]] $WinddArgs, [byte[]] $want, [string] $kind, [string] $evidence = '') {
-  $out = Join-Path $tmp ("out{0}.bin" -f ($script:seq + 1))
+  $script:outSeq++
+  $out = Join-Path $tmp ("out{0}.bin" -f $script:outSeq)
   $r = Invoke-Windd $name (@($WinddArgs) + @("of=$out"))
   $got = if (Test-Path $out) { [IO.File]::ReadAllBytes($out) } else { [byte[]]@() }
   $same = $got.Length -eq $want.Length -and (Get-Hash $got) -eq (Get-Hash $want)

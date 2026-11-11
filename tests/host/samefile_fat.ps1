@@ -27,6 +27,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
 Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
@@ -42,38 +43,7 @@ function Vector([string] $name, [bool] $ok, [string] $detail = '') {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-samefile-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
-$seq = 0
-
-# Runs windd with WINDD_TRACE set; keeps the trace for the CI artifact.
-function Invoke-Windd([string] $label, [string[]] $WinddArgs) {
-  $script:seq++
-  $trace = Join-Path $tmp ("trace{0}.txt" -f $script:seq)
-  $env:WINDD_TRACE = $trace
-  try {
-    $out = & $exe @WinddArgs 2>&1 | Out-String
-    $code = $LASTEXITCODE
-  } finally { Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue }
-  $lines = @()
-  if (Test-Path $trace) {
-    $lines = @(Get-Content -LiteralPath $trace | Where-Object { $_ })
-    $safe = ($label -replace '[^A-Za-z0-9._-]', '_')
-    Copy-Item -LiteralPath $trace -Destination (Join-Path $results ("samefile_fat_{0:D2}_{1}.trace" -f $script:seq, $safe)) -Force
-  }
-  [pscustomobject]@{ Code = $code; Output = $out; Trace = $lines }
-}
-
-function Get-Field([string] $line, [string] $key) {
-  foreach ($part in $line -split '\s+') {
-    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
-  }
-  $null
-}
-
-# The leading comma keeps a one-line result an array: without it the
-# pipeline unrolls it to a bare string, and [0] then indexes a character.
-function Get-TraceLine($run, [string] $prefix) {
-  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
-}
+Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'samefile_fat'
 
 # The id= key of the role's single open line, or $null.
 function Get-OpenId($run, [string] $role) {

@@ -867,9 +867,11 @@ suite "an image too big for the target is refused before the prompt (RFC-0002 s2
   test "the pre-prompt rule names the planner's words and holds nothing else":
     let c = confirmedDisk(3).clearance
     let req = toPlanRequest(operandsFor(["bs=512"]))
-    let big = fitsRefusal(req, knownExtent(diskSize + 512), Unit(512), c.capacity, Unit(512))
+    let over = spanOf(req, knownExtent(diskSize + 512), Unit(512), c.unit).get
+    let big = fits(over.dstOff, over.len, over.unit, c.capacity)
     check big.isErr
     if big.isErr:
       check render(big.error, spelled("img.bin", "disk:3")) ==
         "the write needs " & $(diskSize + 512) & " bytes of the target but it holds " & $diskSize
-    check fitsRefusal(req, knownExtent(diskSize), Unit(512), c.capacity, Unit(512)).isOk
+    let exact = spanOf(req, knownExtent(diskSize), Unit(512), c.unit).get
+    check fits(exact.dstOff, exact.len, exact.unit, c.capacity).isOk

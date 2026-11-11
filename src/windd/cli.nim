@@ -245,14 +245,16 @@ proc confirmCleared*(c: Clearance; a: CopyOperands; req: PlanRequest; src: Endpo
                      ops: Spellings; stop: StopSignal; io: PromptIo): Result[Confirmed, Reported] =
   ## Phase 6 of RFC-0002, the confirmation, over a cleared target. An image the
   ## target cannot hold is refused first, whenever the source length is known
-  ## (`fitsRefusal`, the very rule and words `plan` applies at session step 3,
-  ## which stays as the race backstop): no prompt is shown and no token is
-  ## read, under --yes or with no console alike. Only what the clearance knows
-  ## of the target goes in (its capacity and the disk's logical sector, 512 when
-  ## it did not say, which can only under-refuse); no endpoint is invented.
-  let sector = if c.disk.logicalSector.isSome: c.disk.logicalSector.get else: Unit(512)
-  let big = fitsRefusal(req, src.geo.length, src.geo.unit, c.capacity, sector)
-  if big.isErr: return err(halt(report(Setback(kind: sbRefused, refusal: big.error), rDst, ops)))
+  ## (`spanOf` and `fits`, the very derivation, rule and words `plan` applies
+  ## at session step 3, which stays as the race backstop): no prompt is shown
+  ## and no token is read, under --yes or with no console alike. Only what the
+  ## clearance knows of the target goes in (its capacity and unit); no endpoint
+  ## is invented.
+  let spanned = spanOf(req, src.geo.length, src.geo.unit, c.unit)
+  if spanned.isSome:
+    let span = spanned.get
+    let big = fits(span.dstOff, span.len, span.unit, c.capacity)
+    if big.isErr: return err(halt(report(Setback(kind: sbRefused, refusal: big.error), rDst, ops)))
   # The prompt block: shown when asking, and under --yes unless status=none.
   # The answer is read as one blocking call: a press at the prompt is exit 4.
   var typed = none(string)

@@ -15,8 +15,8 @@ proc fileId(n: uint8): Identity =
   known(f)
 
 proc side(identity = fileId(1); length = knownExtent(4096); caps = {cRead, cWrite};
-          maxTransfer = unlimited): EndpointInfo =
-  EndpointInfo(geo: Geometry(length: length, unit: Unit(512), maxTransfer: maxTransfer),
+          maxTransfer = unlimited; unit = Unit(512)): EndpointInfo =
+  EndpointInfo(geo: Geometry(length: length, unit: unit, maxTransfer: maxTransfer),
                caps: caps, identity: identity)
 
 proc refusedText(r: PlanRequest; src, dst: EndpointInfo; created = false): string =
@@ -83,14 +83,46 @@ suite "a plan refusal names the empty target it left":
     check render(aboutSrc, spelled("in.bin", "out.bin"), false) ==
       "the source does not support reading: in.bin"
 
+proc early(r: PlanRequest; srcLength: Extent; srcUnit, dstUnit: Unit;
+           capacity: Extent): Result[void, Refusal] =
+  ## The confirmation's size check, as cli.confirmCleared makes it.
+  let spanned = spanOf(r, srcLength, srcUnit, dstUnit)
+  if spanned.isNone: return ok()
+  let span = spanned.get
+  fits(span.dstOff, span.len, span.unit, capacity)
+
 suite "the pre-prompt size rule is the planner's own":
   let text = spelled("in.bin", "disk:3")
+
+  test "plan and the pre-prompt check agree, in the same words, over a grid":
+    var cases = 0
+    var refused = 0
+    for srcLen in [0'i64, 512, 4096, 65536, 65536 + 512, 100000]:
+      for seek in [0'i64, 512, 1000, 65536]:
+        for count in [none(int64), some(0'i64), some(1024'i64), some(70000'i64)]:
+          for (su, du) in [(512, 512), (512, 4096), (4096, 512), (4096, 4096)]:
+            for cap in [0'i64, 4096, 61440, 65536, 70000, 131072]:
+              let r = PlanRequest(dstOff: Pos[rDst](seek), count: count, transferSize: anyTransfer)
+              let p = plan(r, side(length = knownExtent(srcLen), unit = Unit(su)),
+                           side(fileId(2), length = knownExtent(cap), unit = Unit(du)))
+              let e = early(r, knownExtent(srcLen), Unit(su), Unit(du), knownExtent(cap))
+              inc cases
+              if e.isErr:
+                inc refused
+                # The planner refuses for the same reason, in the same words.
+                check p.isErr
+                if p.isErr: check render(p.error, text) == render(e.error, text)
+              elif p.isErr:
+                # The planner has other refusals (a transfer too small); never a size one.
+                check "the write needs" notin render(p.error, text)
+    check cases == 6 * 4 * 4 * 4 * 6
+    check refused > 0
 
   proc sized(r: PlanRequest; srcLen, dstLen: int64): tuple[plan, early: Result[void, Refusal]] =
     let p = plan(r, side(length = knownExtent(srcLen)),
                  side(fileId(2), length = knownExtent(dstLen)))
     let planned = if p.isErr: Result[void, Refusal].err(p.error) else: Result[void, Refusal].ok()
-    (planned, fitsRefusal(r, knownExtent(srcLen), Unit(512), knownExtent(dstLen), Unit(512)))
+    (planned, early(r, knownExtent(srcLen), Unit(512), Unit(512), knownExtent(dstLen)))
 
   test "an oversize source gives the same refusal, in the same words, on a disk and a volume":
     let r = PlanRequest(transferSize: anyTransfer)

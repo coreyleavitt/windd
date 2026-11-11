@@ -231,7 +231,7 @@ proc openVectors(): seq[Vector] =
   writeFile(ro, "x")
   setFilePermissions(ro, {fpUserRead})
   let spec = resolveOperand(ro, rDst).get
-  let pin = admitTarget(probe(spec.path, rDst, noStop()).get, esPath).get.pin
+  let pin = (let route = admitTarget(probe(spec.path, rDst, noStop()).get, esPath).get; doAssert route.kind == dsStream; let st = route.stream; doAssert st.kind == skFile; st.pin)
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr

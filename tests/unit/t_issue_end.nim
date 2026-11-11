@@ -54,7 +54,7 @@ suite "the product endpoint kinds are minted as cli mints them":
   test "a target file endpoint, decorated, is the target end":
     let p = probe(path, rDst, noStop())
     check p.isOk
-    let f = openTargetFile(path, path, admitTarget(p.get, esPath).get.pin, noStop())
+    let f = openTargetFile(path, path, (let route = admitTarget(p.get, esPath).get; doAssert route.kind == dsStream; let st = route.stream; doAssert st.kind == skFile; st.pin), noStop())
     check f.isOk
     let e = seam.decorate(f.get).asEnd(rDst)
     check e.endpoint.role == rDst

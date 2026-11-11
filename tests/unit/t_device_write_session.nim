@@ -6,7 +6,7 @@
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, lockplan,
+import windd/[alignedbuf, cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, lockplan,
               openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
 import ../support/[confirmed, memendpoint, scratch, teststop]
@@ -150,10 +150,9 @@ proc fakeUpdate(dst: Ended[rDst]): Result[void, Cause] =
 proc fakeClose(dst: Ended[rDst]) =
   log.add "close"
 
-const fakeOpener = DeviceOpener(open: fakeOpen, pin: fakePin, extent: fakeExtent,
-                                pinOfDisk: fakePinOfDisk, handle: fakeHandle,
-                                deviceNumber: fakeDeviceNumber, volumesOn: fakeVolumesOn,
-                                flush: fakeFlush, update: fakeUpdate, close: fakeClose)
+const fakeOpener = DeviceOpener(open: fakeOpen, pin: fakePin, extent: fakeExtent, handle: fakeHandle,
+                                deviceNumber: fakeDeviceNumber, flush: fakeFlush,
+                                update: fakeUpdate, close: fakeClose)
 
 proc codeResult(c: uint32): Called[void] =
   if c == 0: ok(Result[void, Cause].ok())
@@ -194,6 +193,11 @@ proc fakeWalk(devices: openArray[string]; stop: StopSignal; skipPid: uint32): Ho
   log.add "walk " & devices.join(" ")
   walkSkipped = skipPid
   sc.report
+
+const fakePorts = SessionPorts(device: fakeOpener,
+                               disks: DiskReads(pinOf: fakePinOfDisk, volumesOn: fakeVolumesOn),
+                               locks: fakePort, holders: fakeWalk, notice: fakeNotice,
+                               alloc: newAlignedBuf)
 
 {.pop.}
 
@@ -239,14 +243,11 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
     hook = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) =
       {.cast(gcsafe).}:
         log.add "verify bytes=" & $outcome.bytesOut & " locked=" & $(log.count("unlock " & devA) == 0)
-  if sc.volumeTarget:
-    result.res = writeSession(confirmedVolumeTarget(3), "vol:E", false, req, src.asEnd(rSrc), obs,
-                              ts.sig, tr, status, lastPhase, hook, fakeOpener, fakePort, fakeNotice,
-                              walk = fakeWalk)
-  else:
-    result.res = writeSession(confirmedDisk(3, sc.second), "disk:3", false, req, src.asEnd(rSrc), obs, ts.sig,
-                              tr, status, lastPhase, hook, fakeOpener, fakePort, fakeNotice,
-                              walk = fakeWalk)
+  let job = WriteJob(spelling: if sc.volumeTarget: "vol:E" else: "disk:3", plan: req, status: status,
+                     src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
+  let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
+                        else: confirmedDisk(3, sc.second)
+  result.res = writeSession(confirmedTarget, job, ts.sig, tr, lastPhase, fakePorts)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):

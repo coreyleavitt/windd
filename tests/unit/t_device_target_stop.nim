@@ -1,7 +1,7 @@
 ## RFC-0002 s9c (was F107): a device target is probed like any other, so a stop
 ## that lands before or during its probe ends the run as "interrupted before
 ## the copy started", exit 4, like any target; and a press at the confirmation
-## prompt is the same exit (the console read is a blockingStep; the prompt is
+## prompt is the same exit (the console read is a `blocking` call; the prompt is
 ## reached only on a host with a disk the guard clears, s10). Without a stop,
 ## the container's verdict is the probe's: disk:0 is not there (exit 2, the
 ## open failure). A volume target takes the same route since s13a, and its

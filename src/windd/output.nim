@@ -99,7 +99,7 @@ proc readAnswer*(stop: StopSignal): Answer[Option[string]] =
   ## line end; a read of no units (Ctrl+Z) is some(""). A read that fails is the
   ## stop when one is set (a press cancels the read: Ctrl+C aborts it, and the
   ## handler's CancelSynchronousIo reaches the console driver), else some("").
-  ## One blocking call: run it as the cancellable region of a `blockingStep`.
+  ## One blocking call: run it as the cancellable region of a `blocking` step.
   let h = getStdHandle(stdInputHandle)
   if pointer(h) == nil or pointer(h) == invalidHandleValue: return ok(none(string))
   var mode: DWORD

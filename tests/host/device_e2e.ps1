@@ -43,6 +43,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
 # The adapter-cap oracle (raw IOCTL, shares no code with windd) lives in DiskOracle.
 Import-Module "$PSScriptRoot\DiskOracle.psm1" -Force
 Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
@@ -80,19 +81,6 @@ function Invoke-Windd([string] $label, [string[]] $WinddArgs) {
   [pscustomobject]@{ Code = $code; Output = $out; Trace = $lines }
 }
 
-function Get-Field([string] $line, [string] $key) {
-  foreach ($part in $line -split '\s+') {
-    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
-  }
-  $null
-}
-
-# The leading comma keeps a one-line result an array: without it the
-# pipeline unrolls it to a bare string, and [0] then indexes a character.
-function Get-TraceLine($run, [string] $prefix) {
-  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
-}
-
 # True when the src open line has the wanted kind, mode bit 0x8
 # (FILE_NO_INTERMEDIATE_BUFFERING, read back from the kernel) and buffered=0.
 function Test-SrcOpen($run, [string] $kind) {
@@ -112,10 +100,6 @@ function Test-DstOpen($run) {
   $mode = [Convert]::ToUInt32((Get-Field $o[0] 'mode'), 16)
   (Get-Field $o[0] 'kind') -eq 'file' -and ($mode -band 8) -eq 8 -and
     (Get-Field $o[0] 'buffered') -eq '0' -and -not $run.Output.Contains('opened buffered')
-}
-
-function Get-Hash([byte[]] $b) {
-  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
 }
 
 function Get-Slice([byte[]] $b, [long] $off, [long] $len) {

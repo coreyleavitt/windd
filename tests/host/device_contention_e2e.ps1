@@ -41,12 +41,8 @@
 # Each run takes about 15 s of backoff (lockplan's backoffTotalMs) plus the walk.
 # The child is ended through the quit file, then killed, in the finally.
 #
-# The runners and trace helpers are copies of device_guard_e2e.ps1's (New-TracePath,
-# Complete-Run, Invoke-Windd, Get-Field, Get-TraceLine, Get-Hash, Read-PhysicalDisk,
-# Set-FixtureWritable, Wait-FixtureVolume, New-RandomImage), as that script's are
-# of device_write_e2e.ps1's: the two gates' copies had already diverged in
-# signature, so lifting them into a module was left for a slice of its own
-# rather than touching two passing gates here. One line per vector; ends with
+# The runners, trace helpers and fixture waits are HostRun.psm1's, shared with
+# device_write_e2e, device_guard_e2e and list_e2e. One line per vector; ends with
 # DEVICE-CONTENTION-E2E: PASS.
 $ErrorActionPreference = 'Stop'
 
@@ -60,6 +56,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
 Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
@@ -75,94 +72,13 @@ function Vector([string] $name, [bool] $ok, [string] $detail = '') {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-contention-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
-$seq = 0
+Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'device_contention_e2e' `
+  -AssertVhdDisk { param($p, $n, $s) Assert-VhdDisk -Path $p -DiskNumber $n -SizeBytes $s }
 $maxAttempts = 12     # lockplan.maxAttempts: backoffMs.len + 1
 
 # ---------------- running windd ----------------
 
-function New-TracePath([string] $label, [string] $dir = '') {
-  $script:seq++
-  if (-not $dir) { $dir = $tmp }
-  $trace = Join-Path $dir ("trace{0}.txt" -f $script:seq)
-  $env:WINDD_TRACE = $trace
-  [pscustomobject]@{ Path = $trace; Seq = $script:seq; Label = $label }
-}
-
-function Complete-Run($t, [int] $code, [string] $output, [string] $stderr) {
-  Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
-  $lines = @()
-  if (Test-Path -LiteralPath $t.Path) {
-    $lines = @(Get-Content -LiteralPath $t.Path | Where-Object { $_ })
-    $safe = ($t.Label -replace '[^A-Za-z0-9._-]', '_')
-    Copy-Item -LiteralPath $t.Path -Destination (Join-Path $results ("device_contention_e2e_{0:D2}_{1}.trace" -f $t.Seq, $safe)) -Force
-  }
-  [pscustomobject]@{ Code = $code; Output = $output; StdErr = $stderr; Trace = $lines }
-}
-
-# The exe itself, stdout and stderr merged. Stdin is the pipe the empty string
-# arrives on, never a console, so a prompt that is reached is refused and no
-# vector can block waiting for a typist.
-function Invoke-Windd([string] $label, [string[]] $WinddArgs, [string] $Exe = '', [string] $Cwd = '', [string] $TraceDir = '') {
-  if (-not $Exe) { $Exe = $script:exe }
-  $t = New-TracePath $label $TraceDir
-  if ($Cwd) { Push-Location -LiteralPath $Cwd }
-  $out = ''
-  $code = -1
-  try {
-    $out = '' | & $Exe @WinddArgs 2>&1 | Out-String
-    $code = $LASTEXITCODE
-  } finally {
-    if ($Cwd) { Pop-Location }
-    $r = Complete-Run $t $code $out ''
-  }
-  $r
-}
-
 # ---------------- reading the trace and the disk ----------------
-
-function Get-Field([string] $line, [string] $key) {
-  foreach ($part in $line -split '\s+') {
-    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
-  }
-  $null
-}
-
-# The leading comma keeps a one-line result an array.
-function Get-TraceLine($run, [string] $prefix) {
-  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
-}
-
-function Get-Hash([byte[]] $b) {
-  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
-}
-
-# The first $Length bytes of \\.\PhysicalDriveN, by plain ReadFile on the disk
-# device: an oracle that shares no code with windd.
-function Read-PhysicalDisk([int] $Number, [long] $Length) {
-  $buf = New-Object byte[] $Length
-  $fs = New-Object IO.FileStream("\\.\PhysicalDrive$Number", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1)
-  try {
-    $got = 0
-    while ($got -lt $Length) {
-      $n = $fs.Read($buf, $got, [Math]::Min(1MB, $Length - $got))
-      if ($n -le 0) { throw "short read from PhysicalDrive$Number at $got" }
-      $got += $n
-    }
-  } finally { $fs.Dispose() }
-  , $buf
-}
-
-# Online and writable, or the guard's verdict is offline/read-only, which it
-# ranks ahead of fixed. The identity is checked before and after.
-function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
-  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
-}
 
 function New-RandomImage([string] $path, [int] $seed, [int] $length) {
   $b = New-Object byte[] $length
@@ -170,36 +86,6 @@ function New-RandomImage([string] $path, [int] $seed, [int] $length) {
   $b[510] = 0; $b[511] = 0        # never an MBR signature: Windows must keep seeing a raw disk
   [IO.File]::WriteAllBytes($path, $b)
   , $b
-}
-
-# The mounted volume on disk $Number: Path, GUID, DriveLetter ("E:" or $null),
-# Root ("E:\" or the GUID path). Waits up to 30 s and assigns a letter when the
-# attach lost it.
-function Wait-FixtureVolume([int] $Number) {
-  $deadline = [DateTime]::UtcNow.AddSeconds(30)
-  $v = $null
-  while ([DateTime]::UtcNow -lt $deadline) {
-    $v = Get-Partition -DiskNumber $Number -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue |
-      Where-Object { $_.Path } | Select-Object -First 1
-    if ($v) { break }
-    Start-Sleep -Milliseconds 250
-  }
-  if (-not $v) { throw "timed out waiting for a volume on disk $Number" }
-  if (-not $v.DriveLetter) {
-    try {
-      Get-Partition -DiskNumber $Number | Where-Object { $_.Type -ne 'Reserved' } |
-        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
-    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
-    $v = Get-Partition -DiskNumber $Number | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
-  }
-  $letter = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $null }
-  [pscustomobject]@{
-    Path = $v.Path
-    Guid = [regex]::Match($v.Path, '\{[0-9a-fA-F-]+\}').Value
-    DriveLetter = $letter
-    Root = if ($letter) { "$letter\" } else { $v.Path }
-    Label = $v.FileSystemLabel
-  }
 }
 
 # ---------------- the holder ----------------

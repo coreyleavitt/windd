@@ -1,0 +1,213 @@
+# HostRun.psm1 - the helpers the elevated device scripts share: running windd
+# with a trace, reading the trace, reading the disk behind the driver's back,
+# the fixture waits, the role derivation and the prompt token. They were copied
+# into each script and drifted; this is the one copy.
+#
+#   Initialize-HostRun [-Exe e] [-Tmp d] [-Results d] [-Prefix p] [-AssertVhdDisk sb]
+#       Sets the module's state: the windd.exe Invoke-Windd runs, the directory
+#       trace files are made in, the directory kept traces are copied to, the
+#       script name that prefixes a kept trace, and the scriptblock
+#       Set-FixtureWritable calls as `& sb Path Number SizeBytes` (the caller's
+#       Assert-VhdDisk lives in the caller's scope, which a module cannot see).
+#       Resets the trace sequence number. Every parameter is optional.
+#   New-TracePath label [dir]      sets WINDD_TRACE; returns @{Path; Seq; Label}
+#   Complete-Run t code out err    clears WINDD_TRACE, keeps the trace, returns
+#                                  @{Code; Output; StdErr; Trace}
+#   Invoke-Windd label args [-Exe e] [-Cwd d] [-TraceDir d]
+#       The exe, stdout and stderr merged, stdin the empty pipe.
+#   Format-ProcessArg a            one argument quoted for Start-Process
+#   Get-Field line key             the value of `key=value` in a trace line
+#   Get-TraceLine run prefix       the run's trace lines with the prefix (an array)
+#   Get-Hash bytes                 SHA-256, hex
+#   Read-PhysicalDisk n length     the first bytes of \\.\PhysicalDriveN
+#   Set-FixtureWritable p n size   fixture disk online and writable, identity checked
+#   Wait-FixtureVolume n           the mounted volume of disk n
+#   Get-DumpDisk / Get-HostedRoles n   the roles a disk hosts, in guard.nim's order
+#   Get-PromptToken text           `Type <token> to write disk N:` or `... volume V
+#                                  on disk N:`; $null when absent
+#
+# HostRun_selftest.ps1 pins the pure ones.
+
+Set-StrictMode -Version Latest
+
+$script:Exe = ''
+$script:Tmp = ''
+$script:Results = ''
+$script:Prefix = 'host'
+$script:Seq = 0
+$script:AssertVhdDisk = $null
+
+function Initialize-HostRun {
+  [CmdletBinding()]
+  param([string] $Exe = '', [string] $Tmp = '', [string] $Results = '', [string] $Prefix = 'host', [scriptblock] $AssertVhdDisk = $null)
+  $script:Exe = $Exe
+  $script:Tmp = $Tmp
+  $script:Results = $Results
+  $script:Prefix = $Prefix
+  $script:Seq = 0
+  $script:AssertVhdDisk = $AssertVhdDisk
+}
+
+function New-TracePath([string] $label, [string] $dir = '') {
+  $script:Seq++
+  if (-not $dir) { $dir = $script:Tmp }
+  $trace = Join-Path $dir ("trace{0}.txt" -f $script:Seq)
+  $env:WINDD_TRACE = $trace
+  [pscustomobject]@{ Path = $trace; Seq = $script:Seq; Label = $label }
+}
+
+function Complete-Run($t, [int] $code, [string] $output, [string] $stderr) {
+  Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
+  $lines = @()
+  if (Test-Path -LiteralPath $t.Path) {
+    $lines = @(Get-Content -LiteralPath $t.Path | Where-Object { $_ })
+    if ($script:Results) {
+      $safe = ($t.Label -replace '[^A-Za-z0-9._-]', '_')
+      Copy-Item -LiteralPath $t.Path -Destination (Join-Path $script:Results ("{0}_{1:D2}_{2}.trace" -f $script:Prefix, $t.Seq, $safe)) -Force
+    }
+  }
+  [pscustomobject]@{ Code = $code; Output = $output; StdErr = $stderr; Trace = $lines }
+}
+
+# The exe itself, stdout and stderr merged. Stdin is the pipe the empty string
+# arrives on, never a console: a prompt that is reached is refused (wNoTerminal),
+# so no vector can block waiting for a typist. -Exe runs another copy of the
+# exe, -Cwd runs it from that directory, -TraceDir puts the trace file there.
+function Invoke-Windd([string] $label, [string[]] $WinddArgs, [string] $Exe = '', [string] $Cwd = '', [string] $TraceDir = '') {
+  if (-not $Exe) { $Exe = $script:Exe }
+  $t = New-TracePath $label $TraceDir
+  if ($Cwd) { Push-Location -LiteralPath $Cwd }
+  $out = ''
+  $code = -1
+  try {
+    $out = '' | & $Exe @WinddArgs 2>&1 | Out-String
+    $code = $LASTEXITCODE
+  } finally {
+    if ($Cwd) { Pop-Location }
+    $r = Complete-Run $t $code $out ''
+  }
+  $r
+}
+
+function Format-ProcessArg([string] $a) {
+  if ($a.Length -gt 0 -and $a.IndexOfAny([char[]](' ', "`t", '"')) -lt 0) { return $a }
+  '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Get-Field([string] $line, [string] $key) {
+  foreach ($part in $line -split '\s+') {
+    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
+  }
+  $null
+}
+
+# The leading comma keeps a one-line result an array.
+function Get-TraceLine($run, [string] $prefix) {
+  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
+}
+
+function Get-Hash([byte[]] $b) {
+  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
+}
+
+# The first $Length bytes of \\.\PhysicalDriveN, by plain ReadFile on the disk
+# device (the disk class driver has no cache: this is what is on the media
+# after windd's flush). An oracle that shares no code with windd.
+function Read-PhysicalDisk([int] $Number, [long] $Length) {
+  $buf = New-Object byte[] $Length
+  $fs = New-Object IO.FileStream("\\.\PhysicalDrive$Number", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1)
+  try {
+    $got = 0
+    while ($got -lt $Length) {
+      $n = $fs.Read($buf, $got, [Math]::Min(1MB, $Length - $got))
+      if ($n -le 0) { throw "short read from PhysicalDrive$Number at $got" }
+      $got += $n
+    }
+  } finally { $fs.Dispose() }
+  , $buf
+}
+
+# Online and writable, or the guard's verdict is offline/read-only, which it
+# ranks ahead of fixed. The identity is checked before and after, as
+# New-FormattedVhd does: the number came from a query made earlier.
+function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
+  if (-not $script:AssertVhdDisk) { throw 'Set-FixtureWritable: Initialize-HostRun -AssertVhdDisk was not called' }
+  & $script:AssertVhdDisk $Path $Number $SizeBytes
+  $d = Get-Disk -Number $Number
+  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
+  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
+  & $script:AssertVhdDisk $Path $Number $SizeBytes
+  $d = Get-Disk -Number $Number
+  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
+}
+
+# The mounted volume on disk $Number: Path, GUID, DriveLetter ("E:" or $null),
+# Root ("E:\" or the GUID path). Waits up to 30 s and assigns a letter when the
+# attach lost it.
+function Wait-FixtureVolume([int] $Number) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  $v = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $v = Get-Partition -DiskNumber $Number -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path } | Select-Object -First 1
+    if ($v) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  if (-not $v) { throw "timed out waiting for a volume on disk $Number" }
+  if (-not $v.DriveLetter) {
+    try {
+      Get-Partition -DiskNumber $Number | Where-Object { $_.Type -ne 'Reserved' } |
+        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
+    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
+    $v = Get-Partition -DiskNumber $Number | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
+  }
+  $letter = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $null }
+  [pscustomobject]@{
+    Path = $v.Path
+    Guid = [regex]::Match($v.Path, '\{[0-9a-fA-F-]+\}').Value
+    DriveLetter = $letter
+    Root = if ($letter) { "$letter\" } else { $v.Path }
+    Label = $v.FileSystemLabel
+  }
+}
+
+# The roles disk $Number hosts, in guard.nim's order, as the guard's words.
+# IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
+# firmware system partition's disk (the RFC's boot role); the pagefile is the
+# disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
+# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
+# absent or empty value is none; the path's volume is its drive letter's).
+# host is not derived: a runner is not booted from a VHD.
+function Get-DumpDisk {
+  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
+  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
+    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+  }
+}
+
+function Get-HostedRoles([int] $Number) {
+  $d = Get-Disk -Number $Number
+  if ($d.IsBoot) { 'system' }
+  if ($d.IsSystem) { 'boot' }
+  $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.Name -match '^(?<l>[A-Za-z]):') {
+      Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+    }
+  })
+  if ($pf -contains $Number) { 'pagefile' }
+  if (@(Get-DumpDisk) -contains $Number) { 'dump' }
+}
+
+# `Type <token> to write disk N:` or `Type <token> to write volume V on disk N:`
+# (guard.nim) from an output; $null when absent. The token may hold a space (a
+# SIZE cell such as "5.0 MiB").
+function Get-PromptToken([string] $text) {
+  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write (?:disk|volume \S+ on disk) (?<n>\d+):') {
+    return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }
+  }
+  $null
+}
+
+Export-ModuleMember -Function Initialize-HostRun, New-TracePath, Complete-Run, Invoke-Windd, Format-ProcessArg,
+  Get-Field, Get-TraceLine, Get-Hash, Read-PhysicalDisk, Set-FixtureWritable, Wait-FixtureVolume,
+  Get-DumpDisk, Get-HostedRoles, Get-PromptToken

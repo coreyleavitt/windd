@@ -43,6 +43,8 @@ Import-Module "$PSScriptRoot\DiskOracle.psm1" -Force
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
+Initialize-HostRun -AssertVhdDisk { param($p, $n, $s) Assert-VhdDisk -Path $p -DiskNumber $n -SizeBytes $s }
 Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
@@ -80,32 +82,6 @@ function Get-ListRows([string] $text) {
   , $rows.ToArray()
 }
 
-# The roles disk $Number hosts, in guard.nim's order, as the guard's words.
-# IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
-# firmware system partition's disk (the RFC's boot role); the pagefile is the
-# disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
-# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
-# absent or empty value is none; the path's volume is its drive letter's).
-# host is not derived: a runner is not booted from a VHD.
-function Get-DumpDisk {
-  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
-  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
-    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
-  }
-}
-function Get-HostedRoles([int] $Number) {
-  $d = Get-Disk -Number $Number
-  if ($d.IsBoot) { 'system' }
-  if ($d.IsSystem) { 'boot' }
-  $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.Name -match '^(?<l>[A-Za-z]):') {
-      Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
-    }
-  })
-  if ($pf -contains $Number) { 'pagefile' }
-  if (@(Get-DumpDisk) -contains $Number) { 'dump' }
-}
-
 # The columns of a disk row: DISK SIZE BYTES BUS REM LOG PHYS MAXXFER GUARD then the
 # free text. SIZE and MAXXFER are IEC text ("64 MiB", "512 B"; MAXXFER "-" when
 # unknown). $null when the row does not have the shape.
@@ -137,19 +113,6 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-list-' + [guid]::NewGuid().T
 $rawVhd = Join-Path $tmp 'raw.vhd'
 $fmtVhd = Join-Path $tmp 'fmt.vhd'
 $rwVhd = Join-Path $tmp 'rw.vhd'
-
-# Online and writable, or the guard's verdict is offline/read-only, which it
-# ranks ahead of fixed. The identity is checked before and after (as in
-# device_guard_e2e).
-function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
-  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
-}
 
 try {
   # ---------------- fixtures ----------------

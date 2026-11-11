@@ -18,9 +18,9 @@ jobs:
     # Budget: container gates ~11 min (run 40478175416), 16 min (42461165073) and
     # over 20 min (42463345267, timed out) as the suite grew; host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (35 + 25 + 75 min) plus checkout and upload, so every
+    # step limits below (35 + 25 + 80 min) plus checkout and upload, so every
     # step timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 140
+    timeout-minutes: 145
     defaults:
       run:
         shell: pwsh
@@ -54,8 +54,10 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 14 scripts x 300 s (4x the slowest recorded run) = 70 min < the 75 min
-      # step limit: the 14 scripts listed. The budget was set at s10 for the
+      # 15 scripts x 300 s (4x the slowest recorded run) = 75 min < the 80 min
+      # step limit: the 15 scripts listed (HostRun_selftest, a few seconds, was
+      # the fifteenth, which moved the step limit from 75 to 80 and the job's
+      # from 140 to 145). The budget was set at s10 for the
       # three device-write scripts at once with one row held open for
       # device_contention_e2e (s14), so adding s12's row moved nothing and
       # s14's row (two contended runs of about 15 s of backoff each) closed
@@ -65,7 +67,7 @@ jobs:
       # captured to testresults\transcripts (uploaded even on failure, timeout
       # or cancel) and echoed into this log.
       - name: Host gates
-        timeout-minutes: 75
+        timeout-minutes: 80
         run: |
           $expected = [ordered]@{
             ci_probe            = 'CI-PROBE token='
@@ -76,6 +78,7 @@ jobs:
             device_write_e2e    = 'DEVICE-WRITE-E2E: PASS'
             fixture_selftest    = 'FIXTURE-SELFTEST: PASS'
             HostGuards_selftest = 'HOSTGUARDS-SELFTEST: PASS'
+            HostRun_selftest    = 'HOSTRUN-SELFTEST: PASS'
             list_e2e            = 'LIST-E2E: PASS'
             samefile_fat        = 'SAMEFILE-FAT: PASS'
             Tools_selftest      = 'TOOLS-SELFTEST: PASS'

@@ -66,10 +66,12 @@
 # number>, now B, whose pin differs (B is a different size, so the pins cannot
 # agree). Asserted: exit 1 "target changed while opening", no `lock` line, B's
 # bytes unchanged (read through \\.\PhysicalDrive and, after detach, the VHD
-# file). When B gets another number the race was not reproduced: the vector is
-# printed as "skip ... race not reproduced (B got number M)", never as a pass,
-# the run is let finish and its code is printed as a note, and B's bytes are
-# still checked.
+# file). When B gets another number the race was not reproduced: the swap is
+# retried (up to five attempts, the run of a missed attempt is let finish and
+# its code printed as a note). If no attempt reproduces it, the pin vector is
+# "skip ... race not reproduced" locally and a FAILURE under GITHUB_ACTIONS
+# (Skip-OrFail), never a pass; B's bytes are checked only after a reproduced
+# race. The final marker names the race state and the attempt count.
 #
 # The s1b host fact (a Windows booted from a VHD): the `system` trace line's
 # host= field is printed from one run. On a machine not booted from a VHD it is
@@ -95,9 +97,9 @@
 #     `open.flush` only under a flag the vectors do not pass. The Ctrl+C vector's
 #     trace order goes red: no `flush role=dst` line before `update`.
 #
-# The runners and trace helpers are device_write_e2e.ps1's (s10), copied: that
-# script is a running gate and is not edited here; s14 can lift the shared ones
-# into a module. One line per vector; ends with DEVICE-GUARD-E2E: PASS.
+# The runners, trace helpers and fixture waits are HostRun.psm1's, shared with
+# device_write_e2e, device_contention_e2e and list_e2e. One line per vector;
+# ends with DEVICE-GUARD-E2E: PASS.
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -111,6 +113,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 $ptyrun = Join-Path $repo 'bin\ptyrun.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
 Assert-WinddBuild -Exe $exe -Repo $repo -Ptyrun | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
@@ -137,59 +140,14 @@ function Skip-OrFail([string] $name, [string] $reason) {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-devguard-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
-$seq = 0
 $runSeconds = 120
+Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'device_guard_e2e' `
+  -AssertVhdDisk { param($p, $n, $s) Assert-VhdDisk -Path $p -DiskNumber $n -SizeBytes $s }
 
 # ---------------- running windd ----------------
 # Each runner sets WINDD_TRACE to a fresh file, keeps the trace for the CI
 # artifact, and returns Code, Output (everything the exe printed, merged),
 # StdErr (only the split runners separate it) and Trace (the lines).
-
-function New-TracePath([string] $label, [string] $dir = '') {
-  $script:seq++
-  if (-not $dir) { $dir = $tmp }
-  $trace = Join-Path $dir ("trace{0}.txt" -f $script:seq)
-  $env:WINDD_TRACE = $trace
-  [pscustomobject]@{ Path = $trace; Seq = $script:seq; Label = $label }
-}
-
-function Complete-Run($t, [int] $code, [string] $output, [string] $stderr) {
-  Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
-  $lines = @()
-  if (Test-Path -LiteralPath $t.Path) {
-    $lines = @(Get-Content -LiteralPath $t.Path | Where-Object { $_ })
-    $safe = ($t.Label -replace '[^A-Za-z0-9._-]', '_')
-    Copy-Item -LiteralPath $t.Path -Destination (Join-Path $results ("device_guard_e2e_{0:D2}_{1}.trace" -f $t.Seq, $safe)) -Force
-  }
-  [pscustomobject]@{ Code = $code; Output = $output; StdErr = $stderr; Trace = $lines }
-}
-
-# The exe itself, stdout and stderr merged. Stdin is the pipe the empty string
-# arrives on, never a console: a prompt that is reached is refused (wNoTerminal),
-# so no vector can block waiting for a typist. -Exe runs another copy of the
-# exe, -Cwd runs it from that directory, -TraceDir puts the trace file there.
-# PowerShell variable names are case-insensitive, so inside this function $exe
-# IS the parameter $Exe: the default must name the script scope explicitly.
-function Invoke-Windd([string] $label, [string[]] $WinddArgs, [string] $Exe = '', [string] $Cwd = '', [string] $TraceDir = '') {
-  if (-not $Exe) { $Exe = $script:exe }
-  $t = New-TracePath $label $TraceDir
-  if ($Cwd) { Push-Location -LiteralPath $Cwd }
-  $out = ''
-  $code = -1
-  try {
-    $out = '' | & $Exe @WinddArgs 2>&1 | Out-String
-    $code = $LASTEXITCODE
-  } finally {
-    if ($Cwd) { Pop-Location }
-    $r = Complete-Run $t $code $out ''
-  }
-  $r
-}
-
-function Format-ProcessArg([string] $a) {
-  if ($a.Length -gt 0 -and $a.IndexOfAny([char[]](' ', "`t", '"')) -lt 0) { return $a }
-  '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-}
 
 # A program started as its own process with stdout and stderr in separate
 # files, not waited for: the caller polls, then calls Wait-Run. WINDD_TRACE is
@@ -235,18 +193,6 @@ function Invoke-WinddPty([string] $label, [string[]] $PtyArgs, [string[]] $Windd
 
 # ---------------- reading the trace and the disk ----------------
 
-function Get-Field([string] $line, [string] $key) {
-  foreach ($part in $line -split '\s+') {
-    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
-  }
-  $null
-}
-
-# The leading comma keeps a one-line result an array.
-function Get-TraceLine($run, [string] $prefix) {
-  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
-}
-
 # The index of the first trace line with the prefix, or -1; and every index.
 function Get-TraceIndex([string[]] $trace, [string] $prefix) {
   $all = @()
@@ -263,47 +209,6 @@ function Test-ProbeOf($run, [int] $disk) {
   $probe.Count -eq 1 -and (Get-Field $probe[0] 'kind') -eq 'device' -and (Get-Field $probe[0] 'devnum') -eq [string]$disk
 }
 
-function Get-Hash([byte[]] $b) {
-  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
-}
-
-# The first $Length bytes of \\.\PhysicalDriveN, by plain ReadFile on the disk
-# device: an oracle that shares no code with windd.
-function Read-PhysicalDisk([int] $Number, [long] $Length) {
-  $buf = New-Object byte[] $Length
-  $fs = New-Object IO.FileStream("\\.\PhysicalDrive$Number", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1)
-  try {
-    $got = 0
-    while ($got -lt $Length) {
-      $n = $fs.Read($buf, $got, [Math]::Min(1MB, $Length - $got))
-      if ($n -le 0) { throw "short read from PhysicalDrive$Number at $got" }
-      $got += $n
-    }
-  } finally { $fs.Dispose() }
-  , $buf
-}
-
-# Online and writable, or the guard's verdict is offline/read-only, which it
-# ranks ahead of fixed. The identity is checked before and after.
-function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
-  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
-}
-
-# `Type <token> to write disk N:` or `Type <token> to write volume V on disk N:`
-# (guard.nim) from an output; $null when absent.
-function Get-PromptToken([string] $text) {
-  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write (?:disk|volume \S+ on disk) (?<n>\d+):') {
-    return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }
-  }
-  $null
-}
-
 function New-RandomImage([string] $path, [int] $seed, [int] $length) {
   $b = New-Object byte[] $length
   [Random]::new($seed).NextBytes($b)
@@ -316,36 +221,6 @@ function New-RandomImage([string] $path, [int] $seed, [int] $length) {
 function New-ZeroFile([string] $path, [long] $length) {
   $fs = [IO.File]::Create($path)
   try { $fs.SetLength($length) } finally { $fs.Dispose() }
-}
-
-# The mounted volume on disk $Number: Path, GUID, DriveLetter ("E:" or $null),
-# Root ("E:\" or the GUID path). Waits up to 30 s and assigns a letter when the
-# attach lost it (list_e2e).
-function Wait-FixtureVolume([int] $Number) {
-  $deadline = [DateTime]::UtcNow.AddSeconds(30)
-  $v = $null
-  while ([DateTime]::UtcNow -lt $deadline) {
-    $v = Get-Partition -DiskNumber $Number -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue |
-      Where-Object { $_.Path } | Select-Object -First 1
-    if ($v) { break }
-    Start-Sleep -Milliseconds 250
-  }
-  if (-not $v) { throw "timed out waiting for a volume on disk $Number" }
-  if (-not $v.DriveLetter) {
-    try {
-      Get-Partition -DiskNumber $Number | Where-Object { $_.Type -ne 'Reserved' } |
-        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
-    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
-    $v = Get-Partition -DiskNumber $Number | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
-  }
-  $letter = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $null }
-  [pscustomobject]@{
-    Path = $v.Path
-    Guid = [regex]::Match($v.Path, '\{[0-9a-fA-F-]+\}').Value
-    DriveLetter = $letter
-    Root = if ($letter) { "$letter\" } else { $v.Path }
-    Label = $v.FileSystemLabel
-  }
 }
 
 Add-Type -Namespace WinddTest -Name Dos -MemberDefinition @'
@@ -365,32 +240,6 @@ function Get-NtDevice([string] $Name) {
   if ([WinddTest.Dos]::QueryDosDevice($Name, $sb, 1024) -gt 0) { $sb.ToString() } else { $null }
 }
 
-# The roles disk $Number hosts, in guard.nim's order, as the guard's words.
-# IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
-# firmware system partition's disk (the RFC's boot role); the pagefile is the
-# disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
-# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
-# absent or empty value is none; the path's volume is its drive letter's).
-# host is not derived: a runner is not booted from a VHD.
-function Get-DumpDisk {
-  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
-  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
-    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
-  }
-}
-function Get-HostedRoles([int] $Number) {
-  $d = Get-Disk -Number $Number
-  if ($d.IsBoot) { 'system' }
-  if ($d.IsSystem) { 'boot' }
-  $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.Name -match '^(?<l>[A-Za-z]):') {
-      Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
-    }
-  })
-  if ($pf -contains $Number) { 'pagefile' }
-  if (@(Get-DumpDisk) -contains $Number) { 'dump' }
-}
-
 # refusal.nim rolesWords: "the system volume", "the system and boot volumes",
 # "the system, boot and dump volumes", in the order Get-HostedRoles returns.
 function Format-RolesWords([string[]] $Roles) {
@@ -407,6 +256,61 @@ function Test-SystemRefused([string] $name, $r, [int] $disk, [string] $words) {
   Vector "$name`: exit 1 with '$words'" ($r.Code -eq 1 -and $r.Output.Contains($words)) "code=$($r.Code) output=$($r.Output.Trim())"
   Vector "$name`: probe role=dst devnum=$disk, no prompt, no open role=dst, no lock" `
     ($probeOk -and $noPrompt -and (Test-NoWrite $r)) "probeOk=$probeOk noPrompt=$noPrompt trace=$($r.Trace -join ' | ')"
+}
+
+# ---------------- CrashControl DedicatedDumpFile ----------------
+# The dump vectors change a machine-wide registry value. A run killed between
+# the change and the restore would leave it changed, so the original is written
+# to a sidecar at a FIXED path (a per-run path could not be found by the next
+# run) before the value is touched, the restore reads the sidecar, and a
+# sidecar left by a killed earlier run is restored from at script start.
+$crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
+$dumpSidecar = Join-Path ([IO.Path]::GetTempPath()) 'windd-guard-e2e-dumpfile.restore.json'
+
+# Existed, Kind (RegistryValueKind as text) and Value, unexpanded, as the
+# registry holds them.
+function Get-DumpFileState {
+  $key = Get-Item -LiteralPath $crashKey
+  if ($key.GetValueNames() -notcontains 'DedicatedDumpFile') {
+    return [pscustomobject]@{ Existed = $false; Kind = ''; Value = $null }
+  }
+  $kind = $key.GetValueKind('DedicatedDumpFile')
+  $v = $key.GetValue('DedicatedDumpFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if ($kind -eq 'Binary') { $v = [Convert]::ToBase64String([byte[]]$v) }
+  elseif ($kind -eq 'MultiString') { $v = @($v) }
+  [pscustomobject]@{ Existed = $true; Kind = "$kind"; Value = $v }
+}
+
+function Test-DumpFileStateEqual($a, $b) {
+  if ($a.Existed -ne $b.Existed) { return $false }
+  if (-not $a.Existed) { return $true }
+  $a.Kind -eq $b.Kind -and (@($a.Value) -join "`0") -ceq (@($b.Value) -join "`0")
+}
+
+# Puts the value back as the state says: its own type, or absent.
+function Set-DumpFileState($s) {
+  if (-not $s.Existed) {
+    Remove-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -ErrorAction SilentlyContinue
+    return
+  }
+  $v = $s.Value
+  if ($s.Kind -eq 'Binary') { $v = [Convert]::FromBase64String([string]$v) }
+  elseif ($s.Kind -eq 'MultiString') { $v = [string[]]@($v) }
+  elseif ($s.Kind -eq 'DWord') { $v = [int]$v }
+  elseif ($s.Kind -eq 'QWord') { $v = [long]$v }
+  Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $v -Type $s.Kind
+}
+
+function Restore-DumpFileFromSidecar {
+  if (-not (Test-Path -LiteralPath $dumpSidecar)) { return $false }
+  $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json
+  Set-DumpFileState $s
+  Remove-Item -LiteralPath $dumpSidecar -Force
+  $true
+}
+
+if (Restore-DumpFileFromSidecar) {
+  Write-Host "note: restored CrashControl DedicatedDumpFile from a killed earlier run ($dumpSidecar)"
 }
 
 $fVhd = Join-Path $tmp 'f.vhd'
@@ -550,10 +454,9 @@ try {
   # DedicatedDumpFile pointed at a path on F's volume (nothing is created there;
   # only the value is read), set for these vectors alone: while it is set F's disk
   # reads dump before read-only, which the later F vectors do not expect.
-  $crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
-  $dumpWasSet = $null -ne (Get-ItemProperty -LiteralPath $crashKey -ErrorAction SilentlyContinue).PSObject.Properties['DedicatedDumpFile']
-  $dumpOld = if ($dumpWasSet) { (Get-ItemProperty -LiteralPath $crashKey).DedicatedDumpFile } else { $null }
+  $dumpBefore = Get-DumpFileState
   try {
+    ConvertTo-Json -InputObject $dumpBefore -Compress | Set-Content -LiteralPath $dumpSidecar -Encoding utf8
     Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value ($fv.Root + 'windd-dedicated.dmp') -Type String
     $fRoles = @(Get-HostedRoles $nf)
     Vector "dump: Get-HostedRoles reads dump for disk $nf from DedicatedDumpFile" ($fRoles -contains 'dump') "roles=$($fRoles -join ', ')"
@@ -567,11 +470,11 @@ try {
     Vector "dump: windd list shows GUARD dump for disk:$nf" `
       ($r.Code -eq 0 -and $r.Output -match "(?m)^disk:$nf\s.*\s(?:-|\d+(?:\.\d+)? [A-Za-z]+)\s+dump(?:\s|$)") "code=$($r.Code) output=$($r.Output.Trim())"
   } finally {
-    if ($dumpWasSet) { Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $dumpOld -Type String }
-    else { Remove-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -ErrorAction SilentlyContinue }
+    $null = Restore-DumpFileFromSidecar
   }
-  Vector 'dump: DedicatedDumpFile is back to what it was' `
-    ($dumpWasSet -eq ($null -ne (Get-ItemProperty -LiteralPath $crashKey -ErrorAction SilentlyContinue).PSObject.Properties['DedicatedDumpFile'])) "wasSet=$dumpWasSet old='$dumpOld'"
+  $dumpAfter = Get-DumpFileState
+  Vector 'dump: DedicatedDumpFile is back to what it was (existence, type and value)' `
+    (Test-DumpFileStateEqual $dumpBefore $dumpAfter) "before=$(ConvertTo-Json -InputObject $dumpBefore -Compress) after=$(ConvertTo-Json -InputObject $dumpAfter -Compress)"
   Vector 'F: known.bin intact after the dump vectors' (Test-KnownIntact)
 
   # ---------------- the places, against F ----------------
@@ -629,8 +532,18 @@ try {
   Vector 'read-only disk: known.bin intact once the disk is writable again' (Test-KnownIntact)
 
   # ---------------- the renumber race: A, then B in A's place ----------------
+  # Windows gives the lowest free number to a new attach, so B normally gets A's
+  # freed number, but that is not by contract: another disk attaching in the gap
+  # or a slow release makes B take another number. The swap is retried up to
+  # $raceMax times: five, because a miss is an occasional timing event (a second
+  # miss is already unusual) and each attempt costs only an attach, a detach and
+  # two short windd runs, about 15 s, so the worst case adds about a minute to a
+  # script that has 300 s on the runner. If no attempt reproduces it the pin
+  # vector cannot run: on the runner that is a failure (Skip-OrFail), locally a
+  # skip. B's bytes are checked only after a reproduced race.
   $aBytes = 5MB
   $bBytes = 8MB
+  $raceMax = 5
   $pa = New-Object byte[] $aBytes
   [Random]::new(4141).NextBytes($pa); $pa[510] = 0; $pa[511] = 0
   $pb = New-Object byte[] $bBytes
@@ -641,58 +554,71 @@ try {
   $imgA = Join-Path $tmp 'imageA.bin'
   $null = New-RandomImage $imgA 4343 $aBytes
 
-  $ma = Mount-TestVhd -Path $aVhd -ReadWrite
-  $na = $ma.Number
-  Set-FixtureWritable -Path $aVhd -Number $na -SizeBytes $aBytes
-  $da = Get-Disk -Number $na
-  Write-Host "A: PhysicalDrive$na, $aBytes bytes, serial '$($da.SerialNumber)'"
-  # A's token, from the prompt of a wrong-token run.
-  $r = Invoke-WinddPty 'A wrong token' @('--answer', 'wrong') @("if=$imgA", "of=disk:$na", '--allow-fixed')
-  $prompt = Get-PromptToken $r.Output
-  Vector "A: a wrong token is exit 1, not confirmed, and the prompt names disk $na" `
-    ($r.Code -eq 1 -and $r.Output.Contains('not confirmed') -and $null -ne $prompt -and $prompt.Disk -eq $na) "code=$($r.Code) output=$($r.Output.Trim())"
-  if ($null -eq $prompt) { throw 'no prompt line was printed for A; the race cannot run' }
-  $tokenA = $prompt.Token
-  Write-Host "A: token '$tokenA'"
+  $reproduced = $false
+  $attempt = 0
+  $na = -1
+  $nb = -1
+  while (-not $reproduced -and $attempt -lt $raceMax) {
+    $attempt++
+    $sfx = if ($attempt -gt 1) { " [attempt $attempt]" } else { '' }
+    $ma = Mount-TestVhd -Path $aVhd -ReadWrite
+    $na = $ma.Number
+    Set-FixtureWritable -Path $aVhd -Number $na -SizeBytes $aBytes
+    $da = Get-Disk -Number $na
+    Write-Host "A: PhysicalDrive$na, $aBytes bytes, serial '$($da.SerialNumber)'$sfx"
+    # A's token, from the prompt of a wrong-token run.
+    $r = Invoke-WinddPty 'A wrong token' @('--answer', 'wrong') @("if=$imgA", "of=disk:$na", '--allow-fixed')
+    $prompt = Get-PromptToken $r.Output
+    Vector "A: a wrong token is exit 1, not confirmed, and the prompt names disk $na$sfx" `
+      ($r.Code -eq 1 -and $r.Output.Contains('not confirmed') -and $null -ne $prompt -and $prompt.Disk -eq $na) "code=$($r.Code) output=$($r.Output.Trim())"
+    if ($null -eq $prompt) { throw 'no prompt line was printed for A; the race cannot run' }
+    $tokenA = $prompt.Token
+    Write-Host "A: token '$tokenA'"
 
-  # ptyrun pauses at A's prompt; the script swaps the disks; then the token.
-  $resume = Join-Path $tmp 'go'
-  Assert-VhdDisk -Path $aVhd -DiskNumber $na -SizeBytes $aBytes
-  $pty = Start-Run 'race' $ptyrun @('--answer', $tokenA, '--pause-at', 'to write disk', '--resume-file', $resume,
-                                   '--timeout', "$runSeconds", '--', $exe, "if=$imgA", "of=disk:$na", '--allow-fixed')
-  $deadline = [DateTime]::UtcNow.AddSeconds(60)
-  while (-not (Test-Path -LiteralPath "$resume.paused") -and -not $pty.Process.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-  Vector 'race: windd is paused at the prompt for A' (Test-Path -LiteralPath "$resume.paused") "exited=$($pty.Process.HasExited)"
-  if (-not (Test-Path -LiteralPath "$resume.paused")) {
-    $r = Wait-Run $pty 10
+    # ptyrun pauses at A's prompt; the script swaps the disks; then the token.
+    $resume = Join-Path $tmp "go$attempt"
+    Assert-VhdDisk -Path $aVhd -DiskNumber $na -SizeBytes $aBytes
+    $pty = Start-Run 'race' $ptyrun @('--answer', $tokenA, '--pause-at', 'to write disk', '--resume-file', $resume,
+                                     '--timeout', "$runSeconds", '--', $exe, "if=$imgA", "of=disk:$na", '--allow-fixed')
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not (Test-Path -LiteralPath "$resume.paused") -and -not $pty.Process.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Vector "race: windd is paused at the prompt for A$sfx" (Test-Path -LiteralPath "$resume.paused") "exited=$($pty.Process.HasExited)"
+    if (-not (Test-Path -LiteralPath "$resume.paused")) {
+      $r = Wait-Run $pty 10
+      $pty = $null
+      throw "the race run never reached the prompt: code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+    }
+
+    Dismount-TestVhd -Path $aVhd
+    $mb = Mount-TestVhd -Path $bVhd -ReadWrite
+    $nb = $mb.Number
+    Set-FixtureWritable -Path $bVhd -Number $nb -SizeBytes $bBytes
+    $db = Get-Disk -Number $nb
+    Write-Host "B: PhysicalDrive$nb, $bBytes bytes, serial '$($db.SerialNumber)' (A was PhysicalDrive$na)$sfx"
+    Vector "race: B reads back its payload before the answer$sfx" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
+    $reproduced = ($nb -eq $na)
+    New-Item -ItemType File -Path $resume | Out-Null
+    $r = Wait-Run $pty
     $pty = $null
-    throw "the race run never reached the prompt: code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+    if (-not $reproduced) {
+      Write-Host "note: race not reproduced on attempt $attempt of $raceMax (A $na, B $nb); the run against the vanished disk $na ended with code=$($r.Code): $($r.Output.Trim())"
+      Dismount-TestVhd -Path $bVhd
+    }
   }
 
-  Dismount-TestVhd -Path $aVhd
-  $mb = Mount-TestVhd -Path $bVhd -ReadWrite
-  $nb = $mb.Number
-  Set-FixtureWritable -Path $bVhd -Number $nb -SizeBytes $bBytes
-  $db = Get-Disk -Number $nb
-  Write-Host "B: PhysicalDrive$nb, $bBytes bytes, serial '$($db.SerialNumber)' (A was PhysicalDrive$na)"
-  Vector 'race: B reads back its payload before the answer' ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
-  $reproduced = ($nb -eq $na)
-  $raceNote = if ($reproduced) { "race reproduced (B got A's number $na; the pin vector ran)" } else { "race NOT reproduced (A $na, B $nb; the pin vector did not run)" }
-  New-Item -ItemType File -Path $resume | Out-Null
-  $r = Wait-Run $pty
-  $pty = $null
   if ($reproduced) {
+    $raceNote = "race reproduced (B got A's number $na on attempt $attempt of $raceMax; the pin vector ran)"
     $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
     Vector 'race: exit 1, target changed while opening' ($r.Code -eq 1 -and $r.Output.Contains('target changed while opening')) $detail
     Vector 'race: the write handle was opened and the pin re-read, nothing locked, no xfer' `
       ((Get-TraceLine $r 'open role=dst').Count -eq 1 -and (Get-TraceLine $r 'lock ').Count -eq 0 -and (Get-TraceLine $r 'xfer ').Count -eq 0) $detail
+    Vector "race: B's bytes are unchanged (PhysicalDrive$nb)" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
+    Dismount-TestVhd -Path $bVhd
+    Vector "race: B's bytes are unchanged (the VHD file after detach)" ((Get-Hash (Read-VhdSlice -Path $bVhd -Offset 0 -Length $bBytes)) -eq $pbHash)
   } else {
-    Skip 'race: exit 1, target changed while opening' "race not reproduced (B got number $nb, A had $na)"
-    Write-Host "note: the run against the vanished disk $na ended with code=$($r.Code): $($r.Output.Trim())"
+    $raceNote = "race NOT reproduced in $attempt attempts (last: A $na, B $nb; the pin vector did not run)"
+    Skip-OrFail 'race: exit 1, target changed while opening' "race not reproduced in $attempt attempts (last: B got number $nb, A had $na)"
   }
-  Vector "race: B's bytes are unchanged (PhysicalDrive$nb)" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
-  Dismount-TestVhd -Path $bVhd
-  Vector "race: B's bytes are unchanged (the VHD file after detach)" ((Get-Hash (Read-VhdSlice -Path $bVhd -Offset 0 -Length $bBytes)) -eq $pbHash)
 
   # ---------------- a second writer during a copy: C ----------------
   # 16 MiB at 512-byte writes runs about 40-60 s on a hosted runner (64 MiB took

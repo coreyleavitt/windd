@@ -480,7 +480,7 @@ try {
       $spellings["\\.\${bootLetter}:"] = "\\.\${bootLetter}:"
       $spellings[$guid] = $guid
     } elseif ($rd.Roles -contains 'system') {
-      Skip 'system volume vectors' "the boot volume $env:SystemDrive is not a lettered partition of disk $ns"
+      Skip-OrFail 'system volume vectors' "the boot volume $env:SystemDrive is not a lettered partition of disk $ns"
     }
 
     # The ESP (the firmware system partition) by its GUID path, trimmed of the

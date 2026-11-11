@@ -707,8 +707,11 @@ UEFI, so the common case is never "unread".
 **What else refuses:**
 
 - **Too large:** a write larger than the target is refused by plan (s4),
-  after the write-open and before any lock or byte. This also covers
-  `seek=`.
+  in two places. For a source of known length the refusal runs before the
+  prompt, with nothing opened for write (s25, openplan.sizeCheck). For a
+  stream, or a target that changed after the confirmation, it runs after
+  the write-open and before any lock or byte. Both cover `seek=`, and a
+  volume target is sized by its extent, not its disk.
 - **Self-destruct (s3b):** keyed on the source's NT volume device or its
   disk, never on the volume serial, which clones share. It also covers the
   places where windd itself holds a handle that would defeat the lock: the
@@ -729,7 +732,8 @@ and a zstd frame's size is optional) cannot be checked up front.
 |---|---|---|
 | Guard refusal, source on target, pin mismatch at the probe | 1, refusal, nothing opened for write | s2a, s3b |
 | Wrong or empty token; no console and no `--yes` | 1, refusal | s5 |
-| Target too small; pin mismatch on the write handle; volume set changed | 1, refusal, opened, nothing written | s4, s8b |
+| Target too small for a source of known length | 1, refusal, nothing opened for write, no prompt | s25 |
+| Target too small for a stream, or a target changed since the confirmation; pin mismatch on the write handle; volume set changed | 1, refusal, opened, nothing written | s4, s8b |
 | `conv=excl` with a device target | 1, usage | s9c |
 | Lock or dismount failed after the retries; sharing violation | 2, setup failure (`setupOps`) | s7b, s8b, s14 |
 | Write or flush failed | 3; the target is the confirmed prefix | engine, s8b |

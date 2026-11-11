@@ -18,7 +18,7 @@ jobs:
     # Budget: container gates ~11 min (run 40478175416), 16 min (42461165073) and
     # over 20 min (42463345267, timed out) as the suite grew; host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (35 + 25 + 70 min) plus checkout and upload, so every
+    # step limits below (35 + 25 + 75 min) plus checkout and upload, so every
     # step timeout can fire before the job's does and the upload still runs.
     timeout-minutes: 140
     defaults:

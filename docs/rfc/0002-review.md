@@ -87,3 +87,33 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L26 | tests | t_compile_rules.nim:79-80, 566-590, 2736-2761 | awaitingCaller is an empty mechanism. | open |
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
+
+## Round 2 findings (delta 520e29b..7d8ef27)
+
+Four sonnet reviewers: security, design, liveness, write-session correctness. No Critical or High. The correctness lens found every refactor equivalent to 520e29b except the deliberate changes. The control loop checked R1 in sysfacts.nim:176-179 and R3 against mutation.yml and device_guard_e2e.ps1:136-139.
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| R1 | security, liveness | sysfacts.nim:176-179 parseHostVolumes | One empty HostVolumeName among named ones is dropped, so a partly unnamed chain reads as complete; only an all-empty reply is unread (F1 incomplete). | open |
+| R2 | liveness | win32system.nim:212, win32types.nim:440 | Unverified: whether GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES alone returns every host of a differencing chain; every multi-host test is a hand-built buffer. | open, unverified |
+| R3 | liveness | device_guard_e2e.ps1:136-139, mutation.yml verdict | A Skip-OrFail precondition miss prints `FAIL <name> ...`, which the verdict reads as KILLED when `expect` names that vector (the race row after 5 misses). The verdict logic has no test in the repo; F6's "10 harness cases" were never committed. | open |
+| R4 | design | guard.nim TargetKind/ClearanceKind, openplan WriteTarget.kind, guardTarget's kind default, mint(Option), extent/member asserts | Disk-or-volume is still three enums, guardTarget defaults to a disk, and the clearance accessors hold "ask kind first" at runtime. | open |
+| R5 | design | openplan DevicePlan disk()/volume() Options, devicewrite dplan.disk.get(default), DeviceOpener.open's disk, lockLent(disk, member) | The read and write plans share one type, so the write plan's disk is an Option with an "unreachable" default; the disk number has five sources. | open |
+| R6 | design | guard.nim:217, writecheck.nim:54; unreadOf, volumeSet, unmappedUnread | "Volume holds exactly this extent" and "this volume is unread" are each written two or three times. | open |
+| R7 | design | printable call sites (inventory, holderwords, refusal) | Sanitising is by hand at about 15 sinks (twice in one render, only one branch of volumeSpelling); a missed sink is silent. Apply it where system text enters (the info/holder constructors) or by type. | open |
+| R8 | design | plan.fitsRefusal (5 loose args), copyLen, cli sector derivation | The shared rule recomputes what plan already has; factor it as fits(dstOff, len, unit, capacity). | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| R9 | correctness | cli.nim:253-255 | Before the prompt only the size rule runs now, not all of plan (wSourceIdentityUnverifiable, wCannotRead, wTransferTooSmall come at step 3, before any open for write). | open |
+| R10 | security | device_guard_e2e.ps1:269, 304-314 | The dump restore sidecar in %TEMP% is read and written to HKLM unvalidated by the next elevated run. | open |
+| R11 | security | holderwords.nim:66-70 | Holder paths are not length-capped; Hangul fillers and U+2800 pass printable. | open |
+| R12 | liveness | plan.nim:213-216 | The count=-bounded stream refusal is reached by no product endpoint yet (RFC-0006 stdin). | open |
+| R13 | liveness | device_e2e.ps1:67-82, samefile_fat.ps1 | F13 incomplete: device_e2e keeps its own Invoke-Windd; samefile_fat keeps local copies. | open |
+| R14 | liveness | device_guard_e2e.ps1:561-579 | A transient failure on race attempt 1 fails the run without a retry. | open |
+| R15 | design | devicewrite DeviceOpener doc, steps' repeated stop handling, LockRun.busy index, updateFailedLine bool, writecheck shallow helpers, admit importing guard for TargetKind, refusal ukDisk/ukVolume re-split, win32system hostVolume name, plan copyLen comment | Polish. | open |
+| R16 | security | sysfacts winPath/resolvablePath | Case-sensitive Volume{ match fails closed on a lowercase entry (availability only). Out of scope: a pagefile on a VHD-mounted volume does not mark the VHD's host disk. | open |

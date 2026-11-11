@@ -7,7 +7,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/strutils
-import errors, sysfacts
+import errors, printable, sysfacts
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -93,7 +93,9 @@ type
     case kind*: UnreadKind
     of ukFact: role*: SystemRole
     of ukPlace: what*: What
-    of ukDisk, ukVolume: discard
+    of ukDisk, ukVolume:
+      item*: string   ## what was not read and why (the disk's problem or the first missing
+                      ## fact; a volume's spelling and problem); "" when not known
 
   GuardVerdict* = object
     ## The one value the GUARD column and the refusal both read.
@@ -253,14 +255,20 @@ func rolesWords(hosts: set[SystemRole]): string =
   if names.len == 1: return "the " & names[0] & " volume"
   "the " & names[0 .. ^2].join(", ") & " and " & names[^1] & " volumes"
 
+func itemWords(item: string): string =
+  ## " (item)" with the item cleaned for the console; "" when there is none.
+  if item.len == 0: "" else: " (" & printable(item) & ")"
+
 func unreadWords(u: Unread): string =
   ## What was not read and what that leaves unknown.
   case u.kind
-  of ukDisk:
-    "the disk's descriptor, attributes or partition table could not be read, so " &
-      "what it is and what it hosts are not known"
-  of ukVolume:
-    "a volume could not be read, so the volumes the write must lock are not known"
+  of ukDisk, ukVolume:
+    if u.kind == ukDisk:
+      "the disk's descriptor, attributes or partition table could not be read" &
+        itemWords(u.item) & ", so what it is and what it hosts are not known"
+    else:
+      "a volume could not be read" & itemWords(u.item) &
+        ", so the volumes the write must lock are not known"
   of ukFact:
     case u.role
     of srSystem: "the system volume could not be found, so no disk can be cleared"

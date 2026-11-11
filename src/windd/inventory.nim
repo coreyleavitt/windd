@@ -353,6 +353,12 @@ func unmappedUnread*(v: VolumeInfo): bool =
       return false
   true
 
+func volumeUnread*(v: VolumeInfo): Unread =
+  ## The unread verdict's item for a volume: its spelling, then why it is unread
+  ## (its problem, or that it names no device).
+  let why = if v.problem.len > 0: v.problem else: "no device name"
+  Unread(kind: ukVolume, item: volumeSpelling(v) & ": " & why)
+
 func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal] =
   ## The volumes of `d`, or why there is no set. Refused as unread (about the
   ## target): a volume of the disk with no device name or a problem, and any
@@ -363,11 +369,11 @@ func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet,
   for v in unmapped:
     if unmappedUnread(v):
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                 unread: Unread(kind: ukVolume))).aboutSide(rDst))
+                 unread: volumeUnread(v))).aboutSide(rDst))
   for v in d.volumes:
     if v.device.len == 0 or v.problem.len > 0:
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                 unread: Unread(kind: ukVolume))).aboutSide(rDst))
+                 unread: volumeUnread(v))).aboutSide(rDst))
   for v in d.volumes:
     if spansOtherDisks(v, d.number):
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)).aboutSide(rDst))

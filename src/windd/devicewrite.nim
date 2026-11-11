@@ -16,7 +16,7 @@
 ##  3. plan (s4: the too-small refusal, `eofKeep` for a device);
 ##  4. lock and dismount the volume set (s7b), tracing every event it made; a
 ##     volume target's set is the one volume, locked on the write handle itself
-##     (win32lock's lent `LockOn`), so any other handle on it makes the lock fail.
+##     (win32lock's `lockLent`), so any other handle on it makes the lock fail.
 ##     That lock is the volume target's exclusion: its handle is opened shared
 ##     for read and write (openplan), since an open excluding writers fails with
 ##     a sharing violation while files are open on the volume, before any lock.
@@ -277,7 +277,6 @@ type
     ## What the steps leave for the finally: how far they got, and what they hold.
     dst: Ended[rDst]
     disk: int
-    volume: bool        ## a volume target: locked on `dst`'s handle, no table re-read
     spelling: string
     plan: CopyPlan
     held: Held          ## nothing until the lock verdict was vHeld
@@ -337,8 +336,8 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   # the schedule's budget: the walk's words become the error's hint, and the
   # walk is traced. The stop reaches the walk, so a Ctrl+C ends it with what it
   # has; the exit stays 2, the lock's own.
-  let on = if s.volume: LockOn(lent: true, handle: open.handle(s.dst)) else: LockOn(lent: false)
-  var run = lockSet(c.clearance.volumes, stop, locks, on)
+  var run = if isVolume: lockLent(s.disk, c.clearance.member, open.handle(s.dst), stop, locks)
+            else: lockSet(c.clearance.volumes, stop, locks)
   for ev in run.events: tr.emit ev
   if run.held.isErr:
     var setback = run.held.error
@@ -382,9 +381,11 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
   phase = phAfterDeviceCopy
   ok()
 
-proc cleanup(s: var Session; stop: StopSignal; tr: Tracer; afterFlush: AfterFlush;
-             open: DeviceOpener) =
-  ## Steps 8 to 12, as far as the steps got (the table in the module doc). Under
+proc cleanup(s: var Session; kind: ClearanceKind; stop: StopSignal; tr: Tracer;
+             afterFlush: AfterFlush; open: DeviceOpener) =
+  ## Steps 8 to 12, as far as the steps got (the table in the module doc). `kind`
+  ## is the confirmed clearance's: a volume target is locked on the write handle
+  ## and re-reads no partition table. Under
   ## `shielded`: a Ctrl+C that lands here cancels nothing, and the flush, the
   ## verify, the update and the unlocks run to their end.
   shielded(stop, quiet):
@@ -397,7 +398,7 @@ proc cleanup(s: var Session; stop: StopSignal; tr: Tracer; afterFlush: AfterFlus
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
         afterFlush(s.dst, s.plan, s.fin.outcome)
-      if not s.volume:
+      if kind == ckDisk:
         let up = open.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
         else: tr.emit TraceEvent(kind: teUpdate, updateDisk: s.disk)
@@ -431,7 +432,7 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
   let disk = dplan.disk.get(c.clearance.disk.number)
   let opened = blocking(stop, open.open(dplan, disk, spelling, stop))
   if opened.isErr: return err(opened.error)
-  var s = Session(dst: opened.get, disk: disk, volume: dplan.volume.isSome, spelling: spelling)
+  var s = Session(dst: opened.get, disk: disk, spelling: spelling)
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]
   try:
@@ -440,6 +441,6 @@ proc writeSession*(c: Confirmed; spelling: string; writeThrough: bool; req: Plan
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.
     if getCurrentException() == nil:
-      cleanup(s, stop, tr, afterFlush, open)
+      cleanup(s, c.clearance.kind, stop, tr, afterFlush, open)
   if early.isErr: return err(early.error)
   ok(s.fin)

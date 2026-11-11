@@ -45,16 +45,16 @@ type
     wait*: proc (ms: int; stop: StopSignal): bool {.nimcall, raises: [].}
       ## Sleep `ms`; true when a stop ended it early (or was already up).
 
-  LockOn* = object
-    ## Whose handle a member's lock goes on. Not lent: a handle the adapter
-    ## opens per attempt (a disk's volumes, s7b). Lent: the one handle the
-    ## caller holds and writes through (a volume target, RFC-0002 s13a: the
-    ## lock and the dismount on the very handle that writes, so any other
-    ## handle on the volume makes the lock fail). A lent handle is unlocked
-    ## by `release` and never closed here; the set must then be of one.
-    case lent*: bool
+  LockOn = object
+    ## Whose handle a member's lock goes on; private, minted by `lockSet` and
+    ## `lockLent` only. Not lent: a handle the adapter opens per attempt (a
+    ## disk's volumes, s7b). Lent: the one handle the caller holds and writes
+    ## through (a volume target, RFC-0002 s13a), unlocked by `release` and never
+    ## closed here. Only `lockLent` makes it, and it takes the one member, so a
+    ## lent set is of one by construction.
+    case lent: bool
     of false: discard
-    of true: handle*: WinFileHandle
+    of true: handle: WinFileHandle
 
   Held* = object
     ## The locked, dismounted volumes of one disk. `=copy` is an error through
@@ -140,12 +140,9 @@ proc lockFailure(op: IoOp; vol: string; c: Cause): Setback =
   Setback(created: false, kind: sbFailed,
           err: WinddError(op: op, role: rDst, endpoint: vol, cause: c))
 
-proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
-              on: LockOn = LockOn(lent: false)): LockRun =
+proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun =
   ## Lock every volume of the set, then dismount each, as lockplan.nim orders.
-  ## `on` says whose handle each lock goes on; a lent handle serves a set of
-  ## one (a volume target), and a larger set with one is a caller's mistake.
-  doAssert not on.lent or s.members.len == 1, "a lent handle locks one volume"
+  ## `on` says whose handle each lock goes on.
   var events: seq[TraceEvent] = @[]
   var handles: seq[Owned[WinFileHandle]] = @[]
   var volumes: seq[string] = @[]
@@ -230,3 +227,14 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
       finished = true
   unlockAll(handles, volumes, on, port, events)
   LockRun(held: Result[Held, Setback].err(setbackOut), events: events, busy: busy)
+
+proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRun =
+  ## Lock and dismount every volume of a disk's set, each on a handle opened for it.
+  lockOn(s, stop, port, LockOn(lent: false))
+
+proc lockLent*(disk: int; member: VolumeMember; handle: WinFileHandle; stop: StopSignal;
+               port: LockPort = realPort): LockRun =
+  ## Lock and dismount the one volume of a volume target on the very handle that
+  ## writes (RFC-0002 s13a), so any other handle on the volume makes the lock
+  ## fail. The handle stays its owner's: `release` unlocks it, never closes it.
+  lockOn(VolumeSet(disk: disk, members: @[member]), stop, port, LockOn(lent: true, handle: handle))

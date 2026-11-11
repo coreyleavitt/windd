@@ -95,18 +95,15 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
     if f.isErr: return err(f.error)
     ok(decorate(f.get).asEnd(rSrc))
 
-proc openTarget(route: DstRoute; spec: OpenSpec; pol: CopyPolicy;
+proc openTarget(route: StreamRoute; spec: OpenSpec; pol: CopyPolicy;
                 src: Ended[rSrc]; stop: StopSignal): Result[Ended[rDst], Setback] =
-  ## The blocking call only; the caller reports. A disk route is not opened
-  ## here: the write session opens it (writeDevice).
+  ## The blocking call only; the caller reports. A device route is not a
+  ## `StreamRoute`: the write session opens it (writeDevice).
   case route.kind
-  of dsDisk, dsVolume:
-    doAssert false, "a device target is opened by the write session"
-    err(Setback(kind: sbStopped))   # not reached: the case is kept total
-  of dsNull:
+  of skNull:
     # nul has no length and no sectors; take the source's unit, at least 512.
     ok(Endpoint(newNullEndpoint(max(src.endpoint.geo.unit, Unit(512)), spec.spelling)).asEnd(rDst))
-  of dsFile:
+  of skFile:
     # A probed file with no identity is refused by the open, before any handle,
     # unless conv=excl (which never adopts it).
     let f = openTargetFile(spec.path, spec.spelling, route.pin, stop = stop,
@@ -154,11 +151,11 @@ proc openSourceStep(a: CopyOperands; adm: Admitted; ss: OpenSpec; pol: CopyPolic
   tr.emit TraceEvent(kind: teOpen, info: so.get.endpoint.facts)
   ok(so.get)
 
-proc openTargetStep(a: CopyOperands; adm: Admitted; ds: OpenSpec; pol: CopyPolicy;
+proc openTargetStep(a: CopyOperands; route: StreamRoute; ds: OpenSpec; pol: CopyPolicy;
                     src: Ended[rSrc]; tr: Tracer; stop: StopSignal): Result[Ended[rDst], Reported] =
   ## The target open of a file or nul route, traced before any refusal below, so
   ## a refused copy still shows where each side's identity came from.
-  let to = blockingStep(stop, a.dst, openTarget(adm.route, ds, pol, src, stop))
+  let to = blockingStep(stop, a.dst, openTarget(route, ds, pol, src, stop))
   if to.isErr: return err(halt(reportTargetOpen(to.error, spelled(a.src, a.dst))))
   tr.emit TraceEvent(kind: teOpen, info: to.get.endpoint.facts)
   ok(to.get)
@@ -357,13 +354,12 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   if adm.isErr: return int(adm.error)
   let src = openSourceStep(a, adm.get, ss.get, pol, tr, stop)
   if src.isErr: return int(src.error)
-  case adm.get.route.kind
-  of dsDisk:
-    writeDevice(a, adm.get.probed, tkDisk, src.get, req, pol, tr, stop, phase)
-  of dsVolume:
-    writeDevice(a, adm.get.probed, tkVolume, src.get, req, pol, tr, stop, phase)
-  of dsNull, dsFile:
-    let dst = openTargetStep(a, adm.get, ds.get, pol, src.get, tr, stop)
+  let route = adm.get.route
+  case route.kind
+  of dsDevice:
+    writeDevice(a, adm.get.probed, route.target, src.get, req, pol, tr, stop, phase)
+  of dsStream:
+    let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
     copyToFile(a, req, pol, src.get, dst.get, tr, stop, phase)

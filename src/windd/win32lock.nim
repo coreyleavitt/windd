@@ -220,13 +220,13 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort;
       of vStopped:
         setbackOut = Setback(kind: sbStopped)
       of vBusy:
-        setbackOut = lockFailure(opLock, s.members[v.busyVolume].guidPath, lastCause)
+        setbackOut = lockFailure(opLock, memberWord(s.members[v.busyVolume]), lastCause)
         busy = some(v.busyVolume)
       of vFailed:
         # A lock that failed is a lock failure; a dismount failure leaves every
         # volume held, so the dismount is the one whose index is below the held count.
         let op = if volumes.len == n: opDismount else: opLock
-        setbackOut = lockFailure(op, s.members[v.failedVolume].guidPath, v.failure)
+        setbackOut = lockFailure(op, memberWord(s.members[v.failedVolume]), v.failure)
       finished = true
   unlockAll(handles, volumes, on, port, events)
   LockRun(held: Result[Held, Setback].err(setbackOut), events: events, busy: busy)

@@ -8,7 +8,10 @@ import windd/[guard, inventory, openinfo, probetypes, refusal, sysfacts, win32ty
 
 const
   devA = "\\Device\\HarddiskVolume5"
-  devX = "\\Device\\HarddiskVolume9"
+  devB = "\\Device\\HarddiskVolume6"
+  secondVolume* = "\\\\?\\Volume{b}\\"
+    ## The second volume (F:) of `confirmedDisk(n, second = true)`.
+  devX ="\\Device\\HarddiskVolume9"
   confirmedPin* = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 64 * 1024 * 1024)
     ## The pin of the disk `confirmedDisk` confirms: what a fake write handle must read back.
   confirmedVolume* = "\\\\?\\Volume{a}\\"
@@ -19,14 +22,18 @@ const
   pin = confirmedPin
   fileDeviceDisk = 0x07'u32
 
-proc theDisk(number: int): DiskInfo =
+proc theDisk(number: int; second = false): DiskInfo =
   let size = 64'i64 * 1024 * 1024
+  var vols = @[VolumeInfo(guidPath: confirmedVolume, device: devA,
+                          mountPoints: @["E:\\"],
+                          extents: @[(disk: number, off: confirmedExtent.off,
+                                      len: confirmedExtent.len)])]
+  if second:
+    vols.add VolumeInfo(guidPath: secondVolume, device: devB, mountPoints: @["F:\\"],
+                        extents: @[(disk: number, off: 0'i64, len: confirmedExtent.off)])
   DiskInfo(number: number, bus: btUsb, serial: "SN", size: size,
            vendor: "ACME", product: "Stick",
-           volumes: @[VolumeInfo(guidPath: confirmedVolume, device: devA,
-                                 mountPoints: @["E:\\"],
-                                 extents: @[(disk: number, off: confirmedExtent.off,
-                                             len: confirmedExtent.len)])],
+           volumes: vols,
            pin: some(pin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 
 let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
@@ -34,9 +41,10 @@ let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[
 let nowhere = Place(kind: spNone)
 let places: SourcePlace = [whSource: nowhere, whTrace: nowhere, whCwd: nowhere, whImage: nowhere]
 
-proc confirmedDisk*(number: int): Confirmed =
-  ## The whole disk `number`, cleared and confirmed with --yes.
-  let cleared = guard(theDisk(number), [], pin, places, facts, GuardFlags())
+proc confirmedDisk*(number: int; second = false): Confirmed =
+  ## The whole disk `number`, cleared and confirmed with --yes; `second` adds
+  ## a second volume, F:.
+  let cleared = guard(theDisk(number, second), [], pin, places, facts, GuardFlags())
   doAssert cleared.isOk
   let c = answer(cleared.get, true, none(string))
   doAssert c.isOk

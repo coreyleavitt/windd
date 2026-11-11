@@ -606,3 +606,18 @@ suite "render: the GUARD column":
     check word == "unread"
     check "unread" in rowLines(render(@[d], 200, [word])).disks[0]
     check "ok" notin rowLines(render(@[d], 200, [word])).disks[0]
+
+suite "hostile names":
+  const esc = "\x1b]0;pwned\x07\xe2\x80\xae\xc2\x9b"
+  proc clean(s: string): bool =
+    for c in s:
+      if (c < ' ' and c != '\n') or c == '\x7f': return false
+    "\xe2\x80\xae" notin s and "\xc2\x9b" notin s and validateUtf8(s) == -1
+  test "mount points, unreadable names and problems print without control runes":
+    let v = vol(guidA, @["E:\\", "F:\\dir" & esc & "\\"], @[(disk: 1, off: 0'i64, len: 4096'i64)])
+    let um = vol(guidB, @["G:\\m" & esc & "\\"], @[])
+    let u = Unreadable(name: "\\\\?\\usb" & esc, problem: "opening" & esc)
+    for width in [0, 80, 300]:
+      let t = rend(@[disk(1, mib64, vols = @[v])], width, @[um], @[u])
+      check clean(t)
+    check "dir?]0;pwned???" in rend(@[disk(1, mib64, vols = @[v])], 0)

@@ -92,6 +92,41 @@ suite "the words":
                                         unread: Unread(kind: ukFact, role: srPagefile))))
     check "the trace file" in words(refusalOf(GuardVerdict(kind: gkUnread,
                                               unread: Unread(kind: ukPlace, what: whTrace))))
+  test "an unread disk or volume names the item and its problem":
+    var d = cleanDisk()
+    d.problem = "querying the descriptor: x (error 1)"
+    let dw = words(refusalOf(verdict(d, noVols, readFacts(), GuardFlags())))
+    check "querying the descriptor: x (error 1)" in dw
+    var np = cleanDisk()
+    np.pin = none(DiskPin)
+    check "pin" in words(refusalOf(verdict(np, noVols, readFacts(), GuardFlags())))
+    let bad = vol("z", devX, [], problem = "opening volume: Access is denied (error 5)")
+    let vw = words(refusalOf(verdict(cleanDisk(), [bad], readFacts(), GuardFlags())))
+    check "vol:{z}" in vw
+    check "opening volume: Access is denied (error 5)" in vw
+    var dv = cleanDisk()
+    dv.volumes = @[vol("y", "", [(target, 0'i64, 10'i64)])]
+    let nw = words(refusalOf(verdict(dv, noVols, readFacts(), GuardFlags())))
+    check "vol:{y}" in nw
+    check "no device name" in nw
+    let ws = words(volumeSet(cleanDisk(), [bad]).error)
+    check "opening volume: Access is denied (error 5)" in ws
+  test "an unread fact names its role":
+    for r in SystemRole:
+      var f = readFacts()
+      case r
+      of srSystem: f.system = none(string)
+      of srBoot: f.boot = none(string)
+      of srPagefile: f.pagefiles = none(seq[string])
+      of srDump: f.dump = none(Option[string])
+      of srHost: f.host = none(Option[string])
+      check $r in words(refusalOf(verdict(cleanDisk(), noVols, f, GuardFlags())))
+  test "hostile names in an unread item print without control runes":
+    let bad = vol("z", devX, [], problem = "x\x1b[2J\xe2\x80\xaeevil")
+    let vw = words(refusalOf(verdict(cleanDisk(), [bad], readFacts(), GuardFlags())))
+    check "\x1b" notin vw
+    check "\xe2\x80\xae" notin vw
+    check "x?[2J?evil" in vw
   test "a clearance verdict cannot be a refusal":
     expect AssertionDefect:
       discard refusalOf(GuardVerdict(kind: gkOk))

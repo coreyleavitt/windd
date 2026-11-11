@@ -328,14 +328,14 @@ body  = "Found by the third wiring audit (2026-11-10, at 51afa4c). Text only.\n-
 [[slice]]
 id    = "s31"
 title = "s25's size check is held for a volume target: an image that fits the disk but not the volume is refused before the prompt"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_device_write_session.nim"
 body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba). Lens 1, finding F1. openplan.nim:349 sizes a volume target by its extent, else by the disk's pin. The s25 suite (t_device_write_session.nim:772-850) builds every case on confirmedDisk(3), and the s25 host vector is of=disk:N only, so a mutant that sizes every target by c.pin.size survives every gate: vol:E would again be prompted for an image larger than the volume but smaller than its disk.\n- Add a vector on confirmedVolumeTarget(3) (a 63 MiB extent on a 64 MiB disk) with a 64 MiB source: refused, nothing shown, no token read. Add a sibling: a 63 MiB source is prompted.\n- Add a Mutation-table row (sizeCheck sizes by c.pin.size) and measure it in the container."
 
 [[slice]]
 id    = "s32"
 title = "No lock trace line for an attempt the stop prevents"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_win32lock.nim"
 body  = "Found by the fourth wiring audit (2026-11-11, at 5c05dba). Lens 1, finding F3. win32lock.nim:165 appends teLock before s26's stop check (:167-171), so a stop already up traces 'lock vol=... attempt=K' with no open and no FSCTL behind it, and no unlock after it. The s26 fake-port vector checks the call log but not run.events.\n- Emit teLock after the stop check, and assert run.events is empty in the 'a stop already up opens nothing' vector."
 
@@ -886,5 +886,6 @@ names the container test that is red instead.
 | Prompt block printed to stdout under `--yes` (cli.nim's `confirmDevice`) | the `--yes` vector finds the block on stdout | s10 | KILLED: mutation.yml run 42666475747 (2026-11-09, at 069b0f2 plus the one mutation). Gate `device_write_e2e`; the red is `--yes: the prompt block is on stderr, with the table header and the token line` and `--yes: nothing on stdout` (and `s11: nothing on stdout`) |
 | Fixed verdict waved through without `--allow-fixed` (`verdict`'s gkFixed return deleted) | the fixture, a fixed disk, reaches the prompt without the flag: the refusal is `needs a console`, not the fixed words. The vector passes no `--yes`, so nothing is written | s10 (d1) | KILLED: mutation.yml run 42667153084 (2026-11-09, at 069b0f2 plus the one mutation). Gate `device_write_e2e`; the red is `without --allow-fixed: exit 1 with the guard's fixed words` |
 | The lock's volume open outside its cancellable region (`cancellable` dropped from win32lock `realOpen`) | a press during an open blocked on an oplock break does not release it: the open returns only when the holder closes | s26 | KILLED in the container (2026-11-10, at 98ff99a with the one mutation): `t_win32lock` is red at `check opened.isErr` in 'a press releases an open blocked on an oplock break with 995, under the stop'; the open returned only when the 8 s watchdog closed the holder. A container row because no host vector presses during a lock open |
+| sizeCheck sizes every target by its disk (`let size = c.pin.size` in openplan.sizeCheck) | a volume target is prompted for an image that fits its disk but not the volume, and refused only after the token | s31 | KILLED in the container (2026-11-11, at 73571c1 with the one mutation): `t_device_write_session` is red at `check r.isErr and shown == 0 and reads == 0` in 'a volume target is sized by its extent: a source that fits the disk but not the volume is refused' |
 | `--list` judges with `--allow-fixed` (cli.nim's list passes `GuardFlags(allowFixed: true)`) | the writable fixture's GUARD cell reads `ok`, not `fixed` | s29 | KILLED: mutation.yml run 42838165640 (2026-11-10, at d812361 plus the one mutation). Gate `list_e2e`; the one red vector is `writable fixture: disk:N GUARD is fixed` |
 | The boot role dropped from `hostsOf` (guard.nim's `srBoot` line deleted) | a role disk hosting the ESP is refused with words that leave out boot | s28 | KILLED: mutation.yml run 42837707571 (2026-11-10, at 82d3ff2 plus the one mutation). Gate `device_guard_e2e`. The red is `system disk of=<spelling>, every place on F: the words name every hosted role (system, boot)` for all seven spellings of disk 0: `disk:0`, `\\.\PhysicalDrive0`, the GLOBALROOT path, `vol:C`, `\\.\C:`, C:'s GUID path and the ESP's GUID path. Before s28 this mutation survived, because the vectors asserted only the first role. The run also showed a fault in s28 itself: a no-ESP fail on disk 1, the runner's pagefile disk. It was fixed in the same slice; only the boot-role disk must carry the ESP |

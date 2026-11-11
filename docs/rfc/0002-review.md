@@ -30,7 +30,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 1 verification: no reviewer reported a Critical or High. The control
   loop checked the Mediums against the code; results are in the Status column.
 
-- Round 1 fixes: five worktree agents, merged at c910fc2 (delta 520e29b..c910fc2). F8, F9, F10 and F12 (design refactors of the write session) are next, serialized, before the round-2 re-review.
+- Round 1 fixes: five worktree agents, merged at c910fc2 (delta 520e29b..c910fc2). F8, F9, F10 and F12 (design refactors of the write session) are next, serialized, before the round-2 re-review. Main e030b62 (the t_guards type fix on top) is CERTIFIED (32.6 min, run with WINDD_TEST_TIMEOUT_SEC=900: the host was loaded by other work, and t_compile_rules overran the flat 300 s at any sha, 27a9656 included, at 336 s against 167 s when it certified; full rules sweep 807 s inside its own 924 s bound).
 
 ## Round 1 findings (surface at 27a9656)
 

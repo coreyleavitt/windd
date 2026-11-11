@@ -83,6 +83,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 $ptyrun = Join-Path $repo 'bin\ptyrun.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
 Assert-WinddBuild -Exe $exe -Repo $repo -Ptyrun | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
@@ -98,70 +99,39 @@ function Vector([string] $name, [bool] $ok, [string] $detail = '') {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-devwrite-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
-$seq = 0
 $runSeconds = 120
+Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'device_write_e2e' `
+  -AssertVhdDisk { param($p, $n, $s) Assert-VhdDisk -Path $p -DiskNumber $n -SizeBytes $s }
 
 # ---------------- running windd ----------------
 # Each runner sets WINDD_TRACE to a fresh file, keeps the trace for the CI
 # artifact, and returns Code, Output (everything the exe printed, merged),
 # StdErr (only the split runner separates it) and Trace (the lines).
 
-function New-TracePath([string] $label) {
-  $script:seq++
-  $script:traceLabel = $label
-  $trace = Join-Path $tmp ("trace{0}.txt" -f $script:seq)
-  $env:WINDD_TRACE = $trace
-  $trace
-}
-
-function Complete-Run([string] $trace, [int] $code, [string] $output, [string] $stderr) {
-  Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
-  $lines = @()
-  if (Test-Path -LiteralPath $trace) {
-    $lines = @(Get-Content -LiteralPath $trace | Where-Object { $_ })
-    $safe = ($script:traceLabel -replace '[^A-Za-z0-9._-]', '_')
-    Copy-Item -LiteralPath $trace -Destination (Join-Path $results ("device_write_e2e_{0:D2}_{1}.trace" -f $script:seq, $safe)) -Force
-  }
-  [pscustomobject]@{ Code = $code; Output = $output; StdErr = $stderr; Trace = $lines }
-}
-
-# The exe itself, stdout and stderr merged. Stdin is the pipe the empty string
-# arrives on, never a console: a prompt that is reached is refused (wNoTerminal),
-# so no vector can block waiting for a typist.
-function Invoke-Windd([string] $label, [string[]] $WinddArgs) {
-  $trace = New-TracePath $label
-  try {
-    $out = '' | & $exe @WinddArgs 2>&1 | Out-String
-    $code = $LASTEXITCODE
-  } finally { $r = Complete-Run $trace $code $out '' }
-  $r
-}
-
 # The exe in ptyrun's pseudo console, $Answer typed once $AnswerOn ("to write
 # disk"; a volume target's prompt says "to write volume") has appeared. The
 # console merges the two streams; Output is that stream.
 function Invoke-WinddPty([string] $label, [string] $Answer, [string[]] $WinddArgs, [string] $AnswerOn = 'to write disk') {
-  $trace = New-TracePath $label
+  $t = New-TracePath $label
+  $out = ''
+  $code = -1
   try {
     $out = & $ptyrun '--answer' $Answer '--answer-on' $AnswerOn '--timeout' "$runSeconds" '--' $exe @WinddArgs | Out-String
     $code = $LASTEXITCODE
-  } finally { $r = Complete-Run $trace $code $out '' }
+  } finally { $r = Complete-Run $t $code $out '' }
   $r
-}
-
-function Format-ProcessArg([string] $a) {
-  if ($a.Length -gt 0 -and $a.IndexOfAny([char[]](' ', "`t", '"')) -lt 0) { return $a }
-  '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
 
 # The exe as its own process with stdout and stderr in separate files: the
 # runner for assertions about WHICH stream a line went to. Stdin is inherited
 # and never read: only --yes runs come here.
 function Invoke-WinddSplit([string] $label, [string[]] $WinddArgs) {
-  $trace = New-TracePath $label
-  $outFile = Join-Path $tmp ("out{0}.txt" -f $script:seq)
-  $errFile = Join-Path $tmp ("err{0}.txt" -f $script:seq)
+  $t = New-TracePath $label
+  $outFile = Join-Path $tmp ("out{0}.txt" -f $t.Seq)
+  $errFile = Join-Path $tmp ("err{0}.txt" -f $t.Seq)
   $code = -1
+  $so = ''
+  $se = ''
   try {
     $p = Start-Process -FilePath $exe -NoNewWindow -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
       -ArgumentList @($WinddArgs | ForEach-Object { Format-ProcessArg $_ })
@@ -173,23 +143,11 @@ function Invoke-WinddSplit([string] $label, [string[]] $WinddArgs) {
     } else { $code = $p.ExitCode }
     $so = if (Test-Path -LiteralPath $outFile) { Get-Content -LiteralPath $outFile -Raw } else { '' }
     $se = if (Test-Path -LiteralPath $errFile) { Get-Content -LiteralPath $errFile -Raw } else { '' }
-  } finally { $r = Complete-Run $trace $code ("$so$se") "$se" }
+  } finally { $r = Complete-Run $t $code ("$so$se") "$se" }
   $r | Add-Member -NotePropertyName StdOut -NotePropertyValue "$so" -PassThru
 }
 
 # ---------------- reading the trace and the disk ----------------
-
-function Get-Field([string] $line, [string] $key) {
-  foreach ($part in $line -split '\s+') {
-    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
-  }
-  $null
-}
-
-# The leading comma keeps a one-line result an array.
-function Get-TraceLine($run, [string] $prefix) {
-  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
-}
 
 # True when the dst open line is the disk opened unbuffered: kind=disk, mode bit
 # 0x8 (FILE_NO_INTERMEDIATE_BUFFERING, read back from the kernel), buffered=0.
@@ -198,49 +156,6 @@ function Test-DstDiskOpen($run) {
   if ($o.Count -ne 1) { return $false }
   $mode = [Convert]::ToUInt32((Get-Field $o[0] 'mode'), 16)
   (Get-Field $o[0] 'kind') -eq 'disk' -and ($mode -band 8) -eq 8 -and (Get-Field $o[0] 'buffered') -eq '0'
-}
-
-function Get-Hash([byte[]] $b) {
-  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
-}
-
-# The first $Length bytes of \\.\PhysicalDriveN, by plain ReadFile on the disk
-# device (the disk class driver has no cache: this is what is on the media
-# after windd's flush). An oracle that shares no code with windd.
-function Read-PhysicalDisk([int] $Number, [long] $Length) {
-  $buf = New-Object byte[] $Length
-  $fs = New-Object IO.FileStream("\\.\PhysicalDrive$Number", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1)
-  try {
-    $got = 0
-    while ($got -lt $Length) {
-      $n = $fs.Read($buf, $got, [Math]::Min(1MB, $Length - $got))
-      if ($n -le 0) { throw "short read from PhysicalDrive$Number at $got" }
-      $got += $n
-    }
-  } finally { $fs.Dispose() }
-  , $buf
-}
-
-# Online and writable, or the guard's verdict is offline/read-only, which it
-# ranks ahead of fixed. The identity is checked before and after, as
-# New-FormattedVhd does: the number came from a query made earlier.
-function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
-  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
-}
-
-# `Type <token> to write disk N:` from an output; $null when absent. The token
-# may hold a space (a SIZE cell such as "5.0 MiB").
-function Get-PromptToken([string] $text) {
-  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write disk (?<n>\d+):') {
-    return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }
-  }
-  $null
 }
 
 # `Type <token> to write volume V on disk N:` (s13a: V is a letter such as E:, or

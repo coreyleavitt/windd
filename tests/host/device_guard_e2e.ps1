@@ -95,9 +95,9 @@
 #     `open.flush` only under a flag the vectors do not pass. The Ctrl+C vector's
 #     trace order goes red: no `flush role=dst` line before `update`.
 #
-# The runners and trace helpers are device_write_e2e.ps1's (s10), copied: that
-# script is a running gate and is not edited here; s14 can lift the shared ones
-# into a module. One line per vector; ends with DEVICE-GUARD-E2E: PASS.
+# The runners, trace helpers and fixture waits are HostRun.psm1's, shared with
+# device_write_e2e, device_contention_e2e and list_e2e. One line per vector;
+# ends with DEVICE-GUARD-E2E: PASS.
 $ErrorActionPreference = 'Stop'
 
 $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -111,6 +111,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 $ptyrun = Join-Path $repo 'bin\ptyrun.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
 Assert-WinddBuild -Exe $exe -Repo $repo -Ptyrun | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
@@ -137,59 +138,14 @@ function Skip-OrFail([string] $name, [string] $reason) {
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-devguard-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
-$seq = 0
 $runSeconds = 120
+Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'device_guard_e2e' `
+  -AssertVhdDisk { param($p, $n, $s) Assert-VhdDisk -Path $p -DiskNumber $n -SizeBytes $s }
 
 # ---------------- running windd ----------------
 # Each runner sets WINDD_TRACE to a fresh file, keeps the trace for the CI
 # artifact, and returns Code, Output (everything the exe printed, merged),
 # StdErr (only the split runners separate it) and Trace (the lines).
-
-function New-TracePath([string] $label, [string] $dir = '') {
-  $script:seq++
-  if (-not $dir) { $dir = $tmp }
-  $trace = Join-Path $dir ("trace{0}.txt" -f $script:seq)
-  $env:WINDD_TRACE = $trace
-  [pscustomobject]@{ Path = $trace; Seq = $script:seq; Label = $label }
-}
-
-function Complete-Run($t, [int] $code, [string] $output, [string] $stderr) {
-  Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
-  $lines = @()
-  if (Test-Path -LiteralPath $t.Path) {
-    $lines = @(Get-Content -LiteralPath $t.Path | Where-Object { $_ })
-    $safe = ($t.Label -replace '[^A-Za-z0-9._-]', '_')
-    Copy-Item -LiteralPath $t.Path -Destination (Join-Path $results ("device_guard_e2e_{0:D2}_{1}.trace" -f $t.Seq, $safe)) -Force
-  }
-  [pscustomobject]@{ Code = $code; Output = $output; StdErr = $stderr; Trace = $lines }
-}
-
-# The exe itself, stdout and stderr merged. Stdin is the pipe the empty string
-# arrives on, never a console: a prompt that is reached is refused (wNoTerminal),
-# so no vector can block waiting for a typist. -Exe runs another copy of the
-# exe, -Cwd runs it from that directory, -TraceDir puts the trace file there.
-# PowerShell variable names are case-insensitive, so inside this function $exe
-# IS the parameter $Exe: the default must name the script scope explicitly.
-function Invoke-Windd([string] $label, [string[]] $WinddArgs, [string] $Exe = '', [string] $Cwd = '', [string] $TraceDir = '') {
-  if (-not $Exe) { $Exe = $script:exe }
-  $t = New-TracePath $label $TraceDir
-  if ($Cwd) { Push-Location -LiteralPath $Cwd }
-  $out = ''
-  $code = -1
-  try {
-    $out = '' | & $Exe @WinddArgs 2>&1 | Out-String
-    $code = $LASTEXITCODE
-  } finally {
-    if ($Cwd) { Pop-Location }
-    $r = Complete-Run $t $code $out ''
-  }
-  $r
-}
-
-function Format-ProcessArg([string] $a) {
-  if ($a.Length -gt 0 -and $a.IndexOfAny([char[]](' ', "`t", '"')) -lt 0) { return $a }
-  '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-}
 
 # A program started as its own process with stdout and stderr in separate
 # files, not waited for: the caller polls, then calls Wait-Run. WINDD_TRACE is
@@ -235,18 +191,6 @@ function Invoke-WinddPty([string] $label, [string[]] $PtyArgs, [string[]] $Windd
 
 # ---------------- reading the trace and the disk ----------------
 
-function Get-Field([string] $line, [string] $key) {
-  foreach ($part in $line -split '\s+') {
-    if ($part.StartsWith("$key=")) { return $part.Substring($key.Length + 1) }
-  }
-  $null
-}
-
-# The leading comma keeps a one-line result an array.
-function Get-TraceLine($run, [string] $prefix) {
-  , @($run.Trace | Where-Object { $_.StartsWith($prefix) })
-}
-
 # The index of the first trace line with the prefix, or -1; and every index.
 function Get-TraceIndex([string[]] $trace, [string] $prefix) {
   $all = @()
@@ -263,47 +207,6 @@ function Test-ProbeOf($run, [int] $disk) {
   $probe.Count -eq 1 -and (Get-Field $probe[0] 'kind') -eq 'device' -and (Get-Field $probe[0] 'devnum') -eq [string]$disk
 }
 
-function Get-Hash([byte[]] $b) {
-  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
-}
-
-# The first $Length bytes of \\.\PhysicalDriveN, by plain ReadFile on the disk
-# device: an oracle that shares no code with windd.
-function Read-PhysicalDisk([int] $Number, [long] $Length) {
-  $buf = New-Object byte[] $Length
-  $fs = New-Object IO.FileStream("\\.\PhysicalDrive$Number", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1)
-  try {
-    $got = 0
-    while ($got -lt $Length) {
-      $n = $fs.Read($buf, $got, [Math]::Min(1MB, $Length - $got))
-      if ($n -le 0) { throw "short read from PhysicalDrive$Number at $got" }
-      $got += $n
-    }
-  } finally { $fs.Dispose() }
-  , $buf
-}
-
-# Online and writable, or the guard's verdict is offline/read-only, which it
-# ranks ahead of fixed. The identity is checked before and after.
-function Set-FixtureWritable([string] $Path, [int] $Number, [uint64] $SizeBytes) {
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline) { Set-Disk -Number $Number -IsOffline $false }
-  if ($d.IsReadOnly) { Set-Disk -Number $Number -IsReadOnly $false }
-  Assert-VhdDisk -Path $Path -DiskNumber $Number -SizeBytes $SizeBytes
-  $d = Get-Disk -Number $Number
-  if ($d.IsOffline -or $d.IsReadOnly) { throw "disk $Number is still offline=$($d.IsOffline) readonly=$($d.IsReadOnly)" }
-}
-
-# `Type <token> to write disk N:` or `Type <token> to write volume V on disk N:`
-# (guard.nim) from an output; $null when absent.
-function Get-PromptToken([string] $text) {
-  if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write (?:disk|volume \S+ on disk) (?<n>\d+):') {
-    return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }
-  }
-  $null
-}
-
 function New-RandomImage([string] $path, [int] $seed, [int] $length) {
   $b = New-Object byte[] $length
   [Random]::new($seed).NextBytes($b)
@@ -316,36 +219,6 @@ function New-RandomImage([string] $path, [int] $seed, [int] $length) {
 function New-ZeroFile([string] $path, [long] $length) {
   $fs = [IO.File]::Create($path)
   try { $fs.SetLength($length) } finally { $fs.Dispose() }
-}
-
-# The mounted volume on disk $Number: Path, GUID, DriveLetter ("E:" or $null),
-# Root ("E:\" or the GUID path). Waits up to 30 s and assigns a letter when the
-# attach lost it (list_e2e).
-function Wait-FixtureVolume([int] $Number) {
-  $deadline = [DateTime]::UtcNow.AddSeconds(30)
-  $v = $null
-  while ([DateTime]::UtcNow -lt $deadline) {
-    $v = Get-Partition -DiskNumber $Number -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue |
-      Where-Object { $_.Path } | Select-Object -First 1
-    if ($v) { break }
-    Start-Sleep -Milliseconds 250
-  }
-  if (-not $v) { throw "timed out waiting for a volume on disk $Number" }
-  if (-not $v.DriveLetter) {
-    try {
-      Get-Partition -DiskNumber $Number | Where-Object { $_.Type -ne 'Reserved' } |
-        Add-PartitionAccessPath -AssignDriveLetter -ErrorAction Stop
-    } catch { Write-Host "note: could not assign a drive letter: $($_.Exception.Message)" }
-    $v = Get-Partition -DiskNumber $Number | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
-  }
-  $letter = if ($v.DriveLetter) { "$($v.DriveLetter):" } else { $null }
-  [pscustomobject]@{
-    Path = $v.Path
-    Guid = [regex]::Match($v.Path, '\{[0-9a-fA-F-]+\}').Value
-    DriveLetter = $letter
-    Root = if ($letter) { "$letter\" } else { $v.Path }
-    Label = $v.FileSystemLabel
-  }
 }
 
 Add-Type -Namespace WinddTest -Name Dos -MemberDefinition @'
@@ -363,32 +236,6 @@ function Get-DosDevice([int] $Number) {
 function Get-NtDevice([string] $Name) {
   $sb = New-Object Text.StringBuilder 1024
   if ([WinddTest.Dos]::QueryDosDevice($Name, $sb, 1024) -gt 0) { $sb.ToString() } else { $null }
-}
-
-# The roles disk $Number hosts, in guard.nim's order, as the guard's words.
-# IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
-# firmware system partition's disk (the RFC's boot role); the pagefile is the
-# disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
-# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
-# absent or empty value is none; the path's volume is its drive letter's).
-# host is not derived: a runner is not booted from a VHD.
-function Get-DumpDisk {
-  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
-  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
-    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
-  }
-}
-function Get-HostedRoles([int] $Number) {
-  $d = Get-Disk -Number $Number
-  if ($d.IsBoot) { 'system' }
-  if ($d.IsSystem) { 'boot' }
-  $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.Name -match '^(?<l>[A-Za-z]):') {
-      Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
-    }
-  })
-  if ($pf -contains $Number) { 'pagefile' }
-  if (@(Get-DumpDisk) -contains $Number) { 'dump' }
 }
 
 # refusal.nim rolesWords: "the system volume", "the system and boot volumes",

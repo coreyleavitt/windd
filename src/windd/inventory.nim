@@ -327,6 +327,11 @@ type
     disk*: int
     members*: seq[VolumeMember]
 
+func memberWord*(m: VolumeMember): string =
+  ## What a message calls a member: its drive letter (`E:`), or its GUID path
+  ## when it has none.
+  if m.letter.isSome: m.letter.get & ":" else: m.guidPath
+
 func driveLetter(v: VolumeInfo): Option[char] =
   for m in v.mountPoints:
     if m.len in 2 .. 3 and m[1] == ':' and (m.len == 2 or m[2] == '\\') and m[0] in {'A' .. 'Z', 'a' .. 'z'}:

@@ -232,11 +232,6 @@ func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
 
 # ---- the words -----------------------------------------------------------------
 
-func memberWord*(m: VolumeMember): string =
-  ## What a message calls a member: its drive letter (`E:`), or its GUID path
-  ## when it has none.
-  if m.letter.isSome: m.letter.get & ":" else: m.guidPath
-
 func lockedLine*(s: VolumeSet): string =
   ## `locked and dismounted E:, F: on disk N`: each member by `memberWord`.
   ## Empty for a set with no member.
@@ -349,7 +344,8 @@ proc steps(s: var Session; c: Confirmed; req: PlanRequest; src: Ended[rSrc]; obs
     if run.busy.isSome and setback.kind == sbFailed:
       let members = c.clearance.volumes.members
       let busy = members[run.busy.get]
-      let report = walk(members.mapIt(it.device), stop, uint32(currentProcessId()))
+      # Only the busy member: the lock succeeded on the others.
+      let report = walk([busy.device], stop, uint32(currentProcessId()))
       tr.emit holdersEvent(busy, report)
       setback.err = withHolders(setback.err, busy, report)
     return err(setback)

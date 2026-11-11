@@ -17,6 +17,7 @@ const
   volA = confirmedVolume              # \\?\Volume{a}\ : the confirmed disk's one volume, E:
   volB = "\\\\?\\Volume{b}\\"
   devA = "\\\\?\\Volume{a}"           # the device win32lock opens for it
+  devB = "\\\\?\\Volume{b}"           # ... and for F:, the second volume
   unit = 512
   diskBytes = 8 * unit
 
@@ -43,9 +44,12 @@ type
     failWriteAt: Option[int64]
     stopAfterWrite: int       ## trigger the stop after this many writes (0: never)
     report: HoldersReport     ## what the holder walk answers (s14)
+    second: bool              ## the disk has a second volume, F.: a set of two
+    busyOn: string            ## lockCode applies to this device only ("": every volume)
 
 const
   ntDevA = "\\Device\\HarddiskVolume5"   # the confirmed volume's NT device (tests/support/confirmed.nim)
+  ntDevB = "\\Device\\HarddiskVolume6"
   heldPath = ntDevA & "\\held.bin"
 
 func foundReport(): HoldersReport =
@@ -169,7 +173,7 @@ proc lockControl(h: WinFileHandle; c: VolumeControl; stop: StopSignal): Called[v
   if uint32(c) == uint32(ctlLock):
     log.add "lock " & dev
     if sc.stopOnLock: return err(Stopped())
-    return codeResult(sc.lockCode)
+    return codeResult(if sc.busyOn == "" or sc.busyOn == dev: sc.lockCode else: 0)
   if uint32(c) == uint32(ctlDismount):
     log.add "dismount " & dev
     return codeResult(0)
@@ -240,7 +244,7 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
                               ts.sig, tr, status, lastPhase, hook, fakeOpener, fakePort, fakeNotice,
                               walk = fakeWalk)
   else:
-    result.res = writeSession(confirmedDisk(3), "disk:3", false, req, src.asEnd(rSrc), obs, ts.sig,
+    result.res = writeSession(confirmedDisk(3, sc.second), "disk:3", false, req, src.asEnd(rSrc), obs, ts.sig,
                               tr, status, lastPhase, hook, fakeOpener, fakePort, fakeNotice,
                               walk = fakeWalk)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
@@ -347,7 +351,7 @@ suite "the device write session":
     sc.lockCode = 5
     let r = run()
     let e = failure(r)
-    check e.op == opLock and e.endpoint == volA
+    check e.op == opLock and e.endpoint == "E:"
     check classOf(r.res.error) == ecOpen
     var want = @[opened, "pin"]
     for k in 1 .. maxAttempts:
@@ -371,10 +375,22 @@ suite "the device write session":
     check walkSkipped == uint32(currentProcessId())
     check e.hint == "E: is in use; held by: pwsh.exe (51000) " & heldPath &
                     "; 1 process windd could not inspect (System); 1 handle could not be named in time"
-    check $e == "locking target " & volA & ": Access is denied (error 5); " & e.hint
+    check $e == "locking target E:: Access is denied (error 5); " & e.hint
     check r.trace[^1] == "holders vol=" & volA & " found=1 uninspectable=1 stalled=1 visited=300 named=120"
     check log.filterIt(it.startsWith("write")).len == 0
     check target.contents == pattern(diskBytes, 7)
+
+  test "lock busy on one of two volumes: the walk gets that volume's device alone, and the words name it by its letter":
+    sc.second = true
+    sc.busyOn = devB
+    sc.lockCode = 5
+    let r = run()
+    let e = failure(r)
+    check log.filterIt(it.startsWith("walk")) == @["walk " & ntDevB]
+    check e.endpoint == "F:"
+    check e.hint.startsWith("F: is in use; held by: ")
+    check r.trace[^1].startsWith("holders vol=" & volB & " ")
+    check "unlock " & devA in log            # E: was locked, and is given back
 
   test "lock busy (s14): a walk that could not read the table falls back to Resource Monitor":
     sc.lockCode = 5
@@ -634,7 +650,7 @@ suite "a volume target (RFC-0002 s13a)":
   test "lock busy through the schedule: every attempt on the one write handle, nothing opened for it":
     sc.lockCode = 5
     let r = run()
-    check failure(r).op == opLock and failure(r).endpoint == volA
+    check failure(r).op == opLock and failure(r).endpoint == "E:"
     check log.filterIt(it.startsWith("vopen")).len == 0
     check log.filterIt(it == "lock write handle").len == maxAttempts
     check log.filterIt(it.startsWith("unlock")).len == 0

@@ -35,7 +35,11 @@ proc pinOf(path: string): TargetPin =
   ## What admission hands the open for the target at `path`.
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  admitTarget(p.get, esPath).get.pin
+  let route = admitTarget(p.get, esPath).get
+  doAssert route.kind == dsStream
+  let s = route.stream
+  doAssert s.kind == skFile
+  s.pin
 
 proc openPinned(path: string; hooks: OpenHooks;
                 disposition = tdAlways): Result[Win32File, Setback] =

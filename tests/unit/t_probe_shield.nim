@@ -19,7 +19,11 @@ proc fresh(name: string): string =
 proc pinOf(path: string): TargetPin =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  admitTarget(p.get, esPath).get.pin
+  let route = admitTarget(p.get, esPath).get
+  doAssert route.kind == dsStream
+  let s = route.stream
+  doAssert s.kind == skFile
+  s.pin
 
 
 suite "the probe's shield (F97)":

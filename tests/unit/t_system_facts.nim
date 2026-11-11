@@ -131,9 +131,15 @@ suite "the VHD host volumes":
   test "no entries is no host":
     let b = dependencyImage([])
     check parseHostVolumes(b, b.len, base) == some(newSeq[string]())
-  test "entries that all name nothing are unread, not no host":
+  test "entries that name nothing are unread, not no host":
     let b = dependencyImage(["", ""])
     check parseHostVolumes(b, b.len, base).isNone
+  test "one entry naming nothing among named ones makes the fact unread":
+    let hv = "\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\"
+    let b = dependencyImage([hv, ""])
+    check parseHostVolumes(b, b.len, base).isNone
+    let c = dependencyImage(["", hv])
+    check parseHostVolumes(c, c.len, base).isNone
   test "a version 1 reply, a short one or a stray pointer is unread":
     let hv = "\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\"
     let b = dependencyImage([hv])

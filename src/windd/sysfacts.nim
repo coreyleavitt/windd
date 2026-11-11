@@ -160,7 +160,8 @@ func parseHostVolumes*(b: openArray[byte]; returned: int; base: uint64): Option[
   ## STORAGE_DEPENDENCY_INFO version 2: the HostVolumeName of each entry
   ## (`\\?\Volume{GUID}\`), NUL-terminated strings the entries point at inside
   ## the reply. None unless the header says version 2 and every entry and
-  ## string lies in the bytes returned.
+  ## string lies in the bytes returned, and None if any entry names no volume
+  ## (its disk would go unguarded).
   let n = validBytes(b, returned)
   if not present(n, StorageDependencyInfo, numberEntries): return none(seq[string])
   if read(b, StorageDependencyInfo, version) != STORAGE_DEPENDENCY_INFO_VERSION_2:
@@ -176,8 +177,8 @@ func parseHostVolumes*(b: openArray[byte]; returned: int; base: uint64): Option[
     let p = cast[uint64](read(rest, StorageDependencyEntry2, hostVolumeName))
     let name = pointedString(b, n, p, base, entriesAt + count * sizeof(StorageDependencyEntry2), -1)
     if name.isNone: return none(seq[string])
-    if name.get.len > 0: hosts.add name.get
-  if count > 0 and hosts.len == 0: return none(seq[string])    # entries that name nothing are not "no host"
+    if name.get.len == 0: return none(seq[string])    # an entry that names no volume: its disk is unguarded, so the fact is unread
+    hosts.add name.get
   some(hosts)
 
 # ---- the trace words ----

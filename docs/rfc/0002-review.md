@@ -30,27 +30,29 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 1 verification: no reviewer reported a Critical or High. The control
   loop checked the Mediums against the code; results are in the Status column.
 
+- Round 1 fixes: five worktree agents, merged at c910fc2 (delta 520e29b..c910fc2). F8, F9, F10 and F12 (design refactors of the write session) are next, serialized, before the round-2 re-review.
+
 ## Round 1 findings (surface at 27a9656)
 
 ### Medium
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| F1 | guard, liveness, security | win32system.nim:217-222, sysfacts SystemFacts.host | Only the first VHD host volume is kept (`hosts.get[0]`). A differencing-VHD boot chain with a parent on another disk leaves that disk unguarded. An all-empty-name reply reads as "not VHD-booted". | open (verified in code) |
-| F2 | guard | sysfacts.nim:79-81 winPath, win32system pagefileVolumes/dumpVolume | A `\??\Volume{G}\pagefile.sys` entry becomes the relative path `Volume{G}\...`, which GetVolumePathNameW resolves against the cwd: the pagefile is attributed to the wrong volume. | open (mechanism verified; whether Windows reports such names is unverified) |
-| F3 | security | holderwords.nim:60-80, inventory render mount points | Holder image names and handle paths (chosen by any user process) and mount points print raw: C0/C1, ESC and bidi controls reach the elevated console. | open (verified) |
-| F4 | design, write | cli.nim:335, devicewrite updateFailedLine | The failed partition-table update warning is suppressed under status=none (exit 0, no signal), and says "written and flushed" even when the flush failed. The status=none suppression is what the RFC states (0002:793). | open (verified; RFC-level) |
-| F5 | design | devicewrite.nim:342, withHolders, win32lock lockFailure | The holder walk scans every member volume but words the result under the busy one; the error names the GUID path the user never typed. | open (verified) |
-| F6 | tests | mutation.yml:95-96 | Any non-zero exit prints KILLED: a build, fixture or precondition failure reads as a measurement. | open (verified) |
-| F7 | tests | device_guard_e2e.ps1:679-695, 815 | When the renumber race does not reproduce, the pin vector is a Skip and the run still passes on CI. s28 chose to report the race state in the marker. | open (s28 decision) |
+| F1 | guard, liveness, security | win32system.nim:217-222, sysfacts SystemFacts.host | Only the first VHD host volume is kept (`hosts.get[0]`). A differencing-VHD boot chain with a parent on another disk leaves that disk unguarded. An all-empty-name reply reads as "not VHD-booted". | fixed ac34428: host is Option[seq[string]]; every host entry resolved; all-empty names unread (t_system_facts, t_guards) |
+| F2 | guard | sysfacts.nim:79-81 winPath, win32system pagefileVolumes/dumpVolume | A `\??\Volume{G}\pagefile.sys` entry becomes the relative path `Volume{G}\...`, which GetVolumePathNameW resolves against the cwd: the pagefile is attributed to the wrong volume. | fixed 834061e: winPath maps \??\Volume{; pure resolvablePath; any other shape is unread (t_system_facts) |
+| F3 | security | holderwords.nim:60-80, inventory render mount points | Holder image names and handle paths (chosen by any user process) and mount points print raw: C0/C1, ESC and bidi controls reach the elevated console. | fixed 0a2d252: pure printable.nim on holder words, mount points, problems, interface names (t_printable, t_holderwords, t_inventory_render) |
+| F4 | design, write | cli.nim:335, devicewrite updateFailedLine | The failed partition-table update warning is suppressed under status=none (exit 0, no signal), and says "written and flushed" even when the flush failed. The status=none suppression is what the RFC states (0002:793). | fixed 2060bba + RFC 4b835da: printed under every status=, worded by writtenAndFlushed (t_device_write_session) |
+| F5 | design | devicewrite.nim:342, withHolders, win32lock lockFailure | The holder walk scans every member volume but words the result under the busy one; the error names the GUID path the user never typed. | fixed 361f2ca: walk gets the busy member only; lockFailure names memberWord (t_device_write_session) |
+| F6 | tests | mutation.yml:95-96 | Any non-zero exit prints KILLED: a build, fixture or precondition failure reads as a measurement. | fixed b3bc4d2: expect input; KILLED needs the FAIL marker and the vector; else INCONCLUSIVE (10 harness cases) |
+| F7 | tests | device_guard_e2e.ps1:679-695, 815 | When the renumber race does not reproduce, the pin vector is a Skip and the run still passes on CI. s28 chose to report the race state in the marker. | fixed d2d00c2: up to 5 swap attempts, then Skip-OrFail (operator: bounded retries) |
 | F8 | design | guard Clearance, admit DstKind, openplan DevicePlan.volume, devicewrite Session.volume, win32lock LockOn.lent | "Is a volume target" is encoded five ways with runtime invariants and `doAssert false` arms (cli.openTarget). A case-object Clearance and a dsDevice route remove them. | open |
 | F9 | design | devicewrite.nim (stillConfirmed, memberWord, lockedLine, withHolders, steps 2 checks), probe.diskPinThroughDisk vs devicewrite.realPinOfDisk | Pure decisions sit in an I/O module; the disk-pin-by-number read exists twice. | open |
 | F10 | design | devicewrite DeviceOpener (10 ops), writeSession (14 params), blocking vs cli.blockingStep | The session's seams are too fine; one template is duplicated. | open |
-| F11 | design | refusal.nim:256-273, guard unreadOf | Unread refusals never say which fact or volume was unread, so the user has no pointer. | open |
+| F11 | design | refusal.nim:256-273, guard unreadOf | Unread refusals never say which fact or volume was unread, so the user has no pointer. | fixed dc434cd: Unread carries the disk problem, the volume and its problem, or the fact role (t_guards) |
 | F12 | design | openplan.sizeCheck | sizeCheck fabricates an EndpointInfo that can drift from the real open's. | open |
-| F13 | tests | tests/host/*.ps1 | Shared helpers are copied across four scripts and have drifted (Invoke-Windd init, Complete-Run, Get-PromptToken). | open |
-| F14 | tests | device_guard_e2e.ps1:553-572 | A killed run leaves CrashControl\DedicatedDumpFile changed (local runs only; runners are disposable). | open |
-| F15 | tests | t_dd_differential.nim:155-170, 243-258 | Two model deviations take windd's own parse as the oracle. | open |
+| F13 | tests | tests/host/*.ps1 | Shared helpers are copied across four scripts and have drifted (Invoke-Windd init, Complete-Run, Get-PromptToken). | fixed 1bd813d: tests/host/HostRun.psm1 + HostRun_selftest; host.yml step 80, job 145 min |
+| F14 | tests | device_guard_e2e.ps1:553-572 | A killed run leaves CrashControl\DedicatedDumpFile changed (local runs only; runners are disposable). | fixed 359f388: restore sidecar written before the change, restored at start and in finally, type kept |
+| F15 | tests | t_dd_differential.nim:155-170, 243-258 | Two model deviations take windd's own parse as the oracle. | fixed cd3e668: literal refused list; hand table for B suffixes; kB=1024 mutant gives 26 mismatches |
 
 ### Low
 

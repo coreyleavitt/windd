@@ -23,10 +23,11 @@
 #   Set-FixtureWritable p n size   fixture disk online and writable, identity checked
 #   Wait-FixtureVolume n           the mounted volume of disk n
 #   Get-DumpDisk / Get-HostedRoles n   the roles a disk hosts, in guard.nim's order
-#   Write-PreconditionMiss name reason   on CI prints `PRECONDITION name: reason`
-#                                  and returns $true (a failure); else prints a
-#                                  skip and returns $false
-#   Get-PromptToken text          `Type <token> to write disk N:` or `... volume V
+#   Write-PreconditionMiss name reason
+#                                  on CI prints `PRECONDITION name: reason` and
+#                                  returns $true (a failure); else prints a skip
+#                                  and returns $false
+#   Get-PromptToken text           `Type <token> to write disk N:` or `... volume V
 #                                  on disk N:`; $null when absent
 #
 # HostRun_selftest.ps1 pins the pure ones.
@@ -201,9 +202,6 @@ function Get-HostedRoles([int] $Number) {
   if (@(Get-DumpDisk) -contains $Number) { 'dump' }
 }
 
-# `Type <token> to write disk N:` or `Type <token> to write volume V on disk N:`
-# (guard.nim) from an output; $null when absent. The token may hold a space (a
-# SIZE cell such as "5.0 MiB").
 # A precondition the GitHub windows-2025 runner always meets: there a miss is a
 # failure, off CI a skip. Prints the line and returns $true when the miss is a
 # failure (the caller counts it in its own failure counter, which a module
@@ -220,6 +218,9 @@ function Write-PreconditionMiss([string] $name, [string] $reason) {
   $false
 }
 
+# `Type <token> to write disk N:` or `Type <token> to write volume V on disk N:`
+# (guard.nim) from an output; $null when absent. The token may hold a space (a
+# SIZE cell such as "5.0 MiB").
 function Get-PromptToken([string] $text) {
   if ($text -match 'Type (?<tok>\S+(?: \S+)*?) to write (?:disk|volume \S+ on disk) (?<n>\d+):') {
     return [pscustomobject]@{ Token = $Matches.tok; Disk = [int] $Matches.n }

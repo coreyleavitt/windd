@@ -33,6 +33,20 @@ Check 'Format-ProcessArg: empty is quoted' (Format-ProcessArg '') '""'
 Check 'Format-ProcessArg: a quote is escaped' (Format-ProcessArg 'a"b') '"a\"b"'
 Check 'Format-ProcessArg: a trailing backslash is doubled' (Format-ProcessArg 'a b\') '"a b\\"'
 
+$savedGha = $env:GITHUB_ACTIONS
+try {
+  $env:GITHUB_ACTIONS = 'true'
+  $all = @(Write-PreconditionMiss 'vec' 'no disk' 6>&1)
+  Check 'Write-PreconditionMiss on CI: prints the PRECONDITION line' "$($all | Where-Object { $_ -is [Management.Automation.InformationRecord] })" 'PRECONDITION vec: no disk'
+  Check 'Write-PreconditionMiss on CI: returns true' ($all | Where-Object { $_ -is [bool] }) True
+  Remove-Item Env:\GITHUB_ACTIONS
+  $all = @(Write-PreconditionMiss 'vec' 'no disk' 6>&1)
+  Check 'Write-PreconditionMiss off CI: prints the skip line' "$($all | Where-Object { $_ -is [Management.Automation.InformationRecord] })" 'skip vec (no disk)'
+  Check 'Write-PreconditionMiss off CI: returns false' ($all | Where-Object { $_ -is [bool] }) False
+} finally {
+  if ($null -eq $savedGha) { Remove-Item Env:\GITHUB_ACTIONS -ErrorAction SilentlyContinue } else { $env:GITHUB_ACTIONS = $savedGha }
+}
+
 Check 'Get-Hash of empty' (Get-Hash ([byte[]]@())) 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855'
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-hostrun-' + [guid]::NewGuid().ToString('N'))

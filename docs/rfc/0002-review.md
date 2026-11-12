@@ -92,6 +92,29 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 4 findings (delta 4ced3a9..2a2d6df), operator checkpoint
+
+Four sonnet reviewers. No Critical or High; the correctness lens found no real run whose exit, message, trace or write differs from 4ced3a9 except the deliberate changes. Every Medium is in a round-3 fix (trend of in-scope Mediums per round: 15, 8, 7, 5; fix-induced: round 3 7 of 7, round 4 5 of 5). The control loop checked U5 at device_guard_e2e.ps1:585 (the in-run restore re-reads the file it just wrote).
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| U1 | design | guard.nim:264-266, 292-319 clearedFor | The volume-without-extent case is checked twice with two wordings; clearedFor is exported for one test. Pass the GuardTarget case value (non-optional extent) into narrowing so the net cannot be written. | open |
+| U2 | design, security | printable.nim, refusal.nim:97 Unread.item, inventory.nim:184-196 volumeSpelling, memberWord/imageWord | T5 holds only the record fields: `Printable(raw)` is a public conversion, Unread.item is string fed `$t.problem`, the sinks return string, volumeSpelling's GUID branch is unsanitised. | open |
+| U3 | design, correctness | guard.nim:34-36, 78-88; cli.nim:336; devicewrite.nim:287, 307, 372 | The disk number is held three times in one Clearance (body disk, target.disk, volumes.disk); consumers pick arbitrarily. | open |
+| U4 | liveness | plan.nim:266-270 | T2's wNoLength-before-wTransferTooSmall order has no test. | open |
+| U5 | liveness, security | device_guard_e2e.ps1:569-586, 389-411 | The in-run restore re-reads the sidecar and can refuse it (owner policy, a legitimate value outside the shape, truncation), leaving DedicatedDumpFile on the test path while the run continues. Restore from the in-memory value; stop on a refusal. | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| U6 | security, liveness | device_guard_e2e.ps1:309, 414-419, 571, 285 | Create swallows its error; $env:ProgramData from the requester; an exit leaks $tmp; the sidecar is not written atomically; the owner check could accept the elevated user. | open |
+| U7 | security, correctness | printable.nim:25 | U+0890-0891 and U+FFFE/FFFF missing; U+1D159 is not Default_Ignorable; variation selectors (U+FE0F after emoji) now print as `?`. | open |
+| U8 | design, liveness | HostRun.psm1:204-221, list_e2e.ps1:308 | Write-PreconditionMiss detached Get-PromptToken's header, has no selftest, and leaves counting to callers. | open |
+| U9 | design, liveness | printable.nim:112-118, t_inventory_render.nim:549-554, openplan.nim:150-156 | Unused Printable operators; one positive control for four not-compiles checks; the write plan carries the whole target. | open |
+
 ## Round 3 findings (delta 7d8ef27..4ced3a9)
 
 Four sonnet reviewers: security, design, liveness, write-session correctness. No Critical or High. The correctness lens found every round-2 refactor equivalent to 7d8ef27 except the deliberate changes. The control loop checked T1 at guard.nim:302, T3/T4 in openplan.nim:118-126 and devicewrite.nim:193-310,371, T6 at device_guard_e2e.ps1:274,501, and T7 at MutationVerdict.psm1:42-44 (exit 0 with a PRECONDITION line cannot occur, since Skip-OrFail fails the run, so the rule matters only to KILLED).

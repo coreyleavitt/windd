@@ -94,6 +94,28 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 5 findings (delta 2a2d6df..43543a7)
+
+Four sonnet reviewers. No Critical or High; the correctness lens found no real run whose exit, message, trace or write differs from 2a2d6df except the deliberate changes, and no `$` on a Printable that can fall back to the object default. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4; all four are in round-4 fixes (V4 was introduced by the control loop's U6 brief, which asked for the elevated user's SID to be accepted as owner).
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| V1 | design, liveness | guard.nim:324-329 | The no-extent net after `guard` is unreachable (a problem row never yields ok) and untested: deleting it leaves every test green. Make the case total so it cannot be written. | open |
+| V2 | design | guard.nim:254-255, 303-306 rowFor/targetRow | rowFor takes kind and gt that must agree (gt = guardTargetOf(probed, kind)); a mismatched pair compiles. targetRow is a test-only shim, so the tests prove the helper, not guardTarget. | open |
+| V3 | design | guard.nim:81-84 mintDisk | mintDisk overwrites `vs.disk = disk.number`, masking a volume set built for another disk instead of making the mismatch impossible or loud. | open |
+| V4 | security | device_guard_e2e.ps1 ~280, 292 ownerSids / Get-AdminOnlyProblem | Accepting the elevated user's SID as owner also applies to the directory: a non-elevated same-user process can pre-create %ProgramData%\windd-e2e, protect its DACL and plant a sidecar that passes every check; a user-owned file can also be rewritten between check and read. | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| V5 | security | device_guard_e2e.ps1:372, 420-431 | The widened shape regex is looser than the stated shapes; the sidecar write is not flushed before the rename; a stale .part is never removed. | open |
+| V6 | correctness, liveness | guard.nim:288-297, refusal.nim:98-100; device_guard_e2e.ps1:620/870 | Stale comments naming targetRow; Unread.item doc; a failed restore counts twice. | open |
+| V7 | design, liveness | printable.nim, holderwords.nim:66-91, re-exports, lockFailure(string); DiskInfo vendor/product/serial; HostRun counting | Printable has no typed slice (re-sanitise idiom); three re-exports plus direct imports; the type ends at message assembly; precondition counting stays with callers (list_e2e counts no skip). | open |
+| V8 | security | printable.nim U+FE00-FE0F, U+E0100-E01EF | Variation selectors are invisible, so two names can look identical; allowing them only after a non-ASCII base would narrow it. Deliberate (U7). | open |
+
 ## Round 4 findings (delta 4ced3a9..2a2d6df), operator checkpoint
 
 Four sonnet reviewers. No Critical or High; the correctness lens found no real run whose exit, message, trace or write differs from 4ced3a9 except the deliberate changes. Every Medium is in a round-3 fix (trend of in-scope Mediums per round: 15, 8, 7, 5; fix-induced: round 3 7 of 7, round 4 5 of 5). The control loop checked U5 at device_guard_e2e.ps1:585 (the in-run restore re-reads the file it just wrote).

@@ -179,28 +179,56 @@ function Wait-FixtureVolume([int] $Number) {
 # IsBoot is the Windows volume's disk (the RFC's system role); IsSystem is the
 # firmware system partition's disk (the RFC's boot role); the pagefile is the
 # disk of each Win32_PageFileUsage drive; dump is the disk of the volume named by
-# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
-# absent or empty value is none; the path's volume is its drive letter's).
-# host is not derived: a runner is not booted from a VHD.
+# CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (see
+# ConvertTo-DumpVolumeRef). host is not derived: a runner is not booted from a VHD.
 #
-# ConvertTo-DumpDriveLetter is the pure parse: the drive letter a value names, or
-# $null for an absent or empty value, a non-string (an array), a UNC path or a
-# %VAR% path. The shapes are X:\..., \??\X:\... and \\?\X:\... .
-function ConvertTo-DumpDriveLetter($Value) {
-  if ($Value -isnot [string] -or $Value -eq '') { return $null }
-  if ($Value -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') { return $Matches.l }
-  $null
+# ConvertTo-DumpVolumeRef is the pure parse of the value RegistryKey.GetValue
+# answers (a REG_EXPAND_SZ already expanded, as dumpVolume's RegGetValue expands
+# it; $null for an absent value). It follows dumpVolume step by step:
+#   - absent ($null), or empty once cut at the first NUL (parseRegSz stops
+#     there): Kind None, no dedicated dump;
+#   - not a string (dumpVolume asks for REG_SZ only, so a DWORD, binary or
+#     REG_MULTI_SZ value is unread): Kind Unread;
+#   - winPath: `\??\Volume{G}\x` becomes `\\?\Volume{G}\x`, any other `\??\`
+#     prefix is stripped;
+#   - resolvablePath: `X:\...` is Kind Letter (Letter set); `\\?\Volume{G}\...`
+#     (a non-empty brace group, then a backslash) is Kind Guid (Guid set, without
+#     braces). Anything else (`\\?\E:\x`, the drive-relative `E:foo`, a UNC or
+#     relative path, an `%VAR%` left unexpanded) is Kind Unread: windd reads no
+#     volume from it, and the guard then refuses every disk as unread.
+function ConvertTo-DumpVolumeRef($Value) {
+  $none = [pscustomobject]@{ Kind = 'None'; Letter = $null; Guid = $null }
+  if ($null -eq $Value) { return $none }
+  $unread = [pscustomobject]@{ Kind = 'Unread'; Letter = $null; Guid = $null }
+  if ($Value -isnot [string]) { return $unread }
+  $p = $Value
+  $nul = $p.IndexOf([char]0)
+  if ($nul -ge 0) { $p = $p.Substring(0, $nul) }
+  if ($p.StartsWith('\??\Volume{', [StringComparison]::Ordinal)) { $p = '\\?\' + $p.Substring(4) }
+  elseif ($p.StartsWith('\??\', [StringComparison]::Ordinal)) { $p = $p.Substring(4) }
+  if ($p -eq '') { return $none }
+  if ($p -cmatch '^(?<l>[A-Za-z]):\\') { return [pscustomobject]@{ Kind = 'Letter'; Letter = $Matches.l; Guid = $null } }
+  if ($p -cmatch '^\\\\\?\\Volume\{(?<g>[^}]+)\}\\') { return [pscustomobject]@{ Kind = 'Guid'; Letter = $null; Guid = $Matches.g } }
+  $unread
 }
 
+# The disks of the volume DedicatedDumpFile names; nothing for no dedicated dump.
+# An unread value throws: windd refuses every disk as unread (not as a dump), so
+# no role can be derived and a caller must not take "no dump" from it.
 function Get-DumpDisk {
   # RegistryKey.GetValue answers $null for an absent value (expanded, as
   # Get-ItemProperty reads it); a property read on Get-ItemProperty's $null
   # throws under this module's strict mode.
   $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -ErrorAction SilentlyContinue
   $v = if ($key) { $key.GetValue('DedicatedDumpFile') } else { $null }
-  $letter = ConvertTo-DumpDriveLetter $v
-  if ($letter) {
-    Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+  $ref = ConvertTo-DumpVolumeRef $v
+  switch ($ref.Kind) {
+    'Letter' { Get-Partition -DriveLetter $ref.Letter -ErrorAction SilentlyContinue | ForEach-Object DiskNumber }
+    'Guid' {
+      $path = "\\?\Volume{$($ref.Guid)}\"
+      Get-Partition -ErrorAction SilentlyContinue | Where-Object { @($_.AccessPaths) -contains $path } | ForEach-Object DiskNumber
+    }
+    'Unread' { throw "DedicatedDumpFile '$v' names no volume windd reads; windd refuses every disk as unread, so the dump role cannot be derived" }
   }
 }
 
@@ -265,7 +293,7 @@ function Test-DumpFileState($s) {
   switch ($s.Kind) {
     { $_ -in 'String', 'ExpandString', 'MultiString' } {
       foreach ($v in @($s.Value)) {
-        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|\\\?\?\\[A-Za-z]:\\|%[A-Za-z_][A-Za-z0-9_()]*%\\)[^\x00-\x1f]+\z')) { return "Value '$v' is neither empty nor a drive-absolute, \??\X:\ or %VAR%\ path" }
+        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|\\\?\?\\[A-Za-z]:\\|%[A-Za-z_][A-Za-z0-9_()]*%\\|(?:\\\?\?|\\\\\?)\\Volume\{[0-9A-Fa-f-]+\}\\)[^\x00-\x1f]*\z')) { return "Value '$v' is neither empty nor a drive-absolute, \??\X:\, %VAR%\ or Volume{GUID} path" }
       }
     }
     'Binary' {
@@ -333,8 +361,46 @@ function Get-DumpSidecarDisposition([string] $kind, [string] $decision = '') {
   }
 }
 
+# ---- small pure decisions the elevated scripts and the selftest share ----
+
+# Whether a trace line's `vol=` field names the volume with GUID $guid. An empty
+# GUID matches nothing: `-match ''` is true of every string, so a fixture whose
+# GUID was not read would pass every check built on it.
+function Test-VolFieldMatches($field, [string] $guid) {
+  if ($guid -eq '' -or $field -isnot [string]) { return $false }
+  $field.IndexOf($guid, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
+
+# Whether a `.part` temp file is stale (a killed write's) rather than a concurrent
+# writer's: last written at least $MaxAge before $NowUtc.
+function Test-StaleTemp([datetime] $LastWriteUtc, [datetime] $NowUtc, [timespan] $MaxAge) {
+  ($NowUtc - $LastWriteUtc) -ge $MaxAge
+}
+
+# What the renumber race does after attempt $Attempt of $Max: 'Reproduced' (stop,
+# run the pin vectors), 'Retry' (the swap missed, or the attempt failed in setup:
+# try again) or 'Exhausted' (no attempt left).
+function Get-RaceAttemptNext([bool] $Reproduced, [int] $Attempt, [int] $Max) {
+  if ($Reproduced) { return 'Reproduced' }
+  if ($Attempt -lt $Max) { return 'Retry' }
+  'Exhausted'
+}
+
+# Whether an error record is the host refusing an unelevated query (an access
+# denial from the OS or CIM), as opposed to a defect in the module such as a
+# strict-mode throw, which must never be excused.
+function Test-ElevationRefusal($ErrorRecord) {
+  $e = $ErrorRecord.Exception
+  while ($e) {
+    if ($e -is [UnauthorizedAccessException] -or $e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') { return $true }
+    $e = $e.InnerException
+  }
+  $ErrorRecord.Exception.Message -match '(?i)access (is )?denied|requires elevation|administrator'
+}
+
 Export-ModuleMember -Function Initialize-HostRun, New-TracePath, Complete-Run, Invoke-Windd, Format-ProcessArg,
   Get-Field, Get-TraceLine, Get-Hash, Read-PhysicalDisk, Set-FixtureWritable, Wait-FixtureVolume,
-  ConvertTo-DumpDriveLetter, Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss,
+  ConvertTo-DumpVolumeRef, Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss,
   Test-DumpFileStateEqual, Test-DumpFileState, Test-DumpFileSidecar, Get-DumpRestoreDecision,
-  ConvertFrom-DumpSidecarText, Get-DumpSidecarDisposition
+  ConvertFrom-DumpSidecarText, Get-DumpSidecarDisposition,
+  Test-VolFieldMatches, Test-StaleTemp, Get-RaceAttemptNext, Test-ElevationRefusal

@@ -96,6 +96,29 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 6 findings (delta 43543a7..c7d1737)
+
+Four sonnet reviewers. No Critical or High; the correctness lens found no behaviour difference for any probe shape, and the security lens found no path that plants or steers what the elevated run writes to HKLM, and none that mints a clearance for a target the guard did not judge. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6; all six are in round-5 fixes or the surface code they touched. The control loop read guard.nim:200-321 and holds W1 and W2.
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| W1 | design | guard.nim:290-301 narrowed, 218-220 | join finds the volume and discards it; narrowed looks it up again and keeps an unreachable refusal ("not among the disk's volumes"), the kind of net V1 removed; guard keeps another (`vs.isErr` after an ok verdict). | open |
+| W2 | design | guard.nim:280, 316 | "The probe read no pin" is carried by join clearing the row's pin and guardTarget passing a fabricated `DiskPin()` that is never compared; the invariant lives only in comments. Have guard take the probe's pin as an Option. | open |
+| W3 | liveness | device_guard_e2e.ps1:404-466 | Every host run writes the sidecar and removes it unread: writer (explicit owner, protected DACL), single-handle reader, ACL check and shape regex are never joined, so a disagreement surfaces only after a killed run. Read back what was written, every run. | open |
+| W4 | liveness | device_guard_e2e.ps1:323-325 | The stale .part removal (V5) has no vector; it runs only as a no-op. | open |
+| W5 | design | device_guard_e2e.ps1:403-425 | Read-DumpSidecarText returns one string for reparse, ACL and I/O problems; the restore prefixes all with "not admin-only" and moves a good sidecar aside on a sharing violation. Return a typed result. | open |
+| W6 | security | device_guard_e2e.ps1:418-442, 658 | A stale sidecar (a failed SilentlyContinue delete, or a killed run) restores its original unconditionally, reverting a DedicatedDumpFile the operator changed since. Record the value the run set; restore only when the current value is that or the original, else refuse and rename aside; make the delete loud. | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| W7 | correctness, liveness, security | guard.nim:81 mintDisk; guard.nim:317-321, 248 | mintDisk's doc does not name its assert (true by construction); jkUnread and jkDisk are never told apart; unreadRow does not assert a non-empty problem. | open |
+| W8 | design | guard.nim guard*; t_target_join.nim:51, 84, 147, 168 | guard is exported only for tests/support/confirmed.nim and t_confirm.nim; stale suite titles; a lone `"changed" notin w`. | open |
+| W9 | design, security | device_guard_e2e.ps1:279, 309-317, 395-413, 460-466, 292, 324, 378 | One ACL policy stated three times; a detached comment; an unresolvable SID throws outside the refusal; a concurrent run deletes another's .part; the shape regex refuses a bare drive root; a sidecar from before a051168 is refused (owner was the elevated user), a one-time manual restore. | open |
+
 ## Round 5 findings (delta 2a2d6df..43543a7)
 
 Four sonnet reviewers. No Critical or High; the correctness lens found no real run whose exit, message, trace or write differs from 2a2d6df except the deliberate changes, and no `$` on a Printable that can fall back to the object default. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4; all four are in round-4 fixes (V4 was introduced by the control loop's U6 brief, which asked for the elevated user's SID to be accepted as owner).

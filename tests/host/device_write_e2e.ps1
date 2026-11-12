@@ -349,6 +349,7 @@ try {
   $oldVol = Get-Partition -DiskNumber $tn | Get-Volume | Where-Object { $_.Path } | Select-Object -First 1
   $oldPath = $oldVol.Path
   $oldGuid = [regex]::Match($oldPath, '\{[0-9a-fA-F-]+\}').Value
+  if (-not $oldGuid) { throw "s11: no volume GUID in '$oldPath'; the vol-field matches would be vacuous" }
   $oldRoot = if ($letter) { "$letter\" } else { $oldPath }
   Write-Host "s11 target: PhysicalDrive$tn, volume $oldPath letter '$letter' label '$($oldVol.FileSystemLabel)'"
   Vector 's11: the target volume is mounted with a drive letter' ([bool] $letter) "volume=$oldPath"
@@ -392,6 +393,8 @@ try {
   Remove-Job $reader -Force -ErrorAction SilentlyContinue
   $reader = $null
   Write-Host "s11 background reader: $($counts.Ok) reads succeeded, $($counts.Failed) failed"
+  Vector 's11: the background reader finished and read known.bin at least once without a failed read' `
+    ($null -ne $counts -and $counts.Ok -ge 1 -and $counts.Failed -eq 0) "counts=$($counts | ConvertTo-Json -Compress)"
   $detail = "code=$($r.Code) stderr=$($r.StdErr.Trim()) trace=$($r.Trace -join ' | ')"
 
   Vector 's11: exit 0' ($r.Code -eq 0) $detail
@@ -527,6 +530,7 @@ try {
   $volOff = [uint64] $vPart[0].Offset
   $volLen = [uint64] $vPart[0].Size
   $volGuid = [regex]::Match($vv.Path, '\{[0-9a-fA-F-]+\}').Value
+  if (-not $volGuid) { throw "s13a: no volume GUID in '$($vv.Path)'; the vol-field matches would be vacuous" }
   $volLetter = if ($vv.DriveLetter) { "$($vv.DriveLetter):" } else { $null }
   $volSpelling = if ($volLetter) { "vol:$($vv.DriveLetter)" } else { $vv.Path.TrimEnd('\') }
   $volName = if ($volLetter) { $volLetter } else { $vv.Path }

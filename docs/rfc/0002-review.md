@@ -90,6 +90,32 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 3 findings (delta 7d8ef27..4ced3a9)
+
+Four sonnet reviewers: security, design, liveness, write-session correctness. No Critical or High. The correctness lens found every round-2 refactor equivalent to 7d8ef27 except the deliberate changes. The control loop checked T1 at guard.nim:302, T3/T4 in openplan.nim:118-126 and devicewrite.nim:193-310,371, T6 at device_guard_e2e.ps1:274,501, and T7 at MutationVerdict.psm1:42-44 (exit 0 with a PRECONDITION line cannot occur, since Skip-OrFail fails the run, so the rule matters only to KILLED).
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| T1 | correctness | guard.nim:302 guardTarget | `gt.isNone` with an ok clearance returns the whole-disk clearance for a volume request; 7d8ef27 refused it as unread. Unreachable today (targetRow refuses first), but the net fails open. | open |
+| T2 | design | plan.nim spanOf/fits/plan, cli.nim confirmCleared | `fits` takes three loose CopySpan fields; plan recomputes the unit and CopySpan.dstOff restates r.dstOff. | open |
+| T3 | design | openplan.nim:118-126 WriteTarget, guard.nim ClearanceTarget | WriteTarget restates ClearanceTarget plus the disk number; the disk number has about three sources. | open |
+| T4 | design | devicewrite.nim:193, 280-310, 371 | Per-kind dispatch is three adjacent cases on one kind in steps, plus cleanup taking (kind, disk) loose. | open |
+| T5 | design, liveness | inventory/holderwords/printable producers | R7 is held by convention: display-only fields are plain strings on public records, so a new producer that skips `sanitized`/`holderOf`/`unreadableOf` is silent. Hold it by type. | open |
+| T6 | security, liveness | device_guard_e2e.ps1:274, 312-352, 501 | The dump sidecar lives in %TEMP% under a fixed name: a same-user planted, well-formed file is restored to HKLM; a refused sidecar is then overwritten at line 501 and the original value lost. | open |
+| T7 | liveness | MutationVerdict.psm1:42-44 | A PRECONDITION line anywhere voids a proven KILLED (the race vector can print one on any runner); only SURVIVED needs every vector to have run. | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| T8 | correctness, security | guard.nim targetWords | The prompt prints a letterless volume's raw guidPath, not memberWord. | open |
+| T9 | security | device_guard_e2e.ps1:331-333 vs 303-304 | The validator accepts a DWord the restore's [int] cast throws on, outside a try. | open |
+| T10 | security | printable.nim:18-24 | Default-ignorable code points (U+034F, U+17B4-5, U+180B-D, variation selectors, U+1D159) pass printable; spoofing only. | open |
+| T11 | liveness | list_e2e.ps1:308 | A runner precondition prints `FAIL role disk GUARD vectors ran`, the R3 class in a second script. | open |
+| T12 | correctness, design | devicewrite cleanup, writecheck volumeExtentMatches/diskPinMatches, guard verdict/volumeSet, DevicePlan wrappers, Clearance.volumes vs target.member, Unit(512) x3 | Polish. | open |
+
 ## Round 2 findings (delta 520e29b..7d8ef27)
 
 Four sonnet reviewers: security, design, liveness, write-session correctness. No Critical or High. The correctness lens found every refactor equivalent to 520e29b except the deliberate changes. The control loop checked R1 in sysfacts.nim:176-179 and R3 against mutation.yml and device_guard_e2e.ps1:136-139.

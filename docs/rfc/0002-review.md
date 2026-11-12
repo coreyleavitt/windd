@@ -100,6 +100,18 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 10 findings (delta f358c58..c358ec0, with host.yml run 43151053959): the floor
+
+Four sonnet reviewers, with the elevated run's transcript as evidence (run 43151053959 at 4da56cd, all 16 gates pass; every vector of the delta ran and can fail, including RemoveFailed, both RestoreFailed vectors, the Restore vector and the strict-mode smoke rows). No Critical, High or Medium in any lens. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2, 2, 3, 0.
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| AA1 | correctness, design | HostRun.psm1:186-192 ConvertTo-DumpDriveLetter | Its comment claims dumpVolume's reading, but it accepts `\\?\E:\x` and drive-relative `E:foo` (Nim refuses both as unresolvable) and returns none for `Volume{GUID}` paths (Nim resolves them); the `%VAR%` row never meets the real read, which expands. The vectors write only `X:\` values, so no run reaches the differences. | open |
+| AA2 | liveness, design, correctness | HostRun_selftest.ps1:141-149, case row; device_guard_e2e.ps1 RestoreFailed vectors | The unelevated Get-HostedRoles smoke row skips a strict-mode throw as well as access denied (the elevated CI row is a hard check); the case-preservation row cannot fail (Check compares with -ne); the RestoreFailed vectors assert no reason and run outside the $dumpRegChanged envelope (only a regression ignoring -Setter would alter HKLM). | open |
+| AA3 | design | device_guard_e2e.ps1:439, 697-720, 808 | A probe body reads $Path by dynamic scope where Invoke-ProbeVector shadows it (equal today); the default -Setter wraps the function in a scriptblock; the Restore vector skips silently when the probe shape fails (the shape vector already failed the run); a non-String Original is restored by no vector. | open |
+
 ## Round 9 findings (delta 0e5558c..d8187f1, with host.yml run 43145205499)
 
 Four sonnet reviewers, with the elevated run's transcript as evidence. host.yml run 43140775891 at adf09e3 failed on a strict-mode defect no review round had found (Get-DumpDisk read a property of Get-ItemProperty's $null under HostRun.psm1's Set-StrictMode Latest, introduced in 1bd813d); d8187f1 fixed it and run 43145205499 passed all 16 gates, every sidecar vector included. No Critical or High; no other strict-mode defect found in the four strict modules. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2, 2, 3.

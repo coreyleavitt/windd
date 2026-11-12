@@ -2,7 +2,7 @@
 ## Controls, DEL, C1, bidi and other format runes become `?`; valid text,
 ## including multi-byte, is kept; invalid UTF-8 becomes `?` per bad byte. Pure.
 
-import std/[unicode, unittest]
+import std/[strutils, unicode, unittest]
 import windd/printable
 
 proc noControls(s: string): bool =
@@ -39,18 +39,28 @@ suite "printable":
   test "the result never holds a control rune":
     check noControls($printable("\x01\xe2\x80\xaeevil\xe2\x81\xa7\x9b\xc2\x9b\x1b]0;t\x07"))
   test "default-ignorable runes become ?, one test per added range":
-    # U+034F, U+17B4-17B5, U+180B-180F, U+FE00-FE0F, U+FFF0-FFF8, U+1D159,
-    # U+E0100-E01EF (variation selectors supplement) and the ends of U+E0000-E0FFF.
+    # U+034F, U+0890-0891, U+17B4-17B5, U+180B-180F, U+FFF0-FFF8, U+FFFE-FFFF,
+    # and the ends of U+E0000-E0FFF outside the variation selectors supplement.
     for s in ["\xcd\x8f", "\xe1\x9e\xb4", "\xe1\x9e\xb5", "\xe1\xa0\x8b", "\xe1\xa0\x8c",
-              "\xe1\xa0\x8d", "\xe1\xa0\x8f", "\xef\xb8\x80", "\xef\xb8\x8f",
-              "\xef\xbf\xb0", "\xef\xbf\xb8", "\xf0\x9d\x85\x99",
-              "\xf3\xa0\x84\x80", "\xf3\xa0\x87\xaf", "\xf3\xa0\x80\x80", "\xf3\xa0\xbf\xbf"]:
+              "\xe1\xa0\x8d", "\xe1\xa0\x8f", "\xe0\xa2\x90", "\xe0\xa2\x91",
+              "\xef\xbf\xb0", "\xef\xbf\xb8", "\xef\xbf\xbe", "\xef\xbf\xbf",
+              "\xf3\xa0\x80\x80", "\xf3\xa0\x83\xbf", "\xf3\xa0\x87\xb0", "\xf3\xa0\xbf\xbf"]:
       check $printable("x" & s & "y") == "x?y"
-  test "the neighbours of the ignorable ranges are kept":
-    # U+034E, U+17B6, U+180A, U+FDFF, U+1D158.
-    for s in ["\xcd\x8e", "\xe1\x9e\xb6", "\xe1\xa0\x8a", "\xef\xb7\xbf", "\xf0\x9d\x85\x98"]:
+  test "variation selectors are kept; an emoji followed by U+FE0F is unchanged":
+    # U+FE00-FE0F and U+E0100-E01EF only pick a glyph variant.
+    for s in ["\xef\xb8\x80", "\xef\xb8\x8f", "\xf3\xa0\x84\x80", "\xf3\xa0\x87\xaf"]:
       check $printable("x" & s & "y") == "x" & s & "y"
-  test "lit keeps constant printable text; join and & keep their text":
+    const heart = "\xe2\x9d\xa4\xef\xb8\x8f"           # U+2764 U+FE0F
+    check $printable("a" & heart & "b") == "a" & heart & "b"
+    check "?" notin $printable("\xf0\x9f\x98\x80\xef\xb8\x8f.txt")
+  test "U+1D159 is not Default_Ignorable and is kept":
+    check $printable("x\xf0\x9d\x85\x99y") == "x\xf0\x9d\x85\x99y"
+  test "the neighbours of the ignorable ranges are kept":
+    # U+034E, U+088F, U+0892, U+17B6, U+180A, U+FDFF, U+FFFD, U+1D158.
+    for s in ["\xcd\x8e", "\xe0\xa2\x8f", "\xe0\xa2\x92", "\xe1\x9e\xb6", "\xe1\xa0\x8a",
+              "\xef\xb7\xbf", "\xef\xbf\xbd", "\xf0\x9d\x85\x98"]:
+      check $printable("x" & s & "y") == "x" & s & "y"
+  test "lit keeps constant printable text; & and len keep their text":
     check $lit("the target is not a whole disk") == "the target is not a whole disk"
-    check $(@[lit("E:\\"), lit("F:\\")].join(lit(", "))) == "E:\\, F:\\"
     check $(lit("a") & printable("b\x1b")) == "ab?"
+    check (lit("ab") & lit("c")).len == 3

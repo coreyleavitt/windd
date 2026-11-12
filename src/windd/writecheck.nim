@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[algorithm, options, sequtils, strutils]
-import diskpin, errors, guard, holderwords, inventory, outcome, trace
+import diskpin, errors, guard, holderwords, inventory, outcome, printable, trace
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -58,7 +58,7 @@ func lockedLine*(s: VolumeSet): string =
   ## `locked and dismounted E:, F: on disk N`: each member by `memberWord`.
   ## Empty for a set with no member.
   if s.members.len == 0: return ""
-  "locked and dismounted " & s.members.mapIt(memberWord(it)).join(", ") & " on disk " & $s.disk
+  "locked and dismounted " & s.members.mapIt($memberWord(it)).join(", ") & " on disk " & $s.disk
 
 func withHolders*(e: WinddError; busy: VolumeMember; r: HoldersReport): WinddError =
   ## The busy-exhausted lock error with the walk's words as its hint (after the

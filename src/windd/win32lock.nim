@@ -25,7 +25,7 @@ include "warnings.inc"
 
 import std/[options, strutils]
 import vendor/results
-import devquery, errors, inventory, lockplan, setback, stop, stopwait, trace, wide, win32,
+import devquery, errors, inventory, lockplan, printable, setback, stop, stopwait, trace, wide, win32,
        win32own, wincodes
 
 {.push raises: [].}
@@ -217,13 +217,13 @@ proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun
       of vStopped:
         setbackOut = Setback(kind: sbStopped)
       of vBusy:
-        setbackOut = lockFailure(opLock, memberWord(s.members[v.busyVolume]), lastCause)
+        setbackOut = lockFailure(opLock, $memberWord(s.members[v.busyVolume]), lastCause)
         busy = some(v.busyVolume)
       of vFailed:
         # A lock that failed is a lock failure; a dismount failure leaves every
         # volume held, so the dismount is the one whose index is below the held count.
         let op = if volumes.len == n: opDismount else: opLock
-        setbackOut = lockFailure(op, memberWord(s.members[v.failedVolume]), v.failure)
+        setbackOut = lockFailure(op, $memberWord(s.members[v.failedVolume]), v.failure)
       finished = true
   unlockAll(handles, volumes, on, port, events)
   LockRun(held: Result[Held, Setback].err(setbackOut), events: events, busy: busy)

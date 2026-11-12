@@ -13,9 +13,9 @@ proc show(label: string; r: HoldersReport) =
        " holders=", r.holders.len, " uninspectable=", r.uninspectable.len, " stalled=", r.stalled,
        " visited=", r.visited, " named=", r.named
   for h in r.holders:
-    echo "  pid ", h.pid, " ", $h.image, " (", h.paths.len, " paths) ", h.paths[0 ..< min(h.paths.len, 3)]
+    echo "  pid ", h.pid, " ", $h.image, " (", h.paths.len, " paths) ", h.paths[0 ..< min(h.paths.len, 3)].mapIt($it)
   if r.uninspectable.len > 0:
-    echo "  uninspectable: ", r.uninspectable[0 ..< min(r.uninspectable.len, 8)].mapIt(imageWord(it.image) & "(" & $it.pid & ")")
+    echo "  uninspectable: ", r.uninspectable[0 ..< min(r.uninspectable.len, 8)].mapIt($imageWord(it.image) & "(" & $it.pid & ")")
 
 suite "the walk":
   let path = scratchPath("s14", "held.bin")
@@ -47,7 +47,7 @@ suite "the walk":
     show("self", r)
     if not r.snapshotOk:
       echo "the container denied the handle table or hid our probe handle: the words fall back"
-      check holdersWords("C:", r).contains("Resource Monitor")
+      check holdersWords(lit("C:"), r).contains("Resource Monitor")
     else:
       let mine = r.holders.filterIt(it.pid == me)
       check mine.len == 1
@@ -59,7 +59,7 @@ suite "the walk":
         # before this process; render them for this process's row alone.
         var ours = r
         ours.holders = mine
-        let words = holdersWords("C:", ours)
+        let words = holdersWords(lit("C:"), ours)
         echo words
         check words.startsWith("held by: tests_unit_t_holders.exe (" & $me & ") ")
         check words.contains("held.bin")
@@ -69,7 +69,7 @@ suite "the walk":
     let r = findHolders(["\\Device\\HarddiskVolume999999"], noStop(), skipPid = 0)
     show("none", r)
     check r.holders.len == 0
-    let words = holdersWords("X:", r)
+    let words = holdersWords(lit("X:"), r)
     check words.contains("see Resource Monitor > CPU > Associated Handles for X:")
 
   test "skipPid leaves this process out":

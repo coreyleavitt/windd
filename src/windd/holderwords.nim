@@ -65,11 +65,12 @@ func displayPath(name: string): Printable =
   ## A handle's NT name as the words show it: printable, and cut to
   ## `maxPathRunes` characters with a trailing `~` (a path can be 32k long).
   ## The cut text is printable already, so `printable` leaves it as it is.
-  let text = $printable(name)
+  let whole = printable(name)
+  let text = $whole
   if text.runeLen > maxPathRunes:
     printable(text.runeSubStr(0, maxPathRunes - 1) & "~")
   else:
-    printable(text)
+    whole
 
 func holderOf*(pid: uint32; image, path: string): Holder =
   ## The first handle of a holder, its system text made printable.
@@ -81,15 +82,15 @@ func addPath*(h: var Holder; path: string) =
 func uninspectableOf*(pid: uint32; image: string): Uninspectable =
   Uninspectable(pid: pid, image: printable(image))
 
-func imageWord*(img: Printable): string =
+func imageWord*(img: Printable): Printable =
   ## The file name of an image path; "?" for a process with none.
   let image = $img
-  if image.len == 0: return "?"
+  if image.len == 0: return lit("?")
   let i = image.rfind('\\')
-  if i < 0: image else: image[i + 1 .. ^1]
+  if i < 0: img else: printable(image[i + 1 .. ^1])
 
 func holderWords(h: Holder): string =
-  result = imageWord(h.image) & " (" & $h.pid & ")"
+  result = $imageWord(h.image) & " (" & $h.pid & ")"
   if h.paths.len > 0:
     result.add " " & h.paths[0 ..< min(h.paths.len, maxPathsShown)].mapIt($it).join(", ")
     if h.paths.len > maxPathsShown:
@@ -100,7 +101,7 @@ func uninspectableWords(u: seq[Uninspectable]): string =
   ## distinct names in order, capped.
   var names: seq[string] = @[]
   for x in u:
-    let w = imageWord(x.image)
+    let w = $imageWord(x.image)
     if w notin names: names.add w
   result = $u.len & (if u.len == 1: " process" else: " processes") &
            " windd could not inspect ("
@@ -108,12 +109,12 @@ func uninspectableWords(u: seq[Uninspectable]): string =
   if names.len > maxUninspectableNamed: result.add ", ..."
   result.add ")"
 
-func holdersWords*(volume: string; r: HoldersReport): string =
+func holdersWords*(volume: Printable; r: HoldersReport): string =
   ## The sentence after vBusy's "is in use": who holds it, who could not be
   ## asked, and where to look when the walk has no answer. `volume` is the word
   ## the message calls the volume: `memberWord`'s, which is already printable.
   if not r.snapshotOk:
-    return "windd could not read the system handle table; " & resourceMonitorHint & volume
+    return "windd could not read the system handle table; " & resourceMonitorHint & $volume
   var parts: seq[string] = @[]
   if r.holders.len > 0:
     var held = "held by: " &
@@ -127,10 +128,10 @@ func holdersWords*(volume: string; r: HoldersReport): string =
   if r.stalled > 0:
     parts.add $r.stalled & (if r.stalled == 1: " handle" else: " handles") &
               " could not be named in time"
-  if r.holders.len == 0: parts.add resourceMonitorHint & volume
+  if r.holders.len == 0: parts.add resourceMonitorHint & $volume
   parts.join("; ")
 
-func inUseWords*(volume: string; r: HoldersReport): string =
+func inUseWords*(volume: Printable; r: HoldersReport): string =
   ## The hint vBusy's error carries after its code: the volume is in use, then
   ## `holdersWords`. "E: is in use; held by: pwsh.exe (51000) ...".
-  volume & " is in use; " & holdersWords(volume, r)
+  $volume & " is in use; " & holdersWords(volume, r)

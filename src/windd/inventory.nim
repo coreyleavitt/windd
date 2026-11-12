@@ -187,16 +187,16 @@ func volumeGuid(v: VolumeInfo): string =
   let b = v.guidPath.rfind('}')
   if a >= 0 and b > a: v.guidPath[a .. b] else: ""
 
-func volumeSpelling*(v: VolumeInfo): string =
+func volumeSpelling*(v: VolumeInfo): Printable =
   for mp in v.mountPoints:
     let m = $mp
     if m.len == 3 and m[0] in Letters and m[1] == ':' and m[2] == '\\':
-      return "vol:" & m[0].toUpperAscii
+      return printable("vol:" & m[0].toUpperAscii)
   let g = volumeGuid(v)
   if g.len > 0:
-    "vol:" & g
+    printable("vol:" & g)
   else:
-    $printable(v.guidPath)
+    printable(v.guidPath)
 
 func clean(s: string): string =
   ## One printable line of ASCII text; "-" when there is nothing. The free-text
@@ -336,10 +336,10 @@ type
     disk*: int
     members*: seq[VolumeMember]
 
-func memberWord*(m: VolumeMember): string =
+func memberWord*(m: VolumeMember): Printable =
   ## What a message calls a member: its drive letter (`E:`), or its GUID path
   ## when it has none, printable: the one way a member is shown.
-  if m.letter.isSome: m.letter.get & ":" else: $printable(m.guidPath)
+  if m.letter.isSome: printable($m.letter.get & ":") else: printable(m.guidPath)
 
 func driveLetter(v: VolumeInfo): Option[char] =
   for mp in v.mountPoints:
@@ -380,8 +380,8 @@ func unmappedUnread*(v: VolumeInfo): bool =
 func volumeUnread*(v: VolumeInfo): Unread =
   ## The unread verdict's item for a volume: its spelling, then why it is unread
   ## (its problem, or that it names no device).
-  let why = if v.problem.len > 0: $v.problem else: "no device name"
-  Unread(kind: ukVolume, item: volumeSpelling(v) & ": " & why)
+  let why = if v.problem.len > 0: v.problem else: lit("no device name")
+  Unread(kind: ukVolume, item: volumeSpelling(v) & lit(": ") & why)
 
 func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal] =
   ## The volumes of `d`, or why there is no set. Refused as unread (about the
@@ -432,7 +432,7 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
         var mounts = v.mountPoints.mapIt($it).join(", ")
         if mounts.len == 0: mounts = "-"
         let why = if v.problem.len > 0: $v.problem else: "not on a disk"
-        let spell = volumeSpelling(v)
+        let spell = $volumeSpelling(v)
         result.add clip(indent & spell & colSep & mounts & colSep & why,
                         width, indent.len + spell.len) & "\n"
     if unreadable.len > 0:
@@ -482,7 +482,7 @@ func render*(disks: seq[DiskInfo]; width: int; guards: openArray[string];
     if d.problem.len > 0:
       result.add clip(indent & "! " & $d.problem, width, indent.len) & "\n"
     for v in d.volumes:
-      let spell = volumeSpelling(v)
+      let spell = $volumeSpelling(v)
       let others = otherDisks(v, d.number)
       var mounts = v.mountPoints.mapIt($it).join(", ")
       if mounts.len == 0: mounts = "-"

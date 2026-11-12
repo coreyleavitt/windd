@@ -4,7 +4,7 @@
 ## t_device_write_session's.
 
 import std/[options, strutils, unittest]
-import windd/[diskpin, errors, guard, holderwords, inventory, outcome, trace, writecheck]
+import windd/[diskpin, errors, guard, holderwords, inventory, outcome, printable, trace, writecheck]
 import ../support/confirmed
 
 const volB = "\\\\?\\Volume{b}\\"
@@ -88,7 +88,7 @@ suite "the words":
     let r = HoldersReport(visited: 7)
     let e = WinddError(op: opLock, role: rDst, endpoint: "vol:E", cause: ownCause("denied"))
     let h = withHolders(e, busy, r)
-    check $h.cause == $e.cause and h.hint == inUseWords("E:", r)
+    check $h.cause == $e.cause and h.hint == inUseWords(lit("E:"), r)
     let ev = holdersEvent(busy, r)
     check ev.kind == teHolders and ev.holdersVol == confirmedVolume and ev.visited == 7 and
           ev.found == 0

@@ -39,37 +39,37 @@ proc holder(pid: uint32; image: string; paths: varargs[string]): Holder =
 
 suite "holdersWords":
   test "a failed snapshot is the Resource Monitor sentence":
-    let w = holdersWords("E:", HoldersReport())
+    let w = holdersWords(lit("E:"), HoldersReport())
     check w == "windd could not read the system handle table; " &
                "see Resource Monitor > CPU > Associated Handles for E:"
   test "nothing found names the fallback, and who could not be asked":
     let r = HoldersReport(snapshotOk: true)
-    check holdersWords("E:", r) == "no holder among the processes windd could inspect; " &
+    check holdersWords(lit("E:"), r) == "no holder among the processes windd could inspect; " &
                                    "see Resource Monitor > CPU > Associated Handles for E:"
     var u = r
     u.uninspectable = @[Uninspectable(pid: 4, image: lit("System")),
                         Uninspectable(pid: 900, image: lit("MsMpEng.exe"))]
-    check holdersWords("E:", u) == "no holder among the processes windd could inspect; " &
+    check holdersWords(lit("E:"), u) == "no holder among the processes windd could inspect; " &
                                    "2 processes windd could not inspect (System, MsMpEng.exe); " &
                                    "see Resource Monitor > CPU > Associated Handles for E:"
   test "holders are the image file name, the pid and the paths":
     let r = HoldersReport(snapshotOk: true, holders: @[
       holder(51000, "C:\\Program Files\\PowerShell\\7\\pwsh.exe", dev4 & "\\held.bin"),
       holder(10004, "C:\\Windows\\explorer.exe", dev4, dev4)])
-    check holdersWords("E:", r) ==
+    check holdersWords(lit("E:"), r) ==
       "held by: pwsh.exe (51000) " & dev4 & "\\held.bin, explorer.exe (10004) " & dev4 & ", " & dev4
   test "the hint vBusy carries: the volume is in use, then the holders words":
     let r = HoldersReport(snapshotOk: true, holders: @[
       holder(51000, "C:\\Program Files\\PowerShell\\7\\pwsh.exe", dev4 & "\\held.bin")])
-    check inUseWords("E:", r) == "E: is in use; held by: pwsh.exe (51000) " & dev4 & "\\held.bin"
-    check inUseWords("\\\\?\\Volume{c}\\", HoldersReport()) ==
+    check inUseWords(lit("E:"), r) == "E: is in use; held by: pwsh.exe (51000) " & dev4 & "\\held.bin"
+    check inUseWords(lit("\\\\?\\Volume{c}\\"), HoldersReport()) ==
       "\\\\?\\Volume{c}\\ is in use; windd could not read the system handle table; " &
       "see Resource Monitor > CPU > Associated Handles for \\\\?\\Volume{c}\\"
   test "a process with no image path, many paths and many holders are capped":
     var r = HoldersReport(snapshotOk: true)
     r.holders.add holder(7, "", dev4 & "\\a", dev4 & "\\b", dev4 & "\\c", dev4 & "\\d")
     for i in 1 .. 6: r.holders.add holder(uint32(100 + i), "x\\p" & $i & ".exe", dev4)
-    let w = holdersWords("E:", r)
+    let w = holdersWords(lit("E:"), r)
     check w.startsWith("held by: ? (7) " & dev4 & "\\a, " & dev4 & "\\b +2 more, p1.exe (101) ")
     check w.contains("p4.exe (104) " & dev4 & " and 2 more")
     check not w.contains("p5.exe")
@@ -80,14 +80,14 @@ suite "holdersWords":
     for n in ["System", "csrss.exe", "lsass.exe", "MsMpEng.exe", "dwm.exe"]:
       r.uninspectable.add Uninspectable(pid: 99, image: printable(n))
     r.uninspectable.add Uninspectable(pid: 5, image: lit(""))
-    let w = holdersWords("E:", r)
+    let w = holdersWords(lit("E:"), r)
     check w.endsWith("; 26 processes windd could not inspect (svchost.exe, System, csrss.exe, lsass.exe, ...)")
   test "one stalled handle is reported, in the singular":
     let r = HoldersReport(snapshotOk: true, holders: @[holder(1, "a.exe", dev4)], stalled: 1)
-    check holdersWords("E:", r) == "held by: a.exe (1) " & dev4 & "; 1 handle could not be named in time"
+    check holdersWords(lit("E:"), r) == "held by: a.exe (1) " & dev4 & "; 1 handle could not be named in time"
     var two = r
     two.stalled = 2
-    check holdersWords("E:", two).endsWith("; 2 handles could not be named in time")
+    check holdersWords(lit("E:"), two).endsWith("; 2 handles could not be named in time")
 
 suite "hostile names":
   const esc = "\x1b]0;pwned\x07\xe2\x80\xae\xc2\x9b"
@@ -101,14 +101,14 @@ suite "hostile names":
     let r = HoldersReport(snapshotOk: true,
                           holders: @[holder(1, "C:\\x\\evil" & esc & ".exe", dev4 & "\\a" & esc)],
                           uninspectable: @[uninspectableOf(2, "sys" & esc)])
-    let w = holdersWords("E:", r)
+    let w = holdersWords(lit("E:"), r)
     check clean(w)
     check "evil?]0;pwned???.exe (1)" in w
     check "sys?]0;pwned???" in w
-    check clean(imageWord(uninspectableOf(3, "a" & esc).image))
+    check clean($imageWord(uninspectableOf(3, "a" & esc).image))
   test "the volume word is the member's, printable":
     let word = memberWord(VolumeMember(guidPath: "\\\\?\\Volume{c}" & esc, device: dev4))
-    check clean(word)
+    check clean($word)
     check clean(holdersWords(word, HoldersReport()))
     check clean(inUseWords(word, HoldersReport()))
   test "a path word is cut to maxPathRunes with a marker":
@@ -118,4 +118,4 @@ suite "hostile names":
     check ($h.paths[0]).endsWith("~")
     check $h.paths[1] == dev4 & "\\short"
     check validateUtf8($h.paths[0]) == -1
-    check holdersWords("E:", HoldersReport(snapshotOk: true, holders: @[h])).len < 400
+    check holdersWords(lit("E:"), HoldersReport(snapshotOk: true, holders: @[h])).len < 400

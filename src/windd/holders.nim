@@ -41,6 +41,10 @@ const
   stallMs* = 200'u64
     ## A worker that has not moved to its next handle in this long is abandoned.
     ## The slowest honest name in the spike's 6.5k was 15 ms.
+  walkBudgetMs* = 10_000'u64
+    ## The whole walk's budget. A worker is abandoned after `stallMs` of no
+    ## progress, but a table of hostile handles can stall one worker after
+    ## another; past this the walk ends with what it has, `outOfTime` set.
   pollMs = 5'u32
   snapshotStart = 1 shl 20
   snapshotSlack = 64 * 1024
@@ -77,6 +81,10 @@ type
     start: int
     progress: Atomic[int]      ## the item the worker is on; `count` when done
     abandoned: Atomic[bool]    ## the caller has moved on: exit at the next item
+
+var abandonedProcesses: seq[Owned[OpenedProcess]]
+  ## The process handles of a walk that left a worker behind, never closed: see
+  ## the end of `findHolders`. Only the walk's own thread touches it.
 
 # ---- the worker ----
 
@@ -146,23 +154,24 @@ proc work(g: ptr Gen) {.thread.} =
 
 # ---- the caller's half ----
 
-proc enableDebugPrivilege(): bool =
+proc enableDebugPrivilege() =
   ## SeDebugPrivilege, which an elevated token holds disabled: enabled, every
-  ## process but the protected ones opens. Best effort; false is not an error.
+  ## process but the protected ones opens. Best effort: a failure changes only
+  ## which processes open, and those that refuse are reported as uninspectable.
   var raw: TokenHandle
   if openProcessToken(getCurrentProcess(), TOKEN_ADJUST_PRIVILEGES or TOKEN_QUERY, addr raw) == 0:
-    return false
+    return
   let token = adopt(raw)
-  if token.isErr: return false
+  if token.isErr: return
   var luid: Luid
   let name = toWide("SeDebugPrivilege")
-  if lookupPrivilegeValueW(nil, unsafeAddr name[0], addr luid) == 0: return false
+  if lookupPrivilegeValueW(nil, unsafeAddr name[0], addr luid) == 0: return
   var tp = TokenPrivileges(privilegeCount: 1,
                            privileges: [LuidAndAttributes(luid: luid, attributes: SE_PRIVILEGE_ENABLED)])
-  if adjustTokenPrivileges(borrow(token.get), 0, addr tp, DWORD(sizeof(TokenPrivileges)),
-                           nil, nil) == 0:
-    return false
-  lastError() == errSuccess   # ERROR_NOT_ALL_ASSIGNED: the token does not hold it
+  # A token that does not hold the privilege sets ERROR_NOT_ALL_ASSIGNED; the
+  # walk goes on either way, so nothing reads the outcome.
+  discard adjustTokenPrivileges(borrow(token.get), 0, addr tp, DWORD(sizeof(TokenPrivileges)),
+                                nil, nil)
 
 proc grown(cls: int32; size: var int): pointer =
   ## A system information class into shared memory, grown until it fits; nil
@@ -239,12 +248,17 @@ proc startWorker(g: ptr Gen): ptr Thread[ptr Gen] =
     deallocShared(result)
     result = nil
 
-proc runWorkers(w: ptr Walk; stop: StopSignal; stalled: var int): bool =
-  ## Every item, by as many workers as stalls demand. True when every worker
-  ## finished and was joined, so the shared block may be freed.
+proc runWorkers(w: ptr Walk; stop: StopSignal; budgetMs: uint64; report: var HoldersReport): bool =
+  ## Every item, by as many workers as stalls demand, within `budgetMs` in all.
+  ## True when every worker finished and was joined, so the shared block may be
+  ## freed.
   var leaked = false
   var next = 0
+  let deadline = getTickCount64() + budgetMs
   while next < w.count and not stop.stopped:
+    if getTickCount64() >= deadline:
+      report.outOfTime = true
+      break
     let g = createShared(Gen)
     g.walk = w
     g.start = next
@@ -267,11 +281,19 @@ proc runWorkers(w: ptr Walk; stop: StopSignal; stalled: var int): bool =
       if p != last:
         last = p
         since = now
-      elif now - since >= stallMs:
+      elif p < w.count and now - since >= stallMs:
+        # A worker past its last item is only exiting: it is waited for, not
+        # counted as stalled, since nothing it has left can block.
         g.abandoned.store(true, moRelease)
-        inc stalled
+        inc report.stalled
         leaked = true
         next = p + 1
+        break
+      if p < w.count and now >= deadline:
+        g.abandoned.store(true, moRelease)
+        report.outOfTime = true
+        leaked = true
+        next = w.count
         break
       if stop.stopped:
         g.abandoned.store(true, moRelease)
@@ -281,16 +303,17 @@ proc runWorkers(w: ptr Walk; stop: StopSignal; stalled: var int): bool =
       sleepMs(pollMs)
   not leaked
 
-proc findHolders*(devices: openArray[string]; stop: StopSignal; skipPid: uint32): HoldersReport =
+proc findHoldersWithin*(devices: openArray[string]; stop: StopSignal; skipPid: uint32;
+                          budgetMs: uint64): HoldersReport =
   ## The processes holding File handles on any of `devices` (NT volume devices,
   ## `\Device\HarddiskVolumeN`), each with its image and the handles' NT names;
   ## the processes that could not be opened; the handles abandoned mid-name. The
   ## process `skipPid` is left out (windd's own: its handles are the write's; 0,
-  ## the Idle process, leaves nothing out). A stop ends the walk early with what
-  ## it has. Never an error: `snapshotOk` false is the honest answer when the
+  ## the Idle process, leaves nothing out). A stop, or `budgetMs` spent, ends
+  ## the walk early with what it has (`outOfTime` for the budget). Never an error: `snapshotOk` false is the honest answer when the
   ## table could not be read, and the words then fall back.
   result = HoldersReport()
-  result.debugPrivilege = enableDebugPrivilege()
+  enableDebugPrivilege()
   # The probe: a File object of our own, found in the snapshot by pid and value,
   # gives the File type index of this boot.
   let probeName = toWide("NUL")
@@ -352,7 +375,7 @@ proc findHolders*(devices: openArray[string]; stop: StopSignal; skipPid: uint32)
       result.uninspectable.add uninspectableOf(pid, image)
   if items.len == 0: return
   let w = sharedWalk(items, devices)
-  let clean = runWorkers(w, stop, result.stalled)
+  let clean = runWorkers(w, stop, budgetMs, result)
   result.visited = w.visited.load(moAcquire)
   result.named = w.named.load(moAcquire)
   for s in 0 ..< w.count:
@@ -370,3 +393,12 @@ proc findHolders*(devices: openArray[string]; stop: StopSignal; skipPid: uint32)
       result.holders.add holderOf(it.pid, imageOf(OpenedProcess(it.process)), name)
     if clean: deallocShared(m.name)
   if clean: freeWalk(w)
+  else:
+    # An abandoned worker may still duplicate from its process handle after this
+    # returns; closing it would let the kernel hand the same value to some other
+    # object. The handles stay open until the process exits, as the duplicates do.
+    for p in procs.mitems: abandonedProcesses.add move(p)
+
+proc findHolders*(devices: openArray[string]; stop: StopSignal; skipPid: uint32): HoldersReport =
+  ## `findHoldersWithin` the product's budget.
+  findHoldersWithin(devices, stop, skipPid, walkBudgetMs)

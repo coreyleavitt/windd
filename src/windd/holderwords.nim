@@ -34,12 +34,12 @@ type
   HoldersReport* = object
     snapshotOk*: bool     ## the handle table was read and windd's own handle was in
                           ## it; false means no process was inspected
-    debugPrivilege*: bool ## SeDebugPrivilege was enabled for the walk (best effort)
     holders*: seq[Holder]
     uninspectable*: seq[Uninspectable]
       ## processes with File handles that refused PROCESS_DUP_HANDLE
     stalled*: int         ## handles abandoned when naming them stalled
-    visited*: int         ## File handles of openable processes the walk reached
+    outOfTime*: bool      ## the walk's total budget ended it before every handle was reached
+    visited*: int        ## File handles of openable processes the walk reached
     named*: int           ## of those, disk files whose NT name was read
 
 const
@@ -129,6 +129,7 @@ func holdersWords*(volume: Printable; r: HoldersReport): string =
   if r.stalled > 0:
     parts.add $r.stalled & (if r.stalled == 1: " handle" else: " handles") &
               " could not be named in time"
+  if r.outOfTime: parts.add "the walk ran out of time, so more handles may be held"
   if r.holders.len == 0: parts.add resourceMonitorHint & $volume
   parts.join("; ")
 

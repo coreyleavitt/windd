@@ -10,11 +10,10 @@
 #                                    from the runner's dd); DD-DIFFERENTIAL: PASS
 #   dd_differential.ps1 -Write       regenerate the committed corpus in place
 #   dd_differential.ps1 -Compare X   also run windd.exe X on every case and print
-#                                    each difference (discovery; the gate's
+#                                    each difference (discovery only; the gate's
 #                                    deviation table lives in the Nim test, so
 #                                    the differences printed here decide nothing;
-#                                    bin\windd.exe when present and -Compare is
-#                                    not given, as on the runner)
+#                                    never implied: the gate run does not run windd)
 #
 # Corpus line (tab-separated key=value):
 #   id=N  src=SIZE:SEED|-  dst=SIZE:SEED|-  args=<operands after if= and of=>
@@ -175,10 +174,6 @@ function Format-Line($Case, $Gnu) {
 # ---- main --------------------------------------------------------------------
 $dd = Find-GnuDd
 $ddVersion = (& $dd --version 2>&1 | Select-Object -First 1)
-if (-not $Compare) {
-  $built = Join-Path $repo 'bin\windd.exe'
-  if (Test-Path -LiteralPath $built) { $Compare = $built }
-}
 if ($Compare) { Write-Host "comparing with $Compare" }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('windd-dddiff-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work | Out-Null

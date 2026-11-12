@@ -74,7 +74,11 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-contention-' + [guid]::NewGu
 [IO.Directory]::CreateDirectory($tmp) | Out-Null
 Initialize-HostRun -Exe $exe -Tmp $tmp -Results $results -Prefix 'device_contention_e2e' `
   -AssertVhdDisk { param($p, $n, $s) Assert-VhdDisk -Path $p -DiskNumber $n -SizeBytes $s }
-$maxAttempts = 12     # lockplan.maxAttempts: backoffMs.len + 1
+# lockplan.maxAttempts is backoffMs.len + 1: read the array's length from the
+# source rather than restating the number.
+$backoffLen = [regex]::Match((Get-Content -Raw (Join-Path $repo 'src\windd\lockplan.nim')), 'backoffMs\*:\s*array\[(\d+),\s*int\]')
+if (-not $backoffLen.Success) { throw 'device_contention_e2e: lockplan.nim backoffMs declaration not found' }
+$maxAttempts = [int] $backoffLen.Groups[1].Value + 1
 
 # ---------------- running windd ----------------
 

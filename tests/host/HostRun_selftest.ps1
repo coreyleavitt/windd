@@ -107,7 +107,10 @@ Check 'restore decision: MultiString current equals original -> RemoveOnly' (Get
 Check 'restore decision: MultiString differing in one element -> Refuse' (Get-DumpRestoreDecision $msJson (New-St 'MultiString' @('C:\a.dmp', 'D:\c.dmp'))) 'Refuse'
 
 # The typed parse and the disposition policy.
-Check 'sidecar text: valid is Ok with State' (ConvertFrom-DumpSidecarText (ConvertTo-Json -InputObject $side -Compress)).Kind 'Ok'
+$parsed = ConvertFrom-DumpSidecarText (ConvertTo-Json -InputObject $side -Compress)
+Check 'sidecar text: valid is Ok' $parsed.Kind 'Ok'
+Check 'sidecar text: valid carries State.Original' (Test-DumpFileStateEqual $parsed.State.Original $orig) True
+Check 'sidecar text: valid carries State.Set' (Test-DumpFileStateEqual $parsed.State.Set $set) True
 Check 'sidecar text: bad JSON is Invalid' (ConvertFrom-DumpSidecarText '{not json').Kind 'Invalid'
 Check 'sidecar text: bad shape is Invalid with a problem' ((ConvertFrom-DumpSidecarText '{"Original":1}').Problem -like 'Original:*') True
 Check 'sidecar text: empty is Invalid' (ConvertFrom-DumpSidecarText '').Kind 'Invalid'

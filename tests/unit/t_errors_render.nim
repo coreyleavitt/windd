@@ -2,7 +2,7 @@
 ## here calls FormatMessageW; the e2e gate checks the real text.
 
 import std/[options, strutils, unittest]
-import windd/[errors, help, inventory]
+import windd/[errors, help, inventory, lockplan]
 
 const lockText = "The process cannot access the file because another process " &
                  "has locked a portion of the file"
@@ -281,3 +281,13 @@ suite "the hints for a device write refused by policy or by the media (s9d)":
     e.hint = hint(e)
     check $e == "writing target disk:2 at offset 0: Access is denied (error 5); " &
                 controlledFolderAccessHint
+
+suite "the lock schedule in help":
+  test "the device paragraph states the attempts and seconds lockplan holds":
+    check ("tried " & $maxAttempts & " times over about " & $(backoffTotalMs div 1000) & " s") in helpText
+
+  test "no help text carries an RFC number the user cannot read":
+    check "RFC-0002" notin helpText
+
+  test "the exit text does not repeat the lock schedule as a literal":
+    check "15 s" notin exitDoc[ecOpen]

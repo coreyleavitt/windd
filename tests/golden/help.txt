@@ -63,7 +63,7 @@ that are the same file are refused unless conv=notrunc, and then only when
 the ranges overlap with the target ahead of the source. A file and one of its
 alternate data streams (f and f:s) are different files.
 
-Device targets (RFC-0002): the disk is probed with no access and refused
+Device targets: the disk is probed with no access and refused
   unless it is cleared: never the disk hosting the system, boot, pagefile,
   dump or booted-VHD volume; a fixed disk only with --allow-fixed; never a
   Storage Spaces or dynamic disk; never one the source, the trace file, the
@@ -98,7 +98,8 @@ Exit codes:
      given); nothing was written
   2  open, permission, sharing, excl or nocreat failure, a failed truncate
      before the copy, a volume that could not be locked or dismounted
-     (one in use is tried for about 15 s, then its holders are named),
+     (one in use is retried, then its holders are named; see Device
+     targets),
      or no memory for the transfer buffers (use a smaller bs= or --transfer-size=)
   3  I/O failure mid-copy; the target is exactly the confirmed prefix
   4  interrupted; the target is exactly the confirmed prefix

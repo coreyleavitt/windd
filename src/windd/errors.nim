@@ -121,7 +121,8 @@ const exitDoc*: array[ExitClass, string] = [
            "     given); nothing was written",
   ecOpen: "open, permission, sharing, excl or nocreat failure, a failed truncate\n" &
           "     before the copy, a volume that could not be locked or dismounted\n" &
-          "     (one in use is tried for about 15 s, then its holders are named),\n" &
+          "     (one in use is retried, then its holders are named; see Device\n" &
+          "     targets),\n" &
           "     or no memory for the transfer buffers (" & allocRemedy & ")",
   ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
   ecStopped: "interrupted; the target is exactly the confirmed prefix",

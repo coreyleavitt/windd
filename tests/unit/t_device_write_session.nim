@@ -54,7 +54,7 @@ const
 
 func foundReport(): HoldersReport =
   ## One holder with one path, one process that could not be inspected.
-  HoldersReport(snapshotOk: true, debugPrivilege: true,
+  HoldersReport(snapshotOk: true,
                 holders: @[Holder(pid: 51000, image: lit("C:\\Program Files\\PowerShell\\7\\pwsh.exe"),
                                   paths: @[printable(heldPath)])],
                 uninspectable: @[Uninspectable(pid: 4, image: lit("System"))],

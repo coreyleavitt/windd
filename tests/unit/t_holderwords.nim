@@ -88,6 +88,10 @@ suite "holdersWords":
     var two = r
     two.stalled = 2
     check holdersWords(lit("E:"), two).endsWith("; 2 handles could not be named in time")
+  test "a walk that ran out of time says the rest was not inspected":
+    let r = HoldersReport(snapshotOk: true, holders: @[holder(1, "a.exe", dev4)], outOfTime: true)
+    check holdersWords(lit("E:"), r) ==
+      "held by: a.exe (1) " & dev4 & "; the walk ran out of time, so more handles may be held"
 
 suite "hostile names":
   const esc = "\x1b]0;pwned\x07\xe2\x80\xae\xc2\x9b"

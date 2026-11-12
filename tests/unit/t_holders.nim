@@ -9,7 +9,7 @@ import windd/[holders, holderwords, openinfo, printable, stop, win32file]
 import ../support/[scratch, teststop]
 
 proc show(label: string; r: HoldersReport) =
-  echo label, ": snapshotOk=", r.snapshotOk, " debugPrivilege=", r.debugPrivilege,
+  echo label, ": snapshotOk=", r.snapshotOk,
        " holders=", r.holders.len, " uninspectable=", r.uninspectable.len, " stalled=", r.stalled,
        " visited=", r.visited, " named=", r.named
   for h in r.holders:
@@ -76,6 +76,15 @@ suite "the walk":
     let r = findHolders([device], noStop(), skipPid = me)
     show("skip", r)
     check not r.holders.anyIt(it.pid == me)
+
+  test "a spent budget ends the walk with outOfTime, having inspected nothing":
+    let r = findHoldersWithin([device], noStop(), skipPid = 0, budgetMs = 0)
+    show("no budget", r)
+    if r.snapshotOk:
+      check r.outOfTime
+      check r.visited == 0
+      check r.holders.len == 0
+    check not findHolders([device], noStop(), skipPid = 0).outOfTime
 
   test "a stop that is already up ends the walk with what it has":
     let st = newTestStop()

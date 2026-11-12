@@ -43,6 +43,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 7: delta c7763de..37ded5c, judged against the surface.
 - Round 8: delta 6bbe511..cfbe91e, judged against the surface.
 - Round 9: delta 0e5558c..d8187f1 (the round-8 fixes, and the strict-mode fix found by host.yml run 43140775891), judged against the surface with host.yml run 43145205499 (d8187f1, all 16 gates pass) as evidence.
+- Round 10: delta f358c58..c358ec0, judged against the surface with the host.yml run at its head as evidence.
 
 ## Round 1 findings (surface at 27a9656)
 
@@ -107,15 +108,15 @@ Four sonnet reviewers, with the elevated run's transcript as evidence. host.yml 
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| Z1 | design, security, correctness | device_guard_e2e.ps1:742-769 | The Restore vector writes a probe Original into HKLM while the live sidecar holds {Original=$dumpBefore, Set=$dumpSet}: a hard kill in that window leaves a value neither side covers, so the next start-up refuses the sidecar and the registry stays at a dead fixture path. Use values the live sidecar covers (Original=$dumpSet, Set=$dumpBefore). | open |
-| Z2 | liveness | HostRun.psm1:185-205; HostRun_selftest.ps1 | No selftest calls the module's I/O functions (Get-DumpDisk, Get-HostedRoles) under its strict mode; the d8187f1 class was found only on elevated hardware. Factor the value-to-letter parse pure and selftest it; add an unelevated smoke call. | open |
-| Z3 | liveness, correctness | device_guard_e2e.ps1:449-455 | RestoreFailed and RemoveFailed, the outcomes that decide whether the recovery record is kept, have no vector. | open |
+| Z1 | design, security, correctness | device_guard_e2e.ps1:742-769 | The Restore vector writes a probe Original into HKLM while the live sidecar holds {Original=$dumpBefore, Set=$dumpSet}: a hard kill in that window leaves a value neither side covers, so the next start-up refuses the sidecar and the registry stays at a dead fixture path. Use values the live sidecar covers (Original=$dumpSet, Set=$dumpBefore). | fixed 0e06ac3: the Restore vector runs {Original=$dumpSet, Set=$dumpBefore} against $dumpBefore, so every value it can leave is one the live sidecar covers; one counted Vector line |
+| Z2 | liveness | HostRun.psm1:185-205; HostRun_selftest.ps1 | No selftest calls the module's I/O functions (Get-DumpDisk, Get-HostedRoles) under its strict mode; the d8187f1 class was found only on elevated hardware. Factor the value-to-letter parse pure and selftest it; add an unelevated smoke call. | fixed 0e06ac3: pure ConvertTo-DumpDriveLetter with ten selftest rows; unelevated smoke rows call Get-DumpDisk and Get-HostedRoles under the module's strict mode |
+| Z3 | liveness, correctness | device_guard_e2e.ps1:449-455 | RestoreFailed and RemoveFailed, the outcomes that decide whether the recovery record is kept, have no vector. | fixed 0e06ac3: Restore-DumpFileFromSidecar takes -Setter; vectors drive RestoreFailed (a throwing and a no-op setter) and RemoveFailed (a Read/Read handle held), each asserting the sidecar kept, no aside, registry unchanged |
 
 ### Low
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| Z4 | security, correctness, liveness, design | device_guard_e2e.ps1 probe vectors and restore | The NotAdminOnly vector writes the host's real value into the Users-readable file (the value is already Users-readable in HKLM, so no disclosure; the comment is wrong); `if ($bad)` reads an empty exception message as success; the held-exclusively reason matches the registry-unreadable words too; probe files left by a kill are cleared only by the next probing run; the Restore vector's gating and the probe helpers' dynamic scope are implicit; no non-String Original is restored by a vector. | open |
+| Z4 | security, correctness, liveness, design | device_guard_e2e.ps1 probe vectors and restore | The NotAdminOnly vector writes the host's real value into the Users-readable file (the value is already Users-readable in HKLM, so no disclosure; the comment is wrong); `if ($bad)` reads an empty exception message as success; the held-exclusively reason matches the registry-unreadable words too; probe files left by a kill are cleared only by the next probing run; the Restore vector's gating and the probe helpers' dynamic scope are implicit; no non-String Original is restored by a vector. | fixed 0e06ac3: the NotAdminOnly vector writes probe states; an explicit failed boolean; a unique held-exclusively reason; stale probe files cleared at initialisation (with a vector); probe helpers take paths and expected state as parameters |
 
 ## Round 8 findings (delta 6bbe511..cfbe91e)
 

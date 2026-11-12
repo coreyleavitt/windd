@@ -123,5 +123,30 @@ Check 'disposition: Invalid goes aside' (Get-DumpSidecarDisposition 'Invalid') '
 Check 'disposition: Ok without a decision throws' $(try { Get-DumpSidecarDisposition 'Ok'; 'no' } catch { 'throws' }) 'throws'
 Check 'disposition: unknown kind throws' $(try { Get-DumpSidecarDisposition 'Bogus'; 'no' } catch { 'throws' }) 'throws'
 
+# The DedicatedDumpFile value-to-drive-letter parse (pure).
+Check 'dump letter: null is none' ($null -eq (ConvertTo-DumpDriveLetter $null)) True
+Check 'dump letter: empty is none' ($null -eq (ConvertTo-DumpDriveLetter '')) True
+Check 'dump letter: E:\x' (ConvertTo-DumpDriveLetter 'E:\x') 'E'
+Check 'dump letter: \??\E:\x' (ConvertTo-DumpDriveLetter '\??\E:\x') 'E'
+Check 'dump letter: \\?\E:\x' (ConvertTo-DumpDriveLetter '\\?\E:\x') 'E'
+Check 'dump letter: lower case letter is kept' (ConvertTo-DumpDriveLetter 'f:\x') 'f'
+Check 'dump letter: a UNC path is none' ($null -eq (ConvertTo-DumpDriveLetter '\\server\share\x')) True
+Check 'dump letter: a %SystemRoot% path is none' ($null -eq (ConvertTo-DumpDriveLetter '%SystemRoot%\x')) True
+Check 'dump letter: a string array is none' ($null -eq (ConvertTo-DumpDriveLetter @('E:\x', 'F:\y'))) True
+Check 'dump letter: a relative path is none' ($null -eq (ConvertTo-DumpDriveLetter 'x\E:')) True
+
+# Smoke: the module's I/O functions run under its strict mode, as the real
+# callers (the elevated scripts) run them. Get-DumpDisk reads a Users-readable
+# key. Get-HostedRoles reads Get-Disk, which may need elevation unelevated: when
+# the host refuses it, that row is reported as skipped, not failed.
+$smoke = try { $null = @(Get-DumpDisk); 'returned' } catch { "threw: $($_.Exception.Message)" }
+Check 'smoke: Get-DumpDisk returns without throwing' $smoke 'returned'
+$smoke = try { $null = @(Get-HostedRoles 0); 'returned' } catch { "threw: $($_.Exception.Message)" }
+if ($smoke -like 'threw:*' -and -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  Write-Host "skip smoke: Get-HostedRoles 0 (unelevated, Get-Disk refused: $smoke)"
+} else {
+  Check 'smoke: Get-HostedRoles 0 returns without throwing' $smoke 'returned'
+}
+
 if ($failures -gt 0) { Write-Host "HOSTRUN-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'HOSTRUN-SELFTEST: PASS'

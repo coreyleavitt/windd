@@ -272,6 +272,9 @@ $crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
 # directory and the file are admin-only before it believes either.
 $dumpSidecarDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'windd-e2e'
 $dumpSidecar = Join-Path $dumpSidecarDir 'windd-guard-e2e-dumpfile.restore.json'
+# The probe vectors' sidecar: a separate path in the same directory, so a kill
+# mid-vector cannot lock or refuse the live one.
+$probeSidecar = Join-Path $dumpSidecarDir 'windd-guard-e2e-probe.json'
 $sidSystem = [Security.Principal.SecurityIdentifier]'S-1-5-18'
 # The owner of the directory and of the file must be SYSTEM or Administrators,
 # never the current user: a non-elevated process of the same user could have
@@ -302,6 +305,17 @@ function Get-AdminOnlyProblem([string] $path, [bool] $isDir) {
   Get-AclProblem (Get-Acl -LiteralPath $path) $isDir
 }
 
+# A probe sidecar path's own files: the path and its `.refused-*` asides.
+function Get-ProbeFile([string] $Path) {
+  @(Get-ChildItem -LiteralPath (Split-Path -Parent $Path) -Filter ((Split-Path -Leaf $Path) + '*') -File -Force -ErrorAction SilentlyContinue)
+}
+function Get-ProbeAsides([string] $Path) {
+  @(Get-ProbeFile $Path | Where-Object { $_.Name -like ((Split-Path -Leaf $Path) + '.refused-*') })
+}
+function Clear-Probe([string] $Path) {
+  Get-ProbeFile $Path | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
 # The sidecar directory, created with its admin-only ACL in the creating call
 # (no window where it inherits ProgramData's), then verified either way: a
 # directory somebody else made first is refused, not repaired.
@@ -323,6 +337,8 @@ function Initialize-DumpSidecarDir {
   # A temp left by a killed write; removed only here, in the verified directory.
   Get-ChildItem -LiteralPath $dumpSidecarDir -Filter '*.part' -File -Force -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
+  # Likewise the probe sidecar and its asides a killed vector left.
+  Clear-Probe $probeSidecar
   $null
 }
 
@@ -416,9 +432,10 @@ function Move-DumpSidecarAside([string] $Path = $dumpSidecar) {
 # of the original while the registry may still hold the Set value, so the next
 # start-up retries, and judges it Refuse and sets it aside if the write did
 # partly land), 'RemoveFailed' (the restore, or the nothing-to-restore decision,
-# stands but the sidecar could not be deleted). Failed is true for all but
+# stands but the sidecar could not be deleted). $Setter writes a state (default
+# Set-DumpFileState; the vectors inject a failing one). Failed is true for all but
 # None/RemovedOnly/Restored; Message says why and where the sidecar is.
-function Restore-DumpFileFromSidecar([string] $Path = $dumpSidecar) {
+function Restore-DumpFileFromSidecar([string] $Path = $dumpSidecar, [scriptblock] $Setter = { param($s) Set-DumpFileState $s }) {
   $out = { param($action, $why, $asidePath, $where)
     [pscustomobject]@{ Action = $action; Failed = [bool] $why; Message = $(if ($why) { "$why; $where" }); AsidePath = $asidePath }
   }
@@ -442,12 +459,13 @@ function Restore-DumpFileFromSidecar([string] $Path = $dumpSidecar) {
     return & $out 'Refused' "sidecar refused, registry left alone ($why)" $a.AsidePath "$($a.Where). Inspect it and delete it by hand"
   }
   if ($decision -eq 'Restore') {
-    $bad = $null
+    $failed = $false
+    $bad = ''
     try {
-      Set-DumpFileState $r.State.Original
-      if (-not (Test-DumpFileStateEqual $r.State.Original (Get-DumpFileState))) { $bad = 'the value read back is not the original' }
-    } catch { $bad = $_.Exception.Message }
-    if ($bad) { return & $out 'RestoreFailed' "the restore failed ($bad); DedicatedDumpFile may still hold the value the killed run set" $null "sidecar left in place at $Path so the next start-up retries. Restore it by hand if that fails" }
+      & $Setter $r.State.Original
+      if (-not (Test-DumpFileStateEqual $r.State.Original (Get-DumpFileState))) { $failed = $true; $bad = 'the value read back is not the original' }
+    } catch { $failed = $true; $bad = $_.Exception.Message }
+    if ($failed) { return & $out 'RestoreFailed' "the restore failed ($bad); DedicatedDumpFile may still hold the value the killed run set" $null "sidecar left in place at $Path so the next start-up retries. Restore it by hand if that fails" }
   }
   try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
   catch {
@@ -515,6 +533,15 @@ $sidecarProblem = Initialize-DumpSidecarDir
 Vector 'dump sidecar: a stale .part is removed when the directory is initialised' `
   (-not $sidecarProblem -and -not (Test-Path -LiteralPath $stalePart)) "problem=$sidecarProblem part still present=$(Test-Path -LiteralPath $stalePart)"
 Remove-Item -LiteralPath $stalePart -Force -ErrorAction SilentlyContinue
+# Likewise a probe sidecar and an aside a killed probe vector left.
+$staleProbe = $probeSidecar
+$staleAside = "$probeSidecar.refused-$([guid]::NewGuid().ToString('N'))"
+Set-Content -LiteralPath $staleProbe -Value 'stale' -Encoding ascii
+Set-Content -LiteralPath $staleAside -Value 'stale' -Encoding ascii
+$sidecarProblem = Initialize-DumpSidecarDir
+Vector 'dump sidecar: a stale probe sidecar and its aside are removed when the directory is initialised' `
+  (-not $sidecarProblem -and @(Get-ProbeFile $probeSidecar).Count -eq 0) "problem=$sidecarProblem left=$((Get-ProbeFile $probeSidecar | ForEach-Object Name) -join ', ')"
+Clear-Probe $probeSidecar
 
 $fVhd = Join-Path $tmp 'f.vhd'
 $aVhd = Join-Path $tmp 'a.vhd'
@@ -661,80 +688,102 @@ try {
 
   # The start-up restore, driven on every run. Every probe vector uses its own
   # sidecar path ($probeSidecar), never the live recovery sidecar, so a kill
-  # mid-vector cannot leave the live one locked or refused. All but the Restore
-  # vector (inside the registry-protected try below) write no registry value: they
-  # use sidecars the current value matches or does not match, or that are never
-  # judged. The restore reports an outcome and counts nothing, so these vectors
-  # are the only PASS/FAIL. Each removes its own sidecar and asides.
-  $probeSidecar = Join-Path $dumpSidecarDir 'windd-guard-e2e-probe.json'
-  function New-ProbeState { [pscustomobject]@{ Existed = $true; Kind = 'String'; Value = ($fv.Root + "windd-probe-$([guid]::NewGuid().ToString('N')).dmp") } }
-  function Clear-Probe {
-    Get-ChildItem -LiteralPath $dumpSidecarDir -Filter 'windd-guard-e2e-probe.json*' -File -Force -ErrorAction SilentlyContinue |
-      Remove-Item -Force -ErrorAction SilentlyContinue
-  }
-  function Get-ProbeAsides { @(Get-ChildItem -LiteralPath $dumpSidecarDir -Filter 'windd-guard-e2e-probe.json.refused-*' -File -Force -ErrorAction SilentlyContinue) }
-  function Invoke-ProbeVector([string] $name, [scriptblock] $body) {
-    try { Clear-Probe; & $body }
+  # mid-vector cannot leave the live one locked or refused (a stale probe file is
+  # cleared by Initialize-DumpSidecarDir). All but the Restore vector (inside the
+  # registry-protected try below) write no registry value: they use sidecars the
+  # current value matches or does not match, or that are never judged. The restore
+  # reports an outcome and counts nothing, so these vectors are the only
+  # PASS/FAIL. Each removes its own sidecar and asides.
+  function New-ProbeState([string] $Root) { [pscustomobject]@{ Existed = $true; Kind = 'String'; Value = ($Root + "windd-probe-$([guid]::NewGuid().ToString('N')).dmp") } }
+  function Invoke-ProbeVector([string] $name, [string] $Path, [scriptblock] $body) {
+    try { Clear-Probe $Path; & $body }
     catch { Vector $name $false "threw: $($_.Exception.Message)" }
-    finally { Clear-Probe }
+    finally { Clear-Probe $Path }
   }
   # An outcome that refused: failed, the sidecar renamed aside (one aside, the
-  # probe path gone) or left in place, the registry unchanged, and the reason.
-  function Test-ProbeRefusal($o, [string] $reason, [bool] $aside) {
-    $asides = @(Get-ProbeAsides)
-    $placeOk = if ($aside) { [bool] $o.AsidePath -and $asides.Count -eq 1 -and -not (Test-SidecarPresent $probeSidecar) }
-               else { -not $o.AsidePath -and $asides.Count -eq 0 -and (Test-SidecarPresent $probeSidecar) }
-    $o.Action -eq 'Refused' -and $o.Failed -and $placeOk -and $o.Message -like "*$reason*" -and (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))
+  # probe path gone) or left in place, the registry unchanged ($Expected), and
+  # the reason.
+  function Test-ProbeRefusal($o, [string] $reason, [bool] $aside, [string] $Path, $Expected) {
+    $asides = @(Get-ProbeAsides $Path)
+    $placeOk = if ($aside) { [bool] $o.AsidePath -and $asides.Count -eq 1 -and -not (Test-SidecarPresent $Path) }
+               else { -not $o.AsidePath -and $asides.Count -eq 0 -and (Test-SidecarPresent $Path) }
+    $o.Action -eq 'Refused' -and $o.Failed -and $placeOk -and $o.Message -like "*$reason*" -and (Test-DumpFileStateEqual $Expected (Get-DumpFileState))
+  }
+  # RestoreFailed: the sidecar's Set is the current value (so the decision is
+  # Restore) and its Original a probe; the injected setter throws or writes
+  # nothing. The sidecar must be kept in place, with no aside, registry unchanged.
+  function Test-RestoreFailedProbe([string] $nm, [scriptblock] $setter, [string] $Path, $Expected, [string] $Root) {
+    Invoke-ProbeVector $nm $Path {
+      Write-DumpSidecar ([pscustomobject]@{ Original = (New-ProbeState $Root); Set = $Expected }) $Path
+      $o = Restore-DumpFileFromSidecar $Path -Setter $setter
+      Vector $nm ($o.Action -eq 'RestoreFailed' -and $o.Failed -and (Test-SidecarPresent $Path) -and -not $o.AsidePath -and @(Get-ProbeAsides $Path).Count -eq 0 -and (Test-DumpFileStateEqual $Expected (Get-DumpFileState))) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+    }
   }
   # The fixture root decides the probe paths; a bad one (e.g. no drive letter)
   # would make every Original/Set probe Invalid, so it is named up front.
-  $probeShape = Test-DumpFileState (New-ProbeState)
+  $probeShape = Test-DumpFileState (New-ProbeState $fv.Root)
   Vector 'dump start-up restore: the probe fixture state passes the sidecar shape check' (-not $probeShape) "fixture root '$($fv.Root)': $probeShape"
   $probesOk = -not $probeShape
   if ($probesOk) {
     $nm = 'dump start-up restore: a sidecar whose Original is the current value is removed, nothing restored or refused'
-    Invoke-ProbeVector $nm {
-      Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState) }) $probeSidecar
+    Invoke-ProbeVector $nm $probeSidecar {
+      Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState $fv.Root) }) $probeSidecar
       $o = Restore-DumpFileFromSidecar $probeSidecar
-      Vector $nm ($o.Action -eq 'RemovedOnly' -and -not $o.Failed -and -not (Test-SidecarPresent $probeSidecar) -and @(Get-ProbeAsides).Count -eq 0 -and (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))) "outcome=$($o.Action) failed=$($o.Failed) message=$($o.Message)"
+      Vector $nm ($o.Action -eq 'RemovedOnly' -and -not $o.Failed -and -not (Test-SidecarPresent $probeSidecar) -and @(Get-ProbeAsides $probeSidecar).Count -eq 0 -and (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))) "outcome=$($o.Action) failed=$($o.Failed) message=$($o.Message)"
     }
     $nm = 'dump start-up restore: a sidecar matching neither the current value is refused (changed since), renamed aside, registry unchanged'
-    Invoke-ProbeVector $nm {
-      Write-DumpSidecar ([pscustomobject]@{ Original = (New-ProbeState); Set = (New-ProbeState) }) $probeSidecar
+    Invoke-ProbeVector $nm $probeSidecar {
+      Write-DumpSidecar ([pscustomobject]@{ Original = (New-ProbeState $fv.Root); Set = (New-ProbeState $fv.Root) }) $probeSidecar
       $o = Restore-DumpFileFromSidecar $probeSidecar
-      Vector $nm (Test-ProbeRefusal $o 'neither the original nor the value the run set' $true) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+      Vector $nm (Test-ProbeRefusal $o 'neither the original nor the value the run set' $true $probeSidecar $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
     $nm = 'dump start-up restore: a sidecar that is not JSON is refused (not valid JSON), renamed aside, registry unchanged'
-    Invoke-ProbeVector $nm {
+    Invoke-ProbeVector $nm $probeSidecar {
       Write-DumpSidecarText 'this is not json' $probeSidecar
       $o = Restore-DumpFileFromSidecar $probeSidecar
-      Vector $nm (Test-ProbeRefusal $o 'not valid JSON' $true) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+      Vector $nm (Test-ProbeRefusal $o 'not valid JSON' $true $probeSidecar $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
     $nm = 'dump start-up restore: a sidecar of the wrong shape is refused (names the bad field), renamed aside, registry unchanged'
-    Invoke-ProbeVector $nm {
+    Invoke-ProbeVector $nm $probeSidecar {
       Write-DumpSidecarText '{"Original":1,"Set":2}' $probeSidecar
       $o = Restore-DumpFileFromSidecar $probeSidecar
-      Vector $nm (Test-ProbeRefusal $o 'Original:' $true) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+      Vector $nm (Test-ProbeRefusal $o 'Original:' $true $probeSidecar $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
     $nm = 'dump start-up restore: a sidecar whose DACL grants a non-admin is refused (not admin-only), renamed aside, registry unchanged'
-    Invoke-ProbeVector $nm {
-      Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState) }) $probeSidecar
-      # Inside the admin-only directory, on a file holding only probe values: the
-      # extra allow rule is for BUILTIN\Users and reaches nobody else.
+    Invoke-ProbeVector $nm $probeSidecar {
+      # Probe states only: the file is made Users-readable below, so it holds
+      # nothing of the host's (the Original is a probe, not $dumpBefore).
+      Write-DumpSidecar ([pscustomobject]@{ Original = (New-ProbeState $fv.Root); Set = (New-ProbeState $fv.Root) }) $probeSidecar
+      # Inside the admin-only directory: the extra allow rule is for BUILTIN\Users
+      # and reaches nobody else.
       $fi = [IO.FileInfo]$probeSidecar
       $acl = [IO.FileSystemAclExtensions]::GetAccessControl($fi, [Security.AccessControl.AccessControlSections]::Access)
       $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.SecurityIdentifier]'S-1-5-32-545', 'Read', 'Allow')))
       [IO.FileSystemAclExtensions]::SetAccessControl($fi, $acl)
       $o = Restore-DumpFileFromSidecar $probeSidecar
-      Vector $nm (Test-ProbeRefusal $o 'the file is not admin-only' $true) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+      Vector $nm (Test-ProbeRefusal $o 'the file is not admin-only' $true $probeSidecar $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
     $nm = 'dump start-up restore: a sidecar that cannot be opened (held exclusively) is refused in place, not renamed, registry unchanged'
-    Invoke-ProbeVector $nm {
-      Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState) }) $probeSidecar
+    Invoke-ProbeVector $nm $probeSidecar {
+      Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState $fv.Root) }) $probeSidecar
       $held = New-Object IO.FileStream($probeSidecar, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
       try { $o = Restore-DumpFileFromSidecar $probeSidecar } finally { $held.Dispose() }
-      Vector $nm (Test-ProbeRefusal $o 'could not be read' $false) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+      # 'it could not be read' is the file read's wording; the registry read's is
+      # 'the registry could not be read'.
+      Vector $nm (Test-ProbeRefusal $o 'it could not be read' $false $probeSidecar $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
+    $nm = 'dump start-up restore: a sidecar that cannot be deleted is RemoveFailed, kept in place, not renamed, registry unchanged'
+    Invoke-ProbeVector $nm $probeSidecar {
+      # Original is the current value, so the decision is RemoveOnly and the only
+      # step left is the delete. A Read/Read handle lets the restore's own read
+      # open it (FileShare.Read) but blocks the delete (no FileShare.Delete).
+      Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState $fv.Root) }) $probeSidecar
+      $held = New-Object IO.FileStream($probeSidecar, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+      try { $o = Restore-DumpFileFromSidecar $probeSidecar } finally { $held.Dispose() }
+      Vector $nm ($o.Action -eq 'RemoveFailed' -and $o.Failed -and (Test-SidecarPresent $probeSidecar) -and -not $o.AsidePath -and @(Get-ProbeAsides $probeSidecar).Count -eq 0 -and (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
+    }
+    Test-RestoreFailedProbe 'dump start-up restore: a restore whose write throws is RestoreFailed, sidecar kept in place, registry unchanged' { param($s) throw 'injected write failure' } $probeSidecar $dumpBefore $fv.Root
+    Test-RestoreFailedProbe 'dump start-up restore: a restore whose write does not read back is RestoreFailed, sidecar kept in place, registry unchanged' { param($s) } $probeSidecar $dumpBefore $fv.Root
   }
 
   # The state this run writes; the sidecar records it beside the original so a
@@ -749,27 +798,30 @@ try {
     $rb = Read-DumpSidecarChecked
     $rbOk = $rb.Kind -eq 'Ok' -and (Test-DumpFileStateEqual $rb.State.Original $dumpBefore) -and (Test-DumpFileStateEqual $rb.State.Set $dumpSet)
     Vector 'dump: the sidecar reads back (admin-only, valid shape) as the original and the set value' $rbOk "kind=$($rb.Kind) problem=$($rb.Problem) wrote=$(ConvertTo-Json -InputObject ([pscustomobject]@{ Original = $dumpBefore; Set = $dumpSet }) -Compress)"
-    if ($rbOk -and $probesOk) {
-      # The Restore branch, for real. The registry holds $dumpBefore, so a sidecar
-      # whose Set is $dumpBefore and whose Original is a probe makes the restore
-      # write the probe. This writes HKLM: the flag is set before the call, so the
-      # finally puts $dumpBefore back on any failure.
-      $nm = 'dump start-up restore: a sidecar whose Set is the current value is restored (the Original written and read back), sidecar gone'
-      $dumpRegChanged = $true
-      $probeOrig = New-ProbeState
-      try {
-        Clear-Probe
-        Write-DumpSidecar ([pscustomobject]@{ Original = $probeOrig; Set = $dumpBefore }) $probeSidecar
-        $o = Restore-DumpFileFromSidecar $probeSidecar
-        $now = Get-DumpFileState
-        Vector $nm ($o.Action -eq 'Restored' -and -not $o.Failed -and -not (Test-SidecarPresent $probeSidecar) -and @(Get-ProbeAsides).Count -eq 0 -and (Test-DumpFileStateEqual $probeOrig $now)) "outcome=$($o.Action) failed=$($o.Failed) message=$($o.Message) registry=$(ConvertTo-Json -InputObject $now -Compress)"
-      } catch { Vector $nm $false "threw: $($_.Exception.Message)" }
-      finally { Clear-Probe }
-      Set-DumpFileState $dumpBefore
-    }
     if ($rbOk) {
-      # Set before the write: a write that throws part-way may still have changed it.
+      # Set before any registry write: a write that throws part-way may still have
+      # changed it. Every value the next vector can leave in HKLM is one the live
+      # sidecar covers ($dumpBefore, its Original, or $dumpSet, its Set), so a
+      # kill anywhere in it is restored or cleared at the next start-up; the
+      # finally below covers an exception, not a kill.
       $dumpRegChanged = $true
+      if ($probesOk) {
+        # The Restore branch, for real. The registry holds $dumpBefore, so a probe
+        # sidecar {Original = $dumpSet, Set = $dumpBefore} makes the restore write
+        # $dumpSet; the registry is then returned to $dumpBefore. One counted line.
+        $nm = 'dump start-up restore: a sidecar whose Set is the current value is restored (the Original written and read back), sidecar gone'
+        $o = $null; $now = $null; $problem = $null
+        try {
+          Clear-Probe $probeSidecar
+          Write-DumpSidecar ([pscustomobject]@{ Original = $dumpSet; Set = $dumpBefore }) $probeSidecar
+          $o = Restore-DumpFileFromSidecar $probeSidecar
+          $now = Get-DumpFileState
+          Set-DumpFileState $dumpBefore
+        } catch { $problem = "threw: $($_.Exception.Message)" }
+        finally { Clear-Probe $probeSidecar }
+        $restoredOk = $null -ne $o -and $o.Action -eq 'Restored' -and -not $o.Failed -and $null -ne $now -and (Test-DumpFileStateEqual $dumpSet $now)
+        Vector $nm ($restoredOk -and -not $problem -and -not (Test-SidecarPresent $probeSidecar) -and @(Get-ProbeAsides $probeSidecar).Count -eq 0) "outcome=$(if ($o) { $o.Action } else { 'none' }) failed=$(if ($o) { $o.Failed } else { 'n/a' }) message=$(if ($o) { $o.Message }) problem=$problem registry=$(ConvertTo-Json -InputObject $now -Compress)"
+      }
       Set-DumpFileState $dumpSet
       $fRoles = @(Get-HostedRoles $nf)
       Vector "dump: Get-HostedRoles reads dump for disk $nf from DedicatedDumpFile" ($fRoles -contains 'dump') "roles=$($fRoles -join ', ')"

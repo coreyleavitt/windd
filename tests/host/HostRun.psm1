@@ -182,14 +182,25 @@ function Wait-FixtureVolume([int] $Number) {
 # CrashControl DedicatedDumpFile, read as win32system.nim dumpVolume reads it (an
 # absent or empty value is none; the path's volume is its drive letter's).
 # host is not derived: a runner is not booted from a VHD.
+#
+# ConvertTo-DumpDriveLetter is the pure parse: the drive letter a value names, or
+# $null for an absent or empty value, a non-string (an array), a UNC path or a
+# %VAR% path. The shapes are X:\..., \??\X:\... and \\?\X:\... .
+function ConvertTo-DumpDriveLetter($Value) {
+  if ($Value -isnot [string] -or $Value -eq '') { return $null }
+  if ($Value -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') { return $Matches.l }
+  $null
+}
+
 function Get-DumpDisk {
   # RegistryKey.GetValue answers $null for an absent value (expanded, as
   # Get-ItemProperty reads it); a property read on Get-ItemProperty's $null
   # throws under this module's strict mode.
   $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -ErrorAction SilentlyContinue
   $v = if ($key) { $key.GetValue('DedicatedDumpFile') } else { $null }
-  if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
-    Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
+  $letter = ConvertTo-DumpDriveLetter $v
+  if ($letter) {
+    Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
   }
 }
 
@@ -324,6 +335,6 @@ function Get-DumpSidecarDisposition([string] $kind, [string] $decision = '') {
 
 Export-ModuleMember -Function Initialize-HostRun, New-TracePath, Complete-Run, Invoke-Windd, Format-ProcessArg,
   Get-Field, Get-TraceLine, Get-Hash, Read-PhysicalDisk, Set-FixtureWritable, Wait-FixtureVolume,
-  Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss,
+  ConvertTo-DumpDriveLetter, Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss,
   Test-DumpFileStateEqual, Test-DumpFileState, Test-DumpFileSidecar, Get-DumpRestoreDecision,
   ConvertFrom-DumpSidecarText, Get-DumpSidecarDisposition

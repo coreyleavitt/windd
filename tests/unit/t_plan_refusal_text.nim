@@ -89,7 +89,7 @@ proc early(r: PlanRequest; srcLength: Extent; srcUnit, dstUnit: Unit;
   let spanned = spanOf(r, srcLength, srcUnit, dstUnit)
   if spanned.isNone: return ok()
   let span = spanned.get
-  fits(span.dstOff, span.len, span.unit, capacity)
+  fits(span, capacity)
 
 suite "the pre-prompt size rule is the planner's own":
   let text = spelled("in.bin", "disk:3")

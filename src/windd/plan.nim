@@ -236,13 +236,13 @@ func spanOf*(r: PlanRequest; srcLength: Extent; srcUnit, dstUnit: Unit): Option[
   some(CopySpan(dstOff: r.dstOff, len: min(len, maxCopyBytes),
                 unit: max(srcUnit, dstUnit), srcEnd: capped.roundedUp(srcUnit)))
 
-func fits*(dstOff: Pos[rDst]; len: int64; unit: Unit; capacity: Extent): Result[void, Refusal] =
+func fits*(span: CopySpan; capacity: Extent): Result[void, Refusal] =
   ## The one size rule (RFC-0002 "Write"): a target that cannot grow must hold the
   ## whole write, to the end of its last unit. `plan` applies it to a target that
   ## cannot grow; the confirmation asks it before the prompt with only what the
   ## clearance knows of the target. A target of unknown length is not refused here.
-  if len <= 0 or capacity.kind != bkBytes: return ok()
-  let need = int64(ceilTo(dstOff + len, unit))
+  if span.len <= 0 or capacity.kind != bkBytes: return ok()
+  let need = int64(ceilTo(span.dstOff + span.len, span.unit))
   if need > capacity.heldBytes:
     return err(targetTooSmall(capacity.heldBytes, need))
   ok()
@@ -263,7 +263,13 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   if cWrite notin dst.caps:
     return err(aboutSide(Why(kind: wCannotWrite), rDst))
 
-  let unit = max(src.geo.unit, dst.geo.unit)
+  let spanned = spanOf(r, src.geo.length, src.geo.unit, dst.geo.unit)
+  # No endpoint opens with an open source length yet: stdin is RFC-0006's.
+  if spanned.isNone: return err(refusal(wNoLength))
+  let span = spanned.get
+  let unit = span.unit
+  let len = span.len
+
   let requested = int(r.transferSize)
   # A source window is one read: with differing shifts it is up to one unit
   # longer than the target window, so the window shrinks to leave that room.
@@ -274,12 +280,6 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   if not cap.admits(unit):
     return err(refusal(wTransferTooSmall))
   let transfer = cap.clampedTo(roundedUp(requested, unit), unit)
-
-  let spanned = spanOf(r, src.geo.length, src.geo.unit, dst.geo.unit)
-  # No endpoint opens with an open source length yet: stdin is RFC-0006's.
-  if spanned.isNone: return err(refusal(wNoLength))
-  let span = spanned.get
-  let len = span.len
 
   # Same file and overlap (RFC-0001 "Same file and overlap"): identity, not
   # spelling, decides; a device or nul is never the same file.
@@ -294,7 +294,7 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   # tail of the last unit keeps the target's old bytes, so it plans as eofKeep.
   let growable = cResize in dst.caps
   if not growable:
-    let room = fits(span.dstOff, span.len, span.unit, dst.geo.length)
+    let room = fits(span, dst.geo.length)
     if room.isErr: return err(room.error)
 
   var p = CopyPlan(srcOff: r.srcOff, dstOff: r.dstOff, len: len,

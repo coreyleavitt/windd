@@ -41,6 +41,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 5 fixes: V4/V5 a051168, V1/V2/V3/V6 d660da3. Main c7d1737 is CERTIFIED (15.3 min, WINDD_TEST_TIMEOUT_SEC=900).
 - Round 6: delta 43543a7..c7d1737, judged against the surface.
 - Round 7: delta c7763de..37ded5c, judged against the surface.
+- Round 8: delta 6bbe511..cfbe91e, judged against the surface.
 
 ## Round 1 findings (surface at 27a9656)
 
@@ -105,8 +106,8 @@ Four sonnet reviewers. No Critical or High. Security found no Medium: every inpu
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| X1 | design, liveness | device_guard_e2e.ps1:380-387, 413-440 | Restore-DumpFileFromSidecar parses and validates the sidecar on its own path, separate from the read-back Read-DumpSidecarState, and runs only after a killed run: its Unreadable/NotAdminOnly arms, decision call and Restore/RemoveOnly/Refuse branches are dark on every run. One typed read (Ok/NotAdminOnly/Unreadable/Invalid plus State) shared by both, with the disposition policy pure and selftested; a vector drives the start-up restore every run (RemoveOnly, and a Refuse variant). | open |
-| X2 | design | device_guard_e2e.ps1:631-645 | The value recorded as Set and the value written to the registry take different paths (Set-ItemProperty by hand); the restore decision depends on them agreeing. Apply with Set-DumpFileState $dumpSet. | open |
+| X1 | design, liveness | device_guard_e2e.ps1:380-387, 413-440 | Restore-DumpFileFromSidecar parses and validates the sidecar on its own path, separate from the read-back Read-DumpSidecarState, and runs only after a killed run: its Unreadable/NotAdminOnly arms, decision call and Restore/RemoveOnly/Refuse branches are dark on every run. One typed read (Ok/NotAdminOnly/Unreadable/Invalid plus State) shared by both, with the disposition policy pure and selftested; a vector drives the start-up restore every run (RemoveOnly, and a Refuse variant). | fixed 7d74073: one typed read (Read-DumpSidecarChecked: Ok/NotAdminOnly/Unreadable/Invalid plus State) for the read-back and the restore; pure ConvertFrom-DumpSidecarText and Get-DumpSidecarDisposition in HostRun.psm1, selftested; the restore returns an outcome and the caller counts once; two vectors drive it every run (RemovedOnly, Refused). Elevated path unrun |
+| X2 | design | device_guard_e2e.ps1:631-645 | The value recorded as Set and the value written to the registry take different paths (Set-ItemProperty by hand); the restore decision depends on them agreeing. Apply with Set-DumpFileState $dumpSet. | fixed 7d74073: the set value is applied with Set-DumpFileState $dumpSet |
 
 ### Low
 
@@ -114,7 +115,7 @@ Four sonnet reviewers. No Critical or High. Security found no Medium: every inpu
 |---|---|---|---|---|
 | X3 | design, liveness | guard.nim:202-231, 301-304, 86-92 | guard expresses probe = none by copying the row to blank its pin; narrowed is a pass-through to mintVolume, which rebuilds a set guard already built. | open |
 | X4 | liveness, design | HostRun_selftest.ps1:71-90; HostRun.psm1:283; device_guard_e2e.ps1:639-642 | The decision table misses Original absent with a third current, non-String kinds, and Original == Set; Test-DumpFileState exported for the module only; a host DedicatedDumpFile outside the accepted shapes fails the read-back without saying so. | open |
-| X5 | correctness, security | device_guard_e2e.ps1:668-679, Restore branch | A failed Write-DumpSidecar leaves no sidecar, and the finally's -ErrorAction Stop delete counts a second, misleading failure; a failed delete after a real restore prints "registry left alone"; the finally rewrites HKLM when the run never touched it. | open |
+| X5 | correctness, security | device_guard_e2e.ps1:668-679, Restore branch | A failed Write-DumpSidecar leaves no sidecar, and the finally's -ErrorAction Stop delete counts a second, misleading failure; a failed delete after a real restore prints "registry left alone"; the finally rewrites HKLM when the run never touched it. | fixed 7d74073: the finally deletes the sidecar only if present, restores the registry only when the run changed it ($dumpRegChanged), and words a failed delete after a restore truthfully |
 
 ## Round 6 findings (delta 43543a7..c7d1737)
 

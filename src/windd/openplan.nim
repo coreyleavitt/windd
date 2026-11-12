@@ -9,7 +9,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, guard, identity, inventory, openinfo, plan, probetypes, refusal, win32types
+import errors, guard, identity, openinfo, plan, probetypes, refusal, win32types
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -115,16 +115,6 @@ func sourcePlan*(): OpenPlan =
            createDisposition: OPEN_EXISTING, flags: baseFlags)
 
 type
-  WriteTarget* = object
-    ## What a confirmation was for, as its clearance's kind says: the disk by
-    ## number, and for a volume also its GUID path (`\?\Volume{G}\`, RFC-0002
-    ## s13a): the write opens that volume, on `disk`, and locks it on the handle
-    ## it writes through.
-    disk*: int
-    case kind*: TargetKind
-    of tkDisk: discard
-    of tkVolume: guidPath*: string
-
   DevicePlanFields = object
     plan: OpenPlan
 
@@ -135,7 +125,7 @@ type
 
   WritePlanFields = object
     plan: OpenPlan
-    target: WriteTarget
+    target: ClearanceTarget
 
   WritePlanBody = distinct WritePlanFields
 
@@ -159,9 +149,10 @@ func plan*(d: DevicePlan): lent OpenPlan = DevicePlanFields(d.body).plan
 
 func plan*(w: DeviceWritePlan): lent OpenPlan = WritePlanFields(w.body).plan
 
-func target*(w: DeviceWritePlan): WriteTarget =
-  ## The disk the confirmation was for and, for a volume, its GUID path. Bind it
-  ## to a local and `case` on its kind.
+func target*(w: DeviceWritePlan): ClearanceTarget =
+  ## What the confirmation was for: its clearance's own target (the disk, and
+  ## for a volume its member, whose GUID path the write opens). Bind it to a
+  ## local and `case` on its kind.
   WritePlanFields(w.body).target
 
 func devicePlan*(): DevicePlan =
@@ -176,7 +167,7 @@ func device*(w: DeviceWritePlan): DevicePlan =
   ## The write plan as the open plan win32device takes.
   DevicePlan(body: DevicePlanBody(DevicePlanFields(plan: plan(w))))
 
-func mintWritePlan(plan: OpenPlan; target: WriteTarget): DeviceWritePlan =
+func mintWritePlan(plan: OpenPlan; target: ClearanceTarget): DeviceWritePlan =
   ## The one constructor of a write plan; private. The rules.list init row's
   ## positive control.
   DeviceWritePlan(body: WritePlanBody(WritePlanFields(plan: plan, target: target)))
@@ -196,17 +187,13 @@ func deviceWritePlan*(c: Confirmed; writeThrough = false): DeviceWritePlan =
   ## letter the user typed, which can move. No write-through is forced;
   ## `writeThrough` is the user's oflag=sync, which the caller that read the
   ## flags passes in.
-  let c0 = c.clearance
-  let ct = c0.target
-  let target = case ct.kind
-    of tkVolume: WriteTarget(disk: c0.disk.number, kind: tkVolume, guidPath: ct.member.guidPath)
-    of tkDisk: WriteTarget(disk: c0.disk.number, kind: tkDisk)
+  let ct = c.clearance.target
   let share = case ct.kind
     of tkVolume: FILE_SHARE_READ or FILE_SHARE_WRITE
     of tkDisk: FILE_SHARE_READ
   mintWritePlan(OpenPlan(role: rDst, access: GENERIC_READ or GENERIC_WRITE,
                          share: share, createDisposition: OPEN_EXISTING,
-                         flags: baseFlags, writeThrough: writeThrough), target)
+                         flags: baseFlags, writeThrough: writeThrough), ct)
 
 func probePlan*(role: Role): OpenPlan =
   ## The classifying open: no access, so it cannot write; backup semantics, so a

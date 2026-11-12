@@ -31,6 +31,9 @@ type
     ## What a clearance is for, as a case value consumers `case` on: the whole
     ## disk (every volume on it is locked), or one volume of it (RFC-0002 s13a).
     ## Built by the private constructors below; a copy is a plain value.
+    disk*: int
+      ## The disk's number, for both kinds: the write opens that disk, or the
+      ## volume's disk.
     case kind*: TargetKind
     of tkDisk: discard
     of tkVolume:
@@ -75,14 +78,14 @@ func mintDisk(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet): Clearance =
   ## The constructor of a disk clearance; private. The rules.list init row's
   ## positive control.
   Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes,
-                                        target: ClearanceTarget(kind: tkDisk))))
+                                        target: ClearanceTarget(disk: disk.number, kind: tkDisk))))
 
 func mintVolume(disk: DiskInfo; pin: DiskPin; member: VolumeMember; extent: VolumePin): Clearance =
   ## The constructor of a volume clearance; private. Its volume set is the one
   ## member (RFC-0002 s13a).
   Clearance(body: Cleared(ClearanceBody(
     disk: disk, pin: pin, volumes: VolumeSet(disk: disk.number, members: @[member]),
-    target: ClearanceTarget(kind: tkVolume, member: member, extent: extent))))
+    target: ClearanceTarget(disk: disk.number, kind: tkVolume, member: member, extent: extent))))
 
 func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
 func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
@@ -286,6 +289,21 @@ func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
   refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread, unread: Unread(kind: ukVolume,
     item: "the volume the target names is not among the disk's volumes"))))
 
+func clearedFor*(c: Clearance; kind: TargetKind; extent: Option[VolumePin]
+                 ): Result[Clearance, Refusal] =
+  ## The whole-disk clearance `c` as the route's kind asks for it: itself for a
+  ## disk, narrowed to the volume at `extent` for a volume. A volume with no
+  ## extent is refused as unread, never given the disk's clearance (`targetRow`
+  ## has already made that row unread, so this is the net behind it).
+  case kind
+  of tkDisk: ok(c)
+  of tkVolume:
+    if extent.isNone:
+      return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
+                                                          unread: Unread(kind: ukVolume,
+                                                            item: "the probe read no volume extent"))))
+    narrowed(c, extent.get)
+
 func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
                   src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind: TargetKind
                   ): Result[Clearance, Refusal] =
@@ -297,14 +315,8 @@ func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArra
   ## clearance is minted; it is refused as unread.
   let cleared = guard(targetRow(probed, disks, kind), unmapped, probed.pin.get(DiskPin()), src, sys,
                       flags)
-  # A volume probe with no extent has an unread row, which `guard` has refused.
-  let gt = guardTargetOf(probed, kind)
-  if gt.isNone or cleared.isErr: return cleared
-  let c = cleared.get
-  let t = gt.get
-  case t.kind
-  of tkDisk: ok(c)
-  of tkVolume: narrowed(c, t.extent)
+  if cleared.isErr: return cleared
+  clearedFor(cleared.get, kind, probed.extent)
 
 # ---- confirmation (RFC-0002 s5) -------------------------------------------------
 
@@ -353,8 +365,7 @@ func targetWords*(c: Clearance): string =
   case t.kind
   of tkVolume:
     let m = t.member
-    "volume " & (if m.letter.isSome: m.letter.get & ":" else: m.guidPath) & " on disk " &
-      $c.disk.number
+    "volume " & memberWord(m) & " on disk " & $c.disk.number
   of tkDisk: "disk " & $c.disk.number
 
 func promptText*(c: Clearance; width: int): string =

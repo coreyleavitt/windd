@@ -100,20 +100,20 @@ Four sonnet reviewers. No Critical or High; the correctness lens found no real r
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| U1 | design | guard.nim:264-266, 292-319 clearedFor | The volume-without-extent case is checked twice with two wordings; clearedFor is exported for one test. Pass the GuardTarget case value (non-optional extent) into narrowing so the net cannot be written. | open |
-| U2 | design, security | printable.nim, refusal.nim:97 Unread.item, inventory.nim:184-196 volumeSpelling, memberWord/imageWord | T5 holds only the record fields: `Printable(raw)` is a public conversion, Unread.item is string fed `$t.problem`, the sinks return string, volumeSpelling's GUID branch is unsanitised. | open |
-| U3 | design, correctness | guard.nim:34-36, 78-88; cli.nim:336; devicewrite.nim:287, 307, 372 | The disk number is held three times in one Clearance (body disk, target.disk, volumes.disk); consumers pick arbitrarily. | open |
-| U4 | liveness | plan.nim:266-270 | T2's wNoLength-before-wTransferTooSmall order has no test. | open |
-| U5 | liveness, security | device_guard_e2e.ps1:569-586, 389-411 | The in-run restore re-reads the sidecar and can refuse it (owner policy, a legitimate value outside the shape, truncation), leaving DedicatedDumpFile on the test path while the run continues. Restore from the in-memory value; stop on a refusal. | open |
+| U1 | design | guard.nim:264-266, 292-319 clearedFor | The volume-without-extent case is checked twice with two wordings; clearedFor is exported for one test. Pass the GuardTarget case value (non-optional extent) into narrowing so the net cannot be written. | fixed 82b40f4: guardTarget computes guardTargetOf once; one refusal wording; narrowing takes the GuardTarget case value; clearedFor removed, its test goes through guardTarget |
+| U2 | design, security | printable.nim, refusal.nim:97 Unread.item, inventory.nim:184-196 volumeSpelling, memberWord/imageWord | T5 holds only the record fields: `Printable(raw)` is a public conversion, Unread.item is string fed `$t.problem`, the sinks return string, volumeSpelling's GUID branch is unsanitised. | fixed 76d70ce: Printable is an object with a private field (printable, printables, lit only); Unread.item, memberWord, volumeSpelling, imageWord are Printable; the GUID branch is sanitised; not-compiles test has a positive control per negative. Follow-up: inventory, refusal and holderwords re-export printable so `$` never falls back to the object default |
+| U3 | design, correctness | guard.nim:34-36, 78-88; cli.nim:336; devicewrite.nim:287, 307, 372 | The disk number is held three times in one Clearance (body disk, target.disk, volumes.disk); consumers pick arbitrarily. | fixed 82b40f4: one stored copy (private diskNo) read through diskNumber accessors by every consumer; the constructors set the other records from the same value |
+| U4 | liveness | plan.nim:266-270 | T2's wNoLength-before-wTransferTooSmall order has no test. | fixed 82b40f4: t_plan_edges pins wNoLength before wTransferTooSmall |
+| U5 | liveness, security | device_guard_e2e.ps1:569-586, 389-411 | The in-run restore re-reads the sidecar and can refuse it (owner policy, a legitimate value outside the shape, truncation), leaving DedicatedDumpFile on the test path while the run continues. Restore from the in-memory value; stop on a refusal. | fixed 452bac8: the in-run restore uses the in-memory value, verifies it, stops the run on failure; the start-up validator accepts \??\, UNC and %VAR% forms. Unrun: needs an elevated host |
 
 ### Low
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| U6 | security, liveness | device_guard_e2e.ps1:309, 414-419, 571, 285 | Create swallows its error; $env:ProgramData from the requester; an exit leaks $tmp; the sidecar is not written atomically; the owner check could accept the elevated user. | open |
-| U7 | security, correctness | printable.nim:25 | U+0890-0891 and U+FFFE/FFFF missing; U+1D159 is not Default_Ignorable; variation selectors (U+FE0F after emoji) now print as `?`. | open |
-| U8 | design, liveness | HostRun.psm1:204-221, list_e2e.ps1:308 | Write-PreconditionMiss detached Get-PromptToken's header, has no selftest, and leaves counting to callers. | open |
-| U9 | design, liveness | printable.nim:112-118, t_inventory_render.nim:549-554, openplan.nim:150-156 | Unused Printable operators; one positive control for four not-compiles checks; the write plan carries the whole target. | open |
+| U6 | security, liveness | device_guard_e2e.ps1:309, 414-419, 571, 285 | Create swallows its error; $env:ProgramData from the requester; an exit leaks $tmp; the sidecar is not written atomically; the owner check could accept the elevated user. | fixed 452bac8: create error shown, CommonApplicationData, $tmp cleaned on early exit, atomic sidecar write, elevated-user owner accepted |
+| U7 | security, correctness | printable.nim:25 | U+0890-0891 and U+FFFE/FFFF missing; U+1D159 is not Default_Ignorable; variation selectors (U+FE0F after emoji) now print as `?`. | fixed 76d70ce: variation selectors printable (operator call by the control loop: they cannot move the cursor and follow emoji); U+0890-0891, U+FFFE-FFFF hostile; U+1D159 dropped |
+| U8 | design, liveness | HostRun.psm1:204-221, list_e2e.ps1:308 | Write-PreconditionMiss detached Get-PromptToken's header, has no selftest, and leaves counting to callers. | fixed 452bac8: headers separated; HostRun_selftest covers Write-PreconditionMiss |
+| U9 | design, liveness | printable.nim:112-118, t_inventory_render.nim:549-554, openplan.nim:150-156 | Unused Printable operators; one positive control for four not-compiles checks; the write plan carries the whole target. | partly fixed 76d70ce (unused Printable operators removed, positive controls added); the write plan still carries the whole target (open) |
 
 ## Round 3 findings (delta 7d8ef27..4ced3a9)
 

@@ -48,38 +48,42 @@ proc words(r: Result[Clearance, Refusal]): string =
 
 suite "the join":
   test "a whole disk's number with a row and a pin is that row":
-    let row = targetRow(probed(target), disks, tkDisk)
-    check row.number == target
-    check row.pin == some(rowPin)
-    check row.problem.len == 0
-    check row.volumes.len == 1
+    let c = judged(probed(target))
+    check c.isOk
+    check c.get.disk.number == target
+    check c.get.pin == rowPin
+    check c.get.volumes.members.len == 1
 
   test "no device number is an unread row":
-    let row = targetRow(Probed(kind: obStorageDevice), disks, tkDisk)
-    check row.problem.len > 0
-    check row.pin.isNone and row.attrs.isNone and row.pool.isNone
+    let w = words(judged(Probed(kind: obStorageDevice)))
+    check "refused (unread)" in w
+    check "device number was not read" in w
 
   test "a partition's number is an unread row, never the disk's":
-    let row = targetRow(probed(target, partition = 1), disks, tkDisk)
-    check row.problem.len > 0
-    check row.volumes.len == 0
+    let w = words(judged(probed(target, partition = 1)))
+    check "refused (unread)" in w
+    check "not a whole disk" in w
 
   test "a CD-ROM's number is an unread row, never the disk with that number":
-    let row = targetRow(probed(target, deviceType = fileDeviceCdRom, pin = none(DiskPin)), disks, tkDisk)
-    check row.problem.len > 0
-    check row.volumes.len == 0
+    let w = words(judged(probed(target, deviceType = fileDeviceCdRom, pin = none(DiskPin))))
+    check "refused (unread)" in w
+    check "not a whole disk" in w
 
   test "a number with no row is an unread row":
-    let row = targetRow(probed(7), disks, tkDisk)
-    check row.number == 7
-    check "7" in $row.problem
-    check row.pin.isNone
+    let w = words(judged(probed(7)))
+    check "refused (unread)" in w
+    check "disk 7 is not in the inventory" in w
 
   test "a row joined by a probe that read no pin has its pin cleared":
-    let row = targetRow(probed(target, pin = none(DiskPin)), disks, tkDisk)
-    check row.number == target
-    check row.pin.isNone
-    check row.volumes.len == 1   # the rest of the row is kept: the hosts still rank first
+    let w = words(judged(probed(target, pin = none(DiskPin))))
+    check "refused (unread)" in w
+    check "changed" notin w
+    # the rest of the row is kept: the hosts still rank first
+    let hosted = SystemFacts(system: some(devA), boot: some(devX), pagefiles: some(@[devX]),
+                             dump: some(none(string)), host: some(newSeq[string]()))
+    let h = guardTarget(probed(target, pin = none(DiskPin)), disks, [], places, hosted,
+                        GuardFlags(), tkDisk)
+    check "refused (system)" in render(h.error, spelled("", "disk:3"))
 
 suite "the guard over the probe":
   test "a whole disk with a row, a matching pin and clean facts is cleared":
@@ -140,33 +144,39 @@ proc judgedVolume(p: Probed; rows: openArray[DiskInfo] = disks): Result[Clearanc
 
 suite "the volume join":
   test "a partition's number with its disk's row, an extent at a volume and a pin is that row":
-    let row = targetRow(volumeProbe(), disks, tkVolume)
-    check row.number == target
-    check row.problem.len == 0
-    check row.pin == some(rowPin)
-    check row.volumes.len == 1
+    let c = judgedVolume(volumeProbe())
+    check c.isOk
+    check c.get.disk.number == target
+    check c.get.pin == rowPin
+    check c.get.volumes.members.len == 1
 
   test "a whole disk's number is not a volume: an unread row":
-    let row = targetRow(volumeProbe(partition = 0), disks, tkVolume)
-    check row.problem.len > 0
-    check row.volumes.len == 0
+    let w = words(judgedVolume(volumeProbe(partition = 0)))
+    check "refused (unread)" in w
+    check "not a volume" in w
 
   test "no device number, no extent, no row at the number, or no volume at the extent: an unread row":
-    check targetRow(Probed(kind: obStorageDevice), disks, tkVolume).problem.len > 0
-    check targetRow(volumeProbe(extent = none(VolumePin)), disks, tkVolume).problem.len > 0
-    check targetRow(volumeProbe(number = 7), disks, tkVolume).problem.len > 0
-    let off = targetRow(volumeProbe(extent = some(elsewhere)), disks, tkVolume)
-    check off.problem.len > 0 and off.volumes.len == 0
+    check "device number was not read" in words(judgedVolume(Probed(kind: obStorageDevice)))
+    check "extent was not read" in words(judgedVolume(volumeProbe(extent = none(VolumePin))))
+    check "disk 7 is not in the inventory" in words(judgedVolume(volumeProbe(number = 7)))
+    check "volume was not found on disk 3" in
+      words(judgedVolume(volumeProbe(extent = some(elsewhere))))
 
   test "a volume probe that read no pin has the row's pin cleared":
-    let row = targetRow(volumeProbe(pin = none(DiskPin)), disks, tkVolume)
-    check row.number == target and row.pin.isNone and row.volumes.len == 1
+    let w = words(judgedVolume(volumeProbe(pin = none(DiskPin))))
+    check "refused (unread)" in w
+    check "changed" notin w
+    let hosted = SystemFacts(system: some(devA), boot: some(devX), pagefiles: some(@[devX]),
+                             dump: some(none(string)), host: some(newSeq[string]()))
+    let h = guardTarget(volumeProbe(pin = none(DiskPin)), disks, [], places, hosted,
+                        GuardFlags(), tkVolume)
+    check "refused (system)" in render(h.error, spelled("", "vol:E"))
 
   test "two volumes claiming one extent is an unread row":
     var twin = disk(target)
     twin.volumes.add VolumeInfo(guidPath: "\\\\?\\Volume{b}\\", device: "\\Device\\HarddiskVolume6",
                                 extents: @[(disk: target, off: 0'i64, len: 10'i64)])
-    check targetRow(volumeProbe(), [twin], tkVolume).problem.len > 0
+    check "volume was not found on disk 3" in words(judgedVolume(volumeProbe(), [twin]))
 
 suite "the guard over a volume probe":
   test "cleared: the disk's pin, the set of that one volume, and its extent":

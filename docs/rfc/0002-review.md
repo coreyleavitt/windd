@@ -98,6 +98,23 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 8 findings (delta 6bbe511..cfbe91e)
+
+Four sonnet reviewers over a host-script-only delta. No Critical or High; design found no Medium, and correctness found exactly-once counting on every path. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2, 2; both are in the start-up restore, one predating the delta (the restore never verified what it wrote) and surfaced by it.
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| Y1 | security, liveness, correctness | device_guard_e2e.ps1:344-347, 420-458 | The start-up Restore branch does not read back what it wrote, and Set-DumpFileState removes an absent Original with -ErrorAction SilentlyContinue: a failed removal reports Restored and deletes the sidecar, the only record, while the registry keeps the Set value. No vector reaches the Restore branch. | open |
+| Y2 | liveness, correctness | device_guard_e2e.ps1:436-447, 645-662 | The Unreadable, NotAdminOnly and Invalid outcomes of the restore are driven by no vector, and the Refuse vector asserts no reason, so it passes for an Invalid probe (e.g. a fixture root with no drive letter). | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| Y3 | security, design, correctness, liveness | device_guard_e2e.ps1 restore and probe vectors; HostRun_selftest.ps1 | The probe vectors use the live recovery sidecar path (a kill mid-vector locks later runs out); vector 1 can leak a .refused- file; Test-Path gates the no-sidecar case; Action 'Refused' for a failed cleanup and the "was refused" banner after a real restore; a second Kind switch builds messages; Get-DumpFileState unguarded at start-up; the selftest's valid-text row checks only Kind. | open |
+
 ## Round 7 findings (delta c7763de..37ded5c)
 
 Four sonnet reviewers. No Critical or High. Security found no Medium: every input to the HKLM write is admin-gated, only Original is ever written back, and no guard path mints a clearance for a target it did not judge or narrows to another volume. Correctness found every probe shape refused with the same words and order and the same clearance as at c7763de, and neither doAssert reachable. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2; both are in round-6 host-script fixes, and the Nim side has none.

@@ -42,7 +42,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 6: delta 43543a7..c7d1737, judged against the surface.
 - Round 7: delta c7763de..37ded5c, judged against the surface.
 - Round 8: delta 6bbe511..cfbe91e, judged against the surface.
-- Round 9: delta 0e5558c..6e63dbe, judged against the surface.
+- Round 9: delta 0e5558c..d8187f1 (the round-8 fixes, and the strict-mode fix found by host.yml run 43140775891), judged against the surface with host.yml run 43145205499 (d8187f1, all 16 gates pass) as evidence.
 
 ## Round 1 findings (surface at 27a9656)
 

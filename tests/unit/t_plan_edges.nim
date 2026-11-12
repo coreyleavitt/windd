@@ -3,7 +3,7 @@
 ## half is t_plan_engine; this file reaches no Win32 and compiles under
 ## -d:winddPure.
 
-import std/[options, unittest]
+import std/[options, strutils, unittest]
 import windd/[endpoint, plan, refusal]
 import ../support/[window, memendpoint]
 
@@ -239,3 +239,20 @@ suite "a target that cannot grow (RFC-0002 s4)":
     check dev.eof == eofKeep
     let file = newMemEndpoint(pattern(8192), 4096, role = rDst).info
     check plan(PlanRequest(count: some(4097'i64), transferSize: anyTransfer), src, file).get.eof == eofTruncate
+
+suite "the order of the plan's refusals":
+  test "a source with no length and no count is refused for it before the transfer size is considered":
+    # The target's maximum transfer (256) is below one sector (512), which alone
+    # would refuse as wTransferTooSmall; the open length is found first.
+    let open = EndpointInfo(geo: Geometry(length: unboundedExtent, unit: Unit(512),
+                                          maxTransfer: unlimited), caps: {cRead})
+    let dst = EndpointInfo(geo: Geometry(length: knownExtent(4096), unit: Unit(512),
+                                         maxTransfer: boundedBytes(256)), caps: {cRead, cWrite})
+    let p = plan(PlanRequest(transferSize: anyTransfer), open, dst)
+    check p.isErr
+    check "a count is required" in render(p.error, spelled("in.bin", "out.bin"))
+    check not ("too small" in render(p.error, spelled("in.bin", "out.bin")))
+    # the same target with a count shows the transfer-size refusal is real
+    let counted = plan(PlanRequest(count: some(512'i64), transferSize: anyTransfer), open, dst)
+    check counted.isErr
+    check "too small" in render(counted.error, spelled("in.bin", "out.bin"))

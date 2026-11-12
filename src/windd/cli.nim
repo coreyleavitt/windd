@@ -253,7 +253,7 @@ proc confirmCleared*(c: Clearance; a: CopyOperands; req: PlanRequest; src: Endpo
   let spanned = spanOf(req, src.geo.length, src.geo.unit, c.unit)
   if spanned.isSome:
     let span = spanned.get
-    let big = fits(span.dstOff, span.len, span.unit, c.capacity)
+    let big = fits(span, c.capacity)
     if big.isErr: return err(halt(report(Setback(kind: sbRefused, refusal: big.error), rDst, ops)))
   # The prompt block: shown when asking, and under --yes unless status=none.
   # The answer is read as one blocking call: a press at the prompt is exit 4.

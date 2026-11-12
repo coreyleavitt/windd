@@ -99,6 +99,24 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
 
+## Round 9 findings (delta 0e5558c..d8187f1, with host.yml run 43145205499)
+
+Four sonnet reviewers, with the elevated run's transcript as evidence. host.yml run 43140775891 at adf09e3 failed on a strict-mode defect no review round had found (Get-DumpDisk read a property of Get-ItemProperty's $null under HostRun.psm1's Set-StrictMode Latest, introduced in 1bd813d); d8187f1 fixed it and run 43145205499 passed all 16 gates, every sidecar vector included. No Critical or High; no other strict-mode defect found in the four strict modules. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2, 2, 3.
+
+### Medium
+
+| # | Lenses | Where | Finding | Status |
+|---|---|---|---|---|
+| Z1 | design, security, correctness | device_guard_e2e.ps1:742-769 | The Restore vector writes a probe Original into HKLM while the live sidecar holds {Original=$dumpBefore, Set=$dumpSet}: a hard kill in that window leaves a value neither side covers, so the next start-up refuses the sidecar and the registry stays at a dead fixture path. Use values the live sidecar covers (Original=$dumpSet, Set=$dumpBefore). | open |
+| Z2 | liveness | HostRun.psm1:185-205; HostRun_selftest.ps1 | No selftest calls the module's I/O functions (Get-DumpDisk, Get-HostedRoles) under its strict mode; the d8187f1 class was found only on elevated hardware. Factor the value-to-letter parse pure and selftest it; add an unelevated smoke call. | open |
+| Z3 | liveness, correctness | device_guard_e2e.ps1:449-455 | RestoreFailed and RemoveFailed, the outcomes that decide whether the recovery record is kept, have no vector. | open |
+
+### Low
+
+| # | Lens | Where | Finding | Status |
+|---|---|---|---|---|
+| Z4 | security, correctness, liveness, design | device_guard_e2e.ps1 probe vectors and restore | The NotAdminOnly vector writes the host's real value into the Users-readable file (the value is already Users-readable in HKLM, so no disclosure; the comment is wrong); `if ($bad)` reads an empty exception message as success; the held-exclusively reason matches the registry-unreadable words too; probe files left by a kill are cleared only by the next probing run; the Restore vector's gating and the probe helpers' dynamic scope are implicit; no non-String Original is restored by a vector. | open |
+
 ## Round 8 findings (delta 6bbe511..cfbe91e)
 
 Four sonnet reviewers over a host-script-only delta. No Critical or High; design found no Medium, and correctness found exactly-once counting on every path. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2, 2; both are in the start-up restore, one predating the delta (the restore never verified what it wrote) and surfaced by it.

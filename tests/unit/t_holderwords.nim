@@ -4,7 +4,7 @@
 
 import std/[strutils, unittest]
 from std/unicode import runeLen, validateUtf8
-import windd/[holderwords, inventory]
+import windd/[holderwords, inventory, printable]
 
 proc units(s: string): seq[uint16] =
   for c in s: result.add uint16(c)
@@ -47,8 +47,8 @@ suite "holdersWords":
     check holdersWords("E:", r) == "no holder among the processes windd could inspect; " &
                                    "see Resource Monitor > CPU > Associated Handles for E:"
     var u = r
-    u.uninspectable = @[Uninspectable(pid: 4, image: "System"),
-                        Uninspectable(pid: 900, image: "MsMpEng.exe")]
+    u.uninspectable = @[Uninspectable(pid: 4, image: lit("System")),
+                        Uninspectable(pid: 900, image: lit("MsMpEng.exe"))]
     check holdersWords("E:", u) == "no holder among the processes windd could inspect; " &
                                    "2 processes windd could not inspect (System, MsMpEng.exe); " &
                                    "see Resource Monitor > CPU > Associated Handles for E:"
@@ -76,10 +76,10 @@ suite "holdersWords":
     check not w.contains("Resource Monitor")
   test "uninspectable names are distinct, in order, capped, with the count":
     var r = HoldersReport(snapshotOk: true, holders: @[holder(1, "a.exe", dev4)])
-    for i in 1 .. 20: r.uninspectable.add Uninspectable(pid: uint32(i), image: "svchost.exe")
+    for i in 1 .. 20: r.uninspectable.add Uninspectable(pid: uint32(i), image: lit("svchost.exe"))
     for n in ["System", "csrss.exe", "lsass.exe", "MsMpEng.exe", "dwm.exe"]:
-      r.uninspectable.add Uninspectable(pid: 99, image: n)
-    r.uninspectable.add Uninspectable(pid: 5, image: "")
+      r.uninspectable.add Uninspectable(pid: 99, image: printable(n))
+    r.uninspectable.add Uninspectable(pid: 5, image: lit(""))
     let w = holdersWords("E:", r)
     check w.endsWith("; 26 processes windd could not inspect (svchost.exe, System, csrss.exe, lsass.exe, ...)")
   test "one stalled handle is reported, in the singular":
@@ -114,8 +114,8 @@ suite "hostile names":
   test "a path word is cut to maxPathRunes with a marker":
     let long = dev4 & "\\" & repeat("\xc3\xa9", 300)
     let h = holder(1, "a.exe", long, dev4 & "\\short")
-    check h.paths[0].runeLen == maxPathRunes
-    check h.paths[0].endsWith("~")
-    check h.paths[1] == dev4 & "\\short"
-    check validateUtf8(h.paths[0]) == -1
+    check ($h.paths[0]).runeLen == maxPathRunes
+    check ($h.paths[0]).endsWith("~")
+    check $h.paths[1] == dev4 & "\\short"
+    check validateUtf8($h.paths[0]) == -1
     check holdersWords("E:", HoldersReport(snapshotOk: true, holders: @[h])).len < 400

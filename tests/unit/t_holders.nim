@@ -5,7 +5,7 @@
 ## Prints what the container gave, for the handoff.
 
 import std/[os, sequtils, strutils, unittest]
-import windd/[holders, holderwords, openinfo, stop, win32file]
+import windd/[holders, holderwords, openinfo, printable, stop, win32file]
 import ../support/[scratch, teststop]
 
 proc show(label: string; r: HoldersReport) =
@@ -13,7 +13,7 @@ proc show(label: string; r: HoldersReport) =
        " holders=", r.holders.len, " uninspectable=", r.uninspectable.len, " stalled=", r.stalled,
        " visited=", r.visited, " named=", r.named
   for h in r.holders:
-    echo "  pid ", h.pid, " ", h.image, " (", h.paths.len, " paths) ", h.paths[0 ..< min(h.paths.len, 3)]
+    echo "  pid ", h.pid, " ", $h.image, " (", h.paths.len, " paths) ", h.paths[0 ..< min(h.paths.len, 3)]
   if r.uninspectable.len > 0:
     echo "  uninspectable: ", r.uninspectable[0 ..< min(r.uninspectable.len, 8)].mapIt(imageWord(it.image) & "(" & $it.pid & ")")
 
@@ -37,7 +37,7 @@ suite "the walk":
       let r = findHolders([device], noStop(), skipPid = 0)
       let mine = r.holders.filterIt(it.pid == me)
       if mine.len != 1 or
-         not mine[0].paths.anyIt(it.toLowerAscii.endsWith("\\" & extractFilename(path).toLowerAscii)):
+         not mine[0].paths.anyIt(toLowerAscii($it).endsWith("\\" & extractFilename(path).toLowerAscii)):
         inc misses
         show("MISS on walk " & $walk, r)
     check misses == 0
@@ -52,9 +52,9 @@ suite "the walk":
       let mine = r.holders.filterIt(it.pid == me)
       check mine.len == 1
       if mine.len == 1:
-        check mine[0].paths.anyIt(it.toLowerAscii.endsWith("\\" & extractFilename(path).toLowerAscii))
-        check mine[0].paths.allIt(onVolume(it, device))
-        check mine[0].image.toLowerAscii.endsWith(".exe")
+        check mine[0].paths.anyIt(toLowerAscii($it).endsWith("\\" & extractFilename(path).toLowerAscii))
+        check mine[0].paths.allIt(onVolume($it, device))
+        check toLowerAscii($mine[0].image).endsWith(".exe")
         # The container's one volume is everybody's, so the words cap well
         # before this process; render them for this process's row alone.
         var ours = r

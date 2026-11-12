@@ -6,7 +6,7 @@
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[alignedbuf, cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, lockplan,
+import windd/[alignedbuf, cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, printable, lockplan,
               openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
 import ../support/[confirmed, memendpoint, scratch, teststop]
@@ -55,9 +55,9 @@ const
 func foundReport(): HoldersReport =
   ## One holder with one path, one process that could not be inspected.
   HoldersReport(snapshotOk: true, debugPrivilege: true,
-                holders: @[Holder(pid: 51000, image: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-                                  paths: @[heldPath])],
-                uninspectable: @[Uninspectable(pid: 4, image: "System")],
+                holders: @[Holder(pid: 51000, image: lit("C:\\Program Files\\PowerShell\\7\\pwsh.exe"),
+                                  paths: @[printable(heldPath)])],
+                uninspectable: @[Uninspectable(pid: 4, image: lit("System"))],
                 stalled: 1, visited: 300, named: 120)
 
 var

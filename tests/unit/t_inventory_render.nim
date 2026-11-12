@@ -5,7 +5,7 @@
 import std/[options, sequtils, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, errors, guard, inventory, openinfo, refusal, spelling, sysfacts, units, wincodes]
+import windd/[devdesc, errors, guard, inventory, openinfo, printable, refusal, spelling, sysfacts, units, wincodes]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -14,7 +14,7 @@ const
 
 proc vol(guid: string; mounts: seq[string];
          extents: seq[tuple[disk: int, off, len: int64]]): VolumeInfo =
-  VolumeInfo(guidPath: "\\\\?\\Volume" & guid & "\\", mountPoints: mounts, extents: extents)
+  VolumeInfo(guidPath: "\\\\?\\Volume" & guid & "\\", mountPoints: printables(mounts), extents: extents)
 
 proc disk(n: int; size: int64; bus = btSata; removable = false; vendor = "ACME";
           product = "Disk"; serial = "SN1"; vols: seq[VolumeInfo] = @[]): DiskInfo =
@@ -279,8 +279,8 @@ suite "render: golden":
 
 suite "render: failures are listed, never dropped":
   test "an unmapped volume with an error gets a trailing section and a pasteable spelling":
-    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\", mountPoints: @["E:\\"],
-                         problem: "reading extents: Access is denied (error 5)")
+    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\", mountPoints: @[lit("E:\\")],
+                         problem: lit("reading extents: Access is denied (error 5)"))
     let t = rend(@[disk(1, mib64)], 200, @[bad])
     let ls = linesOf(t)
     let at = ls.find("volumes not mapped to a disk:")
@@ -293,13 +293,13 @@ suite "render: failures are listed, never dropped":
 
   test "an unmapped letterless volume is spelled by its GUID":
     let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\",
-                         problem: "opening volume: Access is denied (error 5)")
+                         problem: lit("opening volume: Access is denied (error 5)"))
     let ls = linesOf(rend(@[disk(1, mib64)], 200, @[bad]))
     check ls[^1] == "  vol:" & guidC & "  -  opening volume: Access is denied (error 5)"
     check isGuidSpelling(firstToken(ls[^1]), guidC)
 
   test "a volume that is simply not on a disk says so":
-    let cd = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", mountPoints: @["D:\\"])
+    let cd = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", mountPoints: @[lit("D:\\")])
     let ls = linesOf(rend(@[disk(1, mib64)], 200, @[cd]))
     check ls[^1] == "  vol:D  D:\\  not on a disk"
 
@@ -307,7 +307,7 @@ suite "render: failures are listed, never dropped":
     check "not mapped" notin rend(@[disk(1, mib64)], 200)
 
   test "a disk with an error keeps its row, dashes for the unknown, and the reason":
-    let bad = DiskInfo(number: 7, problem: "opening PhysicalDrive7: Access is denied (error 5)")
+    let bad = DiskInfo(number: 7, problem: lit("opening PhysicalDrive7: Access is denied (error 5)"))
     let ls = linesOf(rend(@[disk(1, mib64), bad], 200))
     let r = rowLines(rend(@[disk(1, mib64), bad], 200))
     check r.disks.len == 2
@@ -319,7 +319,7 @@ suite "render: failures are listed, never dropped":
   test "a disk with a size and a problem keeps size and sectors, the ! line follows (s27)":
     # The state describeDisk reaches when only the device-descriptor query fails.
     var d = disk(3, mib64)
-    d.problem = "querying the device descriptor: Access is denied (error 5)"
+    d.problem = lit("querying the device descriptor: Access is denied (error 5)")
     let t = rend(@[d], 200)
     let ls = linesOf(t)
     let r = rowLines(t)
@@ -335,19 +335,20 @@ suite "render: failures are listed, never dropped":
   test "a volume with a mount point problem stays under its disk, with the reason":
     let v = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\",
                        extents: @[(disk: 1, off: 0'i64, len: 4096'i64)],
-                       problem: "reading mount points: Access is denied (error 5)")
+                       problem: lit("reading mount points: Access is denied (error 5)"))
     let r = rowLines(rend(@[disk(1, mib64, vols = @[v])], 300))
     check r.vols.len == 1
     check r.vols[0].endsWith("! reading mount points: Access is denied (error 5)")
 
   test "an unreadable disk interface is listed with its path and reason":
-    let u = Unreadable(name: "\\\\?\\scsi#disk&ven_x#1", problem: "opening: Access is denied (error 5)")
+    let u = Unreadable(name: lit("\\\\?\\scsi#disk&ven_x#1"),
+                      problem: lit("opening: Access is denied (error 5)"))
     let ls = linesOf(rend(@[disk(1, mib64)], 200, @[], @[u]))
     check "disk interfaces that could not be read:" in ls
     check ls[^1] == "  \\\\?\\scsi#disk&ven_x#1  opening: Access is denied (error 5)"
 
   test "failures alone still produce output, not 'no disks found' alone":
-    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", problem: "x (error 5)")
+    let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidA & "\\", problem: lit("x (error 5)"))
     let t = rend(@[], 120, @[bad])
     check t.startsWith("no disks found\n")
     check "volumes not mapped to a disk:" in t
@@ -383,7 +384,7 @@ suite "refusedProblem: why a volume that refused the open stays unmapped":
 
   test "the row renders under the unmapped header":
     let bad = VolumeInfo(guidPath: "\\\\?\\Volume" & guidC & "\\",
-                         problem: refusedProblem(open, [], elevationHint))
+                         problem: printable(refusedProblem(open, [], elevationHint)))
     check linesOf(rend(@[], 200, @[bad]))[^1] ==
       "  vol:" & guidC & "  -  opening volume: Access is denied (error 5); " &
       "run from an elevated prompt"
@@ -601,7 +602,7 @@ suite "render: the GUARD column":
     check "GUARD" in linesOf(t)[0]
 
   test "a disk that could not be read renders unread, never ok":
-    let d = DiskInfo(number: 1, size: 0, problem: "reading device properties: Access is denied (error 5)")
+    let d = DiskInfo(number: 1, size: 0, problem: lit("reading device properties: Access is denied (error 5)"))
     let word = guardWord[verdict(d, [], SystemFacts(), GuardFlags()).kind]
     check word == "unread"
     check "unread" in rowLines(render(@[d], 200, [word])).disks[0]
@@ -614,16 +615,14 @@ suite "hostile names":
       if (c < ' ' and c != '\n') or c == '\x7f': return false
     "\xe2\x80\xae" notin s and "\xc2\x9b" notin s and validateUtf8(s) == -1
   test "mount points, unreadable names and problems print without control runes":
-    # The renderer prints system text as it is: the producer's entry points
-    # (`sanitized`, `unreadableOf`) make it printable once.
-    let v = vol(guidA, @["E:\\", "F:\\dir" & esc & "\\"], @[(disk: 1, off: 0'i64, len: 4096'i64)]).sanitized
-    var umRaw = vol(guidB, @["G:\\m" & esc & "\\"], @[])
-    umRaw.problem = "mapping" & esc
-    let um = umRaw.sanitized
+    # The renderer prints system text as it is: the fields are `Printable`, so
+    # the only way to fill them is `printable` (or `unreadableOf`, which calls it).
+    let v = vol(guidA, @["E:\\", "F:\\dir" & esc & "\\"], @[(disk: 1, off: 0'i64, len: 4096'i64)])
+    var um = vol(guidB, @["G:\\m" & esc & "\\"], @[])
+    um.problem = printable("mapping" & esc)
     let u = unreadableOf("\\\\?\\usb" & esc, "opening" & esc)
     var dk = disk(1, mib64, vols = @[v])
-    dk.problem = "geometry" & esc
-    dk = dk.sanitized
+    dk.problem = printable("geometry" & esc)
     for width in [0, 80, 300]:
       let t = rend(@[dk], width, @[um], @[u])
       check clean(t)
@@ -635,7 +634,13 @@ suite "hostile names":
     check v.guidPath == "\\\\?\\usb" & esc
     check clean(memberWord(VolumeMember(guidPath: v.guidPath, device: "\\Device\\X")))
     check "?" notin memberWord(VolumeMember(guidPath: guidA, device: "\\Device\\X"))
-  test "a volume's device name is not sanitised on entry":
+  test "a volume's device name stays byte-exact":
     var v = vol(guidA, @[], @[])
     v.device = "\\Device\\HarddiskVolume1" & esc
-    check v.sanitized.device == v.device
+    check v.device == "\\Device\\HarddiskVolume1" & esc
+  test "display-only fields take only Printable: raw system text does not compile":
+    check not compiles(VolumeInfo(problem: "raw"))
+    check not compiles(VolumeInfo(mountPoints: @["E:\\"]))
+    check not compiles(DiskInfo(problem: "raw"))
+    check not compiles(Unreadable(name: "raw"))
+    check compiles(VolumeInfo(problem: printable("ok")))

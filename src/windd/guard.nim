@@ -17,7 +17,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import devdesc, inventory, openinfo, operands, probetypes, refusal, sysfacts
+import devdesc, inventory, openinfo, operands, printable, probetypes, refusal, sysfacts
 
 export probetypes.TargetKind
 
@@ -143,7 +143,7 @@ func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): O
   ## What was not read that decides `t`: the disk's own facts, then its volumes
   ## (and any unmapped volume that could be on it), then the system's, in role
   ## order. None when everything that decides the disk was read.
-  if t.problem.len > 0: return some(Unread(kind: ukDisk, item: t.problem))
+  if t.problem.len > 0: return some(Unread(kind: ukDisk, item: $t.problem))
   if t.pin.isNone: return some(Unread(kind: ukDisk, item: "its identity pin was not read"))
   if t.attrs.isNone: return some(Unread(kind: ukDisk, item: "its attributes were not read"))
   if writableUnread(t): return some(Unread(kind: ukDisk, item: "IS_WRITABLE was not read"))
@@ -253,16 +253,16 @@ func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): D
   ## joined row whose probe read no pin has its pin cleared, so the guard
   ## refuses it as unread rather than comparing a pin nobody read.
   if probed.deviceNumber.isNone:
-    return DiskInfo(problem: "the target's device number was not read")
+    return DiskInfo(problem: lit"the target's device number was not read")
   let dn = probed.deviceNumber.get
   let n = int(dn.deviceNumber)
   case kind
   of tkDisk:
-    if not isWholeDisk(dn): return DiskInfo(number: n, problem: "the target is not a whole disk")
+    if not isWholeDisk(dn): return DiskInfo(number: n, problem: lit"the target is not a whole disk")
   of tkVolume:
-    if not isVolumeNumber(dn): return DiskInfo(number: n, problem: "the target is not a volume")
+    if not isVolumeNumber(dn): return DiskInfo(number: n, problem: lit"the target is not a volume")
   let gt = guardTargetOf(probed, kind)
-  if gt.isNone: return DiskInfo(number: n, problem: "the target volume's extent was not read")
+  if gt.isNone: return DiskInfo(number: n, problem: lit"the target volume's extent was not read")
   let t = gt.get
   for d in disks:
     if d.number == n:
@@ -272,9 +272,9 @@ func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): D
       of tkDisk: discard
       of tkVolume:
         if volumeAt(d, t.extent).isNone:
-          return DiskInfo(number: n, problem: "the target volume was not found on disk " & $n)
+          return DiskInfo(number: n, problem: printable("the target volume was not found on disk " & $n))
       return
-  DiskInfo(number: n, problem: "disk " & $n & " is not in the inventory")
+  DiskInfo(number: n, problem: printable("disk " & $n & " is not in the inventory"))
 
 func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
   ## The clearance of the whole disk, narrowed to the volume at `extent`: the set

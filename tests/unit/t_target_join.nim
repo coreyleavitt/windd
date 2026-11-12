@@ -6,7 +6,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[guard, inventory, openinfo, probetypes, refusal, sysfacts, win32types]
+import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
 
 const
   devA = "\\Device\\HarddiskVolume5"
@@ -21,7 +21,7 @@ proc disk(number: int): DiskInfo =
   ## A USB stick with one volume, every fact read: the row that passes.
   DiskInfo(number: number, bus: btUsb, serial: "SN", size: 100,
            volumes: @[VolumeInfo(guidPath: "\\\\?\\Volume{a}\\", device: devA,
-                                 mountPoints: @["E:\\"],
+                                 mountPoints: @[lit("E:\\")],
                                  extents: @[(disk: number, off: 0'i64, len: 10'i64)])],
            pin: some(rowPin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 
@@ -51,7 +51,7 @@ suite "the join":
     let row = targetRow(probed(target), disks, tkDisk)
     check row.number == target
     check row.pin == some(rowPin)
-    check row.problem == ""
+    check row.problem.len == 0
     check row.volumes.len == 1
 
   test "no device number is an unread row":
@@ -72,7 +72,7 @@ suite "the join":
   test "a number with no row is an unread row":
     let row = targetRow(probed(7), disks, tkDisk)
     check row.number == 7
-    check "7" in row.problem
+    check "7" in $row.problem
     check row.pin.isNone
 
   test "a row joined by a probe that read no pin has its pin cleared":
@@ -142,7 +142,7 @@ suite "the volume join":
   test "a partition's number with its disk's row, an extent at a volume and a pin is that row":
     let row = targetRow(volumeProbe(), disks, tkVolume)
     check row.number == target
-    check row.problem == ""
+    check row.problem.len == 0
     check row.pin == some(rowPin)
     check row.volumes.len == 1
 

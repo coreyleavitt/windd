@@ -349,6 +349,10 @@ func driveLetter(v: VolumeInfo): Option[char] =
       return some(m[0].toUpperAscii)
   none(char)
 
+func memberOf*(v: VolumeInfo): VolumeMember =
+  ## The member a write locks for volume `v`: the one way a member is built.
+  VolumeMember(guidPath: v.guidPath, device: v.device, letter: driveLetter(v))
+
 func guids*(s: VolumeSet): seq[string] =
   ## The members' GUID paths, sorted: what the re-check compares.
   result = @[]
@@ -404,8 +408,7 @@ func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet,
       return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)).aboutSide(rDst))
   var s = VolumeSet(disk: d.number)
   for v in d.volumes:
-    s.members.add VolumeMember(guidPath: v.guidPath, device: v.device,
-                               letter: driveLetter(v))
+    s.members.add memberOf(v)
   ok(s)
 
 func extentsOn(v: VolumeInfo; disk: int): seq[tuple[off, len: int64]] =

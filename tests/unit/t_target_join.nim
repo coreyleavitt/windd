@@ -192,17 +192,16 @@ suite "the guard over a volume probe":
     check t.kind == tkDisk
 
   test "the target carries its disk number for both kinds":
-    check judged(probed(target)).get.target.disk == target
-    check judgedVolume(volumeProbe()).get.target.disk == target
+    check judged(probed(target)).get.diskNumber == target
+    check judgedVolume(volumeProbe()).get.diskNumber == target
 
-  test "a volume asked of a disk's clearance with no extent is refused as unread, never the disk's":
-    let disk = judged(probed(target)).get
-    let r = clearedFor(disk, tkVolume, none(VolumePin))
+  test "a volume asked of a probe with no extent is refused as unread, never the disk's clearance":
+    let r = judgedVolume(volumeProbe(extent = none(VolumePin)))
     check r.isErr
     check "refused (unread)" in words(r)
-    check "no volume extent" in words(r)
-    check clearedFor(disk, tkDisk, none(VolumePin)).isOk
-    check clearedFor(disk, tkVolume, some(extentA)).isOk
+    check "the target volume's extent was not read" in words(r)
+    check judged(probed(target)).isOk
+    check judgedVolume(volumeProbe()).isOk
 
   test "the disk's refusals apply: a changed pin, a fixed disk, the source on another volume of it":
     check words(judgedVolume(volumeProbe(pin = some(otherPin)))).startsWith("target changed")

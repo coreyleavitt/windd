@@ -4,7 +4,7 @@
 
 import std/[options, unittest]
 import vendor/results
-import windd/[endpoint, errors, identity, openplan, probetypes, refusal, win32types]
+import windd/[endpoint, errors, guard, identity, openplan, probetypes, refusal, win32types]
 import ../support/confirmed
 
 const target = "out.bin"   # the spelling a refusal names
@@ -104,7 +104,7 @@ suite "the target open plan":
   test "a device is written through a plan from a Confirmed: read and write, shared for read only":
     let d = deviceWritePlan(confirmedDisk(3))
     let p = d.plan
-    check d.target.disk == 3
+    check d.target.diskNumber == 3
     check d.target.kind == tkDisk
     check p.role == rDst
     check raw(p.access) == 0xC0000000'u32
@@ -133,7 +133,7 @@ suite "the target open plan":
     let t = d.target
     check t.kind == tkVolume
     if t.kind == tkVolume: check t.member.guidPath == confirmedVolume
-    check t.disk == 3
+    check t.diskNumber == 3
     let p = d.plan
     check p.role == rDst
     check raw(p.access) == 0xC0000000'u32

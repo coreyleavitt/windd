@@ -194,7 +194,7 @@ proc realOpen(wplan: DeviceWritePlan; spelling: string;
     of tkVolume:
       openDevice(deviceName(t.member.guidPath), spelling, stop, spec = esVolume, dplan = dplan)
     of tkDisk:
-      openDevice("\\\\.\\PhysicalDrive" & $t.disk, spelling, stop, spec = esDisk, dplan = dplan)
+      openDevice("\\\\.\\PhysicalDrive" & $t.diskNumber, spelling, stop, spec = esDisk, dplan = dplan)
   if d.isErr: return err(d.error)
   ok(Endpoint(d.get).asEnd(rDst))
 
@@ -284,7 +284,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
       if ex.get.isErr:
         return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
       if not volumeExtentMatches(ex.get.get, ct.extent): return err(refused(Why(kind: wTargetChanged)))
-      blocked(stop, ports.disks.pinOf(ct.disk, stop))
+      blocked(stop, ports.disks.pinOf(ct.diskNumber, stop))
     of tkDisk: blocked(stop, ports.device.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
@@ -304,7 +304,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # walk is traced. The stop reaches the walk, so a Ctrl+C ends it with what it
   # has; the exit stays 2, the lock's own.
   var run = case ct.kind
-    of tkVolume: lockLent(ct.disk, ct.member, ports.device.handle(s.dst), stop, ports.locks)
+    of tkVolume: lockLent(ct.diskNumber, ct.member, ports.device.handle(s.dst), stop, ports.locks)
     of tkDisk: lockSet(c.clearance.volumes, stop, ports.locks)
   for ev in run.events: tr.emit ev
   if run.held.isErr:
@@ -369,7 +369,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; stop: StopSignal; tr: Tracer;
       if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
-        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: ct.disk)
+        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: ct.diskNumber)
     if s.holding:
       for ev in release(s.held): tr.emit ev
       s.holding = false

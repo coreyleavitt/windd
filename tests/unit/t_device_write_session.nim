@@ -78,7 +78,7 @@ proc fakeOpen(wplan: DeviceWritePlan; spelling: string;
   let t = wplan.target
   let what = case t.kind
     of tkVolume: "volume " & t.member.guidPath
-    of tkDisk: "disk " & $t.disk
+    of tkDisk: "disk " & $t.diskNumber
   log.add "open " & what & (if rw: " rw " else: " ro ") & spelling
   if sc.openFail:
     return err(Setback(kind: sbFailed, err: WinddError(op: opOpen, role: rDst,

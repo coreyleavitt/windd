@@ -34,6 +34,8 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 2: delta 520e29b..7d8ef27, judged against the surface. Main e030b62 (the t_guards type fix on top) is CERTIFIED (32.6 min, run with WINDD_TEST_TIMEOUT_SEC=900: the host was loaded by other work, and t_compile_rules overran the flat 300 s at any sha, 27a9656 included, at 336 s against 167 s when it certified; full rules sweep 807 s inside its own 924 s bound).
 - Round 2 fixes: R1 790709c, R3/R10/R13 bf5a292, R4 6b716f2, R5 38c3b13, R6/R7/R11 56b4e09, R8 d3b19e9. A certify of d3b19e9 failed on the t_compile_rules position-swap anchor that R8 moved; 4ced3a9 restored the anchored line (same value). Main 4ced3a9 is CERTIFIED (18.3 min, WINDD_TEST_TIMEOUT_SEC=900).
 - Round 3: delta 7d8ef27..4ced3a9, judged against the surface.
+- Round 3 fixes: T2 09a6055, T6/T7/T9/T11 d64826b, T1/T3/T4/T8 1e10b8e, T5/T10 92bf1e1 (worktree agents, merged). Main 2a2d6df is CERTIFIED (16.9 min, WINDD_TEST_TIMEOUT_SEC=900).
+- Round 4 (operator checkpoint): delta 4ced3a9..2a2d6df, judged against the surface.
 
 ## Round 1 findings (surface at 27a9656)
 

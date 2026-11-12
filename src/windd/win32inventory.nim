@@ -45,7 +45,7 @@ include "warnings.inc"
 
 import std/[algorithm, options, strutils]
 import vendor/results
-import devdesc, devquery, diskpin, elevation, errors, inventory, openinfo, stop, units, wide, win32, win32error, win32own
+import devdesc, devquery, diskpin, elevation, errors, inventory, openinfo, printable, stop, units, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -112,19 +112,19 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
   var d = DiskInfo(number: n)
   let z = openZero("\\\\.\\PhysicalDrive" & $n)
   if z.isErr:
-    d.problem = openProblem("opening PhysicalDrive" & $n, z.error,
-                            elevationHintFor(z.error, true, elevated).get(""))
+    d.problem = printable(openProblem("opening PhysicalDrive" & $n, z.error,
+                                      elevationHintFor(z.error, true, elevated).get("")))
     return d
   let h = borrow(z.get)
 
   var geo: array[256, byte]
   let geoQuery = callBytes(h, ioctlDriveGeometryEx, geo)
   if geoQuery.isErr:
-    d.problem = problemText("reading disk geometry", geoQuery.error)
+    d.problem = printable(problemText("reading disk geometry", geoQuery.error))
     return d
   let size = parseGeometryEx(geo, geoQuery.get).diskSize
   if size.isNone:
-    d.problem = stepFailed("reading disk geometry", truncatedReply())
+    d.problem = printable(stepFailed("reading disk geometry", truncatedReply()))
     return d
   d.size = size.get
 
@@ -139,12 +139,12 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
     d.serial = dd.serial
     d.bus = dd.bus
   elif descQuery.isOk:
-    d.problem = stepFailed("reading device properties", truncatedReply())
+    d.problem = printable(stepFailed("reading device properties", truncatedReply()))
   else:
     # The row is kept: size and sectors may still be known. The alignment and
     # adapter queries below stay optional and silent, since USB bridges
     # legitimately lack them; the descriptor is the one every disk answers.
-    d.problem = problemText("reading device properties", descQuery.error)
+    d.problem = printable(problemText("reading device properties", descQuery.error))
 
   d.logicalSector = sectorSize(h)
   d.physicalSector = d.logicalSector
@@ -366,22 +366,24 @@ proc enumerateVolumes(partitions: Partitions; elevated: Elevated):
     if v.device.len == 0 and deviceProblem.len == 0:
       deviceProblem = "reading the DOS device: no such link"
     let mp = mountPoints(guidPath)
-    v.mountPoints = mp.points
+    v.mountPoints = printables(mp.points)
+    var problem = ""
     let z = openZero(bare)
     if z.isErr:
       let m = mapRefused(guidPath, z.error, partitions, elevated)
       v.extents = m.extents
-      v.problem = m.problem
+      problem = m.problem
     else:
       let ex = diskExtents(borrow(z.get))
       v.extents = ex.extents
-      v.problem = ex.problem
-    if v.problem.len == 0: v.problem = mp.problem
-    elif mp.problem.len > 0: v.problem.add "; " & mp.problem
+      problem = ex.problem
+    if problem.len == 0: problem = mp.problem
+    elif mp.problem.len > 0: problem.add "; " & mp.problem
     if deviceProblem.len > 0:
-      if v.problem.len == 0: v.problem = deviceProblem
-      else: v.problem.add "; " & deviceProblem
-    vols.add v.sanitized
+      if problem.len == 0: problem = deviceProblem
+      else: problem.add "; " & deviceProblem
+    v.problem = printable(problem)
+    vols.add v
     if findNextVolumeW(fh, addr name[0], DWORD(name.len)) == 0:
       let e = lastError()
       if e != errNoMoreFiles:
@@ -447,7 +449,7 @@ proc enumerate*(elevated: Elevated = processIsElevated): Result[Inventory, ListF
   numbers.sort()
   for num in numbers:
     let n = num
-    var info = describeDisk(n, elevated, layoutOf).sanitized
+    var info = describeDisk(n, elevated, layoutOf)
     for v in vols.get:
       if firstOffset(v, n) != high(int64): info.volumes.add v
     info.volumes.sort(proc (a, b: VolumeInfo): int =

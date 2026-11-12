@@ -4,7 +4,7 @@
 
 import std/options
 import vendor/results
-import windd/[guard, inventory, openinfo, probetypes, refusal, sysfacts, win32types]
+import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
 
 const
   devA = "\\Device\\HarddiskVolume5"
@@ -25,11 +25,11 @@ const
 proc theDisk(number: int; second = false): DiskInfo =
   let size = 64'i64 * 1024 * 1024
   var vols = @[VolumeInfo(guidPath: confirmedVolume, device: devA,
-                          mountPoints: @["E:\\"],
+                          mountPoints: @[lit("E:\\")],
                           extents: @[(disk: number, off: confirmedExtent.off,
                                       len: confirmedExtent.len)])]
   if second:
-    vols.add VolumeInfo(guidPath: secondVolume, device: devB, mountPoints: @["F:\\"],
+    vols.add VolumeInfo(guidPath: secondVolume, device: devB, mountPoints: @[lit("F:\\")],
                         extents: @[(disk: number, off: 0'i64, len: confirmedExtent.off)])
   DiskInfo(number: number, bus: btUsb, serial: "SN", size: size,
            vendor: "ACME", product: "Stick",

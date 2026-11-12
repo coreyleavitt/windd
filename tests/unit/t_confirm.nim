@@ -6,7 +6,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[guard, inventory, openinfo, operands, refusal, sysfacts]
+import windd/[guard, inventory, openinfo, operands, printable, refusal, sysfacts]
 
 const
   devA = "\\Device\\HarddiskVolume5"
@@ -17,7 +17,7 @@ proc diskWith(serial: string; size = 64'i64 * 1024 * 1024): DiskInfo =
   DiskInfo(number: 3, bus: btUsb, serial: serial, size: size, vendor: "ACME",
            product: "Stick",
            volumes: @[VolumeInfo(guidPath: "\\\\?\\Volume{a}\\", device: devA,
-                                 mountPoints: @["E:\\"],
+                                 mountPoints: @[lit("E:\\")],
                                  extents: @[(disk: 3, off: 0'i64, len: size)])],
            pin: some(pin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 

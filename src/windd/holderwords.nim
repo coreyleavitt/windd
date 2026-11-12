@@ -23,12 +23,12 @@ type
     ## Display-only: built by `holderOf` and `addPath`, which sanitise the system
     ## text once where it enters, so every word below prints it as it is.
     pid*: uint32
-    image*: string        ## QueryFullProcessImageNameW's path, printable; "" when it failed
-    paths*: seq[string]   ## the NT names of its handles on the set, in table order, printable and capped
+    image*: Printable     ## QueryFullProcessImageNameW's path; "" when it failed
+    paths*: seq[Printable]  ## the NT names of its handles on the set, in table order, capped
 
   Uninspectable* = object
     pid*: uint32
-    image*: string        ## the kernel's ImageName, a file name, printable; "" when it has none
+    image*: Printable     ## the kernel's ImageName, a file name; "" when it has none
 
   HoldersReport* = object
     snapshotOk*: bool     ## the handle table was read and windd's own handle was in
@@ -61,12 +61,15 @@ func onVolume*[T: char | uint16](name, device: openArray[T]): bool =
     if a != b: return false
   name.len == device.len or int(name[device.len]) == ord('\\')
 
-func displayPath(name: string): string =
+func displayPath(name: string): Printable =
   ## A handle's NT name as the words show it: printable, and cut to
   ## `maxPathRunes` characters with a trailing `~` (a path can be 32k long).
-  result = printable(name)
-  if result.runeLen > maxPathRunes:
-    result = result.runeSubStr(0, maxPathRunes - 1) & "~"
+  ## The cut text is printable already, so `printable` leaves it as it is.
+  let text = $printable(name)
+  if text.runeLen > maxPathRunes:
+    printable(text.runeSubStr(0, maxPathRunes - 1) & "~")
+  else:
+    printable(text)
 
 func holderOf*(pid: uint32; image, path: string): Holder =
   ## The first handle of a holder, its system text made printable.
@@ -78,9 +81,9 @@ func addPath*(h: var Holder; path: string) =
 func uninspectableOf*(pid: uint32; image: string): Uninspectable =
   Uninspectable(pid: pid, image: printable(image))
 
-func imageWord*(image: string): string =
-  ## The file name of an image path (already printable, see `Holder`); "?" for
-  ## a process with none.
+func imageWord*(img: Printable): string =
+  ## The file name of an image path; "?" for a process with none.
+  let image = $img
   if image.len == 0: return "?"
   let i = image.rfind('\\')
   if i < 0: image else: image[i + 1 .. ^1]
@@ -88,7 +91,7 @@ func imageWord*(image: string): string =
 func holderWords(h: Holder): string =
   result = imageWord(h.image) & " (" & $h.pid & ")"
   if h.paths.len > 0:
-    result.add " " & h.paths[0 ..< min(h.paths.len, maxPathsShown)].join(", ")
+    result.add " " & h.paths[0 ..< min(h.paths.len, maxPathsShown)].mapIt($it).join(", ")
     if h.paths.len > maxPathsShown:
       result.add " +" & $(h.paths.len - maxPathsShown) & " more"
 

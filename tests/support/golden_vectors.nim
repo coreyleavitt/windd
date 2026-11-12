@@ -15,7 +15,7 @@
 
 import std/[options, os, osproc, strutils, times]
 import vendor/results
-import windd/[admit, endpoint, errors, help, identity, inventory, operands, setback,
+import windd/[admit, endpoint, errors, help, identity, inventory, operands, printable, setback,
               outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, wide, win32, win32error]
 import windd/cli {.all.}
 import windd/engine {.all.}
@@ -300,8 +300,8 @@ proc progressVectors(): seq[Vector] =
 proc listVectors(): seq[Vector] =
   func vol(guid: string; mounts: seq[string]; extents: seq[tuple[disk: int, off, len: int64]];
            problem = ""): VolumeInfo =
-    VolumeInfo(guidPath: "\\\\?\\Volume{" & guid & "}\\", mountPoints: mounts,
-               extents: extents, problem: problem)
+    VolumeInfo(guidPath: "\\\\?\\Volume{" & guid & "}\\", mountPoints: printables(mounts),
+               extents: extents, problem: printable(problem))
   const mib = 1024'i64 * 1024
   let disks = @[
     DiskInfo(number: 0, vendor: "ACME", product: "FastDisk", serial: "SN0001",
@@ -316,15 +316,15 @@ proc listVectors(): seq[Vector] =
              bus: btUsb, removable: true,
              logicalSector: some(Unit(512)), physicalSector: some(Unit(512)),
              maxTransfer: some(boundedBytes(int(mib))),
-             problem: "reading device properties: Access is denied (error 5)")]
+             problem: lit("reading device properties: Access is denied (error 5)"))]
   let unmapped = @[
     vol("01234567-89ab-cdef-0123-456789abcdef", @["D:\\"], @[]),
     vol("fedcba98-7654-3210-fedc-ba9876543210", @[], @[],
         refusedProblem(ListFailure(step: "opening volume",
                                    cause: win32Cause(Win32Code(5), "Access is denied")),
                        [], elevationHint))]
-  let unreadable = @[Unreadable(name: "\\\\?\\usbstor#disk&ven_x#1#{guid}",
-                                problem: "opening: Access is denied (error 5)")]
+  let unreadable = @[Unreadable(name: lit("\\\\?\\usbstor#disk&ven_x#1#{guid}"),
+                                problem: lit("opening: Access is denied (error 5)"))]
   # Disk 0 is a fixed NVMe disk; disk 1 is a USB disk whose properties were not read.
   let goldGuards = [guardWord[gkFixed], guardWord[gkUnread]]
   result.add ("list-wide", render(disks, 120, goldGuards, unmapped, unreadable))

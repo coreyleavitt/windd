@@ -7,7 +7,7 @@
 
 import std/[monotimes, options, sets, strutils, times, unittest]
 import vendor/results
-import windd/[errors, guard, inventory, openinfo, refusal, sysfacts]
+import windd/[errors, guard, inventory, openinfo, printable, refusal, sysfacts]
 
 # ---- builders ---------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const
 proc vol(guid, device: string; extents: openArray[(int, int64, int64)];
          problem = ""): VolumeInfo =
   result = VolumeInfo(guidPath: "\\\\?\\Volume{" & guid & "}\\", device: device,
-                      problem: problem)
+                      problem: printable(problem))
   for e in extents: result.extents.add (disk: e[0], off: e[1], len: e[2])
 
 func onTarget(guid, device: string): VolumeInfo = vol(guid, device, [(target, 0'i64, 10'i64)])
@@ -94,7 +94,7 @@ suite "the words":
                                               unread: Unread(kind: ukPlace, what: whTrace))))
   test "an unread disk or volume names the item and its problem":
     var d = cleanDisk()
-    d.problem = "querying the descriptor: x (error 1)"
+    d.problem = lit("querying the descriptor: x (error 1)")
     let dw = words(refusalOf(verdict(d, noVols, readFacts(), GuardFlags())))
     check "querying the descriptor: x (error 1)" in dw
     var np = cleanDisk()
@@ -122,9 +122,9 @@ suite "the words":
       of srHost: f.host = none(seq[string])
       check $r in words(refusalOf(verdict(cleanDisk(), noVols, f, GuardFlags())))
   test "hostile names in an unread item print without control runes":
-    # The words print the item as given; the producer's `sanitized` is where the
-    # system text becomes printable.
-    let bad = vol("z", devX, [], problem = "x\x1b[2J\xe2\x80\xaeevil").sanitized
+    # The words print the item as given; `printable`, which the Printable type
+    # requires, is where the system text becomes printable.
+    let bad = vol("z", devX, [], problem = "x\x1b[2J\xe2\x80\xaeevil")
     let vw = words(refusalOf(verdict(cleanDisk(), [bad], readFacts(), GuardFlags())))
     check "\x1b" notin vw
     check "\xe2\x80\xae" notin vw
@@ -252,7 +252,7 @@ proc diskOf(shape: DiskShape; attrs: Option[DiskAttrs]; writable: Option[bool];
                     pool: pool, pin: some(rawPin))
   case shape
   of dsRead: discard
-  of dsProblem: result.problem = "querying the descriptor: x (error 1)"
+  of dsProblem: result.problem = lit("querying the descriptor: x (error 1)")
   of dsNoPin: result.pin = none(DiskPin)
   case fx
   of fxRemovable: (result.removable = true; result.bus = btSata)
@@ -404,7 +404,7 @@ proc fire(s: var Scene; k: GuardKind) =
   of gkPagefile: s.sys.pagefiles = some(@[devA])
   of gkDump: s.sys.dump = some(some(devA))
   of gkHost: s.sys.host = some(@[devX, devA])
-  of gkUnread: s.t.problem = "x"
+  of gkUnread: s.t.problem = lit("x")
   of gkPool: s.t.pool = some(pkSpaces)
   of gkSpanned: s.t.volumes[0].extents.add (disk: 4, off: 0'i64, len: 10'i64)
   of gkReadOnly: s.t.attrs = some(DiskAttrs(readOnly: true, offline: s.t.attrs.get.offline))

@@ -5,13 +5,13 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[errors, inventory, openinfo, refusal]
+import windd/[errors, inventory, openinfo, printable, refusal]
 
 proc vol(guid: string; device: string; extents: openArray[(int, int64, int64)];
          mounts: openArray[string] = []; problem = ""): VolumeInfo =
   result = VolumeInfo(guidPath: "\\\\?\\Volume{" & guid & "}\\", device: device,
-                      problem: problem)
-  for m in mounts: result.mountPoints.add m
+                      problem: printable(problem))
+  for m in mounts: result.mountPoints.add printable(m)
   for e in extents: result.extents.add (disk: e[0], off: e[1], len: e[2])
 
 proc disk(n: int; vols: openArray[VolumeInfo]): DiskInfo =

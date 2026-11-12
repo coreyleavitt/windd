@@ -183,7 +183,11 @@ function Wait-FixtureVolume([int] $Number) {
 # absent or empty value is none; the path's volume is its drive letter's).
 # host is not derived: a runner is not booted from a VHD.
 function Get-DumpDisk {
-  $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name DedicatedDumpFile -ErrorAction SilentlyContinue).DedicatedDumpFile
+  # RegistryKey.GetValue answers $null for an absent value (expanded, as
+  # Get-ItemProperty reads it); a property read on Get-ItemProperty's $null
+  # throws under this module's strict mode.
+  $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -ErrorAction SilentlyContinue
+  $v = if ($key) { $key.GetValue('DedicatedDumpFile') } else { $null }
   if ($v -and "$v" -match '^(?:\\\?\?\\|\\\\\?\\)?(?<l>[A-Za-z]):') {
     Get-Partition -DriveLetter $Matches.l -ErrorAction SilentlyContinue | ForEach-Object DiskNumber
   }

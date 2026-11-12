@@ -26,7 +26,10 @@ Check 'a precondition line for the expected vector' $v.Verdict INCONCLUSIVE
 Check 'a precondition line: reason names it' ($v.Reason -match 'PRECONDITION') True
 
 $v = Get-MutationVerdict -Code 1 -Lines ($killed + 'PRECONDITION x: y') -Expect $exp -Marker $m
-Check 'a kill with a precondition line elsewhere is not a measurement' $v.Verdict INCONCLUSIVE
+Check 'a kill with a precondition line elsewhere stays a kill' $v.Verdict KILLED
+
+$v = Get-MutationVerdict -Code 0 -Lines @('ok   a', 'PRECONDITION x: y', "${m}: PASS") -Expect $exp -Marker $m
+Check 'exit 0 with a precondition line is not a survival' $v.Verdict INCONCLUSIVE
 
 $v = Get-MutationVerdict -Code 0 -Lines @('ok   a', "${m}: PASS") -Expect $exp -Marker $m
 Check 'exit 0 with PASS' $v.Verdict SURVIVED

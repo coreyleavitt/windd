@@ -305,8 +305,7 @@ try {
   }
   if ($roleDiskCount -eq 0) {
     # The windows-2025 runner always has a system disk: there a miss is a failure.
-    if ($env:GITHUB_ACTIONS) { Vector 'role disk GUARD vectors ran' $false 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)' }
-    else { Write-Host 'skip role disk GUARD vectors (no disk hosts the system, boot or pagefile role)' }
+    if (Write-PreconditionMiss 'role disk GUARD vectors' 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)') { $failures++ }
   }
 
   # ---------------- the spellings are pasteable ----------------

@@ -132,16 +132,10 @@ function Skip([string] $name, [string] $reason) {
   $script:skips++
 }
 # A precondition the GitHub windows-2025 runner always meets: there a miss is a
-# failure, not a skip; off CI it is a skip. The CI line is `PRECONDITION <name>:
-# <reason>`, not a `FAIL <name>` vector line: the vector did not run, so
-# mutation.yml must not read it as the vector going red (MutationVerdict.psm1
-# calls any such line INCONCLUSIVE). It still counts as a failure of the script.
+# failure, not a skip (HostRun.psm1 Write-PreconditionMiss prints it as
+# PRECONDITION, not FAIL); off CI it is a skip.
 function Skip-OrFail([string] $name, [string] $reason) {
-  if ($env:GITHUB_ACTIONS) {
-    Write-Host "PRECONDITION $name`: $reason"
-    $script:failures++
-  }
-  else { Skip $name $reason }
+  if (Write-PreconditionMiss $name $reason) { $script:failures++ } else { $script:skips++ }
 }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('windd-devguard-' + [guid]::NewGuid().ToString('N'))
@@ -271,7 +265,54 @@ function Test-SystemRefused([string] $name, $r, [int] $disk, [string] $words) {
 # run) before the value is touched, the restore reads the sidecar, and a
 # sidecar left by a killed earlier run is restored from at script start.
 $crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
-$dumpSidecar = Join-Path ([IO.Path]::GetTempPath()) 'windd-guard-e2e-dumpfile.restore.json'
+#
+# The sidecar's content goes to HKLM, so it lives in an admin-only directory
+# (%ProgramData%\windd-e2e: inheritance removed, SYSTEM and Administrators
+# only, owned by Administrators), never in %TEMP%, and a read verifies the
+# directory and the file are admin-only before it believes either.
+$dumpSidecarDir = Join-Path $env:ProgramData 'windd-e2e'
+$dumpSidecar = Join-Path $dumpSidecarDir 'windd-guard-e2e-dumpfile.restore.json'
+$sidSystem = [Security.Principal.SecurityIdentifier]'S-1-5-18'
+$adminOnlySids = @('S-1-5-18', 'S-1-5-32-544')
+$sidAdmins = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
+
+# Why the path is not admin-only (not a reparse point, owned by SYSTEM or
+# Administrators, every allow rule for one of them; a directory also has
+# inheritance removed), or $null when it is.
+function Get-AdminOnlyProblem([string] $path, [bool] $isDir) {
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a reparse point' }
+  $acl = Get-Acl -LiteralPath $path
+  try { $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]) } catch { return "its owner '$($acl.Owner)' does not resolve" }
+  if ($owner.Value -notin $adminOnlySids) { return "its owner is $($acl.Owner), not SYSTEM or Administrators" }
+  if ($isDir -and -not $acl.AreAccessRulesProtected) { return 'it inherits access rules from its parent' }
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $adminOnlySids) {
+      return "it grants access to $($rule.IdentityReference.Translate([Security.Principal.NTAccount]))"
+    }
+  }
+  $null
+}
+
+# The sidecar directory, created with its admin-only ACL in the creating call
+# (no window where it inherits ProgramData's), then verified either way: a
+# directory somebody else made first is refused, not repaired.
+function Initialize-DumpSidecarDir {
+  if (-not (Test-Path -LiteralPath $dumpSidecarDir)) {
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    $sec.SetOwner($sidAdmins)
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    foreach ($sid in $sidSystem, $sidAdmins) {
+      $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $inherit, 'None', 'Allow')))
+    }
+    try { $null = [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]$dumpSidecarDir, $sec) } catch { }
+  }
+  if (-not (Test-Path -LiteralPath $dumpSidecarDir -PathType Container)) { return "$dumpSidecarDir could not be created" }
+  $p = Get-AdminOnlyProblem $dumpSidecarDir $true
+  if ($p) { return "$dumpSidecarDir is not admin-only: $p" }
+  $null
+}
 
 # Existed, Kind (RegistryValueKind as text) and Value, unexpanded, as the
 # registry holds them.
@@ -307,8 +348,8 @@ function Set-DumpFileState($s) {
   Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $v -Type $s.Kind
 }
 
-# The sidecar sits in %TEMP%, where any local process can write, and its content
-# goes to HKLM: it is checked before it is believed. Existed is a bool; Kind is
+# The sidecar's content goes to HKLM, so it is checked before it is believed
+# (the directory is admin-only, but a file left there is still data). Existed is a bool; Kind is
 # one Get-DumpFileState writes; a string value is empty or a drive-absolute
 # path, a Binary value is base64, a DWord or QWord value is a number.
 function Test-DumpFileSidecar($s) {
@@ -322,11 +363,15 @@ function Test-DumpFileSidecar($s) {
   switch ($s.Kind) {
     { $_ -in 'String', 'ExpandString', 'MultiString' } {
       foreach ($v in @($s.Value)) {
-        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^[A-Za-z]:\\')) { return "Value '$v' is neither empty nor a drive-absolute path" }
+        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|%[A-Za-z_]+%\\)')) { return "Value '$v' is neither empty nor a drive-absolute or %VAR% path" }
       }
     }
     'Binary' {
       try { $null = [Convert]::FromBase64String([string]$s.Value) } catch { return 'Value is not base64' }
+    }
+    'DWord' {
+      # Set-DumpFileState casts it with [int]: only an Int32 survives that.
+      if ($s.Value -isnot [int] -and ($s.Value -isnot [long] -or $s.Value -lt [int]::MinValue -or $s.Value -gt [int]::MaxValue)) { return 'Value is not a 32-bit integer' }
     }
     default {
       if ($s.Value -isnot [int] -and $s.Value -isnot [long]) { return 'Value is not a number' }
@@ -335,24 +380,49 @@ function Test-DumpFileSidecar($s) {
   $null
 }
 
+$script:sidecarRefused = $false
+
+# Reads the sidecar and puts the registry back. A sidecar that is not admin-only,
+# is not valid, or does not restore is renamed aside (`.refused-<guid>`) with the
+# registry left alone, so nothing later overwrites or deletes the original; it
+# sets $script:sidecarRefused and counts a failure.
 function Restore-DumpFileFromSidecar {
   if (-not (Test-Path -LiteralPath $dumpSidecar)) { return $false }
   $s = $null
-  $bad = $null
-  try { $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json } catch { $bad = 'not valid JSON' }
-  if (-not $bad) { $bad = Test-DumpFileSidecar $s }
+  $bad = Get-AdminOnlyProblem $dumpSidecar $false
+  if ($bad) { $bad = "the file is not admin-only: $bad" }
+  else {
+    try { $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json } catch { $bad = 'not valid JSON' }
+    if (-not $bad) { $bad = Test-DumpFileSidecar $s }
+    if (-not $bad) {
+      try { Set-DumpFileState $s } catch { $bad = "the restore failed: $($_.Exception.Message)" }
+    }
+  }
   if ($bad) {
-    Write-Host "FAIL dump: sidecar $dumpSidecar refused, registry left alone ($bad); inspect it and delete it by hand"
+    $aside = "$dumpSidecar.refused-$([guid]::NewGuid().ToString('N'))"
+    try { Move-Item -LiteralPath $dumpSidecar -Destination $aside -ErrorAction Stop; $where = "kept as $aside" }
+    catch { $where = "could not be renamed aside ($($_.Exception.Message)); it is still at $dumpSidecar" }
+    Write-Host "FAIL dump: sidecar refused, registry left alone ($bad); $where. Inspect it and delete it by hand"
     $script:failures++
+    $script:sidecarRefused = $true
     return $false
   }
-  Set-DumpFileState $s
   Remove-Item -LiteralPath $dumpSidecar -Force
   $true
 }
 
+$sidecarProblem = Initialize-DumpSidecarDir
+if ($sidecarProblem) {
+  Write-Host "FAIL dump: $sidecarProblem; delete or fix it by hand"
+  Write-Host 'DEVICE-GUARD-E2E: FAIL (1)'
+  exit 1
+}
 if (Restore-DumpFileFromSidecar) {
   Write-Host "note: restored CrashControl DedicatedDumpFile from a killed earlier run ($dumpSidecar)"
+}
+if ($script:sidecarRefused) {
+  Write-Host 'DEVICE-GUARD-E2E: FAIL (a dump restore sidecar was refused; no vector ran)'
+  exit 1
 }
 
 $fVhd = Join-Path $tmp 'f.vhd'

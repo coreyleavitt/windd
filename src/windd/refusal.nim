@@ -7,7 +7,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/strutils
-import errors, sysfacts
+import errors, printable, sysfacts
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -94,10 +94,9 @@ type
     of ukFact: role*: SystemRole
     of ukPlace: what*: What
     of ukDisk, ukVolume:
-      item*: string   ## what was not read and why (the disk's problem or the first missing
+      item*: Printable   ## what was not read and why (the disk's problem or the first missing
                       ## fact; a volume's spelling and problem); "" when not known.
-                      ## Printable already: its system text (the problems, the
-                      ## spelling) is sanitised where it enters, not here.
+                      ## Printable: the type holds that its system text is sanitised.
 
   GuardVerdict* = object
     ## The one value the GUARD column and the refusal both read.
@@ -257,9 +256,9 @@ func rolesWords(hosts: set[SystemRole]): string =
   if names.len == 1: return "the " & names[0] & " volume"
   "the " & names[0 .. ^2].join(", ") & " and " & names[^1] & " volumes"
 
-func itemWords(item: string): string =
+func itemWords(item: Printable): string =
   ## " (item)"; "" when there is none.
-  if item.len == 0: "" else: " (" & item & ")"
+  if item.len == 0: "" else: " (" & $item & ")"
 
 func unreadWords(u: Unread): string =
   ## What was not read and what that leaves unknown.

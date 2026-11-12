@@ -152,11 +152,11 @@ func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): O
   ## What was not read that decides `t`: the disk's own facts, then its volumes
   ## (and any unmapped volume that could be on it), then the system's, in role
   ## order. None when everything that decides the disk was read.
-  if t.problem.len > 0: return some(Unread(kind: ukDisk, item: $t.problem))
-  if t.pin.isNone: return some(Unread(kind: ukDisk, item: "its identity pin was not read"))
-  if t.attrs.isNone: return some(Unread(kind: ukDisk, item: "its attributes were not read"))
-  if writableUnread(t): return some(Unread(kind: ukDisk, item: "IS_WRITABLE was not read"))
-  if t.pool.isNone: return some(Unread(kind: ukDisk, item: "its pool membership was not read"))
+  if t.problem.len > 0: return some(Unread(kind: ukDisk, item: t.problem))
+  if t.pin.isNone: return some(Unread(kind: ukDisk, item: lit("its identity pin was not read")))
+  if t.attrs.isNone: return some(Unread(kind: ukDisk, item: lit("its attributes were not read")))
+  if writableUnread(t): return some(Unread(kind: ukDisk, item: lit("IS_WRITABLE was not read")))
+  if t.pool.isNone: return some(Unread(kind: ukDisk, item: lit("its pool membership was not read")))
   for v in t.volumes:
     if isUnread(v): return some(volumeUnread(v))
   for v in unmapped:
@@ -298,7 +298,7 @@ func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
       if m.guidPath == v.get.guidPath:
         return ok(mintVolume(c.disk, c.pin, m, extent))
   refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread, unread: Unread(kind: ukVolume,
-    item: "the volume the target names is not among the disk's volumes"))))
+    item: lit("the volume the target names is not among the disk's volumes")))))
 
 func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): DiskInfo =
   ## The inventory row the target's probe names (`rowFor`, over the route's
@@ -325,7 +325,7 @@ func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArra
     # `guard` refused the unread row above; never the disk's clearance for a volume.
     return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
                                                         unread: Unread(kind: ukDisk,
-                                                          item: extentUnreadWords))))
+                                                          item: lit(extentUnreadWords)))))
   let t = gt.get
   case t.kind
   of tkDisk: cleared
@@ -378,7 +378,7 @@ func targetWords*(c: Clearance): string =
   case t.kind
   of tkVolume:
     let m = t.member
-    "volume " & memberWord(m) & " on disk " & $c.diskNumber
+    "volume " & $memberWord(m) & " on disk " & $c.diskNumber
   of tkDisk: "disk " & $c.diskNumber
 
 func promptText*(c: Clearance; width: int): string =

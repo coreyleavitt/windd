@@ -5,7 +5,7 @@
 import std/[options, sequtils, strutils, unittest]
 from std/unicode import runeLen, validateUtf8
 import vendor/results
-import windd/[devdesc, errors, guard, inventory, openinfo, printable, refusal, spelling, sysfacts, units, wincodes]
+import windd/[devdesc, errors, guard, holderwords, inventory, openinfo, printable, refusal, spelling, sysfacts, units, wincodes]
 
 const
   guidA = "{11111111-2222-3333-4444-555555555555}"
@@ -630,17 +630,34 @@ suite "hostile names":
   test "an identity shown through its spelling is printable, and the identity is kept":
     var v = vol(guidA, @[], @[])
     v.guidPath = "\\\\?\\usb" & esc
-    check clean(volumeSpelling(v))
+    check clean($volumeSpelling(v))
     check v.guidPath == "\\\\?\\usb" & esc
-    check clean(memberWord(VolumeMember(guidPath: v.guidPath, device: "\\Device\\X")))
-    check "?" notin memberWord(VolumeMember(guidPath: guidA, device: "\\Device\\X"))
+    check clean($memberWord(VolumeMember(guidPath: v.guidPath, device: "\\Device\\X")))
+    check "?" notin $memberWord(VolumeMember(guidPath: guidA, device: "\\Device\\X"))
   test "a volume's device name stays byte-exact":
     var v = vol(guidA, @[], @[])
     v.device = "\\Device\\HarddiskVolume1" & esc
     check v.device == "\\Device\\HarddiskVolume1" & esc
   test "display-only fields take only Printable: raw system text does not compile":
     check not compiles(VolumeInfo(problem: "raw"))
-    check not compiles(VolumeInfo(mountPoints: @["E:\\"]))
-    check not compiles(DiskInfo(problem: "raw"))
-    check not compiles(Unreadable(name: "raw"))
     check compiles(VolumeInfo(problem: printable("ok")))
+    check not compiles(VolumeInfo(mountPoints: @["E:\\"]))
+    check compiles(VolumeInfo(mountPoints: @[lit("E:\\")]))
+    check not compiles(DiskInfo(problem: "raw"))
+    check compiles(DiskInfo(problem: printable("ok")))
+    check not compiles(Unreadable(name: "raw"))
+    check compiles(Unreadable(name: printable("ok")))
+    check not compiles(Unread(kind: ukDisk, item: "raw"))
+    check compiles(Unread(kind: ukDisk, item: printable("ok")))
+    check not compiles(Holder(image: "raw"))
+    check compiles(Holder(image: printable("ok")))
+    check not compiles(Holder(paths: @["raw"]))
+    check compiles(Holder(paths: @[printable("ok")]))
+    check not compiles(Uninspectable(image: "raw"))
+    check compiles(Uninspectable(image: printable("ok")))
+  test "a Printable cannot be built from raw text outside printable.nim":
+    check not compiles(Printable("raw"))
+    check not compiles(Printable(text: "raw"))
+    check compiles(printable("raw"))
+    check compiles(lit("constant"))
+    check compiles($printable("raw"))

@@ -102,17 +102,17 @@ Four sonnet reviewers. No Critical or High; the correctness lens found no real r
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| V1 | design, liveness | guard.nim:324-329 | The no-extent net after `guard` is unreachable (a problem row never yields ok) and untested: deleting it leaves every test green. Make the case total so it cannot be written. | open |
-| V2 | design | guard.nim:254-255, 303-306 rowFor/targetRow | rowFor takes kind and gt that must agree (gt = guardTargetOf(probed, kind)); a mismatched pair compiles. targetRow is a test-only shim, so the tests prove the helper, not guardTarget. | open |
-| V3 | design | guard.nim:81-84 mintDisk | mintDisk overwrites `vs.disk = disk.number`, masking a volume set built for another disk instead of making the mismatch impossible or loud. | open |
-| V4 | security | device_guard_e2e.ps1 ~280, 292 ownerSids / Get-AdminOnlyProblem | Accepting the elevated user's SID as owner also applies to the directory: a non-elevated same-user process can pre-create %ProgramData%\windd-e2e, protect its DACL and plant a sidecar that passes every check; a user-owned file can also be rewritten between check and read. | open |
+| V1 | design, liveness | guard.nim:324-329 | The no-extent net after `guard` is unreachable (a problem row never yields ok) and untested: deleting it leaves every test green. Make the case total so it cannot be written. | fixed d660da3: a private join returns the row with jkUnread/jkDisk/jkVolume (only jkVolume carries a non-optional extent); guardTarget cases on it after guard, so the no-extent net no longer exists; precedence unchanged |
+| V2 | design | guard.nim:254-255, 303-306 rowFor/targetRow | rowFor takes kind and gt that must agree (gt = guardTargetOf(probed, kind)); a mismatched pair compiles. targetRow is a test-only shim, so the tests prove the helper, not guardTarget. | fixed d660da3: join takes the kind alone; rowFor, targetRow and guardTargetOf removed; t_target_join goes through guardTarget |
+| V3 | design | guard.nim:81-84 mintDisk | mintDisk overwrites `vs.disk = disk.number`, masking a volume set built for another disk instead of making the mismatch impossible or loud. | fixed d660da3: mintDisk asserts volumes.disk == disk.number instead of overwriting |
+| V4 | security | device_guard_e2e.ps1 ~280, 292 ownerSids / Get-AdminOnlyProblem | Accepting the elevated user's SID as owner also applies to the directory: a non-elevated same-user process can pre-create %ProgramData%\windd-e2e, protect its DACL and plant a sidecar that passes every check; a user-owned file can also be rewritten between check and read. | fixed a051168: owner must be SYSTEM or Administrators for directory and file; the sidecar is created admin-owned with a protected DACL and read through one handle verified with FileShare.Read. Elevated paths unrun |
 
 ### Low
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| V5 | security | device_guard_e2e.ps1:372, 420-431 | The widened shape regex is looser than the stated shapes; the sidecar write is not flushed before the rename; a stale .part is never removed. | open |
-| V6 | correctness, liveness | guard.nim:288-297, refusal.nim:98-100; device_guard_e2e.ps1:620/870 | Stale comments naming targetRow; Unread.item doc; a failed restore counts twice. | open |
+| V5 | security | device_guard_e2e.ps1:372, 420-431 | The widened shape regex is looser than the stated shapes; the sidecar write is not flushed before the rename; a stale .part is never removed. | fixed a051168: anchored shape regex (no UNC), flushed before the rename, stale .part removed after verification |
+| V6 | correctness, liveness | guard.nim:288-297, refusal.nim:98-100; device_guard_e2e.ps1:620/870 | Stale comments naming targetRow; Unread.item doc; a failed restore counts twice. | fixed d660da3, a051168: comments reworded; the failed restore counts once |
 | V7 | design, liveness | printable.nim, holderwords.nim:66-91, re-exports, lockFailure(string); DiskInfo vendor/product/serial; HostRun counting | Printable has no typed slice (re-sanitise idiom); three re-exports plus direct imports; the type ends at message assembly; precondition counting stays with callers (list_e2e counts no skip). | open |
 | V8 | security | printable.nim U+FE00-FE0F, U+E0100-E01EF | Variation selectors are invisible, so two names can look identical; allowing them only after a non-ASCII base would narrow it. Deliberate (U7). | open |
 

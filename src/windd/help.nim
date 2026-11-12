@@ -6,7 +6,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[algorithm, strutils]
-import errors, operands, progress, refusal, trace
+import errors, lockplan, operands, progress, refusal, trace
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -57,7 +57,7 @@ const notSupportedText* = "Not supported (refused with exit 1): conv=noerror, co
   ## line for every Feature; t_golden pins the rendered help.
 
 const deviceTargetText* = """
-Device targets (RFC-0002): the disk is probed with no access and refused
+Device targets: the disk is probed with no access and refused
   unless it is cleared: never the disk hosting the system, boot, pagefile,
   dump or booted-VHD volume; a fixed disk only with --allow-fixed; never a
   Storage Spaces or dynamic disk; never one the source, the trace file, the
@@ -70,7 +70,8 @@ Device targets (RFC-0002): the disk is probed with no access and refused
   dismounted, on the handle that writes it, and the table is left alone.
   conv=excl is refused; conv=nocreat, conv=notrunc and oflag=direct have no
   effect.
-  A volume in use is tried 12 times over about 15 s; if it stays in use the
+  A volume in use is tried """ & $maxAttempts & """ times over about """ &
+  $(backoffTotalMs div 1000) & """ s; if it stays in use the
   exit is 2 and the message names the processes that hold it. Once locked,
   windd says `locked and dismounted E:, F: on disk N` on stderr (not with
   status=none). If the table cannot be re-read after a good flush, exit 0

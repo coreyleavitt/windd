@@ -16,7 +16,6 @@ type
   PlannedRfc* = enum
     ## The RFCs that will take what windd refuses today, spelled as a refusal names
     ## them. `plannedTopic` is the one place each says what it is about.
-    rfc0002 = "RFC-0002"
     rfc0005 = "RFC-0005"
     rfc0006 = "RFC-0006"
 
@@ -170,7 +169,6 @@ const guardWord*: array[GuardKind, string] = [
   ## column prints it, so the two cannot drift.
 
 const plannedTopic*: array[PlannedRfc, string] = [
-  rfc0002: "safe device writes",
   rfc0005: "rescue reads",
   rfc0006: "streams and images"]
   ## What each planned RFC is about: read by every refusal that names one, whether

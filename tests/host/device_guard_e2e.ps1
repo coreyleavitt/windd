@@ -273,23 +273,19 @@ $crashKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl'
 $dumpSidecarDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'windd-e2e'
 $dumpSidecar = Join-Path $dumpSidecarDir 'windd-guard-e2e-dumpfile.restore.json'
 $sidSystem = [Security.Principal.SecurityIdentifier]'S-1-5-18'
-# The script is elevated (checked at its top), so its own user is already an
-# administrator: an owner policy of "object creator" makes that user the owner
-# of the file it writes, and that is not a reason to refuse it.
-$sidSelf = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+# The owner of the directory and of the file must be SYSTEM or Administrators,
+# never the current user: a non-elevated process of the same user could have
+# created the directory (ordinary users may create folders under ProgramData),
+# or could rewrite a user-owned file through the owner's implicit WRITE_DAC.
 $adminOnlySids = @('S-1-5-18', 'S-1-5-32-544')
-$ownerSids = @('S-1-5-18', 'S-1-5-32-544', $sidSelf)
+$ownerSids = $adminOnlySids
 $sidAdmins = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
 
-# Why the path is not admin-only (not a reparse point, owned by SYSTEM or
-# Administrators, every allow rule for one of them; a directory also has
-# inheritance removed), or $null when it is.
-function Get-AdminOnlyProblem([string] $path, [bool] $isDir) {
-  $item = Get-Item -LiteralPath $path -Force
-  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a reparse point' }
-  $acl = Get-Acl -LiteralPath $path
+# Why an ACL is not admin-only (owned by SYSTEM or Administrators, every allow
+# rule for one of them; a directory also has inheritance removed), or $null.
+function Get-AclProblem($acl, [bool] $isDir) {
   try { $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]) } catch { return "its owner '$($acl.Owner)' does not resolve" }
-  if ($owner.Value -notin $ownerSids) { return "its owner is $($acl.Owner), not SYSTEM, Administrators or the current user" }
+  if ($null -eq $owner -or $owner.Value -notin $ownerSids) { return "its owner is $($acl.Owner), not SYSTEM or Administrators" }
   if ($isDir -and -not $acl.AreAccessRulesProtected) { return 'it inherits access rules from its parent' }
   foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
     if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $adminOnlySids) {
@@ -297,6 +293,13 @@ function Get-AdminOnlyProblem([string] $path, [bool] $isDir) {
     }
   }
   $null
+}
+
+# Why the path is not admin-only (not a reparse point, then Get-AclProblem), or $null.
+function Get-AdminOnlyProblem([string] $path, [bool] $isDir) {
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a reparse point' }
+  Get-AclProblem (Get-Acl -LiteralPath $path) $isDir
 }
 
 # The sidecar directory, created with its admin-only ACL in the creating call
@@ -317,6 +320,9 @@ function Initialize-DumpSidecarDir {
   if (-not (Test-Path -LiteralPath $dumpSidecarDir -PathType Container)) { return "$dumpSidecarDir could not be created" }
   $p = Get-AdminOnlyProblem $dumpSidecarDir $true
   if ($p) { return "$dumpSidecarDir is not admin-only: $p" }
+  # A temp left by a killed write; removed only here, in the verified directory.
+  Get-ChildItem -LiteralPath $dumpSidecarDir -Filter '*.part' -File -Force -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
   $null
 }
 
@@ -357,7 +363,7 @@ function Set-DumpFileState($s) {
 # The sidecar's content goes to HKLM, so it is checked before it is believed
 # (the directory is admin-only, but a file left there is still data). Existed is a bool; Kind is
 # one Get-DumpFileState writes; a string value is empty or a path led by
-# a drive, \??\, \\ (UNC) or %VAR%, a Binary value is base64, a DWord or QWord value is a number.
+# a drive, \??\X:\ or %VAR%\ (Windows writes a local path there; UNC is not accepted), a Binary value is base64, a DWord or QWord value is a number.
 function Test-DumpFileSidecar($s) {
   if ($null -eq $s -or $s -isnot [pscustomobject]) { return 'not a JSON object' }
   $names = @($s.PSObject.Properties.Name)
@@ -369,7 +375,7 @@ function Test-DumpFileSidecar($s) {
   switch ($s.Kind) {
     { $_ -in 'String', 'ExpandString', 'MultiString' } {
       foreach ($v in @($s.Value)) {
-        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|\\\?\?\\|\\\\|%[^%]+%)')) { return "Value '$v' is neither empty nor a drive-absolute, \??\, UNC or %VAR% path" }
+        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|\\\?\?\\[A-Za-z]:\\|%[A-Za-z_][A-Za-z0-9_()]*%\\)[^\x00-\x1f]+\z')) { return "Value '$v' is neither empty nor a drive-absolute, \??\X:\ or %VAR%\ path" }
       }
     }
     'Binary' {
@@ -392,13 +398,31 @@ $script:sidecarRefused = $false
 # is not valid, or does not restore is renamed aside (`.refused-<guid>`) with the
 # registry left alone, so nothing later overwrites or deletes the original; it
 # sets $script:sidecarRefused and counts a failure.
+# Opens the sidecar once (writers denied while it is open), verifies the ACL on
+# that same handle, and reads the content from it: no check-to-read window.
+# Returns the problem, or $null with the text in $out.
+function Read-DumpSidecarText([ref] $out) {
+  $item = Get-Item -LiteralPath $dumpSidecar -Force
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a reparse point' }
+  $fs = $null
+  try {
+    $fs = New-Object IO.FileStream($dumpSidecar, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $p = Get-AclProblem ([IO.FileSystemAclExtensions]::GetAccessControl($fs)) $false
+    if ($p) { return $p }
+    $out.Value = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd()
+    $null
+  } catch { "it could not be read: $($_.Exception.Message)" }
+  finally { if ($fs) { $fs.Dispose() } }
+}
+
 function Restore-DumpFileFromSidecar {
   if (-not (Test-Path -LiteralPath $dumpSidecar)) { return $false }
   $s = $null
-  $bad = Get-AdminOnlyProblem $dumpSidecar $false
+  $text = $null
+  $bad = Read-DumpSidecarText ([ref] $text)
   if ($bad) { $bad = "the file is not admin-only: $bad" }
   else {
-    try { $s = Get-Content -LiteralPath $dumpSidecar -Raw | ConvertFrom-Json } catch { $bad = 'not valid JSON' }
+    try { $s = $text | ConvertFrom-Json } catch { $bad = 'not valid JSON' }
     if (-not $bad) { $bad = Test-DumpFileSidecar $s }
     if (-not $bad) {
       try { Set-DumpFileState $s } catch { $bad = "the restore failed: $($_.Exception.Message)" }
@@ -417,13 +441,26 @@ function Restore-DumpFileFromSidecar {
   $true
 }
 
-# Writes the state to the sidecar atomically: a temp file in the same directory
-# (so it inherits the admin-only ACL), then a replacing move. A kill mid-write
-# leaves the old sidecar or none, never a truncated one.
+# Writes the state to the sidecar atomically: a temp file in the same directory,
+# created owned by Administrators with a protected SYSTEM+Administrators DACL
+# (so it is admin-owned whatever the default-owner policy), flushed to disk,
+# then a replacing move. A kill mid-write leaves the old sidecar or none, never
+# a truncated one.
 function Write-DumpSidecar($state) {
   $part = "$dumpSidecar.$([guid]::NewGuid().ToString('N')).part"
   try {
-    ConvertTo-Json -InputObject $state -Compress | Set-Content -LiteralPath $part -Encoding utf8
+    $sec = New-Object Security.AccessControl.FileSecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    $sec.SetOwner($sidAdmins)
+    foreach ($sid in $sidSystem, $sidAdmins) {
+      $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')))
+    }
+    $fs = [IO.FileSystemAclExtensions]::Create([IO.FileInfo]$part, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::FullControl, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $sec)
+    try {
+      $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes((ConvertTo-Json -InputObject $state -Compress))
+      $fs.Write($bytes, 0, $bytes.Length)
+      $fs.Flush($true)
+    } finally { $fs.Dispose() }
     Move-Item -LiteralPath $part -Destination $dumpSidecar -Force -ErrorAction Stop
   } catch {
     Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
@@ -613,7 +650,7 @@ try {
       if (-not (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))) { $restoreProblem = 'the value read back differs' }
     } catch { $restoreProblem = $_.Exception.Message }
     if ($restoreProblem) {
-      $failures++
+      # Counted once, by the outer catch that the throw below reaches.
       $want = ConvertTo-Json -InputObject $dumpBefore -Compress
       Write-Host "FAIL dump: could not restore DedicatedDumpFile ($restoreProblem). Restore HKLM\SYSTEM\CurrentControlSet\Control\CrashControl DedicatedDumpFile by hand to: $want (sidecar kept at $dumpSidecar)"
       throw "DedicatedDumpFile not restored; stopping. Restore it by hand to: $want"

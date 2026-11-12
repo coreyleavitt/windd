@@ -192,7 +192,7 @@ proc realOpen(wplan: DeviceWritePlan; spelling: string;
   let dplan = wplan.device
   let d = case t.kind
     of tkVolume:
-      openDevice(deviceName(t.guidPath), spelling, stop, spec = esVolume, dplan = dplan)
+      openDevice(deviceName(t.member.guidPath), spelling, stop, spec = esVolume, dplan = dplan)
     of tkDisk:
       openDevice("\\\\.\\PhysicalDrive" & $t.disk, spelling, stop, spec = esDisk, dplan = dplan)
   if d.isErr: return err(d.error)
@@ -277,16 +277,14 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # handle gives its own extent first (the volume itself has not moved), then
   # the disk's pin through the disk (the disk under it is the one confirmed).
   let ct = c.clearance.target
-  case ct.kind
-  of tkVolume:
-    let ex = blocked(stop, ports.device.extent(s.dst, stop))
-    if ex.isErr: return err(Setback(kind: sbStopped))
-    if ex.get.isErr:
-      return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
-    if not volumeExtentMatches(ex.get.get, ct.extent): return err(refused(Why(kind: wTargetChanged)))
-  of tkDisk: discard
   let pinRead = case ct.kind
-    of tkVolume: blocked(stop, ports.disks.pinOf(c.clearance.disk.number, stop))
+    of tkVolume:
+      let ex = blocked(stop, ports.device.extent(s.dst, stop))
+      if ex.isErr: return err(Setback(kind: sbStopped))
+      if ex.get.isErr:
+        return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
+      if not volumeExtentMatches(ex.get.get, ct.extent): return err(refused(Why(kind: wTargetChanged)))
+      blocked(stop, ports.disks.pinOf(ct.disk, stop))
     of tkDisk: blocked(stop, ports.device.pin(s.dst, stop))
   if pinRead.isErr: return err(Setback(kind: sbStopped))
   if pinRead.get.isErr:
@@ -306,7 +304,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # walk is traced. The stop reaches the walk, so a Ctrl+C ends it with what it
   # has; the exit stays 2, the lock's own.
   var run = case ct.kind
-    of tkVolume: lockLent(c.clearance.disk.number, ct.member, ports.device.handle(s.dst), stop, ports.locks)
+    of tkVolume: lockLent(ct.disk, ct.member, ports.device.handle(s.dst), stop, ports.locks)
     of tkDisk: lockSet(c.clearance.volumes, stop, ports.locks)
   for ev in run.events: tr.emit ev
   if run.held.isErr:
@@ -351,10 +349,10 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   phase = phAfterDeviceCopy
   ok()
 
-proc cleanup(s: var Session; kind: TargetKind; disk: int; stop: StopSignal; tr: Tracer;
+proc cleanup(s: var Session; ct: ClearanceTarget; stop: StopSignal; tr: Tracer;
              afterFlush: AfterFlush; dev: DeviceOpener) =
-  ## Steps 8 to 12, as far as the steps got (the table in the module doc). `kind`
-  ## and `disk` are the confirmed clearance's: a volume target is locked on the
+  ## Steps 8 to 12, as far as the steps got (the table in the module doc). `ct`
+  ## is the confirmed clearance's target: a volume target is locked on the
   ## write handle and re-reads no partition table. Under
   ## `shielded`: a Ctrl+C that lands here cancels nothing, and the flush, the
   ## verify, the update and the unlocks run to their end.
@@ -368,10 +366,10 @@ proc cleanup(s: var Session; kind: TargetKind; disk: int; stop: StopSignal; tr: 
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
         afterFlush(s.dst, s.plan, s.fin.outcome)
-      if kind == tkDisk:
+      if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
-        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: disk)
+        else: tr.emit TraceEvent(kind: teUpdate, updateDisk: ct.disk)
     if s.holding:
       for ev in release(s.held): tr.emit ev
       s.holding = false
@@ -400,6 +398,6 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.
     if getCurrentException() == nil:
-      cleanup(s, c.clearance.target.kind, c.clearance.disk.number, stop, tr, job.afterFlush, ports.device)
+      cleanup(s, c.clearance.target, stop, tr, job.afterFlush, ports.device)
   if early.isErr: return err(early.error)
   ok(s.fin)

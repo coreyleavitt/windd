@@ -132,7 +132,7 @@ suite "the target open plan":
     let d = deviceWritePlan(confirmedVolumeTarget(3), writeThrough = true)
     let t = d.target
     check t.kind == tkVolume
-    if t.kind == tkVolume: check t.guidPath == confirmedVolume
+    if t.kind == tkVolume: check t.member.guidPath == confirmedVolume
     check t.disk == 3
     let p = d.plan
     check p.role == rDst

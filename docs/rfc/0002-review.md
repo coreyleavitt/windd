@@ -2,7 +2,7 @@
 type    = "review"
 id      = "0002-review"
 title   = "RFC-0002 safe device writes — code review ledger"
-state   = "pending"
+state   = "floor"
 profile = "rfc-flow@6"
 +++
 

@@ -5,7 +5,7 @@ title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "pending"
+review     = "floor"
 size       = "l"
 value      = "high"
 blocked_by = ["0001", "0007"]
@@ -485,6 +485,16 @@ at = "27a9656d6e3a8acbfdcfcf2d1cbcf91991996082"
 owner = "corey"
 date = 2026-11-11
 reason = "All 48 RFC-0002 slices landed and wiring proven at 11eb106 (fourth audit); first code review, surface 011c889..27a9656."
+ledger = "0002-review"
+
+[[audit]]
+id = "review-2"
+closes = "review"
+verdict = "floor"
+at = "0f4e793ca41da2c7178816bad743546d8254f72e"
+owner = "corey"
+date = 2026-11-11
+reason = "round 10, 0 C/H/M at 0f4e793 (certified 0f4e793; host.yml run 43151053959 at 4da56cd, same code, all 16 gates pass)"
 ledger = "0002-review"
 +++
 

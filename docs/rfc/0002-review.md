@@ -42,6 +42,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 6: delta 43543a7..c7d1737, judged against the surface.
 - Round 7: delta c7763de..37ded5c, judged against the surface.
 - Round 8: delta 6bbe511..cfbe91e, judged against the surface.
+- Round 9: delta 0e5558c..6e63dbe, judged against the surface.
 
 ## Round 1 findings (surface at 27a9656)
 
@@ -106,14 +107,14 @@ Four sonnet reviewers over a host-script-only delta. No Critical or High; design
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| Y1 | security, liveness, correctness | device_guard_e2e.ps1:344-347, 420-458 | The start-up Restore branch does not read back what it wrote, and Set-DumpFileState removes an absent Original with -ErrorAction SilentlyContinue: a failed removal reports Restored and deletes the sidecar, the only record, while the registry keeps the Set value. No vector reaches the Restore branch. | open |
-| Y2 | liveness, correctness | device_guard_e2e.ps1:436-447, 645-662 | The Unreadable, NotAdminOnly and Invalid outcomes of the restore are driven by no vector, and the Refuse vector asserts no reason, so it passes for an Invalid probe (e.g. a fixture root with no drive letter). | open |
+| Y1 | security, liveness, correctness | device_guard_e2e.ps1:344-347, 420-458 | The start-up Restore branch does not read back what it wrote, and Set-DumpFileState removes an absent Original with -ErrorAction SilentlyContinue: a failed removal reports Restored and deletes the sidecar, the only record, while the registry keeps the Set value. No vector reaches the Restore branch. | fixed 2ab3bc4: the restore reads back and requires Original, else RestoreFailed with the sidecar kept in place for a retry; Set-DumpFileState's removal is loud (absent is success); a vector drives the Restore branch inside the $dumpRegChanged envelope. Elevated path unrun |
+| Y2 | liveness, correctness | device_guard_e2e.ps1:436-447, 645-662 | The Unreadable, NotAdminOnly and Invalid outcomes of the restore are driven by no vector, and the Refuse vector asserts no reason, so it passes for an Invalid probe (e.g. a fixture root with no drive letter). | fixed 2ab3bc4: vectors drive Invalid (garbage, bad shape), Unreadable (FileShare.None) and NotAdminOnly (a Users allow rule), each asserting its reason; the no-match vector asserts its reason; the probe shape is asserted up front. Elevated path unrun |
 
 ### Low
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| Y3 | security, design, correctness, liveness | device_guard_e2e.ps1 restore and probe vectors; HostRun_selftest.ps1 | The probe vectors use the live recovery sidecar path (a kill mid-vector locks later runs out); vector 1 can leak a .refused- file; Test-Path gates the no-sidecar case; Action 'Refused' for a failed cleanup and the "was refused" banner after a real restore; a second Kind switch builds messages; Get-DumpFileState unguarded at start-up; the selftest's valid-text row checks only Kind. | open |
+| Y3 | security, design, correctness, liveness | device_guard_e2e.ps1 restore and probe vectors; HostRun_selftest.ps1 | The probe vectors use the live recovery sidecar path (a kill mid-vector locks later runs out); vector 1 can leak a .refused- file; Test-Path gates the no-sidecar case; Action 'Refused' for a failed cleanup and the "was refused" banner after a real restore; a second Kind switch builds messages; Get-DumpFileState unguarded at start-up; the selftest's valid-text row checks only Kind. | fixed 2ab3bc4: probe vectors use a separate sidecar path and clear their asides; Test-SidecarPresent replaces Test-Path; RemoveFailed and RestoreFailed actions; the banner words from the outcome; the start-up registry read is guarded; the selftest checks State |
 
 ## Round 7 findings (delta c7763de..37ded5c)
 

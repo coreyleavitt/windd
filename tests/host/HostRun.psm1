@@ -228,6 +228,70 @@ function Get-PromptToken([string] $text) {
   $null
 }
 
+
+# ---- the DedicatedDumpFile sidecar: pure state helpers (no registry, no I/O) ----
+
+function Test-DumpFileStateEqual($a, $b) {
+  if ($a.Existed -ne $b.Existed) { return $false }
+  if (-not $a.Existed) { return $true }
+  $a.Kind -eq $b.Kind -and (@($a.Value) -join "`0") -ceq (@($b.Value) -join "`0")
+}
+
+# One state (Existed, Kind, Value) is checked before it is believed: the sidecar
+# content goes to HKLM. Returns the problem, or $null.
+function Test-DumpFileState($s) {
+  if ($null -eq $s -or $s -isnot [pscustomobject]) { return 'not a JSON object' }
+  $names = @($s.PSObject.Properties.Name)
+  foreach ($n in 'Existed', 'Kind', 'Value') { if ($names -notcontains $n) { return "no $n" } }
+  if ($s.Existed -isnot [bool]) { return 'Existed is not a bool' }
+  if (-not $s.Existed) { return $null }
+  $kinds = @('String', 'ExpandString', 'MultiString', 'Binary', 'DWord', 'QWord')
+  if ($s.Kind -isnot [string] -or $s.Kind -cnotin $kinds) { return "Kind '$($s.Kind)' is not one of $($kinds -join ', ')" }
+  switch ($s.Kind) {
+    { $_ -in 'String', 'ExpandString', 'MultiString' } {
+      foreach ($v in @($s.Value)) {
+        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|\\\?\?\\[A-Za-z]:\\|%[A-Za-z_][A-Za-z0-9_()]*%\\)[^\x00-\x1f]+\z')) { return "Value '$v' is neither empty nor a drive-absolute, \??\X:\ or %VAR%\ path" }
+      }
+    }
+    'Binary' {
+      try { $null = [Convert]::FromBase64String([string]$s.Value) } catch { return 'Value is not base64' }
+    }
+    'DWord' {
+      # Set-DumpFileState casts it with [int]: only an Int32 survives that.
+      if ($s.Value -isnot [int] -and ($s.Value -isnot [long] -or $s.Value -lt [int]::MinValue -or $s.Value -gt [int]::MaxValue)) { return 'Value is not a 32-bit integer' }
+    }
+    default {
+      if ($s.Value -isnot [int] -and $s.Value -isnot [long]) { return 'Value is not a number' }
+    }
+  }
+  $null
+}
+
+# The sidecar is {Original: state, Set: state}: Original is what the registry held
+# before the run, Set is the value the run writes. Both are shape-checked.
+# Returns the problem, or $null.
+function Test-DumpFileSidecar($s) {
+  if ($null -eq $s -or $s -isnot [pscustomobject]) { return 'not a JSON object' }
+  $names = @($s.PSObject.Properties.Name)
+  foreach ($n in 'Original', 'Set') {
+    if ($names -notcontains $n) { return "no $n" }
+    $p = Test-DumpFileState $s.$n
+    if ($p) { return "${n}: $p" }
+  }
+  $null
+}
+
+# What a start-up does with a valid sidecar, given the registry's current state:
+# 'RemoveOnly' (it already holds the original: nothing to restore), 'Restore' (it
+# holds the value the run set: the run was killed mid-change), or 'Refuse'
+# (anything else: the operator changed it since, so reverting would clobber that).
+function Get-DumpRestoreDecision($sidecar, $current) {
+  if (Test-DumpFileStateEqual $sidecar.Original $current) { return 'RemoveOnly' }
+  if (Test-DumpFileStateEqual $sidecar.Set $current) { return 'Restore' }
+  'Refuse'
+}
+
 Export-ModuleMember -Function Initialize-HostRun, New-TracePath, Complete-Run, Invoke-Windd, Format-ProcessArg,
   Get-Field, Get-TraceLine, Get-Hash, Read-PhysicalDisk, Set-FixtureWritable, Wait-FixtureVolume,
-  Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss
+  Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss,
+  Test-DumpFileStateEqual, Test-DumpFileState, Test-DumpFileSidecar, Get-DumpRestoreDecision

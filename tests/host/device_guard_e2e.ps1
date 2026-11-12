@@ -340,12 +340,6 @@ function Get-DumpFileState {
   [pscustomobject]@{ Existed = $true; Kind = "$kind"; Value = $v }
 }
 
-function Test-DumpFileStateEqual($a, $b) {
-  if ($a.Existed -ne $b.Existed) { return $false }
-  if (-not $a.Existed) { return $true }
-  $a.Kind -eq $b.Kind -and (@($a.Value) -join "`0") -ceq (@($b.Value) -join "`0")
-}
-
 # Puts the value back as the state says: its own type, or absent.
 function Set-DumpFileState($s) {
   if (-not $s.Existed) {
@@ -360,85 +354,83 @@ function Set-DumpFileState($s) {
   Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $v -Type $s.Kind
 }
 
-# The sidecar's content goes to HKLM, so it is checked before it is believed
-# (the directory is admin-only, but a file left there is still data). Existed is a bool; Kind is
-# one Get-DumpFileState writes; a string value is empty or a path led by
-# a drive, \??\X:\ or %VAR%\ (Windows writes a local path there; UNC is not accepted), a Binary value is base64, a DWord or QWord value is a number.
-function Test-DumpFileSidecar($s) {
-  if ($null -eq $s -or $s -isnot [pscustomobject]) { return 'not a JSON object' }
-  $names = @($s.PSObject.Properties.Name)
-  foreach ($n in 'Existed', 'Kind', 'Value') { if ($names -notcontains $n) { return "no $n" } }
-  if ($s.Existed -isnot [bool]) { return 'Existed is not a bool' }
-  if (-not $s.Existed) { return $null }
-  $kinds = @('String', 'ExpandString', 'MultiString', 'Binary', 'DWord', 'QWord')
-  if ($s.Kind -isnot [string] -or $s.Kind -cnotin $kinds) { return "Kind '$($s.Kind)' is not one of $($kinds -join ', ')" }
-  switch ($s.Kind) {
-    { $_ -in 'String', 'ExpandString', 'MultiString' } {
-      foreach ($v in @($s.Value)) {
-        if ($v -isnot [string] -or ($v -ne '' -and $v -notmatch '^(?:[A-Za-z]:\\|\\\?\?\\[A-Za-z]:\\|%[A-Za-z_][A-Za-z0-9_()]*%\\)[^\x00-\x1f]+\z')) { return "Value '$v' is neither empty nor a drive-absolute, \??\X:\ or %VAR%\ path" }
-      }
+# Opens the sidecar once (writers denied while it is open), verifies the ACL on
+# that same handle, and reads the content from it: no check-to-read window.
+# Returns Kind = Ok (Text set), NotAdminOnly (a reparse point or an ACL problem;
+# Problem says which) or Unreadable (an I/O failure, e.g. a sharing violation;
+# the file's own state is unknown, so the caller must not judge or move it).
+function Read-DumpSidecar {
+  $fs = $null
+  try {
+    $item = Get-Item -LiteralPath $dumpSidecar -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      return [pscustomobject]@{ Kind = 'NotAdminOnly'; Problem = 'it is a reparse point'; Text = $null }
     }
-    'Binary' {
-      try { $null = [Convert]::FromBase64String([string]$s.Value) } catch { return 'Value is not base64' }
-    }
-    'DWord' {
-      # Set-DumpFileState casts it with [int]: only an Int32 survives that.
-      if ($s.Value -isnot [int] -and ($s.Value -isnot [long] -or $s.Value -lt [int]::MinValue -or $s.Value -gt [int]::MaxValue)) { return 'Value is not a 32-bit integer' }
-    }
-    default {
-      if ($s.Value -isnot [int] -and $s.Value -isnot [long]) { return 'Value is not a number' }
-    }
-  }
-  $null
+    $fs = New-Object IO.FileStream($dumpSidecar, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $p = Get-AclProblem ([IO.FileSystemAclExtensions]::GetAccessControl($fs)) $false
+    if ($p) { return [pscustomobject]@{ Kind = 'NotAdminOnly'; Problem = $p; Text = $null } }
+    $text = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd()
+    [pscustomobject]@{ Kind = 'Ok'; Problem = $null; Text = $text }
+  } catch { [pscustomobject]@{ Kind = 'Unreadable'; Problem = "it could not be read: $($_.Exception.Message)"; Text = $null } }
+  finally { if ($fs) { $fs.Dispose() } }
+}
+
+# Reads the sidecar back through the real reader (single handle, ACL check) and
+# the shape check; returns the parsed {Original, Set}, or a problem string.
+function Read-DumpSidecarState {
+  $r = Read-DumpSidecar
+  if ($r.Kind -ne 'Ok') { return [pscustomobject]@{ State = $null; Problem = "$($r.Kind): $($r.Problem)" } }
+  try { $s = $r.Text | ConvertFrom-Json } catch { return [pscustomobject]@{ State = $null; Problem = 'not valid JSON' } }
+  $bad = Test-DumpFileSidecar $s
+  if ($bad) { return [pscustomobject]@{ State = $null; Problem = $bad } }
+  [pscustomobject]@{ State = $s; Problem = $null }
 }
 
 $script:sidecarRefused = $false
 
-# Reads the sidecar and puts the registry back. A sidecar that is not admin-only,
-# is not valid, or does not restore is renamed aside (`.refused-<guid>`) with the
-# registry left alone, so nothing later overwrites or deletes the original; it
-# sets $script:sidecarRefused and counts a failure.
-# Opens the sidecar once (writers denied while it is open), verifies the ACL on
-# that same handle, and reads the content from it: no check-to-read window.
-# Returns the problem, or $null with the text in $out.
-function Read-DumpSidecarText([ref] $out) {
-  $item = Get-Item -LiteralPath $dumpSidecar -Force
-  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'it is a reparse point' }
-  $fs = $null
-  try {
-    $fs = New-Object IO.FileStream($dumpSidecar, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    $p = Get-AclProblem ([IO.FileSystemAclExtensions]::GetAccessControl($fs)) $false
-    if ($p) { return $p }
-    $out.Value = (New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)).ReadToEnd()
-    $null
-  } catch { "it could not be read: $($_.Exception.Message)" }
-  finally { if ($fs) { $fs.Dispose() } }
+# A start-up sidecar that cannot be acted on counts one failure and sets
+# $script:sidecarRefused. $aside moves it to `.refused-<guid>` so nothing later
+# overwrites or deletes the original; otherwise it is left where it is.
+function Reject-DumpSidecar([string] $why, [bool] $aside) {
+  $where = "left in place at $dumpSidecar"
+  if ($aside) {
+    $to = "$dumpSidecar.refused-$([guid]::NewGuid().ToString('N'))"
+    try { Move-Item -LiteralPath $dumpSidecar -Destination $to -ErrorAction Stop; $where = "kept as $to" }
+    catch { $where = "could not be renamed aside ($($_.Exception.Message)); it is still at $dumpSidecar" }
+  }
+  Write-Host "FAIL dump: sidecar refused, registry left alone ($why); $where. Inspect it and delete it by hand"
+  $script:failures++
+  $script:sidecarRefused = $true
 }
 
+# Start-up repair of a sidecar a killed (or failed-to-clean-up) run left. Only
+# an ACL or reparse problem is "not admin-only" and moved aside; an unreadable
+# sidecar fails loudly and stays (the original is still in it). A valid one is
+# acted on by Get-DumpRestoreDecision: restore only when the registry still holds
+# the value the run set, just remove it when the registry holds the original,
+# refuse (and move aside) when the operator has changed it since. Returns $true
+# only when the registry was restored.
 function Restore-DumpFileFromSidecar {
   if (-not (Test-Path -LiteralPath $dumpSidecar)) { return $false }
+  $r = Read-DumpSidecar
+  if ($r.Kind -eq 'Unreadable') { Reject-DumpSidecar $r.Problem $false; return $false }
+  if ($r.Kind -eq 'NotAdminOnly') { Reject-DumpSidecar "the file is not admin-only: $($r.Problem)" $true; return $false }
   $s = $null
-  $text = $null
-  $bad = Read-DumpSidecarText ([ref] $text)
-  if ($bad) { $bad = "the file is not admin-only: $bad" }
-  else {
-    try { $s = $text | ConvertFrom-Json } catch { $bad = 'not valid JSON' }
-    if (-not $bad) { $bad = Test-DumpFileSidecar $s }
-    if (-not $bad) {
-      try { Set-DumpFileState $s } catch { $bad = "the restore failed: $($_.Exception.Message)" }
-    }
-  }
-  if ($bad) {
-    $aside = "$dumpSidecar.refused-$([guid]::NewGuid().ToString('N'))"
-    try { Move-Item -LiteralPath $dumpSidecar -Destination $aside -ErrorAction Stop; $where = "kept as $aside" }
-    catch { $where = "could not be renamed aside ($($_.Exception.Message)); it is still at $dumpSidecar" }
-    Write-Host "FAIL dump: sidecar refused, registry left alone ($bad); $where. Inspect it and delete it by hand"
-    $script:failures++
-    $script:sidecarRefused = $true
+  try { $s = $r.Text | ConvertFrom-Json } catch { Reject-DumpSidecar 'not valid JSON' $true; return $false }
+  $bad = Test-DumpFileSidecar $s
+  if ($bad) { Reject-DumpSidecar $bad $true; return $false }
+  $decision = Get-DumpRestoreDecision $s (Get-DumpFileState)
+  if ($decision -eq 'Refuse') {
+    Reject-DumpSidecar 'DedicatedDumpFile is neither the original nor the value the run set; it was changed since' $true
     return $false
   }
-  Remove-Item -LiteralPath $dumpSidecar -Force
-  $true
+  if ($decision -eq 'Restore') {
+    try { Set-DumpFileState $s.Original } catch { Reject-DumpSidecar "the restore failed: $($_.Exception.Message)" $true; return $false }
+  }
+  try { Remove-Item -LiteralPath $dumpSidecar -Force -ErrorAction Stop }
+  catch { Reject-DumpSidecar "the sidecar could not be removed: $($_.Exception.Message)" $false; return $false }
+  if ($decision -eq 'RemoveOnly') { Write-Host "note: removed a stale sidecar; DedicatedDumpFile already held the original ($dumpSidecar)" }
+  $decision -eq 'Restore'
 }
 
 # Writes the state to the sidecar atomically: a temp file in the same directory,
@@ -483,6 +475,16 @@ if ($script:sidecarRefused) {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   exit 1
 }
+
+# The stale-temp removal in the verified directory: a `.part` a killed write left
+# is gone after the directory is initialised again (the sidecar itself, if any,
+# is not a `.part` and stays).
+$stalePart = "$dumpSidecar.$([guid]::NewGuid().ToString('N')).part"
+Set-Content -LiteralPath $stalePart -Value 'stale' -Encoding ascii
+$sidecarProblem = Initialize-DumpSidecarDir
+Vector 'dump sidecar: a stale .part is removed when the directory is initialised' `
+  (-not $sidecarProblem -and -not (Test-Path -LiteralPath $stalePart)) "problem=$sidecarProblem part still present=$(Test-Path -LiteralPath $stalePart)"
+Remove-Item -LiteralPath $stalePart -Force -ErrorAction SilentlyContinue
 
 $fVhd = Join-Path $tmp 'f.vhd'
 $aVhd = Join-Path $tmp 'a.vhd'
@@ -626,20 +628,31 @@ try {
   # only the value is read), set for these vectors alone: while it is set F's disk
   # reads dump before read-only, which the later F vectors do not expect.
   $dumpBefore = Get-DumpFileState
+  # The state this run writes; the sidecar records it beside the original so a
+  # later start-up restores only while the registry still holds it.
+  $dumpSet = [pscustomobject]@{ Existed = $true; Kind = 'String'; Value = ($fv.Root + 'windd-dedicated.dmp') }
   try {
-    Write-DumpSidecar $dumpBefore
-    Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value ($fv.Root + 'windd-dedicated.dmp') -Type String
-    $fRoles = @(Get-HostedRoles $nf)
-    Vector "dump: Get-HostedRoles reads dump for disk $nf from DedicatedDumpFile" ($fRoles -contains 'dump') "roles=$($fRoles -join ', ')"
-    $dumpWords = "the disk hosts $(Format-RolesWords $fRoles), which windd never writes"
-    $r = Invoke-Windd 'dump disk' @("if=$small", "of=disk:$nf", '--allow-fixed')
-    Vector "dump: disk:$nf exit 1 with 'refused (dump)' and '$dumpWords'" `
-      ($r.Code -eq 1 -and $r.Output.Contains('refused (dump)') -and $r.Output.Contains($dumpWords)) "code=$($r.Code) output=$($r.Output.Trim())"
-    Vector 'dump: probe role=dst, no prompt, no open role=dst, no lock' `
-      ((Test-ProbeOf $r $nf) -and $null -eq (Get-PromptToken $r.Output) -and (Test-NoWrite $r)) "trace=$($r.Trace -join ' | ')"
-    $r = Invoke-Windd 'dump list' @('list')
-    Vector "dump: windd list shows GUARD dump for disk:$nf" `
-      ($r.Code -eq 0 -and $r.Output -match "(?m)^disk:$nf\s.*\s(?:-|\d+(?:\.\d+)? [A-Za-z]+)\s+dump(?:\s|$)") "code=$($r.Code) output=$($r.Output.Trim())"
+    Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = $dumpSet })
+    # Read back through the start-up reader (one handle, ACL check, shape check)
+    # so the writer, reader and validator are joined on every run, before the
+    # registry is touched.
+    $rb = Read-DumpSidecarState
+    $rbOk = $null -eq $rb.Problem -and (Test-DumpFileStateEqual $rb.State.Original $dumpBefore) -and (Test-DumpFileStateEqual $rb.State.Set $dumpSet)
+    Vector 'dump: the sidecar reads back (admin-only, valid shape) as the original and the set value' $rbOk "problem=$($rb.Problem) wrote=$(ConvertTo-Json -InputObject ([pscustomobject]@{ Original = $dumpBefore; Set = $dumpSet }) -Compress)"
+    if ($rbOk) {
+      Set-ItemProperty -LiteralPath $crashKey -Name DedicatedDumpFile -Value $dumpSet.Value -Type String
+      $fRoles = @(Get-HostedRoles $nf)
+      Vector "dump: Get-HostedRoles reads dump for disk $nf from DedicatedDumpFile" ($fRoles -contains 'dump') "roles=$($fRoles -join ', ')"
+      $dumpWords = "the disk hosts $(Format-RolesWords $fRoles), which windd never writes"
+      $r = Invoke-Windd 'dump disk' @("if=$small", "of=disk:$nf", '--allow-fixed')
+      Vector "dump: disk:$nf exit 1 with 'refused (dump)' and '$dumpWords'" `
+        ($r.Code -eq 1 -and $r.Output.Contains('refused (dump)') -and $r.Output.Contains($dumpWords)) "code=$($r.Code) output=$($r.Output.Trim())"
+      Vector 'dump: probe role=dst, no prompt, no open role=dst, no lock' `
+        ((Test-ProbeOf $r $nf) -and $null -eq (Get-PromptToken $r.Output) -and (Test-NoWrite $r)) "trace=$($r.Trace -join ' | ')"
+      $r = Invoke-Windd 'dump list' @('list')
+      Vector "dump: windd list shows GUARD dump for disk:$nf" `
+        ($r.Code -eq 0 -and $r.Output -match "(?m)^disk:$nf\s.*\s(?:-|\d+(?:\.\d+)? [A-Za-z]+)\s+dump(?:\s|$)") "code=$($r.Code) output=$($r.Output.Trim())"
+    }
   } finally {
     # Restored from the value this process read, not from the sidecar it wrote
     # (which the start-up validator could refuse); the sidecar is for a killed
@@ -655,7 +668,13 @@ try {
       Write-Host "FAIL dump: could not restore DedicatedDumpFile ($restoreProblem). Restore HKLM\SYSTEM\CurrentControlSet\Control\CrashControl DedicatedDumpFile by hand to: $want (sidecar kept at $dumpSidecar)"
       throw "DedicatedDumpFile not restored; stopping. Restore it by hand to: $want"
     }
-    Remove-Item -LiteralPath $dumpSidecar -Force -ErrorAction SilentlyContinue
+    # A sidecar left behind would be judged at the next start-up, so a failed
+    # delete is a failure now, not a silent continue.
+    try { Remove-Item -LiteralPath $dumpSidecar -Force -ErrorAction Stop }
+    catch {
+      Write-Host "FAIL dump: the registry is restored but the sidecar could not be removed ($($_.Exception.Message)); delete $dumpSidecar by hand"
+      $script:failures++
+    }
   }
   $dumpAfter = Get-DumpFileState
   Vector 'dump: DedicatedDumpFile is back to what it was (existence, type and value)' `

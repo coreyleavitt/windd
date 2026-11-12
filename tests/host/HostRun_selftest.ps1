@@ -89,6 +89,36 @@ Check 'restore decision: value now absent, original present -> Refuse' (Get-Dump
 Check 'restore decision: original absent, now absent -> RemoveOnly' (Get-DumpRestoreDecision ([pscustomobject]@{ Original = $absent; Set = $set }) $absent) 'RemoveOnly'
 Check 'restore decision: original absent, set value present -> Restore' (Get-DumpRestoreDecision ([pscustomobject]@{ Original = $absent; Set = $set }) $set) 'Restore'
 Check 'restore decision: kind differs -> Refuse' (Get-DumpRestoreDecision $side (New-St 'ExpandString' 'F:\windd-dedicated.dmp')) 'Refuse'
+$noOrig = [pscustomobject]@{ Original = $absent; Set = $set }
+Check 'restore decision: original absent, a third current value -> Refuse' (Get-DumpRestoreDecision $noOrig $other) 'Refuse'
+Check 'restore decision: original equals set, current equals both -> RemoveOnly' (Get-DumpRestoreDecision ([pscustomobject]@{ Original = $orig; Set = $orig }) $orig) 'RemoveOnly'
+$dw = New-St 'DWord' 7
+$dwSide = [pscustomobject]@{ Original = $dw; Set = (New-St 'DWord' 9) }
+Check 'sidecar shape: DWord states valid' ($null -eq (Test-DumpFileSidecar $dwSide)) True
+Check 'sidecar shape: DWord out of range refused' ((Test-DumpFileSidecar ([pscustomobject]@{ Original = (New-St 'DWord' 4294967296); Set = $set })) -like 'Original:*') True
+Check 'restore decision: DWord current is the set value -> Restore' (Get-DumpRestoreDecision $dwSide (New-St 'DWord' 9)) 'Restore'
+Check 'restore decision: DWord current is the original -> RemoveOnly' (Get-DumpRestoreDecision $dwSide $dw) 'RemoveOnly'
+Check 'restore decision: DWord, other number -> Refuse' (Get-DumpRestoreDecision $dwSide (New-St 'DWord' 1)) 'Refuse'
+$ms = New-St 'MultiString' @('C:\a.dmp', 'D:\b.dmp')
+$msSide = [pscustomobject]@{ Original = $ms; Set = $set }
+$msJson = (ConvertTo-Json -InputObject $msSide -Compress) | ConvertFrom-Json
+Check 'sidecar shape: MultiString states valid, through JSON' ($null -eq (Test-DumpFileSidecar $msJson)) True
+Check 'restore decision: MultiString current equals original -> RemoveOnly' (Get-DumpRestoreDecision $msJson (New-St 'MultiString' @('C:\a.dmp', 'D:\b.dmp'))) 'RemoveOnly'
+Check 'restore decision: MultiString differing in one element -> Refuse' (Get-DumpRestoreDecision $msJson (New-St 'MultiString' @('C:\a.dmp', 'D:\c.dmp'))) 'Refuse'
+
+# The typed parse and the disposition policy.
+Check 'sidecar text: valid is Ok with State' (ConvertFrom-DumpSidecarText (ConvertTo-Json -InputObject $side -Compress)).Kind 'Ok'
+Check 'sidecar text: bad JSON is Invalid' (ConvertFrom-DumpSidecarText '{not json').Kind 'Invalid'
+Check 'sidecar text: bad shape is Invalid with a problem' ((ConvertFrom-DumpSidecarText '{"Original":1}').Problem -like 'Original:*') True
+Check 'sidecar text: empty is Invalid' (ConvertFrom-DumpSidecarText '').Kind 'Invalid'
+Check 'disposition: Ok + RemoveOnly acts' (Get-DumpSidecarDisposition 'Ok' 'RemoveOnly') 'Act'
+Check 'disposition: Ok + Restore acts' (Get-DumpSidecarDisposition 'Ok' 'Restore') 'Act'
+Check 'disposition: Ok + Refuse goes aside' (Get-DumpSidecarDisposition 'Ok' 'Refuse') 'Aside'
+Check 'disposition: Unreadable stays in place' (Get-DumpSidecarDisposition 'Unreadable') 'InPlace'
+Check 'disposition: NotAdminOnly goes aside' (Get-DumpSidecarDisposition 'NotAdminOnly') 'Aside'
+Check 'disposition: Invalid goes aside' (Get-DumpSidecarDisposition 'Invalid') 'Aside'
+Check 'disposition: Ok without a decision throws' $(try { Get-DumpSidecarDisposition 'Ok'; 'no' } catch { 'throws' }) 'throws'
+Check 'disposition: unknown kind throws' $(try { Get-DumpSidecarDisposition 'Bogus'; 'no' } catch { 'throws' }) 'throws'
 
 if ($failures -gt 0) { Write-Host "HOSTRUN-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'HOSTRUN-SELFTEST: PASS'

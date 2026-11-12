@@ -487,7 +487,7 @@ proc places(src = nowhere; trace = nowhere; cwd = nowhere; image = nowhere): Sou
   [whSource: src, whTrace: trace, whCwd: cwd, whImage: image]
 
 proc run(s: Scene; probe = rawPin; src = places()): Result[Clearance, Refusal] =
-  guard(s.t, s.unmapped, probe, src, s.sys, s.flags)
+  guard(s.t, s.unmapped, some(probe), src, s.sys, s.flags)
 
 suite "guard":
   test "a clean scene with the probe's pin and every place elsewhere is cleared":

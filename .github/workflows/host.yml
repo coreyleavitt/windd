@@ -62,8 +62,8 @@ jobs:
       # three device-write scripts at once with one row held open for
       # device_contention_e2e (s14), so adding s12's row moved nothing and
       # s14's row (two contended runs of about 15 s of backoff each) closed
-      # the 70 min budget; s0c's dd_differential (320 cases through GNU dd and
-      # windd, about 2 min, unelevated) added a row, so the step limit moved
+      # the 70 min budget; s0c's dd_differential (320 cases through GNU dd; windd
+      # only on request, about 2 min, unelevated) added a row, so the step limit moved
       # to 75. Output is
       # captured to testresults\transcripts (uploaded even on failure, timeout
       # or cancel) and echoed into this log.

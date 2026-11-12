@@ -15,6 +15,7 @@ include "strict.inc"
 import std/[sequtils, strutils]
 from std/unicode import runeLen, runeSubStr
 import printable
+export printable  # `$` on Holder text must resolve wherever the record is seen
 
 {.push raises: [], tags: [], noSideEffect.}
 

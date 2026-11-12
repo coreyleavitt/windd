@@ -8,6 +8,7 @@ include "strict.inc"
 
 import std/strutils
 import errors, printable, sysfacts
+export printable  # `$` on Unread.item must resolve wherever the record is seen
 
 {.push raises: [], tags: [], noSideEffect.}
 

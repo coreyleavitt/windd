@@ -72,6 +72,7 @@ import vendor/results
 import diskpin, errors, openinfo, printable, refusal, summary, units
 
 export diskpin
+export printable  # `$` on the Printable fields must resolve wherever the records are seen
 
 {.push raises: [], tags: [], noSideEffect.}
 

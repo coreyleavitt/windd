@@ -291,7 +291,35 @@ function Get-DumpRestoreDecision($sidecar, $current) {
   'Refuse'
 }
 
+# Parses sidecar text and shape-checks it. Kind 'Ok' (State is the parsed
+# {Original, Set}) or 'Invalid' (bad JSON or shape; Problem says which).
+function ConvertFrom-DumpSidecarText([string] $text) {
+  try { $s = $text | ConvertFrom-Json } catch { return [pscustomobject]@{ Kind = 'Invalid'; Problem = 'not valid JSON'; State = $null } }
+  $bad = Test-DumpFileSidecar $s
+  if ($bad) { return [pscustomobject]@{ Kind = 'Invalid'; Problem = $bad; State = $null } }
+  [pscustomobject]@{ Kind = 'Ok'; Problem = $null; State = $s }
+}
+
+# What a start-up does with the sidecar, from the typed read ($kind: Ok,
+# NotAdminOnly, Unreadable, Invalid) and, for Ok, the restore decision. Returns
+# 'Act' (Ok with RemoveOnly or Restore), 'InPlace' (Unreadable: its state is
+# unknown, so it is neither judged nor moved) or 'Aside' (NotAdminOnly, Invalid,
+# or an Ok that decides Refuse: renamed so nothing overwrites or deletes it).
+function Get-DumpSidecarDisposition([string] $kind, [string] $decision = '') {
+  switch ($kind) {
+    'Ok' {
+      if ($decision -in 'RemoveOnly', 'Restore') { return 'Act' }
+      if ($decision -eq 'Refuse') { return 'Aside' }
+      throw "Get-DumpSidecarDisposition: Ok needs a decision, got '$decision'"
+    }
+    'Unreadable' { return 'InPlace' }
+    { $_ -in 'NotAdminOnly', 'Invalid' } { return 'Aside' }
+    default { throw "Get-DumpSidecarDisposition: unknown kind '$kind'" }
+  }
+}
+
 Export-ModuleMember -Function Initialize-HostRun, New-TracePath, Complete-Run, Invoke-Windd, Format-ProcessArg,
   Get-Field, Get-TraceLine, Get-Hash, Read-PhysicalDisk, Set-FixtureWritable, Wait-FixtureVolume,
   Get-DumpDisk, Get-HostedRoles, Get-PromptToken, Write-PreconditionMiss,
-  Test-DumpFileStateEqual, Test-DumpFileState, Test-DumpFileSidecar, Get-DumpRestoreDecision
+  Test-DumpFileStateEqual, Test-DumpFileState, Test-DumpFileSidecar, Get-DumpRestoreDecision,
+  ConvertFrom-DumpSidecarText, Get-DumpSidecarDisposition

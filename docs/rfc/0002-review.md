@@ -38,6 +38,8 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 4 (operator checkpoint): delta 4ced3a9..2a2d6df, judged against the surface.
 - Round 4 checkpoint: Corey chose to keep looping with full rounds. Round 4 fixes: U5/U6/U8 452bac8, U1/U3/U4 82b40f4, U2/U7/U9 76d70ce, re-export 26f4561. Main 43543a7 is CERTIFIED (16.3 min, WINDD_TEST_TIMEOUT_SEC=900).
 - Round 5: delta 2a2d6df..43543a7, judged against the surface.
+- Round 5 fixes: V4/V5 a051168, V1/V2/V3/V6 d660da3. Main c7d1737 is CERTIFIED (15.3 min, WINDD_TEST_TIMEOUT_SEC=900).
+- Round 6: delta 43543a7..c7d1737, judged against the surface.
 
 ## Round 1 findings (surface at 27a9656)
 

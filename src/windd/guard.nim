@@ -78,9 +78,8 @@ static:
 func mintDisk(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet): Clearance =
   ## The constructor of a disk clearance; private. The rules.list init row's
   ## positive control.
-  var vs = volumes
-  vs.disk = disk.number   # the one number: a set of another disk cannot ride in
-  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: vs,
+  doAssert volumes.disk == disk.number, "a clearance's volume set is of its own disk"
+  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes,
                                         target: ClearanceTarget(diskNo: disk.number, kind: tkDisk))))
 
 func mintVolume(disk: DiskInfo; pin: DiskPin; member: VolumeMember; extent: VolumePin): Clearance =
@@ -233,26 +232,27 @@ func volumeAt(t: DiskInfo; extent: VolumePin): Option[VolumeInfo] =
       found = some(v)
   found
 
-type GuardTarget = object
-  ## The route's target as the guard takes it: the kind, and for a volume the
-  ## extent the probe read, together.
-  case kind: TargetKind
-  of tkDisk: discard
-  of tkVolume: extent: VolumePin
-
-func guardTargetOf(probed: Probed; kind: TargetKind): Option[GuardTarget] =
-  ## The route's kind with the probe's extent for a volume; none for a volume
-  ## probe that read no extent.
-  case kind
-  of tkDisk: some(GuardTarget(kind: tkDisk))
-  of tkVolume:
-    if probed.extent.isNone: none(GuardTarget)
-    else: some(GuardTarget(kind: tkVolume, extent: probed.extent.get))
-
 const extentUnreadWords = "the target volume's extent was not read"
 
-func rowFor(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind;
-            gt: Option[GuardTarget]): DiskInfo =
+type
+  JoinKind = enum
+    jkUnread   ## the probe names no usable row: `row` carries a `problem`
+    jkDisk     ## the whole disk's row
+    jkVolume   ## the row holding the one volume at `extent`
+
+  Joined = object
+    ## The route's target joined to its inventory row, decided once: a volume
+    ## target's extent exists only in the arm that read one and found its volume,
+    ## so the clearance can be narrowed only where there is an extent.
+    row: DiskInfo
+    case kind: JoinKind
+    of jkUnread, jkDisk: discard
+    of jkVolume: extent: VolumePin
+
+func unreadRow(n: int; why: Printable): Joined =
+  Joined(kind: jkUnread, row: DiskInfo(number: n, problem: why))
+
+func join(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): Joined =
   ## The inventory row the target's probe names: the disk whose number is the
   ## probe's, when the probe's device number is what the route claims (a whole
   ## disk's for `tkDisk`, `isWholeDisk`; a partition's for `tkVolume`,
@@ -260,37 +260,37 @@ func rowFor(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind;
   ## taken for the disk, nor a disk for a volume). A volume target's row must
   ## also hold the volume at the probe's extent, read. A probe with no device
   ## number, one of the other kind, one whose number has no row, or a volume
-  ## probe with no extent or no volume at it, is an unread row: a `DiskInfo`
-  ## with nothing read and a `problem`, which `verdict` refuses (`ukDisk`). A
-  ## joined row whose probe read no pin has its pin cleared, so the guard
-  ## refuses it as unread rather than comparing a pin nobody read.
+  ## probe with no extent or no volume at it, is an unread row (`jkUnread`): a
+  ## `DiskInfo` with nothing read and a `problem`, which `verdict` refuses
+  ## (`ukDisk`). A joined row whose probe read no pin has its pin cleared, so the
+  ## guard refuses it as unread rather than comparing a pin nobody read.
   if probed.deviceNumber.isNone:
-    return DiskInfo(problem: lit"the target's device number was not read")
+    return unreadRow(0, lit"the target's device number was not read")
   let dn = probed.deviceNumber.get
   let n = int(dn.deviceNumber)
   case kind
   of tkDisk:
-    if not isWholeDisk(dn): return DiskInfo(number: n, problem: lit"the target is not a whole disk")
+    if not isWholeDisk(dn): return unreadRow(n, lit"the target is not a whole disk")
   of tkVolume:
-    if not isVolumeNumber(dn): return DiskInfo(number: n, problem: lit"the target is not a volume")
-  if gt.isNone: return DiskInfo(number: n, problem: lit(extentUnreadWords))
-  let t = gt.get
+    if not isVolumeNumber(dn): return unreadRow(n, lit"the target is not a volume")
+    if probed.extent.isNone: return unreadRow(n, lit(extentUnreadWords))
   for d in disks:
     if d.number == n:
-      result = d
-      if probed.pin.isNone: result.pin = none(DiskPin)
-      case t.kind
-      of tkDisk: discard
+      var row = d
+      if probed.pin.isNone: row.pin = none(DiskPin)
+      case kind
+      of tkDisk: return Joined(kind: jkDisk, row: row)
       of tkVolume:
-        if volumeAt(d, t.extent).isNone:
-          return DiskInfo(number: n, problem: printable("the target volume was not found on disk " & $n))
-      return
-  DiskInfo(number: n, problem: printable("disk " & $n & " is not in the inventory"))
+        let extent = probed.extent.get
+        if volumeAt(d, extent).isNone:
+          return unreadRow(n, printable("the target volume was not found on disk " & $n))
+        return Joined(kind: jkVolume, row: row, extent: extent)
+  unreadRow(n, printable("disk " & $n & " is not in the inventory"))
 
 func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
   ## The clearance of the whole disk, narrowed to the volume at `extent`: the set
-  ## of that one member (RFC-0002 s13a). `targetRow` has already held the row to
-  ## have the volume, so no member is a drift between the row and its set, which
+  ## of that one member (RFC-0002 s13a). `join` has already held the row to have
+  ## the volume, so no member is a drift between the row and its set, which
   ## fails closed as unread.
   let v = volumeAt(c.disk, extent)
   if v.isSome:
@@ -300,36 +300,24 @@ func narrowed(c: Clearance; extent: VolumePin): Result[Clearance, Refusal] =
   refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread, unread: Unread(kind: ukVolume,
     item: lit("the volume the target names is not among the disk's volumes")))))
 
-func targetRow*(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): DiskInfo =
-  ## The inventory row the target's probe names (`rowFor`, over the route's
-  ## `guardTargetOf`).
-  rowFor(probed, disks, kind, guardTargetOf(probed, kind))
-
 func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
                   src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind: TargetKind
                   ): Result[Clearance, Refusal] =
-  ## The guard over the target as the probe read it: `targetRow`, then `guard`
-  ## with the probe's pin, over the whole disk whichever the route (every refusal
-  ## of the disk applies to a volume on it), then for a volume the clearance
-  ## narrowed to that one volume. A probe with no pin reaches `guard` with a row
-  ## whose pin is cleared, so the pin it is given is never compared and no
-  ## clearance is minted; it is refused as unread.
-  ## The route's target is derived once (`guardTargetOf`): a volume probe with
-  ## no extent makes the row unread, which `guard` refuses, and only a volume
-  ## target, whose extent is not optional, can narrow the clearance.
-  let gt = guardTargetOf(probed, kind)
-  let cleared = guard(rowFor(probed, disks, kind, gt), unmapped, probed.pin.get(DiskPin()), src,
-                      sys, flags)
+  ## The guard over the target as the probe read it: the target joined to its
+  ## row (`join`), then `guard` with the probe's pin, over the whole disk
+  ## whichever the route (every refusal of the disk applies to a volume on it),
+  ## then for a volume the clearance narrowed to that one volume. A probe with no
+  ## pin reaches `guard` with a row whose pin is cleared, so the pin it is given
+  ## is never compared and no clearance is minted; it is refused as unread.
+  ## An unread join (including a volume probe with no extent) reaches `guard` as
+  ## a row with a `problem`, which every verdict refuses, so no clearance comes
+  ## of it; only a volume join, which holds its extent, narrows.
+  let j = join(probed, disks, kind)
+  let cleared = guard(j.row, unmapped, probed.pin.get(DiskPin()), src, sys, flags)
   if cleared.isErr: return cleared
-  if gt.isNone:
-    # `guard` refused the unread row above; never the disk's clearance for a volume.
-    return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                                                        unread: Unread(kind: ukDisk,
-                                                          item: lit(extentUnreadWords)))))
-  let t = gt.get
-  case t.kind
-  of tkDisk: cleared
-  of tkVolume: narrowed(cleared.get, t.extent)
+  case j.kind
+  of jkUnread, jkDisk: cleared
+  of jkVolume: narrowed(cleared.get, j.extent)
 
 # ---- confirmation (RFC-0002 s5) -------------------------------------------------
 

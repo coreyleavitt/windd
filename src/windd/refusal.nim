@@ -95,9 +95,10 @@ type
     of ukFact: role*: SystemRole
     of ukPlace: what*: What
     of ukDisk, ukVolume:
-      item*: Printable   ## what was not read and why (the disk's problem or the first missing
-                      ## fact; a volume's spelling and problem); "" when not known.
-                      ## Printable: the type holds that its system text is sanitised.
+      item*: Printable
+        ## What was not read and why (the disk's problem or the first missing fact;
+        ## a volume's spelling and problem); "" when not known. Printable: the type
+        ## holds that its system text is sanitised.
 
   GuardVerdict* = object
     ## The one value the GUARD column and the refusal both read.

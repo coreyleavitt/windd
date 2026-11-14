@@ -47,7 +47,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Low sweep (operator: "yup fix lows now"): all 44 open Lows dispositioned, fixes merged 2fc2e4f..45359f7 (fixed, or wontfix/deferred with a reason in the row). Certify and host.yml run 43547242868 at 45359f7.
 - Round 11: delta 8aed457..45359f7 (the Low fixes), judged against the surface: no Low fix may introduce a Critical, High or Medium. 45359f7 CERTIFIED (18.2 min). Two Mediums (AB1, AB2).
 - Round 12: delta 45359f7..419e628 (the round-11 fixes): 0 Critical, High or Medium.
-- Verify-only (AC1-AC5): delta bd2deb5..4a8898b plus 12f47c6, every AC row confirmed fixed. One Medium: 12f47c6 relaxed s11's reader assert to near-vacuous (host.yml run 43547242868 had failed on the reads after the dismount, which are expected); 935bde9 asserts instead that the reader is running as the write starts. Certify 419e628 CERTIFIED (14.8 min).
+- Verify-only (AC1-AC5): delta bd2deb5..4a8898b plus 12f47c6, every AC row confirmed fixed. One Medium: 12f47c6 relaxed s11's reader assert to near-vacuous (host.yml run 43547242868 had failed on the reads after the dismount, which are expected); 935bde9 asserts instead that the reader is running as the write starts. Certify 419e628 CERTIFIED (14.8 min). host.yml run 43551474317 at 4a8898b passed (the SMB vector's first run). The sweep closes at 1ee9f90: CERTIFIED (19.8 min), host.yml run 43565084712 passed.
 
 ## Round 1 findings (surface at 27a9656)
 

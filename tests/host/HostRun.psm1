@@ -204,11 +204,11 @@ function ConvertTo-DumpVolumeRef($Value) {
   $p = $Value
   $nul = $p.IndexOf([char]0)
   if ($nul -ge 0) { $p = $p.Substring(0, $nul) }
-  if ($p.StartsWith('\??\Volume{', [StringComparison]::Ordinal)) { $p = '\\?\' + $p.Substring(4) }
+  if ($p.StartsWith('\??\Volume{', [StringComparison]::OrdinalIgnoreCase)) { $p = '\\?\' + $p.Substring(4) }
   elseif ($p.StartsWith('\??\', [StringComparison]::Ordinal)) { $p = $p.Substring(4) }
   if ($p -eq '') { return $none }
   if ($p -cmatch '^(?<l>[A-Za-z]):\\') { return [pscustomobject]@{ Kind = 'Letter'; Letter = $Matches.l; Guid = $null } }
-  if ($p -cmatch '^\\\\\?\\Volume\{(?<g>[^}]+)\}\\') { return [pscustomobject]@{ Kind = 'Guid'; Letter = $null; Guid = $Matches.g } }
+  if ($p -match '^\\\\\?\\Volume\{(?<g>[^}]+)\}\\') { return [pscustomobject]@{ Kind = 'Guid'; Letter = $null; Guid = $Matches.g } }
   $unread
 }
 
@@ -393,9 +393,13 @@ function Test-ElevationRefusal($ErrorRecord) {
   $e = $ErrorRecord.Exception
   while ($e) {
     if ($e -is [UnauthorizedAccessException] -or $e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') { return $true }
+    # E_ACCESSDENIED (0x80070005), however the exception is typed.
+    if ($e.HResult -eq -2147024891) { return $true }
     $e = $e.InnerException
   }
-  $ErrorRecord.Exception.Message -match '(?i)access (is )?denied|requires elevation|administrator'
+  # The OS's own wording only ("Access is denied" / "Access denied"), not any
+  # message that mentions an administrator or elevation.
+  $ErrorRecord.Exception.Message -match '(?i)\baccess (is )?denied\b'
 }
 
 Export-ModuleMember -Function Initialize-HostRun, New-TracePath, Complete-Run, Invoke-Windd, Format-ProcessArg,

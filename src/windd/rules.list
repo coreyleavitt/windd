@@ -38,6 +38,8 @@ tags | devdesc.nim | - | push | getenv | can have an unlisted effect: ReadEnvEff
 raises | layout.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | layout.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | sysfacts.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | placepath.nim | - | push | raise | can raise an unlisted exception: ref IOError
+tags | placepath.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 tags | sysfacts.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | inventory.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
@@ -78,6 +80,7 @@ raises | win32device.nim | - | push | raise | can raise an unlisted exception: r
 raises | elevation.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | win32place.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32handle.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32inventory.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32system.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -111,6 +114,7 @@ effect | help.nim | - | push | effect | can have side effects
 effect | devdesc.nim | - | push | effect | can have side effects
 effect | layout.nim | - | push | effect | can have side effects
 effect | sysfacts.nim | - | push | effect | can have side effects
+effect | placepath.nim | - | push | effect | can have side effects
 effect | inventory.nim | - | push | effect | can have side effects
 effect | guard.nim | - | push | effect | can have side effects
 effect | spelling.nim | - | push | effect | can have side effects
@@ -146,6 +150,7 @@ poison | help.nim | winddPure | pure | import | impure import in a pure module
 poison | devdesc.nim | winddPure | pure | import | impure import in a pure module
 poison | layout.nim | winddPure | pure | import | impure import in a pure module
 poison | sysfacts.nim | winddPure | pure | import | impure import in a pure module
+poison | placepath.nim | winddPure | pure | import | impure import in a pure module
 poison | inventory.nim | winddPure | pure | import | impure import in a pure module
 poison | guard.nim | winddPure | pure | import | impure import in a pure module
 poison | spelling.nim | winddPure | pure | import | impure import in a pure module
@@ -236,6 +241,9 @@ strict | layout.nim | - | strict:strictFuncs | strict | can have side effects
 strict | sysfacts.nim | - | strict:strictDefs | strict | [Uninit]
 strict | sysfacts.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | sysfacts.nim | - | strict:strictFuncs | strict | can have side effects
+strict | placepath.nim | - | strict:strictDefs | strict | [Uninit]
+strict | placepath.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | placepath.nim | - | strict:strictFuncs | strict | can have side effects
 strict | inventory.nim | - | strict:strictDefs | strict | [Uninit]
 strict | inventory.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | inventory.nim | - | strict:strictFuncs | strict | can have side effects

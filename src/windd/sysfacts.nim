@@ -76,11 +76,18 @@ func parseMultiSz*(b: openArray[byte]): seq[string] =
 
 # ---- path forms ----
 
+func startsWithNoCase(s, prefix: string): bool =
+  ## Object and path names compare without case, so a `volume{` entry names the
+  ## same volume as `Volume{`.
+  s.len >= prefix.len and cmpIgnoreCase(s[0 ..< prefix.len], prefix) == 0
+
 func winPath*(p: string): string =
   ## The Win32 spelling of an NT path: `\??\C:\x` is `C:\x`, and
   ## `\??\Volume{GUID}\x` is `\\?\Volume{GUID}\x` (stripped, it would be a
-  ## relative path).
-  if p.startsWith("\\??\\Volume{"): "\\\\?\\" & p[4 .. ^1]
+  ## relative path). The `Volume{` word matches without case and is written in
+  ## its usual spelling.
+  const nt = "\\??\\Volume{"
+  if p.startsWithNoCase(nt): "\\\\?\\Volume{" & p[nt.len .. ^1]
   elif p.startsWith("\\??\\"): p[4 .. ^1]
   else: p
 
@@ -91,7 +98,7 @@ func resolvablePath*(p: string): bool =
   ## at all, so no volume may be read from it.
   if p.len >= 3 and p[0] in Letters and p[1] == ':' and p[2] == '\\': return true
   const head = "\\\\?\\Volume{"
-  if p.startsWith(head):
+  if p.startsWithNoCase(head):
     let close = p.find('}', head.len)
     return close > head.len and close + 1 < p.len and p[close + 1] == '\\'
   false

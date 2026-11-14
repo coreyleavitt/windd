@@ -9,7 +9,7 @@ include "warnings.inc"
 import std/[monotimes, options, os]
 import elevation, errors, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
-       progress, seam, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory,
+       listdisks, progress, seam, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory,
        win32system
 
 proc complain(e: WinddError; spelling: string; note = "") =
@@ -326,9 +326,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
     # A stop inside the session (a pin read, a lock wait, between its steps) is
     # the pre-copy stop.
     if fin.error.kind == sbStopped: return stoppedBeforeCopy(a.dst, false)
-    var failure = fin.error
-    if failure.kind == sbFailed: failure.err = withWriteHint(failure.err, true, true)
-    return report(failure, rDst, ops)
+    return report(fin.error, rDst, ops)
   # An ok session set `phase` to phAfterDeviceCopy itself, the moment the copy returned.
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
@@ -391,23 +389,7 @@ proc runCli*(args: seq[string]; phase: var Phase;
     emit(sOut, helpText)
     exitCode(ecOk)
   of aList:
-    let disks = enumerate()
-    if disks.isErr:
-      say(sErr, "windd: " & $disks.error)
-      return exitCode(ecOpen)
-    # Partial information is still the answer: a disk or volume that could not
-    # be read is listed with its reason (see inventory.nim), so the exit is 0.
-    let inv = disks.get
-    # RFC-0002 s2b: the facts are read once, traced, and judged for each disk
-    # (no source, no flags), so the GUARD column and a refusal read one verdict.
-    let sys = readSystemFacts()
-    tracerFromEnv().emit TraceEvent(kind: teSystem, facts: sys)
-    var words: seq[string] = @[]
-    for d in inv.disks:
-      words.add guardWord[verdict(d, inv.unmapped, sys, GuardFlags()).kind]
-    emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), words, inv.unmapped,
-                      inv.unreadable))
-    exitCode(ecOk)
+    listDisks()
   of aCopy:
     phase = phBeforeCopy
     let installed = installStop()

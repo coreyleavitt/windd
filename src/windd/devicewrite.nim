@@ -94,7 +94,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import alignedbuf, devdesc, devquery, endpoint, engine, errors, guard, holders, holderwords,
+import alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
        inventory, openplan, operands, output, plan, refusal, setback, spelling, stop, trace,
        tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
 
@@ -153,13 +153,15 @@ type
     ## is the product's. `device` is the write handle, `disks` the by-number
     ## reads, `locks` win32lock's port, `holders` the walk a busy-exhausted lock
     ## is answered with, `notice` the stderr line and `alloc` the engine's
-    ## buffer allocator (the seam build's fault allocator, else the real one).
+    ## buffer allocator (the seam build's fault allocator, else the real one) and
+    ## `elevated` the token question the write-open's policy hint asks.
     device*: DeviceOpener
     disks*: DiskReads
     locks*: LockPort
     holders*: HolderWalk
     notice*: Notice
     alloc*: BufAlloc
+    elevated*: Elevated
 
   WriteJob* = object
     ## What one run asks for, as data. `spelling` is what the user typed for the
@@ -240,7 +242,8 @@ proc realPorts*(): SessionPorts =
                          deviceNumber: realDeviceNumber, flush: realFlush, update: realUpdate,
                          close: realClose),
     disks: DiskReads(pinOf: readDiskPinOf, volumesOn: realVolumesOn),
-    locks: realPort, holders: findHolders, notice: sayErr, alloc: newAlignedBuf)
+    locks: realPort, holders: findHolders, notice: sayErr, alloc: newAlignedBuf,
+    elevated: processIsElevated)
 
 # ---- the session ---------------------------------------------------------------
 
@@ -250,8 +253,7 @@ type
     dst: Ended[rDst]
     spelling: string
     plan: CopyPlan
-    held: Held          ## nothing until the lock verdict was vHeld
-    holding: bool       ## `held` holds the set's locks
+    held: Held          ## nothing until the lock verdict was vHeld; `release` of nothing is nothing
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
 
@@ -318,7 +320,6 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
       setback.err = withHolders(setback.err, busy, report)
     return err(setback)
   s.held = move(run.held.get)
-  s.holding = true
 
   # 5. The volume set again, by the write handle's own device number.
   let dn = blocked(stop, ports.device.deviceNumber(s.dst, stop))
@@ -370,9 +371,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; stop: StopSignal; tr: Tracer;
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
         else: tr.emit TraceEvent(kind: teUpdate, updateDisk: ct.diskNumber)
-    if s.holding:
-      for ev in release(s.held): tr.emit ev
-      s.holding = false
+    for ev in release(s.held): tr.emit ev
     # `quiet` goes to nothing: release takes no signal and the handle ops are
     # synchronous; the shield (no cancel reaches them) is what matters here.
     dev.close(s.dst)
@@ -388,7 +387,14 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
   ## before it and one in the cleanup as after it.
   let wplan = deviceWritePlan(c, job.writeThrough)
   let opened = blocked(stop, ports.device.open(wplan, job.spelling, stop))
-  if opened.isErr: return err(opened.error)
+  if opened.isErr:
+    # The write-open's own refusal (CreateFile: no context) is where the
+    # removable-media policy and write-protect hints belong; a query made on the
+    # opened handle (it names what it asked) is not a policy refusal.
+    var failure = opened.error
+    if failure.kind == sbFailed and failure.err.context.len == 0:
+      failure.err = withWriteHint(failure.err, true, true, ports.elevated)
+    return err(failure)
   var s = Session(dst: opened.get, spelling: job.spelling)
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]

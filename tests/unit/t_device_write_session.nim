@@ -26,6 +26,7 @@ type
     ## What the fakes answer. The zero value is the success path.
     openFail: bool
     pinChanged, pinFail, pinStop: bool
+    pinDenied: bool           ## the pin read fails ERROR_ACCESS_DENIED, not the usual code
     lockCode: uint32          ## every lock attempt's code: 0 held, 5 busy, 87 a failure
     stopOnLock, stopOnWait: bool
     devNum: int               ## what the write handle says its disk is
@@ -88,7 +89,7 @@ proc fakeOpen(wplan: DeviceWritePlan; spelling: string;
 proc fakePin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
   log.add "pin"
   if sc.pinStop: return err(Stopped())
-  if sc.pinFail: return failed(code(21))
+  if sc.pinFail: return failed(code(if sc.pinDenied: 5 else: 21))
   var p = confirmedPin
   if sc.pinChanged: p.serial = "OTHER"
   answered(p)
@@ -197,10 +198,12 @@ proc fakeWalk(devices: openArray[string]; stop: StopSignal; skipPid: uint32): Ho
   walkSkipped = skipPid
   sc.report
 
+proc fakeElevated(): bool {.nimcall, raises: [].} = true
+
 const fakePorts = SessionPorts(device: fakeOpener,
                                disks: DiskReads(pinOf: fakePinOfDisk, volumesOn: fakeVolumesOn),
                                locks: fakePort, holders: fakeWalk, notice: fakeNotice,
-                               alloc: newAlignedBuf)
+                               alloc: newAlignedBuf, elevated: fakeElevated)
 
 {.pop.}
 
@@ -321,6 +324,17 @@ suite "the device write session":
     check classOf(r.res.error) == ecOpen
     check log == @[opened]
     check r.trace.len == 0
+
+  test "an access-denied write-open, elevated, carries the removable-media policy hint":
+    sc.openFail = true
+    check failure(run()).hint == removableWritePolicyHint
+
+  test "an access-denied query on the opened handle is not a policy refusal: no hint (L11)":
+    sc.pinFail = true
+    sc.pinDenied = true
+    let e = failure(run())
+    check e.cause.isWin32(errAccessDenied) and e.op == opOpen
+    check e.hint == ""
 
   test "pin changed on the write handle: wTargetChanged, no lock line, the handle closed":
     sc.pinChanged = true

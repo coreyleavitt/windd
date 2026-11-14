@@ -6,14 +6,12 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-from windd/devdesc import fileDeviceDisk
 import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
 
 const
   devA = "\\Device\\HarddiskVolume5"
   devX = "\\Device\\HarddiskVolume9"
   target = 3
-  fileDeviceCdRom = 0x02'u32
   rowPin = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 100)
   otherPin = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 200)
 
@@ -27,7 +25,7 @@ proc disk(number: int): DiskInfo =
 
 let disks = @[disk(1), disk(target), disk(5)]
 
-proc probed(number: uint32; partition = 0'u32; deviceType = fileDeviceDisk;
+proc probed(number: uint32; partition = 0'u32; deviceType = FILE_DEVICE_DISK;
             pin = some(rowPin)): Probed =
   Probed(kind: obStorageDevice, deviceType: deviceType,
          deviceNumber: some(DeviceNumber(deviceType: deviceType, deviceNumber: number,
@@ -65,7 +63,7 @@ suite "the join":
     check "not a whole disk" in w
 
   test "a CD-ROM's number is an unread row, never the disk with that number":
-    let w = words(judged(probed(target, deviceType = fileDeviceCdRom, pin = none(DiskPin))))
+    let w = words(judged(probed(target, deviceType = FILE_DEVICE_CD_ROM, pin = none(DiskPin))))
     check "refused (unread)" in w
     check "not a whole disk" in w
 
@@ -138,8 +136,8 @@ func one(p: VolumePin): Option[ProbedExtent] = some(ProbedExtent(kind: peOne, pi
 
 proc volumeProbe(number: uint32 = uint32(target); partition = 1'u32;
                  extent = one(extentA); pin = some(rowPin)): Probed =
-  Probed(kind: obStorageDevice, deviceType: fileDeviceDisk,
-         deviceNumber: some(DeviceNumber(deviceType: fileDeviceDisk, deviceNumber: number,
+  Probed(kind: obStorageDevice, deviceType: FILE_DEVICE_DISK,
+         deviceNumber: some(DeviceNumber(deviceType: FILE_DEVICE_DISK, deviceNumber: number,
                                          partitionNumber: partition)),
          pin: pin, extent: extent)
 

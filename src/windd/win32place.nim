@@ -39,17 +39,15 @@ proc finalNtPath(h: WinFileHandle): Option[string] =
            getFinalPathNameByHandleW(h, addr wbuf[0], DWORD(wbuf.len),
                                      FILE_NAME_NORMALIZED or VOLUME_NAME_NT))
 
+proc computerNameCount(kind: DWORD; wbuf: var seq[uint16]): int =
+  var n = DWORD(wbuf.len)
+  let ok = getComputerNameExW(kind, addr wbuf[0], addr n) != 0
+  nameCount(ok, int(n), wbuf.len)
+
 proc computerName(kind: DWORD): string =
   ## One of this machine's names (GetComputerNameExW), "" when the system does
   ## not give it: an empty name matches no server (`isLoopbackServer`).
-  var wbuf = newSeq[uint16](256)
-  for _ in 0 ..< maxGrows:
-    var n = DWORD(wbuf.len)
-    if getComputerNameExW(kind, addr wbuf[0], addr n) != 0:
-      return fromWide(wbuf.toOpenArray(0, int(n) - 1))
-    if int(n) <= wbuf.len: break          # a failure that is not "too short"
-    wbuf = newSeq[uint16](int(n))
-  ""
+  readWide(256, false, computerNameCount(kind, wbuf)).get("")
 
 proc shareLocalPath(share: string): Option[string] =
   ## The local path a disk share of this machine exports (NetShareGetInfo level 2,

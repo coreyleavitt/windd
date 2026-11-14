@@ -238,4 +238,4 @@ proc lockLent*(disk: int; member: VolumeMember; handle: WinFileHandle; stop: Sto
   ## Lock and dismount the one volume of a volume target on the very handle that
   ## writes (RFC-0002 s13a), so any other handle on the volume makes the lock
   ## fail. The handle stays its owner's: `release` unlocks it, never closes it.
-  lockOn(VolumeSet(disk: disk, members: @[member]), stop, port, LockOn(lent: true, handle: handle))
+  lockOn(oneVolume(disk, member), stop, port, LockOn(lent: true, handle: handle))

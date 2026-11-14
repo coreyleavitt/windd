@@ -246,6 +246,14 @@ const
   MEM_RELEASE* = 0x8000'u32
   PAGE_READWRITE* = 0x04'u32
 
+  # FileFsDeviceInformation's DeviceType values (devdesc classifies them).
+  FILE_DEVICE_CD_ROM* = 0x02'u32
+  FILE_DEVICE_CD_ROM_FILE_SYSTEM* = 0x03'u32
+  FILE_DEVICE_DISK* = 0x07'u32
+  FILE_DEVICE_DVD* = 0x33'u32
+  FILE_DEVICE_NULL* = 0x15'u32
+  FILE_DEVICE_NAMED_PIPE* = 0x11'u32
+
   NO_ACCESS* = Access(0)         ## attributes and identity only: no data access
   FILE_NAME_NORMALIZED* = 0x0'u32      # GetFinalPathNameByHandleW dwFlags
   VOLUME_NAME_NT* = 0x2'u32            # ... the NT device path, \Device\HarddiskVolumeN\...

@@ -135,7 +135,7 @@ suite "the other events":
     check r.event == "lock"
     check r.keys == @["vol", "disk", "attempt"]
     check r.get("vol") == v
-  test "the holders line (s14): the busy volume and the walk's five counts, in order":
+  test "the holders line (s14): the busy volume and the walk's six counts, in order":
     const v = r"\\?\Volume{8f3a1c2e-0000-4000-8000-000000000001}\"
     let ev = TraceEvent(kind: teHolders, holdersVol: v, found: 2, uninspectable: 168, stalled: 1,
                         visited: 21000, named: 6500, outOfTime: true)

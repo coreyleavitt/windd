@@ -13,7 +13,8 @@ import std/[options, strutils]
 import vendor/results
 import errors, inventory, layout, units, wincodes
 from win32types import DeviceNumber, sdkLayout, StorageProperty, spDevice, spAdapter, GetDiskAttributes,
-  DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY, Ioctl, IOCTL_STORAGE_GET_DEVICE_NUMBER
+  DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY, Ioctl, FILE_DEVICE_CD_ROM,
+  FILE_DEVICE_CD_ROM_FILE_SYSTEM, FILE_DEVICE_DISK, FILE_DEVICE_DVD, FILE_DEVICE_NULL, FILE_DEVICE_NAMED_PIPE, IOCTL_STORAGE_GET_DEVICE_NUMBER
 
 export DeviceNumber
 
@@ -26,28 +27,22 @@ type
     dtPipe, dtNull, dtCdrom, dtStorage, dtChar
 
 const
-  fileDeviceDisk* = 0x07'u32      # FILE_DEVICE_DISK
-  fileDeviceCdRom = 0x02'u32
-  fileDeviceCdRomFileSystem = 0x03'u32
-  fileDeviceDvd = 0x33'u32
-  fileDeviceNull = 0x15'u32
-  fileDeviceNamedPipe = 0x11'u32
   # Disk, volume, partition, CD or DVD, or a filesystem (the research rule's
   # set: docs/research/0001-endpoint-classification.md), besides the CD types.
-  storageTypes = [fileDeviceDisk, 0x24, 0x1F, 0x2D, 0x08, 0x09, 0x14]
+  storageTypes = [FILE_DEVICE_DISK, 0x24, 0x1F, 0x2D, 0x08, 0x09, 0x14]
 
 func deviceTypeClass*(deviceType: uint32): DeviceTypeClass =
   ## The one table: FileFsDeviceInformation's DeviceType, classified.
   ## Anything outside the pipe, null, CD-ROM and storage sets is a character
   ## device.
-  if deviceType == fileDeviceNamedPipe: dtPipe
-  elif deviceType == fileDeviceNull: dtNull
-  elif deviceType in [fileDeviceCdRom, fileDeviceCdRomFileSystem, fileDeviceDvd]: dtCdrom
+  if deviceType == FILE_DEVICE_NAMED_PIPE: dtPipe
+  elif deviceType == FILE_DEVICE_NULL: dtNull
+  elif deviceType in [FILE_DEVICE_CD_ROM, FILE_DEVICE_CD_ROM_FILE_SYSTEM, FILE_DEVICE_DVD]: dtCdrom
   elif deviceType in storageTypes: dtStorage
   else: dtChar
 
 func isDiskType*(deviceType: uint32): bool =
-  deviceType == fileDeviceDisk
+  deviceType == FILE_DEVICE_DISK
 
 func isCdromType*(deviceType: uint32): bool =
   deviceTypeClass(deviceType) == dtCdrom
@@ -411,12 +406,16 @@ func spannedCount*(b: openArray[byte]; reply: Result[int, Cause]): Option[int] =
     else: none(VolumeExtents)
   if ex.isSome and ex.get.count > 1: some(ex.get.count) else: none(int)
 
+func spannedWords*(count: int): string =
+  ## The one spelling of a volume with more than one extent.
+  "the volume has " & $count & " extents, not one"
+
 func notOneExtent*(ex: VolumeExtents): Option[Cause] =
   ## Why a volume's extent reply is not the one extent a pin is made of: none when
   ## it is. A count other than one says so; a count of one whose entry the reply
   ## did not hold (a short reply) says that, not that the volume has several.
   if ex.count != 1:
-    some(ownCause("the volume has " & $ex.count & " extents, not one"))
+    some(ownCause(spannedWords(ex.count)))
   elif ex.extents.len != 1:
     some(ownCause("the extent reply names 1 extent and holds " & $ex.extents.len))
   else:

@@ -2,7 +2,6 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-from windd/devdesc import fileDeviceDisk
 import windd/[admit, endpoint, guard, identity, probetypes, refusal, spelling, win32types]
 
 const
@@ -50,7 +49,7 @@ proc dstRefusalOf(k: ObjectKind; spec = esPath): string =
   doAssert r.isErr, "admitted as " & label(r.get)
   render(r.error, spelled("X", "X"))
 
-proc device(partition: uint32; deviceType = fileDeviceDisk): Probed =
+proc device(partition: uint32; deviceType = FILE_DEVICE_DISK): Probed =
   Probed(kind: obStorageDevice,
          deviceNumber: some(DeviceNumber(deviceType: deviceType, deviceNumber: 2,
                                          partitionNumber: partition)))

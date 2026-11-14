@@ -248,4 +248,4 @@ proc readVolumePin*(h: WinFileHandle; stop: StopSignal): Called[VolumePin] =
   let e = x.get
   case e.kind
   of peOne: answered(e.pin)
-  of peSpanned: failed(ownCause("the volume has " & $e.count & " extents, not one"))
+  of peSpanned: failed(ownCause(spannedWords(e.count)))

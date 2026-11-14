@@ -389,17 +389,16 @@ suite "a storage property is decoded by its own decoder":
 
 
 suite "STORAGE_DEVICE_NUMBER: a whole disk and a volume (RFC-0002 s9c)":
-  const fileDeviceCdRom = 0x02'u32
   test "a disk type with partition number 0 is the whole disk":
-    let dn = DeviceNumber(deviceType: fileDeviceDisk, deviceNumber: 3, partitionNumber: 0)
+    let dn = DeviceNumber(deviceType: FILE_DEVICE_DISK, deviceNumber: 3, partitionNumber: 0)
     check isWholeDisk(dn)
     check not isVolumeNumber(dn)
   test "a disk type with a partition number is a volume on that disk, not the disk":
     for part in [1'u32, 2, 0xFFFFFFFF'u32]:
-      let dn = DeviceNumber(deviceType: fileDeviceDisk, deviceNumber: 3, partitionNumber: part)
+      let dn = DeviceNumber(deviceType: FILE_DEVICE_DISK, deviceNumber: 3, partitionNumber: part)
       check not isWholeDisk(dn)
       check isVolumeNumber(dn)
   test "a device that is not a disk type is neither":
-    let dn = DeviceNumber(deviceType: fileDeviceCdRom, deviceNumber: 0, partitionNumber: 0)
+    let dn = DeviceNumber(deviceType: FILE_DEVICE_CD_ROM, deviceNumber: 0, partitionNumber: 0)
     check not isWholeDisk(dn)
     check not isVolumeNumber(dn)

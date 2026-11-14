@@ -55,7 +55,9 @@ proc hintedOnDevice*(e: WinddError; elevated: Elevated = processIsElevated): Win
 
 proc deviceOpenFailure*(role: Role; spelling: string; cause: Cause): WinddError =
   ## CreateFileW refused a device endpoint.
-  hintedOnDevice(inContext(cause, opOpen, role, 0, spelling))
+  var e = inContext(cause, opOpen, role, 0, spelling)
+  e.createRefused = true
+  hintedOnDevice(e)
 
 proc withWriteHint*(e: WinddError; deviceTarget, nothingWritten: bool;
                     elevated: Elevated = processIsElevated): WinddError =

@@ -26,6 +26,7 @@ type
     ## What the fakes answer. The zero value is the success path.
     openFail: bool
     openContext: string               # a contextual failure out of the open: a query's, not CreateFile's
+    openQuery: bool                   # a contextless failure out of the open that is not CreateFile's (the sector-size one)
     pinChanged, pinFail, pinStop: bool
     pinDenied: bool           ## the pin read fails ERROR_ACCESS_DENIED, not the usual code
     lockCode: uint32          ## every lock attempt's code: 0 held, 5 busy, 87 a failure
@@ -85,6 +86,7 @@ proc fakeOpen(wplan: DeviceWritePlan; spelling: string;
   if sc.openFail:
     return err(Setback(kind: sbFailed, err: WinddError(op: opOpen, role: rDst,
                                                        endpoint: spelling, context: sc.openContext,
+                                                       createRefused: sc.openContext.len == 0 and not sc.openQuery,
                                                        cause: code(5))))
   ok(Endpoint(target).asEnd(rDst))
 
@@ -336,6 +338,13 @@ suite "the device write session":
     sc.openContext = "reading the device length"
     let e = failure(run())
     check e.cause.isWin32(errAccessDenied) and e.op == opOpen
+    check e.hint == ""
+
+  test "a contextless failure out of the open that is not CreateFile's (the sector-size one) gets no policy hint (AC2)":
+    sc.openFail = true
+    sc.openQuery = true
+    let e = failure(run())
+    check e.cause.isWin32(errAccessDenied) and e.op == opOpen and e.context == ""
     check e.hint == ""
 
   test "an access-denied query on the opened handle is not a policy refusal: no hint (L11)":

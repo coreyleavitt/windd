@@ -372,6 +372,13 @@ proc gate() =
   ## read-only: the gate never writes into the checkout.
   doAssert not fileExists(workingState),
            "the long run's working state is present: remove " & workingState
+  # An empty or missing corpus replays nothing and still passes: refuse it, so the
+  # gate always replays the committed cases.
+  var corpusBytes = 0'i64
+  if dirExists(corpusDir):
+    for kind, path in walkDir(corpusDir):
+      if kind == pcFile: corpusBytes += getFileSize(path)
+  doAssert corpusBytes > 0, "the committed corpus is empty or missing: " & corpusDir
   let dbase = readOnlyDatabase(directoryBasedDatabase(corpusDir))
   let r = forAllUsing(dbase, cases(), check1,
                       Settings(maxExamples: gateExamples, seed: seed, testId: fuzzId,

@@ -3,8 +3,7 @@
 ## `result`, so it returns 0 whatever the counter held, and never reloads the
 ## expected value after a failed exchange, so two threads bumping one counter can
 ## spin for ever. RFC-0002 s14a met both (every match of the holder walk landed
-## in slot 0). These two procs reload on every try and return what they saw;
-## nothing under src calls `fetchAdd`.
+## in slot 0). These two procs reload on every try and return what they saw.
 
 include "warnings.inc"
 

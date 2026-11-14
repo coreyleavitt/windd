@@ -67,12 +67,12 @@ type
   LockRun* = object
     ## `held` is the product or the setback (sbStopped, or sbFailed with opLock or
     ## opDismount naming the volume). `events` is what was done, in order, either way.
-    ## `busy` is the member that stayed busy through the whole schedule (lockplan's
+    ## `busy` is the member (carried whole, so no index to go out of range) that stayed busy through the whole schedule (lockplan's
     ## vBusy), the one verdict the session answers with the holder walk (RFC-0002
     ## s14); none for any other way out.
     held*: Result[Held, Setback]
     events*: seq[TraceEvent]
-    busy*: Option[int]
+    busy*: Option[VolumeMember]
 
 proc `=copy`*(dst: var Held; src: Held) {.error.}
   ## Said in words, so the refusal is Held's own and a test can name the hook.
@@ -150,7 +150,7 @@ proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun
   var lastCause = ownCause("")      # the cause of the latest busy or failed call
   var step = start(n)
   var setbackOut = Setback(kind: sbStopped)
-  var busy = none(int)
+  var busy = none(VolumeMember)
   var finished = false
   while not finished:
     if step.kind == sNeed:
@@ -218,7 +218,7 @@ proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun
         setbackOut = Setback(kind: sbStopped)
       of vBusy:
         setbackOut = lockFailure(opLock, memberWord(s.members[v.busyVolume]), lastCause)
-        busy = some(v.busyVolume)
+        busy = some(s.members[v.busyVolume])
       of vFailed:
         # A lock that failed is a lock failure; a dismount failure leaves every
         # volume held, so the dismount is the one whose index is below the held count.

@@ -26,6 +26,12 @@ type
 
   Pos*[R: static Role] = distinct int64
 
+const defaultUnit* = Unit(512)
+  ## The smallest unit and the one assumed where none was reported: a device
+  ## that did not say its logical sector, a buffered handle whose filesystem gave
+  ## none, the floor of a nul endpoint's unit. No sector is smaller, so a bound
+  ## computed over it under-refuses and never over-refuses.
+
 func `==`*(a: Unit; b: int): bool = int(a) == b
 func `==`*(a, b: Unit): bool = int(a) == int(b)
   ## Two units: what an Option[Unit] compares by.

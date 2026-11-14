@@ -126,7 +126,7 @@ func unit*(c: Clearance): Unit =
   ## when it did not say. The fallback can only under-refuse (no sector is
   ## smaller), so a size check over it never refuses a write that would fit.
   let d = ClearanceBody(c.body).disk
-  if d.logicalSector.isSome: d.logicalSector.get else: Unit(512)
+  if d.logicalSector.isSome: d.logicalSector.get else: defaultUnit
 
 func hostsDevice(t: DiskInfo; device: string): bool =
   ## Whether a volume of `t` is `device` (object names compare without case; an

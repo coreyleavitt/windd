@@ -317,8 +317,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   if run.held.isErr:
     var setback = run.held.error
     if run.busy.isSome and setback.kind == sbFailed:
-      let members = c.clearance.volumes.members
-      let busy = members[run.busy.get]
+      let busy = run.busy.get
       # Only the busy member: the lock succeeded on the others.
       let report = ports.holders([busy.device], stop, uint32(currentProcessId()))
       tr.emit holdersEvent(busy, report)

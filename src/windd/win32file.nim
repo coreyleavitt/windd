@@ -123,7 +123,7 @@ type
     bfUnbuffered    ## FILE_FLAG_NO_BUFFERING: the first open
     bfBuffered      ## the reopen after a filesystem refused the unbuffered one
 
-const bufferedUnit = Unit(512)
+const bufferedUnit = defaultUnit
   ## The unit of a buffered handle whose filesystem gave no usable one. A
   ## buffered handle has no alignment requirement (RFC-0001 Endpoints, "Files":
   ## the unit is the handle's logical sector size, which only unbuffered I/O

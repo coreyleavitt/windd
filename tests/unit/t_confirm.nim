@@ -65,6 +65,20 @@ suite "the prompt":
   test "a narrow width clips the block but not the instruction":
     let c = cleared(diskWith("WD-1234567F3A"))
     check promptText(c, 40).endsWith("Type 7F3A to write disk 3:\n")
+  test "a weak pin says so before the instruction, and a strong one adds nothing":
+    let weak = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "", size: 64 * 1024 * 1024)
+    var d = diskWith("")
+    d.pin = some(weak)
+    let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
+                            dump: some(none(string)), host: some(newSeq[string]()))
+    let nowhere = Place(kind: spNone)
+    let r = guardDisk(d, [], some(weak), [whSource: nowhere, whTrace: nowhere, whCwd: nowhere,
+                                          whImage: nowhere], facts, GuardFlags())
+    check r.isOk
+    let p = promptText(r.get, 0)
+    check "cannot be told from another disk of the same size" in p
+    check p.endsWith("Type 64 MiB to write disk 3:\n")
+    check "cannot be told" notin promptText(cleared(diskWith("WD-1234567F3A")), 0)
   test "--yes sends the prompt to stderr unless status=none":
     check promptToStderr(true, none(Status))
     check promptToStderr(true, some(stProgress))

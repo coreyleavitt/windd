@@ -134,8 +134,10 @@ const
   extentA = VolumePin(disk: target, off: 0, len: 10)      ## disk(target)'s one volume
   elsewhere = VolumePin(disk: target, off: 4096, len: 10) ## no volume there
 
+func one(p: VolumePin): Option[ProbedExtent] = some(ProbedExtent(kind: peOne, pin: p))
+
 proc volumeProbe(number: uint32 = uint32(target); partition = 1'u32;
-                 extent = some(extentA); pin = some(rowPin)): Probed =
+                 extent = one(extentA); pin = some(rowPin)): Probed =
   Probed(kind: obStorageDevice, deviceType: fileDeviceDisk,
          deviceNumber: some(DeviceNumber(deviceType: fileDeviceDisk, deviceNumber: number,
                                          partitionNumber: partition)),
@@ -159,10 +161,10 @@ suite "the volume join":
 
   test "no device number, no extent, no row at the number, or no volume at the extent: an unread row":
     check "device number was not read" in words(judgedVolume(Probed(kind: obStorageDevice)))
-    check "extent was not read" in words(judgedVolume(volumeProbe(extent = none(VolumePin))))
+    check "extent was not read" in words(judgedVolume(volumeProbe(extent = none(ProbedExtent))))
     check "disk 7 is not in the inventory" in words(judgedVolume(volumeProbe(number = 7)))
     check "volume was not found on disk 3" in
-      words(judgedVolume(volumeProbe(extent = some(elsewhere))))
+      words(judgedVolume(volumeProbe(extent = one(elsewhere))))
 
   test "a volume probe that read no pin is refused as unread, and the hosts still rank first":
     let w = words(judgedVolume(volumeProbe(pin = none(DiskPin))))
@@ -209,7 +211,7 @@ suite "the guard over a volume probe":
     check judgedVolume(volumeProbe()).get.diskNumber == target
 
   test "a volume asked of a probe with no extent is refused as unread, never the disk's clearance":
-    let r = judgedVolume(volumeProbe(extent = none(VolumePin)))
+    let r = judgedVolume(volumeProbe(extent = none(ProbedExtent)))
     check r.isErr
     check "refused (unread)" in words(r)
     check "the target volume's extent was not read" in words(r)
@@ -226,9 +228,42 @@ suite "the guard over a volume probe":
     let hit = guardTarget(volumeProbe(), disks, [], onTarget, facts, GuardFlags(), tkVolume)
     check "is on the target disk" in render(hit.error, spelled("", "vol:E"))
 
+  test "a volume the probe found spanned is refused as spanned, not as unread":
+    let spanned = some(ProbedExtent(kind: peSpanned, count: 2))
+    let w = words(judgedVolume(volumeProbe(extent = spanned)))
+    check "refused (spanned)" in w
+    check "unread" notin w
+    # The hosts still rank first, and no row is no row.
+    let hosted = SystemFacts(system: some(devA), boot: some(devX), pagefiles: some(@[devX]),
+                             dump: some(none(string)), host: some(newSeq[string]()))
+    let h = guardTarget(volumeProbe(extent = spanned), disks, [], places, hosted,
+                        GuardFlags(), tkVolume)
+    check "refused (system)" in render(h.error, spelled("", "vol:E"))
+    check "disk 7 is not in the inventory" in
+      words(judgedVolume(volumeProbe(number = 7, extent = spanned)))
+
+  test "a source on a sibling volume of the disk does not refuse a volume target":
+    var two = disk(target)
+    two.volumes.add VolumeInfo(guidPath: "\\\\?\\Volume{b}\\", device: "\\Device\\HarddiskVolume6",
+                               mountPoints: @[lit("F:\\")],
+                               extents: @[(disk: target, off: 4096'i64, len: 10'i64)])
+    let onSibling: SourcePlace = [whSource: Place(kind: spFile, device: "\\Device\\HarddiskVolume6"),
+                                  whTrace: nowhere, whCwd: nowhere, whImage: nowhere]
+    check guardTarget(volumeProbe(), [two], [], onSibling, facts, GuardFlags(), tkVolume).isOk
+    # The whole disk is still the target of a disk write, and a handle on the
+    # disk itself is on every volume of it.
+    check "is on the target disk" in render(
+      guardTarget(probed(target), [two], [], onSibling, facts, GuardFlags(), tkDisk).error,
+      spelled("", "disk:3"))
+    let onDisk: SourcePlace = [whSource: Place(kind: spDisk, disk: target), whTrace: nowhere,
+                               whCwd: nowhere, whImage: nowhere]
+    check "is on the target disk" in render(
+      guardTarget(volumeProbe(), [two], [], onDisk, facts, GuardFlags(), tkVolume).error,
+      spelled("", "vol:E"))
+
   test "the unread fallbacks are refused as unread, never cleared":
     for p in [Probed(kind: obStorageDevice), volumeProbe(partition = 0), volumeProbe(number = 7),
-              volumeProbe(extent = none(VolumePin)), volumeProbe(extent = some(elsewhere)),
+              volumeProbe(extent = none(ProbedExtent)), volumeProbe(extent = one(elsewhere)),
               volumeProbe(pin = none(DiskPin))]:
       let w = words(judgedVolume(p))
       check "refused (unread)" in w

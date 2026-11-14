@@ -507,6 +507,17 @@ suite "readExtents: the two-call path over injected replies":
     let s = scripted(answers(4, u32le(1)))
     check readExtents(bytesCall(s)).problem.startsWith("reading extents: ")
 
+  test "a success whose count and entries disagree is a problem, not a shorter list":
+    let one = extentBytes([(3'u32, 4096'u32, 8192'u32)])
+    var claimsTwo = one
+    claimsTwo[0] = 2
+    let r = readExtents(bytesCall(scripted(answers(one.len, claimsTwo))))
+    check r.problem == "reading extents: the reply names 2 extents and holds 1"
+    check r.extents.len == 0
+    let cut = extentBytes([(3'u32, 4096'u32, 8192'u32), (4'u32, 0'u32, 1'u32)])
+    let s = scripted(fails(errMoreData, u32le(2) & u32le(0)), answers(8 + 24 + 10, cut))
+    check readExtents(bytesCall(s)).problem == "reading extents: the reply names 2 extents and holds 1"
+
   test "a volume the ioctl does not apply to has no extents and no problem":
     let r = readExtents(bytesCall(scripted(fails(errInvalidFunction))))
     check r.problem == ""

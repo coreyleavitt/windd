@@ -103,6 +103,26 @@ suite "writableFrom":
     check writableFrom(Result[void, Cause].err(win32Cause(errWriteProtect))) == some(false)
     check writableFrom(Result[void, Cause].err(win32Cause(Win32Code(5)))) == none(bool)
 
+suite "isWeak":
+  test "a blank disk with no serial holds nothing that tells it from a same-sized one":
+    check DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "", size: 100).isWeak
+  test "a serial, or a layout identity, makes the pin strong":
+    check not DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 100).isWeak
+    check not DiskPin(identity: DiskIdentity(kind: dikMbr, signature: 5), serial: "", size: 100).isWeak
+    check not DiskPin(identity: DiskIdentity(kind: dikGpt, guid: guidBytes), serial: "", size: 100).isWeak
+
+suite "spannedCount":
+  proc reply(count: uint32): seq[byte] =
+    result = newSeq[byte](32)
+    put32(result, 0, count)
+  test "a success naming several extents, or ERROR_MORE_DATA, is spanned":
+    check spannedCount(reply(2), Result[int, Cause].ok(32)) == some(2)
+    check spannedCount(reply(3), Result[int, Cause].err(win32Cause(errMoreData))) == some(3)
+  test "one extent, any other failure, and a reply too short for the count are not":
+    check spannedCount(reply(1), Result[int, Cause].ok(32)).isNone
+    check spannedCount(reply(2), Result[int, Cause].err(win32Cause(Win32Code(5)))).isNone
+    check spannedCount(reply(2), Result[int, Cause].ok(4)).isNone
+
 suite "parseDiskAttributes":
   test "neither flag":
     check parseDiskAttributes(attrImage(0), 16).get == DiskAttrs(readOnly: false, offline: false)

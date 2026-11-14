@@ -4,7 +4,7 @@
 
 import std/options
 import vendor/results
-import windd/[guard, inventory, openinfo, probetypes, refusal, sysfacts, win32types]
+import windd/[guard, inventory, probetypes, refusal, sysfacts, win32types]
 
 const diskDevice = 0x07'u32  # FILE_DEVICE_DISK
 

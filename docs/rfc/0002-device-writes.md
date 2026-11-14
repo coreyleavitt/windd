@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0002"
 title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
-state      = "implemented"
+state      = "complete"
 profile    = "rfc-flow@6"
 wiring     = "proven"
 review     = "floor"
@@ -471,9 +471,9 @@ resolves = ["confirm-token"]
 [[item]]
 id     = "vhd-chain-hosts"
 title  = "Does one GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES reply name every host of a differencing VHD chain?"
-state  = "parked"
+state  = "resolved"
 kind   = "risk"
-reason = "RFC-0002 review R2. The docs list no parents flag and give each entry an AncestorLevel, which suggests one reply carries the ancestors, but do not say so; every multi-host test is a hand-built buffer. Proving it needs a host that native-boots a differencing VHD chain, which no runner has."
+reason = "Answered on the host (d3df627, host.yml run 43646681766): device_guard_e2e attaches a differencing child in the temp folder whose base lies on F, and windd's own chainHostDevices, run through chainhosts.exe on the child's volume, names both host volumes from one reply. An attach goes through the same driver as a native boot, so the guard's host fact covers a chain's ancestors; the vectors hold it on every run. RFC-0002 review R2."
 
 [[audit]]
 id = "wiring-1"

@@ -36,21 +36,22 @@ type
       ## volume's disk. The one stored copy of the number: the constructors
       ## derive the clearance's row-set number from it; read it by `diskNumber`.
     case kind*: TargetKind
-    of tkDisk: discard
+    of tkDisk:
+      locked: VolumeSet
+        ## Every volume on the disk, which a write locks; read by `volumes`.
     of tkVolume:
       member*: VolumeMember
-        ## The one volume (the one member of `volumes`).
+        ## The one volume, which is the whole of `volumes` for this target.
       extent*: VolumePin
         ## The extent the probe read of the volume, which the write handle must
         ## read back.
 
   ClearanceBody = object
     ## What a clearance holds: the row, the pin the probe read (which the write
-    ## session compares with the write handle's), the volumes a write locks and
-    ## what the target is.
+    ## session compares with the write handle's) and what the target is, which
+    ## also holds the volumes a write locks.
     disk: DiskInfo
     pin: DiskPin
-    volumes: VolumeSet
     target: ClearanceTarget
 
   Cleared = distinct ClearanceBody
@@ -80,15 +81,15 @@ func mintDisk(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet): Clearance =
   ## positive control. Its assert, that the set is of the clearance's own disk,
   ## holds by construction: `guard` builds the set from the same row.
   doAssert volumes.disk == disk.number, "a clearance's volume set is of its own disk"
-  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes,
-                                        target: ClearanceTarget(diskNo: disk.number, kind: tkDisk))))
+  Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin,
+    target: ClearanceTarget(diskNo: disk.number, kind: tkDisk, locked: volumes))))
 
 func mintVolume(disk: DiskInfo; pin: DiskPin; volume: VolumeInfo; extent: VolumePin): Clearance =
   ## The constructor of a volume clearance; private. Its volume set is the one
   ## member, built from the joined volume (RFC-0002 s13a).
   let member = memberOf(volume)
   Clearance(body: Cleared(ClearanceBody(
-    disk: disk, pin: pin, volumes: VolumeSet(disk: disk.number, members: @[member]),
+    disk: disk, pin: pin,
     target: ClearanceTarget(diskNo: disk.number, kind: tkVolume, member: member, extent: extent))))
 
 func diskNumber*(t: ClearanceTarget): int = t.diskNo
@@ -99,7 +100,13 @@ func diskNumber*(c: Clearance): int =
 
 func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
 func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
-func volumes*(c: Clearance): lent VolumeSet = ClearanceBody(c.body).volumes
+func volumes*(c: Clearance): VolumeSet =
+  ## The volumes a write locks: every volume of the disk for a disk target, the
+  ## one volume for a volume target (derived from its member, so the two cannot differ).
+  let t = ClearanceBody(c.body).target
+  case t.kind
+  of tkDisk: t.locked
+  of tkVolume: VolumeSet(disk: t.diskNo, members: @[t.member])
 func target*(c: Clearance): ClearanceTarget =
   ## Whether the target is the whole disk or one volume of it, and for a volume
   ## its member and extent. Bind it to a local and `case` on its kind.

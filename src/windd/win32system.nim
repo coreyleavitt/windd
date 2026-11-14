@@ -190,7 +190,7 @@ proc dumpVolume(): Option[Option[string]] =
   if dev.isNone: return none(Option[string])
   some(dev)
 
-proc hostVolume(): Option[seq[string]] =
+proc hostVolumeDevices(): Option[seq[string]] =
   ## GetStorageDependencyInformation on the system volume: not a VHD is
   ## ERROR_VIRTDISK_NOT_VIRTUAL_DISK, a VHD names every volume holding its chain. Any
   ## other failure is unread, which refuses every disk.
@@ -233,4 +233,4 @@ proc readSystemFacts*(): SystemFacts =
   result.boot = bootVolume()
   result.pagefiles = pagefileVolumes(result.system)
   result.dump = dumpVolume()
-  result.host = hostVolume()
+  result.host = hostVolumeDevices()

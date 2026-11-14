@@ -1,6 +1,6 @@
 ## The decisions of a device write session (RFC-0002 s8b), apart from making the
-## calls: whether the write handle still names what the guard cleared (the pin
-## and the extent, step 2; the re-enumerated volumes, step 5), and the words the
+## calls: whether the re-enumerated volumes are the confirmed ones (step 5; the
+## step-2 pin and extent are compared with `==` where they are read), and the words the
 ## session says (the locked line, the holders hint and trace, the update
 ## warning). Pure: devicewrite.nim reads the handle and calls these on what it
 ## read, so each decision is tested on data.
@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[algorithm, options, sequtils, strutils]
-import diskpin, errors, guard, holderwords, inventory, outcome, printable, trace
+import errors, guard, holderwords, inventory, outcome, printable, trace
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -21,17 +21,6 @@ type
     outcome*: Outcome
     flush*: Option[WinddError]
     updateFailed*: Option[Cause]
-
-func volumeExtentMatches*(got, cleared: VolumePin): bool =
-  ## Step 2 of a volume target: whether the extent read on the write handle is
-  ## the one the guard cleared (the volume itself has not moved).
-  got == cleared
-
-func diskPinMatches*(got: DiskPin; c: Clearance): bool =
-  ## Step 2: whether the pin read for the write is the one the guard cleared
-  ## (the disk under the handle is the one confirmed). Not a match is
-  ## `wTargetChanged`.
-  got == c.pin
 
 func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
   ## Whether the volumes enumerated once the locks are held are the ones
@@ -78,13 +67,14 @@ func writtenAndFlushed*(f: Finished): bool =
   ## ran to its end and the flush was good.
   f.outcome.ending.kind == ekEnded and f.flush.isNone
 
-func updateFailedLine*(disk: int; c: Cause; wroteAndFlushed: bool): string =
+func updateFailedLine*(disk: int; f: Finished): string =
   ## The warning when IOCTL_DISK_UPDATE_PROPERTIES failed (a warning, never an
-  ## exit class; printed under every status=). After a good write and flush
-  ## (`writtenAndFlushed`) it says so; otherwise it claims neither, only that
-  ## Windows did not re-read the partition table.
-  let how = " (" & $c & "): unplug and replug it, or for a fixed disk run Update-HostStorageCache"
-  if wroteAndFlushed:
+  ## exit class; printed under every status=); "" when it did not fail. After a
+  ## good write and flush (`writtenAndFlushed`) it says so; otherwise it claims
+  ## neither, only that Windows did not re-read the partition table.
+  if f.updateFailed.isNone: return ""
+  let how = " (" & $f.updateFailed.get & "): unplug and replug it, or for a fixed disk run Update-HostStorageCache"
+  if writtenAndFlushed(f):
     "warning: disk " & $disk & " was written and flushed, but Windows did not re-read its " &
       "partition table" & how
   else:

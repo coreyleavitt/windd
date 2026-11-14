@@ -119,8 +119,8 @@ type
 
   DeviceOpener* = object
     ## The write handle and what is asked of it. Proc fields, not closures: a
-    ## test's fake keeps its record in a global. Every op but `open` and
-    ## `volumesOn` takes the endpoint `open` returned.
+    ## test's fake keeps its record in a global. Every op but `open` takes the
+    ## endpoint `open` returned.
     open*: proc (wplan: DeviceWritePlan; spelling: string;
                  stop: StopSignal): Result[Ended[rDst], Setback] {.nimcall, raises: [].}
       ## The disk or volume the plan names, opened; `spelling` is what the user
@@ -268,6 +268,15 @@ template blocked(stop: StopSignal; call: untyped): untyped =
   ## returning Result[_, Setback].
   blocking(stop, err(Setback(kind: sbStopped)), call)
 
+template asked(s: Session; stop: StopSignal; context: string; call: untyped): untyped =
+  ## One query of the write handle, as a region of its own: the call's value,
+  ## or the enclosing proc returns the setback (the stop, or the set-up failure
+  ## `context` names). For a proc returning Result[_, Setback].
+  let answer = blocked(stop, call)
+  if answer.isErr: return err(Setback(kind: sbStopped))
+  if answer.get.isErr: return err(setupFailure(s, stop, context, answer.get.error))
+  answer.get.get
+
 proc refused(why: Why): Setback =
   Setback(kind: sbRefused, refusal: aboutSide(why, rDst))
 
@@ -279,19 +288,15 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   # handle gives its own extent first (the volume itself has not moved), then
   # the disk's pin through the disk (the disk under it is the one confirmed).
   let ct = c.clearance.target
+  const pinContext = "reading the disk identity on the write handle"
   let pinRead = case ct.kind
     of tkVolume:
-      let ex = blocked(stop, ports.device.extent(s.dst, stop))
-      if ex.isErr: return err(Setback(kind: sbStopped))
-      if ex.get.isErr:
-        return err(setupFailure(s, stop, "reading the volume extent on the write handle", ex.get.error))
-      if not volumeExtentMatches(ex.get.get, ct.extent): return err(refused(Why(kind: wTargetChanged)))
-      blocked(stop, ports.disks.pinOf(ct.diskNumber, stop))
-    of tkDisk: blocked(stop, ports.device.pin(s.dst, stop))
-  if pinRead.isErr: return err(Setback(kind: sbStopped))
-  if pinRead.get.isErr:
-    return err(setupFailure(s, stop, "reading the disk identity on the write handle", pinRead.get.error))
-  if not diskPinMatches(pinRead.get.get, c.clearance): return err(refused(Why(kind: wTargetChanged)))
+      let ex = asked(s, stop, "reading the volume extent on the write handle",
+                     ports.device.extent(s.dst, stop))
+      if ex != ct.extent: return err(refused(Why(kind: wTargetChanged)))
+      asked(s, stop, pinContext, ports.disks.pinOf(ct.diskNumber, stop))
+    of tkDisk: asked(s, stop, pinContext, ports.device.pin(s.dst, stop))
+  if pinRead != c.clearance.pin: return err(refused(Why(kind: wTargetChanged)))
 
   # 3. The plan, with the size refusal, before any lock.
   let planned = plan(job.plan, job.src.endpoint.info, s.dst.endpoint.info)
@@ -322,14 +327,12 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   s.held = move(run.held.get)
 
   # 5. The volume set again, by the write handle's own device number.
-  let dn = blocked(stop, ports.device.deviceNumber(s.dst, stop))
-  if dn.isErr: return err(Setback(kind: sbStopped))
-  if dn.get.isErr:
-    return err(setupFailure(s, stop, "reading the device number of the write handle", dn.get.error))
+  let dn = asked(s, stop, "reading the device number of the write handle",
+                 ports.device.deviceNumber(s.dst, stop))
   # The enumeration is stop-less and synchronous: outside the region, as cli's
   # copyToFile keeps its copy. Its own failure under the stop is the stop, and a
   # stop that arrived meanwhile is seen here.
-  let now = ports.disks.volumesOn(dn.get.get)
+  let now = ports.disks.volumesOn(dn)
   if now.isErr: return err(setupFailure(s, stop, now.error.step, now.error.cause))
   if stop.stopped: return err(Setback(kind: sbStopped))
   if not stillConfirmed(now.get, c.clearance):

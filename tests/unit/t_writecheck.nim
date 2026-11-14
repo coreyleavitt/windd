@@ -20,10 +20,10 @@ suite "the step-2 identity checks":
     var mbr = confirmedPin
     mbr.identity = DiskIdentity(kind: dikMbr, signature: 1)
     for c in [disk, vol]:
-      check diskPinMatches(confirmedPin, c)
-      check not diskPinMatches(other, c)
-      check not diskPinMatches(resized, c)
-      check not diskPinMatches(mbr, c)
+      check confirmedPin == c.pin
+      check other != c.pin
+      check resized != c.pin
+      check mbr != c.pin
 
   test "the extent matches only the cleared one; a disk clearance has none to match":
     let vol = confirmedVolumeTarget(3).clearance
@@ -31,11 +31,11 @@ suite "the step-2 identity checks":
     check t.kind == tkVolume
     case t.kind
     of tkVolume:
-      check volumeExtentMatches(confirmedExtent, t.extent)
+      check confirmedExtent == t.extent
       for moved in [VolumePin(disk: 4, off: confirmedExtent.off, len: confirmedExtent.len),
                     VolumePin(disk: 3, off: confirmedExtent.off + 1, len: confirmedExtent.len),
                     VolumePin(disk: 3, off: confirmedExtent.off, len: confirmedExtent.len - 1)]:
-        check not volumeExtentMatches(moved, t.extent)
+        check moved != t.extent
     of tkDisk: discard
     let d = confirmedDisk(3).clearance.target
     check d.kind == tkDisk   # a disk clearance has no extent: the type holds none
@@ -61,14 +61,14 @@ suite "the words":
     let c = ownCause("boom")
     let ok = Finished(outcome: Outcome(ending: Ending(kind: ekEnded)), updateFailed: some(c))
     check writtenAndFlushed(ok)
-    check updateFailedLine(3, c, true).startsWith("warning: disk 3 was written and flushed, but Windows did not re-read its partition table (")
+    check updateFailedLine(3, ok).startsWith("warning: disk 3 was written and flushed, but Windows did not re-read its partition table (")
     var failedFlush = ok
     failedFlush.flush = some(WinddError(op: opFlush, role: rDst, endpoint: "disk:3", cause: c))
     var stopped = ok
     stopped.outcome.ending = Ending(kind: ekStopped)
     for f in [failedFlush, stopped]:
       check not writtenAndFlushed(f)
-    let line = updateFailedLine(3, c, false)
+    let line = updateFailedLine(3, failedFlush)
     check line.startsWith("warning: Windows did not re-read disk 3's partition table (")
     check "replug" in line
     check "written" notin line and "flushed" notin line

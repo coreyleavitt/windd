@@ -326,8 +326,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
   if f.updateFailed.isSome:      # a fault, like the flush error: under every status=
-    say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.diskNumber, f.updateFailed.get,
-                                           writtenAndFlushed(f)))
+    say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.diskNumber, f))
   reportCopy(a, f.outcome, f.flush, true, bufferedNotice(src.facts), r)
 
 proc runCopy(a: CopyOperands; phase: var Phase): int =

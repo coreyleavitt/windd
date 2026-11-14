@@ -47,7 +47,7 @@ proc openPinned(path: string; hooks: OpenHooks;
                  stop = noStop())
 
 proc isChanged(r: Result[Win32File, Setback]): bool =
-  r.isErr and r.error.kind == sbRefused and words(r.error, "x").startsWith("target changed while opening: ")
+  r.isErr and r.error.kind == sbRefused and words(r.error, "x").startsWith("target changed while opening, so nothing was written: ")
 
 proc isRefusedLink(r: Result[Win32File, Setback]): bool =
   r.isErr and r.error.kind == sbRefused and classOf(r.error) == ecUsage
@@ -340,7 +340,7 @@ suite "a refusal ends the open":
                            hooks = raceHooks(proc () = writeFile(path, "KEEP")))
     check r.isErr
     check r.error.kind == sbRefused
-    check words(r.error, "out.bin") == "target changed while opening: out.bin; nothing was written"
+    check words(r.error, "out.bin") == "target changed while opening, so nothing was written: out.bin"
     check exitCode(classOf(r.error)) == 1
 
   test "a filesystem's refusal of unbuffered I/O reopens; a refusal of the target does not":

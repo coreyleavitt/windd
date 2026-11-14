@@ -19,7 +19,7 @@ proc fresh(name: string): string =
 proc pinOf(path: string): TargetPin =
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  let route = admitTarget(p.get, esPath).get
+  let route = admitTarget(p.get, esPath, tdAlways).get
   doAssert route.kind == dsStream
   let s = route.stream
   doAssert s.kind == skFile

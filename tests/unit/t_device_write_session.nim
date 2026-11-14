@@ -339,7 +339,7 @@ suite "the device write session":
   test "pin changed on the write handle: wTargetChanged, no lock line, the handle closed":
     sc.pinChanged = true
     let r = run()
-    check refusalWords(r) == "target changed while opening: disk:3"
+    check refusalWords(r) == "target changed while opening: disk:3; nothing was written"
     check classOf(r.res.error) == ecUsage
     check log == @[opened, "pin", "close"]
     check r.trace.len == 1 and r.trace[0].startsWith("open role=dst ")

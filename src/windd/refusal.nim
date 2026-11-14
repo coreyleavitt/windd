@@ -40,6 +40,7 @@ type
     wNulSource            ## nul is not something to read
     wSourceDirectory      ## the source is a directory
     wTargetDirectory      ## the target is a directory
+    wDeviceExists         ## conv=excl on a disk or volume: a device exists and cannot be created
     wFeature              ## a capability windd does not (yet) have, named by Feature
     wBadDisk              ## a disk: spelling with no valid number
     wBadVolume            ## a vol: spelling that names no volume
@@ -123,7 +124,7 @@ type
       have*, need*: int64   ## the target's length; what the write needs of it, rounded up to the unit
     of wSourceOnTarget:
       what*: What
-    of wNulSource, wSourceDirectory, wTargetDirectory,
+    of wNulSource, wSourceDirectory, wTargetDirectory, wDeviceExists,
        wBadDisk, wBadVolume, wDriveRelative, wTargetChanged, wIdentityUnreadable,
        wReopenUnpinned, wDanglingLink, wStreamOnLink,
        wSourceIdentityUnverifiable, wTargetIdentityUnverifiable, wCannotRead,
@@ -361,6 +362,7 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
     of wNulSource: named("nul is not a source", name)
     of wSourceDirectory: named("source is a directory", name)
     of wTargetDirectory: named("target is a directory", name)
+    of wDeviceExists: named("conv=excl: the target exists (a device cannot be created)", name)
     of wFeature: featureWords(rf.why, name)
     of wBadDisk: "bad disk number in '" & name & "' (expected disk:N, e.g. disk:0)"
     of wBadVolume: "bad volume in '" & name & "' (expected vol:X, vol:X: or vol:{GUID})"
@@ -368,7 +370,7 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
       "'" & name & "' is a drive-relative path on Windows, not the volume; " &
         "use vol:" & name.substr(0, 0).toUpperAscii & " for the volume"
     of wInvalidPath: invalidPathWords(rf.why, name)
-    of wTargetChanged: named("target changed while opening", name)
+    of wTargetChanged: named("target changed while opening", name) & "; nothing was written"
     of wIdentityUnreadable:
       openingTarget(name, "the probe could not read the file's identity, " &
                           "so it cannot be checked to be the file the probe saw")

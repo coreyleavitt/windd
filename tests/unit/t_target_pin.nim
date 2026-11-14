@@ -3,7 +3,7 @@
 
 import std/[os, osproc, sequtils, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, identity, probe, refusal, setback, spelling, stop, win32, win32error, win32file, win32handle]
+import windd/[admit, endpoint, errors, identity, probe, probetypes, refusal, setback, spelling, stop, win32, win32error, win32file, win32handle]
 import ../support/[hookcodes, scratch, teststop]
 
 proc fresh(name: string): string =
@@ -35,7 +35,7 @@ proc pinOf(path: string): TargetPin =
   ## What admission hands the open for the target at `path`.
   let p = probe(path, rDst, noStop())
   doAssert p.isOk
-  let route = admitTarget(p.get, esPath).get
+  let route = admitTarget(p.get, esPath, tdAlways).get
   doAssert route.kind == dsStream
   let s = route.stream
   doAssert s.kind == skFile
@@ -340,7 +340,7 @@ suite "a refusal ends the open":
                            hooks = raceHooks(proc () = writeFile(path, "KEEP")))
     check r.isErr
     check r.error.kind == sbRefused
-    check words(r.error, "out.bin") == "target changed while opening: out.bin"
+    check words(r.error, "out.bin") == "target changed while opening: out.bin; nothing was written"
     check exitCode(classOf(r.error)) == 1
 
   test "a filesystem's refusal of unbuffered I/O reopens; a refusal of the target does not":

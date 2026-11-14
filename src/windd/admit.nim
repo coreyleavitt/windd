@@ -51,20 +51,25 @@ func admitSource*(probed: ObjectKind): Result[SrcRoute, Refusal] =
   of obDirectory: err(aboutSide(Why(kind: wSourceDirectory), rSrc))
   of obPipe, obCharDevice: err(streamsRefusal(rSrc))
 
-func admitTarget*(probed: Probed; spec: SpecKind): Result[DstRoute, Refusal] =
+func admitTarget*(probed: Probed; spec: SpecKind; disposition: TargetDisposition
+                 ): Result[DstRoute, Refusal] =
   ## The decision on a target, by what its probe found and, for a storage device,
   ## what the spelling claimed. A disk (disk:N, or a path whose device number is
   ## a whole disk's, or one with no device number at all, which the guard then
   ## refuses as unread) takes the disk route; a volume (vol:X, or a path whose
   ## device number names a partition) takes the volume route (RFC-0002 s13a),
   ## where the guard judges its disk. An absent device spelling never reaches
-  ## here: its probe fails (exit 2).
+  ## here: its probe fails (exit 2). conv=excl on a device is refused here, as
+  ## GNU dd's EEXIST is: a device exists and cannot be created. (conv=nocreat,
+  ## conv=notrunc and oflag=direct have no effect on a device: it exists, it
+  ## cannot be truncated, and it is always unbuffered.)
   case probed.kind
   of obFile: ok(DstRoute(kind: dsStream, stream: StreamRoute(kind: skFile, pin: targetPin(probed.id))))
   of obAbsent:
     ok(DstRoute(kind: dsStream, stream: StreamRoute(kind: skFile, pin: TargetPin(seen: pkAbsent))))
   of obNull: ok(DstRoute(kind: dsStream, stream: StreamRoute(kind: skNull)))
   of obStorageDevice:
+    if disposition == tdCreateNew: return err(aboutSide(Why(kind: wDeviceExists), rDst))
     case spec
     of esVolume: ok(DstRoute(kind: dsDevice, target: tkVolume))
     of esDisk: ok(DstRoute(kind: dsDevice, target: tkDisk))

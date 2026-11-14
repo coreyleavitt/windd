@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0002"
 title      = "RFC-0002 — Safe device writes: lock, dismount, guard"
-state      = "in-progress"
+state      = "implemented"
 profile    = "rfc-flow@6"
 wiring     = "proven"
 review     = "floor"
@@ -467,6 +467,13 @@ state    = "settled"
 date     = 2026-11-06
 reason   = "Operator pick (confirm-token.B), on the condition that windd shows the token and the user only repeats it. The prompt prints the token on its own line ('Type 7F3A to write disk 3:'), taken from the same disk block it shows; the user never has to find or derive it. The answer is compared case-insensitively with surrounding whitespace trimmed."
 resolves = ["confirm-token"]
+
+[[item]]
+id     = "vhd-chain-hosts"
+title  = "Does one GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES reply name every host of a differencing VHD chain?"
+state  = "parked"
+kind   = "risk"
+reason = "RFC-0002 review R2. The docs list no parents flag and give each entry an AncestorLevel, which suggests one reply carries the ancestors, but do not say so; every multi-host test is a hand-built buffer. Proving it needs a host that native-boots a differencing VHD chain, which no runner has."
 
 [[audit]]
 id = "wiring-1"

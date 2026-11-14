@@ -1,5 +1,6 @@
 # RFC-0002 safe device writes — handoff
 
+- **Closed out (stage 5, 2026-11-14):** `0002/state implemented`, wiring proven, review floor. Every fork resolved; no task rows. Review deferrals now live in the fence: R2 is the parked 0002 item vhd-chain-hosts (needs a host that native-boots a differencing VHD chain), R12 is in RFC-0006 slice s1a's body. The state stays `implemented` rather than `complete` while vhd-chain-hosts is parked. Nothing to resume.
 - **Stage:** 4 (code review) closed at the floor after 10 rounds. Mandate (Corey): fix through Medium, F4 agreed, bounded retries for F7. Round 10 (delta f358c58..c358ec0) found 0 Critical/High/Medium (in-scope Mediums per round 15, 8, 7, 5, 4, 6, 2, 2, 3, 0); the closing sha 0f4e793 is certified, and host.yml run 43151053959 (4da56cd, same code) passed all 16 gates with every elevated host-script fix exercised. Open Lows are in docs/rfc/0002-review.md (AA1-AA3 and earlier). Operator: lock error wording kept; RFC-0009 elevation talk waits for that RFC.
   - **Round:** architect rounds 1 and 2 closed (011c889)
 - **Slices:** the fence is the ledger. Order: s0a, s1a, s1b, s3a, s3b, s2a, s2b, s4, s5, s6, s7a, s7b, s8a, s8b, s9a, s9b, s9c, s9d, s10a, s10, s11, s12, s13a, s13b, s14; s0b, s0c, s0d off the critical path after s0a.

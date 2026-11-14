@@ -77,8 +77,8 @@ static:
 
 func mintDisk(disk: DiskInfo; pin: DiskPin; volumes: VolumeSet): Clearance =
   ## The constructor of a disk clearance; private. The rules.list init row's
-  ## positive control. The assert holds by construction: `guard` builds the set
-  ## from the same row.
+  ## positive control. Its assert, that the set is of the clearance's own disk,
+  ## holds by construction: `guard` builds the set from the same row.
   doAssert volumes.disk == disk.number, "a clearance's volume set is of its own disk"
   Clearance(body: Cleared(ClearanceBody(disk: disk, pin: pin, volumes: volumes,
                                         target: ClearanceTarget(diskNo: disk.number, kind: tkDisk))))
@@ -149,19 +149,20 @@ func writableUnread(t: DiskInfo): bool =
   ## offline disk may answer the ioctl with an error that says nothing.
   t.writable.isNone and not (t.attrs.isSome and (t.attrs.get.readOnly or t.attrs.get.offline))
 
-func unreadOf(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts): Option[Unread] =
+func unreadOf(t: DiskInfo; pinRead: bool; unmapped: openArray[VolumeInfo];
+              sys: SystemFacts): Option[Unread] =
   ## What was not read that decides `t`: the disk's own facts, then its volumes
   ## (and any unmapped volume that could be on it), then the system's, in role
-  ## order. None when everything that decides the disk was read.
+  ## order. None when everything that decides the disk was read. `pinRead` is
+  ## whether a pin was read for the disk: the row's own, for the listing; the
+  ## probe's, for the guard.
   if t.problem.len > 0: return some(Unread(kind: ukDisk, item: t.problem))
-  if t.pin.isNone: return some(Unread(kind: ukDisk, item: lit("its identity pin was not read")))
+  if not pinRead: return some(Unread(kind: ukDisk, item: lit("its identity pin was not read")))
   if t.attrs.isNone: return some(Unread(kind: ukDisk, item: lit("its attributes were not read")))
   if writableUnread(t): return some(Unread(kind: ukDisk, item: lit("IS_WRITABLE was not read")))
   if t.pool.isNone: return some(Unread(kind: ukDisk, item: lit("its pool membership was not read")))
-  for v in t.volumes:
-    if isUnread(v): return some(volumeUnread(v))
-  for v in unmapped:
-    if unmappedUnread(v): return some(volumeUnread(v))
+  let vu = volumesUnread(t, unmapped)
+  if vu.isSome: return vu
   if sys.system.isNone: return some(Unread(kind: ukFact, role: srSystem))
   if sys.boot.isNone:
     return some(Unread(kind: ukFact, role: srBoot))
@@ -175,21 +176,21 @@ func fixedPasses(t: DiskInfo; flags: GuardFlags): bool =
   ## --allow-fixed.
   t.removable or t.bus in {btUsb, btSd} or flags.allowFixed
 
-func verdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
+func classify(t: DiskInfo; pinRead: bool; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
               flags: GuardFlags): GuardVerdict =
   ## The classification of `t`: the first `GuardKind` that fires, in the RFC's
   ## order (system, boot, pagefile, dump, host; unread; pool; spanned;
-  ## read-only; offline; fixed; ok). `windd list` calls it with default flags.
+  ## read-only; offline; fixed; ok), over a pin that was read or not: the
+  ## guard asks for both the row's pin and the probe's.
   let hosts = hostsOf(t, sys)
   for r in SystemRole:
     if r in hosts:
       let k = HostKind(GuardKind(ord(r)))
       return GuardVerdict(kind: k, hosts: hosts)
-  let u = unreadOf(t, unmapped, sys)
+  let u = unreadOf(t, pinRead, unmapped, sys)
   if u.isSome: return GuardVerdict(kind: gkUnread, unread: u.get)
   if t.pool.isSome and t.pool.get != pkNone: return GuardVerdict(kind: gkPool)
-  for v in t.volumes:
-    if spansOtherDisks(v, t.number): return GuardVerdict(kind: gkSpanned)
+  if spansAny(t): return GuardVerdict(kind: gkSpanned)
   if t.attrs.isSome:
     if t.attrs.get.readOnly: return GuardVerdict(kind: gkReadOnly)
     if t.writable == some(false): return GuardVerdict(kind: gkReadOnly, protectedMedium: true)
@@ -197,22 +198,24 @@ func verdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
   if not fixedPasses(t, flags): return GuardVerdict(kind: gkFixed)
   GuardVerdict(kind: gkOk)
 
+func verdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
+              flags: GuardFlags): GuardVerdict =
+  ## The classification of `t` over its own row's pin. `windd list` calls it with
+  ## default flags.
+  classify(t, t.pin.isSome, unmapped, sys, flags)
+
 func refused(why: Why): Result[Clearance, Refusal] = err(aboutSide(why, rDst))
 
-func withoutPin(t: DiskInfo): DiskInfo =
-  result = t
-  result.pin = none(DiskPin)
-
-func guard*(target: DiskInfo; unmapped: openArray[VolumeInfo]; probe: Option[DiskPin];
+func guard(target: DiskInfo; unmapped: openArray[VolumeInfo]; probe: Option[DiskPin];
             src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] =
   ## The one decision before a device write: refused, in this order, when the
   ## probe's pin is not the row's (`wTargetChanged`), when a handle of the run
   ## lives on the target (`wSourceOnTarget`), when a place was not read
-  ## (unread), then by `verdict`. A row with no pin falls through to the
-  ## verdict, which refuses it as unread. A probe that read no pin (`none`) is
-  ## judged as a row with no pin: nothing is compared and the verdict refuses it
-  ## as unread, so a clearance always carries a pin the probe read.
-  let t = if probe.isSome: target else: withoutPin(target)
+  ## (unread), then by the verdict. A probe that read no pin (`none`) compares
+  ## nothing and is judged as a disk whose pin was not read, which the verdict
+  ## refuses as unread, so a clearance always carries a pin the probe read. A row
+  ## with no pin falls through the same way. Private: `guardTarget` is the entry.
+  let t = target
   if probe.isSome and t.pin.isSome and t.pin.get != probe.get:
     return refused(Why(kind: wTargetChanged))
   let vs = volumeSet(t, unmapped)
@@ -223,10 +226,10 @@ func guard*(target: DiskInfo; unmapped: openArray[VolumeInfo]; probe: Option[Dis
     if src[w].kind == spUnread:
       return refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
                                                           unread: Unread(kind: ukPlace, what: w))))
-  let v = verdict(t, unmapped, sys, flags)
+  let v = classify(t, t.pin.isSome and probe.isSome, unmapped, sys, flags)
   if v.kind != gkOk: return refused(Why(kind: wGuard, guard: v))
   # By construction: the verdict fires on every reason volumeSet refuses, and on
-  # a row with no pin (which a probe with none has), so both are ok here.
+  # a probe that read no pin, so both are ok here.
   doAssert vs.isOk and probe.isSome, "an ok verdict has a volume set and a probe pin"
   ok(mintDisk(t, probe.get, vs.get))
 
@@ -246,8 +249,8 @@ const extentUnreadWords = "the target volume's extent was not read"
 
 type
   JoinKind = enum
-    jkUnread   ## the probe names no usable row: `row` carries a `problem`
-    jkDisk     ## the whole disk's row
+    jkDisk     ## the whole disk's row, or an unread row (a `problem` and nothing
+               ## read, which every verdict refuses): the clearance is the disk's
     jkVolume   ## the row holding the one volume at `extent`
 
   Joined = object
@@ -256,13 +259,16 @@ type
     ## its volume, so the clearance can be narrowed only where there is one.
     row: DiskInfo
     case kind: JoinKind
-    of jkUnread, jkDisk: discard
+    of jkDisk: discard
     of jkVolume:
       volume: VolumeInfo
       extent: VolumePin
 
 func unreadRow(n: int; why: Printable): Joined =
-  Joined(kind: jkUnread, row: DiskInfo(number: n, problem: why))
+  ## A row with nothing read and a problem: the verdict refuses it (`ukDisk`)
+  ## only because the problem is not empty, so it must be.
+  doAssert why.len > 0, "an unread row names its problem"
+  Joined(kind: jkDisk, row: DiskInfo(number: n, problem: why))
 
 func join(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): Joined =
   ## The inventory row the target's probe names: the disk whose number is the
@@ -272,7 +278,7 @@ func join(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): Joined 
   ## taken for the disk, nor a disk for a volume). A volume target's row must
   ## also hold the volume at the probe's extent, read. A probe with no device
   ## number, one of the other kind, one whose number has no row, or a volume
-  ## probe with no extent or no volume at it, is an unread row (`jkUnread`): a
+  ## probe with no extent or no volume at it, is an unread row (a `jkDisk` with nothing read): a
   ## `DiskInfo` with nothing read and a `problem`, which `verdict` refuses
   ## (`ukDisk`). The row is the inventory's, unedited: whether the probe read a
   ## pin is `guard`'s to judge.
@@ -298,11 +304,6 @@ func join(probed: Probed; disks: openArray[DiskInfo]; kind: TargetKind): Joined 
         return Joined(kind: jkVolume, row: d, volume: v.get, extent: extent)
   unreadRow(n, printable("disk " & $n & " is not in the inventory"))
 
-func narrowed(c: Clearance; v: VolumeInfo; extent: VolumePin): Clearance =
-  ## The clearance of the whole disk, narrowed to the volume `join` found at
-  ## `extent`: the set of that one member (RFC-0002 s13a).
-  mintVolume(c.disk, c.pin, v, extent)
-
 func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
                   src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind: TargetKind
                   ): Result[Clearance, Refusal] =
@@ -318,8 +319,8 @@ func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArra
   let cleared = guard(j.row, unmapped, probed.pin, src, sys, flags)
   if cleared.isErr: return cleared
   case j.kind
-  of jkUnread, jkDisk: cleared
-  of jkVolume: ok(narrowed(cleared.get, j.volume, j.extent))
+  of jkDisk: cleared
+  of jkVolume: ok(mintVolume(cleared.get.disk, cleared.get.pin, j.volume, j.extent))
 
 # ---- confirmation (RFC-0002 s5) -------------------------------------------------
 

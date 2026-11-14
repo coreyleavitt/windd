@@ -388,6 +388,24 @@ func volumeUnread*(v: VolumeInfo): Unread =
   let why = if v.problem.len > 0: v.problem else: lit("no device name")
   Unread(kind: ukVolume, item: volumeSpelling(v) & lit(": ") & why)
 
+func volumesUnread*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Option[Unread] =
+  ## What was not read about the volumes that decide `d`: first a volume of the
+  ## disk that is unread, then any unmapped volume that could still be on it
+  ## (`unmappedUnread`). None when every one was read. The one check `volumeSet`
+  ## and the guard's verdict share.
+  for v in d.volumes:
+    if isUnread(v): return some(volumeUnread(v))
+  for v in unmapped:
+    if unmappedUnread(v): return some(volumeUnread(v))
+  none(Unread)
+
+func spansAny*(d: DiskInfo): bool =
+  ## Whether a volume of `d` has an extent on another disk. The one check
+  ## `volumeSet` and the guard's verdict share.
+  for v in d.volumes:
+    if spansOtherDisks(v, d.number): return true
+  false
+
 func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet, Refusal] =
   ## The volumes of `d`, or why there is no set. Refused as unread (about the
   ## target): a volume of the disk with no device name or a problem, and any
@@ -395,17 +413,12 @@ func volumeSet*(d: DiskInfo; unmapped: openArray[VolumeInfo]): Result[VolumeSet,
   ## be on any disk) unless its device is an optical or floppy drive's
   ## (`unmappedUnread`); then a volume of the disk with extents on another disk.
   ## An unmapped volume with no problem is on no disk (a drive without media).
-  for v in unmapped:
-    if unmappedUnread(v):
-      return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                 unread: volumeUnread(v))).aboutSide(rDst))
-  for v in d.volumes:
-    if isUnread(v):
-      return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
-                 unread: volumeUnread(v))).aboutSide(rDst))
-  for v in d.volumes:
-    if spansOtherDisks(v, d.number):
-      return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)).aboutSide(rDst))
+  let u = volumesUnread(d, unmapped)
+  if u.isSome:
+    return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkUnread,
+               unread: u.get)).aboutSide(rDst))
+  if spansAny(d):
+    return err(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)).aboutSide(rDst))
   var s = VolumeSet(disk: d.number)
   for v in d.volumes:
     s.members.add memberOf(v)

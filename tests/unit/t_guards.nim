@@ -8,6 +8,7 @@
 import std/[monotimes, options, sets, strutils, times, unittest]
 import vendor/results
 import windd/[errors, guard, inventory, openinfo, printable, refusal, sysfacts]
+import ../support/guarddisk
 
 # ---- builders ---------------------------------------------------------------
 
@@ -487,7 +488,7 @@ proc places(src = nowhere; trace = nowhere; cwd = nowhere; image = nowhere): Sou
   [whSource: src, whTrace: trace, whCwd: cwd, whImage: image]
 
 proc run(s: Scene; probe = rawPin; src = places()): Result[Clearance, Refusal] =
-  guard(s.t, s.unmapped, some(probe), src, s.sys, s.flags)
+  guardDisk(s.t, s.unmapped, some(probe), src, s.sys, s.flags)
 
 suite "guard":
   test "a clean scene with the probe's pin and every place elsewhere is cleared":

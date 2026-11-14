@@ -42,6 +42,13 @@
 #     it, a current directory on it, and a disk-backed source on the target
 #     itself (if=disk:F of=disk:F, the device-source place s3b owed): each exit 1
 #     with "<what> is on the target disk", no `open role=dst`, no `lock`.
+#   * The VHD host fact on a differencing chain (RFC-0002 review R2): a base
+#     VHD on F's volume and a differencing child in the temp folder, the child
+#     attached. bin\chainhosts.exe (windd's own chainHostDevices) asked of the
+#     child's volume names both host volumes, the base's included: the guard's
+#     host fact reads a native-boot chain from one reply, and an attach goes
+#     through the same driver. Also: F's volume names its one host, and a volume
+#     that is not a VHD's names none.
 #   * An image larger than F: exit 1 "the write needs N bytes of the target but
 #     it holds M", no `lock` line (the plan runs before the lock), the volume
 #     untouched.
@@ -574,6 +581,9 @@ $fVhd = Join-Path $tmp 'f.vhd'
 $aVhd = Join-Path $tmp 'a.vhd'
 $bVhd = Join-Path $tmp 'b.vhd'
 $cVhd = Join-Path $tmp 'c.vhd'
+$childVhd = Join-Path $tmp 'chain-child.vhd'
+$baseVhd = $null   # on F's volume, set once F is mounted
+$chainhosts = Join-Path $repo 'bin\chainhosts.exe'
 $pty = $null
 $first = $null
 $raceNote = 'race vector did not run'
@@ -1058,6 +1068,60 @@ try {
     ($srcOpen.Count -eq 1 -and (Get-Field $srcOpen[0] 'place') -eq "disk:$nf" -and (Test-NoWrite $r)) "trace=$($r.Trace -join ' | ')"
   Vector 'F: known.bin intact after the place vectors' (Test-KnownIntact)
 
+  # ---------------- the VHD host fact on a differencing chain (review R2) ----------------
+  # The guard reads the system volume's VHD hosts from one
+  # GetStorageDependencyInformation reply and takes it to name every volume
+  # holding the chain; the docs do not say a differencing child's reply names
+  # its parent's host. No runner native-boots a VHD, but an attach goes through
+  # the same driver: a base on F's volume, a child in the temp folder (another
+  # volume), the child attached, and windd's own query asked of its volume.
+  $chainVer = (& $chainhosts --version | Out-String).Trim()
+  $winddVer = (& $exe --version | Out-String).Trim() -replace '^windd ', ''
+  Vector 'chain: chainhosts.exe is this build' ($chainVer -eq "chainhosts $winddVer") "chainhosts=$chainVer windd=$winddVer"
+  function Get-ChainHosts([string] $Path) {
+    $o = @(& $chainhosts $Path 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    [pscustomobject]@{ Code = $LASTEXITCODE; Hosts = $o }
+  }
+  function Get-VolumeDevice([string] $Path) {
+    $o = (& $chainhosts --device $Path | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $o) { throw "chainhosts --device ${Path}: exit $LASTEXITCODE, $o" }
+    $o
+  }
+  $tmpDev = Get-VolumeDevice $tmp
+  $fDev = Get-VolumeDevice $fv.Root
+  Write-Host "chain: temp folder on $tmpDev, F on $fDev"
+  Vector 'chain: the temp folder and F are different volumes' ($tmpDev -ne $fDev) "tmp=$tmpDev F=$fDev"
+  $plain = Get-ChainHosts $tmp
+  Vector 'chain: a volume that is not a VHD''s names no host' ($plain.Code -eq 0 -and $plain.Hosts.Count -eq 0) "code=$($plain.Code) hosts=$($plain.Hosts -join ', ')"
+  $fHosts = Get-ChainHosts $fv.Root
+  Vector "chain: F's volume names its one host, the temp folder's volume" `
+    ($fHosts.Code -eq 0 -and $fHosts.Hosts.Count -eq 1 -and $fHosts.Hosts[0] -eq $tmpDev) "code=$($fHosts.Code) hosts=$($fHosts.Hosts -join ', ')"
+  $baseVhd = Join-Path $fv.Root 'chain-base.vhd'
+  try {
+    New-FormattedVhd -Path $baseVhd -SizeBytes 16MB -Label 'WINDDBASE' | Out-Null
+    $dp = Join-Path $tmp 'chain-diskpart.txt'
+    Set-Content -LiteralPath $dp -Encoding ascii -Value "create vdisk file=`"$childVhd`" parent=`"$baseVhd`""
+    $dpOut = & diskpart.exe /s $dp | Out-String
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $childVhd)) { throw "diskpart could not create the differencing child: $dpOut" }
+    $mc = Mount-TestVhd -Path $childVhd -ReadWrite
+    $nc = $mc.Number
+    $cd = Get-Disk -Number $nc
+    if ($cd.IsOffline) { Set-Disk -Number $nc -IsOffline $false }
+    $cv = Wait-FixtureVolume $nc
+    Write-Host "chain: child attached as PhysicalDrive$nc, volume $($cv.Path) label '$($cv.Label)'"
+    Vector "chain: the child's volume is the base's file system (label WINDDBASE)" ($cv.Label -eq 'WINDDBASE') "label=$($cv.Label)"
+    $ch = Get-ChainHosts $cv.Path
+    Write-Host "chain: chainhosts on the child's volume: code=$($ch.Code) hosts=$($ch.Hosts -join ', ')"
+    Vector "chain: the reply is read" ($ch.Code -eq 0) "code=$($ch.Code) out=$($ch.Hosts -join ' ')"
+    Vector "chain: the reply names the child's host volume (the temp folder's)" ($ch.Hosts -contains $tmpDev) "hosts=$($ch.Hosts -join ', ') want=$tmpDev"
+    Vector "chain: the reply names the base's host volume (F), one reply covering the ancestor" ($ch.Hosts -contains $fDev) "hosts=$($ch.Hosts -join ', ') want=$fDev"
+  } finally {
+    try { Dismount-TestVhd -Path $childVhd } catch { Write-Host "warning: could not detach ${childVhd}: $($_.Exception.Message)" }
+    try { Dismount-TestVhd -Path $baseVhd } catch { Write-Host "warning: could not detach ${baseVhd}: $($_.Exception.Message)" }
+    Remove-Item -LiteralPath $childVhd, $baseVhd -Force -ErrorAction SilentlyContinue
+  }
+  Vector 'chain: F: known.bin intact after the chain vectors' (Test-KnownIntact)
+
   # ---------------- an image larger than F ----------------
   $big = Join-Path $tmp 'big.bin'
   New-ZeroFile $big ($fBytes + 1MB)
@@ -1314,7 +1378,7 @@ try {
       try { & taskkill.exe /T /F /PID $h.Process.Id | Out-Null } catch { }
     }
   }
-  foreach ($v in @($fVhd, $aVhd, $bVhd, $cVhd)) {
+  foreach ($v in @(@($childVhd, $baseVhd) -ne $null) + @($fVhd, $aVhd, $bVhd, $cVhd)) {
     try { Dismount-TestVhd -Path $v } catch { Write-Host "warning: could not detach ${v}: $($_.Exception.Message)" }
   }
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

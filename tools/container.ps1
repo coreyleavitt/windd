@@ -76,6 +76,17 @@ if ($reportedPty -ne "ptyrun $($version.Str)") {
   Write-Host "VERSION MISMATCH: built ptyrun reports '$reportedPty', expected 'ptyrun $($version.Str)'"
   exit 1
 }
+# bin\chainhosts.exe (RFC-0002 review R2): windd's own VHD-chain host query on a
+# path the host scripts name, so device_guard_e2e can ask it of an attached
+# differencing chain. A test tool like ptyrun.
+$chainhosts = 'C:\app\bin\chainhosts.exe'
+& nim c @buildFlags --nimcache:C:\nc\chainhosts "-o:$chainhosts" tools\chainhosts.nim
+if ($LASTEXITCODE -ne 0) { Write-Host 'CHAINHOSTS BUILD FAILED'; exit 1 }
+$reportedChain = (& $chainhosts --version | Out-String).Trim()
+if ($reportedChain -ne "chainhosts $($version.Str)") {
+  Write-Host "VERSION MISMATCH: built chainhosts reports '$reportedChain', expected 'chainhosts $($version.Str)'"
+  exit 1
+}
 if ($Command -eq 'build') { exit 0 }
 
 # The seam build (bin\seam\windd.exe, apart from the release exe): the same exe

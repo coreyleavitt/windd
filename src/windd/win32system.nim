@@ -60,7 +60,8 @@ proc deviceOfGuid(guidPath: string): Option[string] =
   if t.isErr or t.get.len == 0: return none(string)
   some(t.get)
 
-proc deviceOfPath(path: string): Option[string] =
+proc deviceOfPath*(path: string): Option[string] =
+  ## The NT device of the volume `path` lies on.
   let root = volumeRoot(path)
   if root.isNone: return none(string)
   let guid = volumeGuidPath(root.get)
@@ -190,13 +191,14 @@ proc dumpVolume(): Option[Option[string]] =
   if dev.isNone: return none(Option[string])
   some(dev)
 
-proc hostVolumeDevices(): Option[seq[string]] =
-  ## GetStorageDependencyInformation on the system volume: not a VHD is
-  ## ERROR_VIRTDISK_NOT_VIRTUAL_DISK, a VHD names every volume holding its chain. Any
-  ## other failure is unread, which refuses every disk.
-  let dir = windowsDirectory()
-  if dir.isNone: return none(seq[string])
-  let root = volumeRoot(dir.get & "\\")
+proc chainHostDevices*(path: string): Option[seq[string]] =
+  ## GetStorageDependencyInformation on the volume `path` lies on: not a VHD's
+  ## volume is ERROR_VIRTDISK_NOT_VIRTUAL_DISK (no hosts); a VHD's names the
+  ## volumes holding its files. That one reply names the hosts of a differencing
+  ## chain's ancestors too is not documented; device_guard_e2e holds it on an
+  ## attached two-volume chain through bin\chainhosts.exe (RFC-0002 review R2).
+  ## Any other failure is unread, which refuses every disk.
+  let root = volumeRoot(path)
   if root.isNone: return none(seq[string])
   let guid = volumeGuidPath(root.get)
   if guid.isNone: return none(seq[string])
@@ -225,6 +227,12 @@ proc hostVolumeDevices(): Option[seq[string]] =
       if dev.get notin devs: devs.add dev.get
     return some(devs)
   none(seq[string])
+
+proc hostVolumeDevices(): Option[seq[string]] =
+  ## The volumes holding the VHD chain the system volume lies on, if it does.
+  let dir = windowsDirectory()
+  if dir.isNone: return none(seq[string])
+  chainHostDevices(dir.get & "\\")
 
 proc readSystemFacts*(): SystemFacts =
   ## Every fact, read now. Never raises and never refuses: what could not be

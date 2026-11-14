@@ -7,6 +7,7 @@
 import std/[options, strutils, unittest]
 import vendor/results
 import windd/[guard, inventory, openinfo, operands, printable, refusal, sysfacts]
+import ../support/guarddisk
 
 const
   devA = "\\Device\\HarddiskVolume5"
@@ -25,7 +26,7 @@ proc cleared(d: DiskInfo): Clearance =
   let facts = SystemFacts(system: some(devX), boot: some(devX), pagefiles: some(@[devX]),
                           dump: some(none(string)), host: some(newSeq[string]()))
   let nowhere = Place(kind: spNone)
-  let r = guard(d, [], some(pin), [whSource: nowhere, whTrace: nowhere, whCwd: nowhere,
+  let r = guardDisk(d, [], some(pin), [whSource: nowhere, whTrace: nowhere, whCwd: nowhere,
                              whImage: nowhere], facts, GuardFlags())
   doAssert r.isOk
   r.get

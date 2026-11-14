@@ -5,6 +5,7 @@
 import std/options
 import vendor/results
 import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
+import guarddisk
 
 const
   devA = "\\Device\\HarddiskVolume5"
@@ -44,7 +45,7 @@ let places: SourcePlace = [whSource: nowhere, whTrace: nowhere, whCwd: nowhere, 
 proc confirmedDisk*(number: int; second = false): Confirmed =
   ## The whole disk `number`, cleared and confirmed with --yes; `second` adds
   ## a second volume, F:.
-  let cleared = guard(theDisk(number, second), [], some(pin), places, facts, GuardFlags())
+  let cleared = guardDisk(theDisk(number, second), [], some(pin), places, facts, GuardFlags())
   doAssert cleared.isOk
   let c = answer(cleared.get, true, none(string))
   doAssert c.isOk

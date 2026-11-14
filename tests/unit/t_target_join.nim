@@ -74,9 +74,10 @@ suite "the join":
     check "refused (unread)" in w
     check "disk 7 is not in the inventory" in w
 
-  test "a row joined by a probe that read no pin has its pin cleared":
+  test "a probe that read no pin is refused as unread, and the hosts still rank first":
     let w = words(judged(probed(target, pin = none(DiskPin))))
     check "refused (unread)" in w
+    check "its identity pin was not read" in w
     check "changed" notin w
     # the rest of the row is kept: the hosts still rank first
     let hosted = SystemFacts(system: some(devA), boot: some(devX), pagefiles: some(@[devX]),
@@ -98,6 +99,7 @@ suite "the guard over the probe":
   test "a probe with no pin is refused as unread, not as changed":
     let w = words(judged(probed(target, pin = none(DiskPin))))
     check "refused (unread)" in w
+    check "its identity pin was not read" in w
     check "changed" notin w
 
   test "a probe with no device number is refused as unread":
@@ -162,9 +164,10 @@ suite "the volume join":
     check "volume was not found on disk 3" in
       words(judgedVolume(volumeProbe(extent = some(elsewhere))))
 
-  test "a volume probe that read no pin has the row's pin cleared":
+  test "a volume probe that read no pin is refused as unread, and the hosts still rank first":
     let w = words(judgedVolume(volumeProbe(pin = none(DiskPin))))
     check "refused (unread)" in w
+    check "its identity pin was not read" in w
     check "changed" notin w
     let hosted = SystemFacts(system: some(devA), boot: some(devX), pagefiles: some(@[devX]),
                              dump: some(none(string)), host: some(newSeq[string]()))

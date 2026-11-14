@@ -15,8 +15,8 @@ const
   pin = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 64 * 1024 * 1024)
 
 proc diskWith(serial: string; size = 64'i64 * 1024 * 1024): DiskInfo =
-  DiskInfo(number: 3, bus: btUsb, serial: serial, size: size, vendor: "ACME",
-           product: "Stick",
+  DiskInfo(number: 3, bus: btUsb, serial: printable(serial), size: size, vendor: lit("ACME"),
+           product: lit("Stick"),
            volumes: @[VolumeInfo(guidPath: "\\\\?\\Volume{a}\\", device: devA,
                                  mountPoints: @[lit("E:\\")],
                                  extents: @[(disk: 3, off: 0'i64, len: size)])],

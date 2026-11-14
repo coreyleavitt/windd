@@ -64,3 +64,12 @@ suite "printable":
     check $lit("the target is not a whole disk") == "the target is not a whole disk"
     check $(lit("a") & printable("b\x1b")) == "ab?"
     check (lit("ab") & lit("c")).len == 3
+  test "runeCut and afterLast slice printable text without sanitising again":
+    let p = printable("C:\\dir\\\xc3\xa9\xc3\xa9\xc3\xa9.exe\x1b")
+    check p.runeLen == 15
+    check $p.runeCut(8) == "C:\\dir\\\xc3\xa9"
+    check $p.runeCut(100) == $p
+    check $p.afterLast('\\') == "\xc3\xa9\xc3\xa9\xc3\xa9.exe?"
+    check $printable("noseparator").afterLast('\\') == "noseparator"
+    check $printable("trailing\\").afterLast('\\') == ""
+    check $(p.runeCut(3) & lit("~")) == "C:\\~"

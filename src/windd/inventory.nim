@@ -132,7 +132,7 @@ type
 
   DiskInfo* = object
     number*: int
-    vendor*, product*, serial*: string
+    vendor*, product*, serial*: Printable   ## display-only; the pin keeps the byte-exact serial
     size*: int64
     bus*: BusType
     removable*: bool
@@ -199,12 +199,12 @@ func volumeSpelling*(v: VolumeInfo): Printable =
   else:
     printable(v.guidPath)
 
-func clean(s: string): string =
+func clean(p: Printable): string =
   ## One printable line of ASCII text; "-" when there is nothing. The free-text
   ## columns come from the device's ANSI descriptor, so a byte above 0x7f is
   ## not UTF-8 and would print as an invalid sequence: it becomes `?`. Being
   ## pure ASCII afterwards is what lets `cut` and the column widths count bytes.
-  result = s.strip
+  result = ($p).strip
   for c in result.mitems:
     if c < ' ' or c >= '\x7f': c = '?'
   if result.len == 0: result = "-"

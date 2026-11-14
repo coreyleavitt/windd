@@ -110,7 +110,7 @@ suite "Unit in the inventory":
   proc row(d: DiskInfo): seq[string] =
     for l in render(@[d], 200, ["ok"]).splitLines:
       if l.startsWith("disk:"): return l.splitWhitespace
-  const base = DiskInfo(number: 1, size: 1048576, vendor: "A", product: "B", serial: "C")
+  const base = DiskInfo(number: 1, size: 1048576, vendor: lit("A"), product: lit("B"), serial: lit("C"))
   test "sector sizes are Units and the adapter limit a TransferLimit":
     check DiskInfo().logicalSector is Option[Unit]
     check DiskInfo().physicalSector is Option[Unit]

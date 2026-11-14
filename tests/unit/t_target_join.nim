@@ -19,7 +19,7 @@ const
 
 proc disk(number: int): DiskInfo =
   ## A USB stick with one volume, every fact read: the row that passes.
-  DiskInfo(number: number, bus: btUsb, serial: "SN", size: 100,
+  DiskInfo(number: number, bus: btUsb, serial: lit("SN"), size: 100,
            volumes: @[VolumeInfo(guidPath: "\\\\?\\Volume{a}\\", device: devA,
                                  mountPoints: @[lit("E:\\")],
                                  extents: @[(disk: number, off: 0'i64, len: 10'i64)])],

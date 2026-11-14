@@ -18,7 +18,7 @@ proc vol(guid: string; mounts: seq[string];
 
 proc disk(n: int; size: int64; bus = btSata; removable = false; vendor = "ACME";
           product = "Disk"; serial = "SN1"; vols: seq[VolumeInfo] = @[]): DiskInfo =
-  DiskInfo(number: n, vendor: vendor, product: product, serial: serial, size: size,
+  DiskInfo(number: n, vendor: printable(vendor), product: printable(product), serial: printable(serial), size: size,
            bus: bus, removable: removable, logicalSector: some(Unit(512)), physicalSector: some(Unit(4096)),
            maxTransfer: some(boundedBytes(1048576)), volumes: vols)
 

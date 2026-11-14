@@ -386,6 +386,9 @@ try {
   Vector 's11: the background reader is reading known.bin' (Test-Path -LiteralPath $readerStarted) "job state $($reader.State)"
 
   Assert-VhdDisk -Path $tgtVhd -DiskNumber $tn -SizeBytes $tgtBytes
+  # The reader is the contention under test: it must still be reading when the
+  # write starts, or the lock below proves nothing about a live reader.
+  Vector 's11: the background reader is still running as the write starts' ($reader.State -eq 'Running') "job state $($reader.State)"
   $r = Invoke-WinddSplit 's11 image onto the mounted volume' @("if=$imagePath", "of=disk:$tn", '--allow-fixed', '--yes')
   New-Item -ItemType File -Path $readerStop -Force | Out-Null
   $null = Wait-Job $reader -Timeout 60
@@ -393,12 +396,9 @@ try {
   Remove-Job $reader -Force -ErrorAction SilentlyContinue
   $reader = $null
   Write-Host "s11 background reader: $($counts.Ok) reads succeeded, $($counts.Failed) failed"
-  # Reads fail once the volume is dismounted and overwritten (known.bin is gone
-  # from the written image), and the reader runs until windd has returned, so
-  # failed reads are expected: what is asserted is that the job ran to its end
-  # and read the file before the write took the volume.
-  Vector 's11: the background reader finished and read known.bin at least once' `
-    ($null -ne $counts -and $counts.Ok -ge 1) "counts=$($counts | ConvertTo-Json -Compress)"
+  # Its counts are reported, not asserted: reads fail once the volume is
+  # dismounted and overwritten (known.bin is not in the written image), and the
+  # reader runs until windd has returned.
   $detail = "code=$($r.Code) stderr=$($r.StdErr.Trim()) trace=$($r.Trace -join ' | ')"
 
   Vector 's11: exit 0' ($r.Code -eq 0) $detail

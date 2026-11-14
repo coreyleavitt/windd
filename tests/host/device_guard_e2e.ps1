@@ -1033,11 +1033,11 @@ try {
     finally {
       # By lookup, not by a flag: a New-SmbShare that threw may still have made the share.
       if (Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue) { try { Remove-SmbShare -Name $shareName -Force -ErrorAction Stop } catch { Write-Host "FAIL could not remove the SMB share ${shareName}: $($_.Exception.Message); remove it by hand"; $script:failures++ } }
-      # A LanmanServer this test started is stopped again.
-      if ($lmStarted) { try { Stop-Service -Name LanmanServer -Force -ErrorAction Stop } catch { Write-Host "FAIL could not stop LanmanServer, which this test started: $($_.Exception.Message); stop it by hand"; $script:failures++ } }
       Remove-Item -LiteralPath $shareDir -Recurse -Force -ErrorAction SilentlyContinue
     }
   }
+  # A LanmanServer this test started is stopped again, whether or not it came up.
+  if ($lmStarted) { try { Stop-Service -Name LanmanServer -Force -ErrorAction Stop } catch { Write-Host "FAIL could not stop LanmanServer, which this test started: $($_.Exception.Message); stop it by hand"; $script:failures++ } }
 
   $r = Invoke-Windd 'trace on the target volume' @("if=$small", "of=disk:$nf", '--allow-fixed') -TraceDir $fv.Root
   Vector 'WINDD_TRACE on the target volume: exit 1, the trace file is on the target disk' `

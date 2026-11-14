@@ -148,7 +148,7 @@ Check 'dump ref: \\?\volume{G}\x resolves to the GUID (startsWithNoCase)' (Show-
 Check 'dump ref: \\?\VOLUME{G}\x resolves to the GUID, as written' (Show-Ref (ConvertTo-DumpVolumeRef "\\?\VOLUME{$g}\x")) "Guid//$g"
 Check 'dump ref: \??\volume{G}\x resolves to the GUID (winPath)' (Show-Ref (ConvertTo-DumpVolumeRef "\??\volume{$g}\x")) "Guid//$g"
 Check 'dump ref: \??\VOLUME{G}\x resolves to the GUID (winPath)' (Show-Ref (ConvertTo-DumpVolumeRef "\??\VOLUME{$g}\x")) "Guid//$g"
-Check 'state shape: a lower case volume{GUID} path is accepted' ($null -eq (Test-DumpFileState ([pscustomobject]@{ Existed = $true; Kind = 'String'; Value = "\\?\volume{$g}\x" }))) True
+Check 'state shape: a lower case volume{GUID} path stays accepted (guards a case-sensitive regression)' ($null -eq (Test-DumpFileState ([pscustomobject]@{ Existed = $true; Kind = 'String'; Value = "\\?\volume{$g}\x" }))) True
 Check 'dump ref: a UNC path is unread' (Show-Ref (ConvertTo-DumpVolumeRef '\\server\share\x')) 'Unread//'
 Check 'dump ref: a GLOBALROOT path is unread' (Show-Ref (ConvertTo-DumpVolumeRef '\\?\GLOBALROOT\Device\HarddiskVolume3\x')) 'Unread//'
 Check 'dump ref: an unexpanded %SystemRoot% path is unread' (Show-Ref (ConvertTo-DumpVolumeRef '%SystemRoot%\x')) 'Unread//'
@@ -233,6 +233,10 @@ $admin = try { throw 'run as an administrator' } catch { $_ }
 $hr = try { throw [Runtime.InteropServices.COMException]::new('denied by the host', -2147024891) } catch { $_ }
 Check 'elevation refusal: a message that only says requires elevation is not excused' (Test-ElevationRefusal $elev) False
 Check 'elevation refusal: a message that only mentions an administrator is not excused' (Test-ElevationRefusal $admin) False
+$w5 = try { throw [ComponentModel.Win32Exception]::new(5, 'denied by the host') } catch { $_ }
+$w2 = try { throw [ComponentModel.Win32Exception]::new(2, 'not found') } catch { $_ }
+Check 'elevation refusal: Win32Exception NativeErrorCode 5' (Test-ElevationRefusal $w5) True
+Check 'elevation refusal: Win32Exception with another code is a defect' (Test-ElevationRefusal $w2) False
 Check 'elevation refusal: E_ACCESSDENIED HResult' (Test-ElevationRefusal $hr) True
 Check 'elevation refusal: a strict-mode property throw is a defect' (Test-ElevationRefusal $strict) False
 Check 'elevation refusal: a strict-mode undefined variable is a defect' (Test-ElevationRefusal $undef) False

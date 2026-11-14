@@ -13,7 +13,6 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[sequtils, strutils]
-from std/unicode import runeLen, runeSubStr
 import printable
 export printable  # `$` on Holder text must resolve wherever the record is seen
 
@@ -65,11 +64,9 @@ func onVolume*[T: char | uint16](name, device: openArray[T]): bool =
 func displayPath(name: string): Printable =
   ## A handle's NT name as the words show it: printable, and cut to
   ## `maxPathRunes` characters with a trailing `~` (a path can be 32k long).
-  ## The cut text is printable already, so `printable` leaves it as it is.
   let whole = printable(name)
-  let text = $whole
-  if text.runeLen > maxPathRunes:
-    printable(text.runeSubStr(0, maxPathRunes - 1) & "~")
+  if whole.runeLen > maxPathRunes:
+    whole.runeCut(maxPathRunes - 1) & lit("~")
   else:
     whole
 
@@ -85,10 +82,7 @@ func uninspectableOf*(pid: uint32; image: string): Uninspectable =
 
 func imageWord*(img: Printable): Printable =
   ## The file name of an image path; "?" for a process with none.
-  let image = $img
-  if image.len == 0: return lit("?")
-  let i = image.rfind('\\')
-  if i < 0: img else: printable(image[i + 1 .. ^1])
+  if img.len == 0: lit("?") else: img.afterLast('\\')
 
 func holderWords(h: Holder): string =
   result = $imageWord(h.image) & " (" & $h.pid & ")"

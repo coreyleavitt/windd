@@ -50,6 +50,7 @@ $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 
 $failures = 0
+$skips = 0
 function Vector([string] $name, [bool] $ok, [string] $detail = '') {
   if ($ok) { Write-Host "ok   $name" }
   else {
@@ -305,7 +306,7 @@ try {
   }
   if ($roleDiskCount -eq 0) {
     # The windows-2025 runner always has a system disk: there a miss is a failure.
-    if (Write-PreconditionMiss 'role disk GUARD vectors' 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)') { $failures++ }
+    if (Write-PreconditionMiss 'role disk GUARD vectors' 'no disk hosts the system, boot or pagefile role (Get-Disk IsBoot, IsSystem, Win32_PageFileUsage)') { $failures++ } else { $skips++ }
   }
 
   # ---------------- the spellings are pasteable ----------------
@@ -336,4 +337,4 @@ if ($failures -gt 0) {
   }
   Write-Host "LIST-E2E: FAIL ($failures)"; exit 1
 }
-Write-Host 'LIST-E2E: PASS'
+Write-Host "LIST-E2E: PASS ($skips skipped)"

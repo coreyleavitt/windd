@@ -32,8 +32,8 @@ proc theDisk(number: int; second = false): DiskInfo =
   if second:
     vols.add VolumeInfo(guidPath: secondVolume, device: devB, mountPoints: @[lit("F:\\")],
                         extents: @[(disk: number, off: 0'i64, len: confirmedExtent.off)])
-  DiskInfo(number: number, bus: btUsb, serial: "SN", size: size,
-           vendor: "ACME", product: "Stick",
+  DiskInfo(number: number, bus: btUsb, serial: printable("SN"), size: size,
+           vendor: lit("ACME"), product: lit("Stick"),
            volumes: vols,
            pin: some(pin), attrs: some(DiskAttrs()), writable: some(true), pool: some(pkNone))
 

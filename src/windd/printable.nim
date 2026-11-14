@@ -17,10 +17,21 @@
 ##
 ## The result type is `Printable`, an object with a private field: only
 ## `printable`, `printables` and `lit` in this module can build one, so a record
-## field typed `Printable` cannot be filled with raw system text.
+## field typed `Printable` cannot be filled with raw system text. Taking a
+## slice (`runeCut`, `afterLast`) and joining (`&`) stay inside the type: a
+## slice of printable text at a character boundary is printable, so no caller
+## sanitises a second time. The type ends where a message is assembled into a
+## `string` (`$`), because output is bytes.
+##
+## A module whose public record has a `Printable` field re-exports this module
+## (`export printable`), since Nim finds `$` only where it is imported; a module
+## that builds or slices `Printable` imports it directly.
 
 include "warnings.inc"
 include "strict.inc"
+
+from std/strutils import rfind
+from std/unicode import nil
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -113,3 +124,16 @@ func lit*(s: static string): Printable =
 func `$`*(p: Printable): string = p.text
 func len*(p: Printable): int = p.text.len
 func `&`*(a, b: Printable): Printable = Printable(text: a.text & b.text)
+
+func runeLen*(p: Printable): int = unicode.runeLen(p.text)
+
+func runeCut*(p: Printable; n: int): Printable =
+  ## The first `n` characters. A cut at a character boundary of printable text
+  ## is printable.
+  Printable(text: unicode.runeSubStr(p.text, 0, n))
+
+func afterLast*(p: Printable; sep: char): Printable =
+  ## The text after the last `sep` (an ASCII character, so the cut is on a
+  ## boundary); all of `p` when it has none.
+  let i = p.text.rfind(sep)
+  if i < 0: p else: Printable(text: p.text[i + 1 .. ^1])

@@ -134,9 +134,9 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
   if parsed.isSome:
     let dd = parsed.get
     d.removable = dd.removable
-    d.vendor = dd.vendor
-    d.product = dd.product
-    d.serial = dd.serial
+    d.vendor = printable(dd.vendor)
+    d.product = printable(dd.product)
+    d.serial = printable(dd.serial)
     d.bus = dd.bus
   elif descQuery.isOk:
     d.problem = printable(stepFailed("reading device properties", truncatedReply()))
@@ -170,7 +170,7 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
   if layout.isOk and parsed.isSome:
     let identity = layout.get.identity
     if identity.isSome:
-      d.pin = some(DiskPin(identity: identity.get, serial: d.serial, size: d.size))
+      d.pin = some(DiskPin(identity: identity.get, serial: parsed.get.serial, size: d.size))
   d
 
 proc diskNumbersFromSetup(elevated: Elevated): Result[tuple[numbers: seq[int], unreadable: seq[Unreadable]], ListFailure] =

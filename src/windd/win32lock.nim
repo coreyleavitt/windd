@@ -136,9 +136,9 @@ proc release*(h: var Held): seq[TraceEvent] =
   result = @[]
   unlockAll(h.handles, h.volumes, h.on, h.port, result)
 
-proc lockFailure(op: IoOp; vol: string; c: Cause): Setback =
+proc lockFailure(op: IoOp; vol: Printable; c: Cause): Setback =
   Setback(created: false, kind: sbFailed,
-          err: WinddError(op: op, role: rDst, endpoint: vol, cause: c))
+          err: WinddError(op: op, role: rDst, endpoint: $vol, cause: c))
 
 proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun =
   ## Lock every volume of the set, then dismount each, as lockplan.nim orders.
@@ -217,13 +217,13 @@ proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun
       of vStopped:
         setbackOut = Setback(kind: sbStopped)
       of vBusy:
-        setbackOut = lockFailure(opLock, $memberWord(s.members[v.busyVolume]), lastCause)
+        setbackOut = lockFailure(opLock, memberWord(s.members[v.busyVolume]), lastCause)
         busy = some(v.busyVolume)
       of vFailed:
         # A lock that failed is a lock failure; a dismount failure leaves every
         # volume held, so the dismount is the one whose index is below the held count.
         let op = if volumes.len == n: opDismount else: opLock
-        setbackOut = lockFailure(op, $memberWord(s.members[v.failedVolume]), v.failure)
+        setbackOut = lockFailure(op, memberWord(s.members[v.failedVolume]), v.failure)
       finished = true
   unlockAll(handles, volumes, on, port, events)
   LockRun(held: Result[Held, Setback].err(setbackOut), events: events, busy: busy)

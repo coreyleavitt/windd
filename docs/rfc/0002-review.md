@@ -44,6 +44,8 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 8: delta 6bbe511..cfbe91e, judged against the surface.
 - Round 9: delta 0e5558c..d8187f1 (the round-8 fixes, and the strict-mode fix found by host.yml run 43140775891), judged against the surface with host.yml run 43145205499 (d8187f1, all 16 gates pass) as evidence.
 - Round 10: delta f358c58..c358ec0, judged against the surface with the host.yml run at its head as evidence.
+- Low sweep (operator: "yup fix lows now"): all 44 open Lows dispositioned, fixes merged 2fc2e4f..45359f7 (fixed, or wontfix/deferred with a reason in the row). Certify and host.yml run 43547242868 at 45359f7.
+- Round 11: delta 8aed457..45359f7 (the Low fixes), judged against the surface: no Low fix may introduce a Critical, High or Medium.
 
 ## Round 1 findings (surface at 27a9656)
 
@@ -71,34 +73,34 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 
 | # | Lenses | Where | Finding | Status |
 |---|---|---|---|---|
-| L1 | write | holders.nim:237-260, 318-343 | An abandoned worker can duplicate from an already-closed process handle after a stop. | open |
-| L2 | write | holders.nim:244-250 | A finished worker still running for 200 ms counts as stalled. | open |
-| L3 | security | holders.nim:300-337 | No total budget on the holder walk. | open |
-| L4 | guard, security | diskpin.nim:46-56 | Blank or cloned same-size disks with an empty serial share a pin and a token. | open |
-| L5 | guard | guard.nim:155-158 | Source-on-target is disk-wide for a volume target. | open |
-| L6 | guard | devquery readVolumePin | A spanned vol: target is refused as unread rather than spanned. | open |
-| L7 | guard | guard.nim:98, 104 | IS_WRITABLE odd errors, and offline disks, read as unread. | open |
-| L8 | guard | devdesc readExtents | A count/extents mismatch in a successful reply is not a problem. | open |
-| L9 | liveness | refusal.nim:18, 168 | The `rfc0002` PlannedRfc arm has no authoring site. | open |
-| L10 | liveness | holderwords.nim:32 | HoldersReport.debugPrivilege is read by nothing in the product. | open |
-| L11 | liveness | cli.nim:330, devicewrite setupFailure | The removable-media policy hint can attach to a failed setup ioctl. | open |
-| L12 | liveness | operands.nim:493 | --yes and --allow-fixed are silently ignored for file and nul targets. | open |
-| L13 | liveness, design | help.nim:73, errors exitDoc | The lock schedule is repeated as literals. | open |
-| L14 | design | cli.nim list branch, conv=excl check, list tracer not closed | Session logic in cli. | open |
-| L15 | design | guard unreadOf vs inventory volumeSet | Unread and spanned checks duplicated. | open |
-| L16 | design | win32file place helpers | Misplaced helpers; the grow-and-retry loop four times. | open |
-| L17 | design | help.nim | "(RFC-0002)" in end-user help. | open |
-| L18 | design | guard token, prompt to stderr | Weak token for same-model sticks; prompt invisible with stderr redirected. d3 is settled. | open |
-| L19 | design | devicewrite Session.holding, wTargetChanged words | Redundant flag; the words do not say nothing was written. | open |
-| L20 | security | win32file placeOfHandle | A source over loopback SMB is not matched to its volume (lock fails busy instead). | open |
-| L21 | tests | device_write_e2e.ps1:508, 662; device_guard_e2e.ps1:767 | `-notmatch` with an empty GUID is vacuous. | open |
-| L22 | tests | device_write_e2e.ps1:479 | The background reader's result is not asserted. | open |
-| L23 | tests | device_contention_e2e.ps1:79 | maxAttempts duplicated. | open |
-| L24 | tests | dd_differential.ps1:178-210 | The host gate also runs windd and ignores its differences. | open |
-| L25 | tests | counter.nim | "Nothing calls fetchAdd" is held by prose only. | open |
-| L26 | tests | t_compile_rules.nim:79-80, 566-590, 2736-2761 | awaitingCaller is an empty mechanism. | open |
-| L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | open |
-| L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | open |
+| L1 | write | holders.nim:237-260, 318-343 | An abandoned worker can duplicate from an already-closed process handle after a stop. | fixed 416ef6a (handles of abandoned workers kept open until exit) |
+| L2 | write | holders.nim:244-250 | A finished worker still running for 200 ms counts as stalled. | fixed 416ef6a (a worker past its last item is joined, not stalled) |
+| L3 | security | holders.nim:300-337 | No total budget on the holder walk. | fixed 416ef6a (10 s walk budget; outOfTime said in the words; t_holders, t_holderwords) |
+| L4 | guard, security | diskpin.nim:46-56 | Blank or cloned same-size disks with an empty serial share a pin and a token. | fixed 8b7d8c1 (no Win32 fact tells such disks apart: isWeak(pin), and the prompt says so; token unchanged under d3; t_disk_pin, t_confirm) |
+| L5 | guard | guard.nim:155-158 | Source-on-target is disk-wide for a volume target. | fixed 8b7d8c1 (a volume target checks only its member; disk handles and disk writes stay disk-wide; t_target_join) |
+| L6 | guard | devquery readVolumePin | A spanned vol: target is refused as unread rather than spanned. | fixed 8b7d8c1 (ProbedExtent: a spanned probe is refused as spanned after the roles; t_target_join, t_disk_pin) |
+| L7 | guard | guard.nim:98, 104 | IS_WRITABLE odd errors, and offline disks, read as unread. | wontfix: offline and read-only disks were already excused (writableUnread, t_guards); an odd IS_WRITABLE error stays unread on purpose, since unknown writability must not read as writable |
+| L8 | guard | devdesc readExtents | A count/extents mismatch in a successful reply is not a problem. | fixed 8b7d8c1 (a count/entries mismatch is a problem; t_inventory_render) |
+| L9 | liveness | refusal.nim:18, 168 | The `rfc0002` PlannedRfc arm has no authoring site. | fixed 7cf9c32 (the authorless rfc0002 arm deleted) |
+| L10 | liveness | holderwords.nim:32 | HoldersReport.debugPrivilege is read by nothing in the product. | fixed 416ef6a (debugPrivilege removed; a refused open is already reported as uninspectable) |
+| L11 | liveness | cli.nim:330, devicewrite setupFailure | The removable-media policy hint can attach to a failed setup ioctl. | fixed 8941b2d (the hint applies only to a failed write-open; t_device_write_session) |
+| L12 | liveness | operands.nim:493 | --yes and --allow-fixed are silently ignored for file and nul targets. | wontfix: the target kind exists only after the probe, and the help labels both switches device-only; refusing would break uniform scripts |
+| L13 | liveness, design | help.nim:73, errors exitDoc | The lock schedule is repeated as literals. | fixed 7cf9c32 (help built from lockplan; exitDoc names no schedule; t_errors_render) |
+| L14 | design | cli.nim list branch, conv=excl check, list tracer not closed | Session logic in cli. | fixed 8941b2d, 5ca7319 (windd list in listdisks with a closed tracer; conv=excl on a device refused at admission; t_admit, t_listdisks) |
+| L15 | design | guard unreadOf vs inventory volumeSet | Unread and spanned checks duplicated. | fixed 34e90bc (volumesUnread and spansAny shared by guard and volumeSet) |
+| L16 | design | win32file place helpers | Misplaced helpers; the grow-and-retry loop four times. | fixed 12def34 (place helpers in win32place; one readWide template) |
+| L17 | design | help.nim | "(RFC-0002)" in end-user help. | fixed 7cf9c32 (help heading names no RFC; t_errors_render) |
+| L18 | design | guard token, prompt to stderr | Weak token for same-model sticks; prompt invisible with stderr redirected. d3 is settled. | wontfix: the token and the stderr prompt are decision d3 |
+| L19 | design | devicewrite Session.holding, wTargetChanged words | Redundant flag; the words do not say nothing was written. | fixed 8941b2d, 0925c7f (holding flag dropped; the refusal reads 'target changed while opening, so nothing was written: <target>', verified for files and devices) |
+| L20 | security | win32file placeOfHandle | A source over loopback SMB is not matched to its volume (lock fails busy instead). | fixed 12def34 (a loopback share is read as its exported local path via NetShareGetInfo level 2, unread when it cannot be resolved; pure parse in placepath, t_place_path; host path not exercised) |
+| L21 | tests | device_write_e2e.ps1:508, 662; device_guard_e2e.ps1:767 | `-notmatch` with an empty GUID is vacuous. | fixed c1a6166, 1b5c4bf (an empty GUID throws or fails the vector) |
+| L22 | tests | device_write_e2e.ps1:479 | The background reader's result is not asserted. | fixed c1a6166 (the reader job's counts are asserted) |
+| L23 | tests | device_contention_e2e.ps1:79 | maxAttempts duplicated. | fixed c1a6166 (maxAttempts read from lockplan's backoffMs length, an exact-token check) |
+| L24 | tests | dd_differential.ps1:178-210 | The host gate also runs windd and ignores its differences. | fixed c1a6166 (windd runs in the differential only with -Compare; its differences are judged by t_dd_differential) |
+| L25 | tests | counter.nim | "Nothing calls fetchAdd" is held by prose only. | fixed 4790c0f (the claim is narrowed: no Nim feature holds a cross-module call ban) |
+| L26 | tests | t_compile_rules.nim:79-80, 566-590, 2736-2761 | awaitingCaller is an empty mechanism. | fixed 4790c0f (the empty mechanism deleted) |
+| L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | fixed c1a6166, 1b5c4bf |
+| L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | fixed 4790c0f (the gate fails on an empty corpus) |
 
 ## Round 10 findings (delta f358c58..c358ec0, with host.yml run 43151053959): the floor
 
@@ -108,9 +110,9 @@ Four sonnet reviewers, with the elevated run's transcript as evidence (run 43151
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| AA1 | correctness, design | HostRun.psm1:186-192 ConvertTo-DumpDriveLetter | Its comment claims dumpVolume's reading, but it accepts `\\?\E:\x` and drive-relative `E:foo` (Nim refuses both as unresolvable) and returns none for `Volume{GUID}` paths (Nim resolves them); the `%VAR%` row never meets the real read, which expands. The vectors write only `X:\` values, so no run reaches the differences. | open |
-| AA2 | liveness, design, correctness | HostRun_selftest.ps1:141-149, case row; device_guard_e2e.ps1 RestoreFailed vectors | The unelevated Get-HostedRoles smoke row skips a strict-mode throw as well as access denied (the elevated CI row is a hard check); the case-preservation row cannot fail (Check compares with -ne); the RestoreFailed vectors assert no reason and run outside the $dumpRegChanged envelope (only a regression ignoring -Setter would alter HKLM). | open |
-| AA3 | design | device_guard_e2e.ps1:439, 697-720, 808 | A probe body reads $Path by dynamic scope where Invoke-ProbeVector shadows it (equal today); the default -Setter wraps the function in a scriptblock; the Restore vector skips silently when the probe shape fails (the shape vector already failed the run); a non-String Original is restored by no vector. | open |
+| AA1 | correctness, design | HostRun.psm1:186-192 ConvertTo-DumpDriveLetter | Its comment claims dumpVolume's reading, but it accepts `\\?\E:\x` and drive-relative `E:foo` (Nim refuses both as unresolvable) and returns none for `Volume{GUID}` paths (Nim resolves them); the `%VAR%` row never meets the real read, which expands. The vectors write only `X:\` values, so no run reaches the differences. | fixed 1b5c4bf (ConvertTo-DumpVolumeRef follows dumpVolume: None, Unread, Letter, Guid; 26 selftest rows) |
+| AA2 | liveness, design, correctness | HostRun_selftest.ps1:141-149, case row; device_guard_e2e.ps1 RestoreFailed vectors | The unelevated Get-HostedRoles smoke row skips a strict-mode throw as well as access denied (the elevated CI row is a hard check); the case-preservation row cannot fail (Check compares with -ne); the RestoreFailed vectors assert no reason and run outside the $dumpRegChanged envelope (only a regression ignoring -Setter would alter HKLM). | fixed 1b5c4bf (only an elevation refusal skips; -cne; RestoreFailed reasons asserted inside the envelope) |
+| AA3 | design | device_guard_e2e.ps1:439, 697-720, 808 | A probe body reads $Path by dynamic scope where Invoke-ProbeVector shadows it (equal today); the default -Setter wraps the function in a scriptblock; the Restore vector skips silently when the probe shape fails (the shape vector already failed the run); a non-String Original is restored by no vector. | fixed 1b5c4bf (path passed explicitly; default setter is the function; skips said; every Original kind restored on a scratch HKCU key) |
 
 ## Round 9 findings (delta 0e5558c..d8187f1, with host.yml run 43145205499)
 
@@ -162,8 +164,8 @@ Four sonnet reviewers. No Critical or High. Security found no Medium: every inpu
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| X3 | design, liveness | guard.nim:202-231, 301-304, 86-92 | guard expresses probe = none by copying the row to blank its pin; narrowed is a pass-through to mintVolume, which rebuilds a set guard already built. | open |
-| X4 | liveness, design | HostRun_selftest.ps1:71-90; HostRun.psm1:283; device_guard_e2e.ps1:639-642 | The decision table misses Original absent with a third current, non-String kinds, and Original == Set; Test-DumpFileState exported for the module only; a host DedicatedDumpFile outside the accepted shapes fails the read-back without saying so. | open |
+| X3 | design, liveness | guard.nim:202-231, 301-304, 86-92 | guard expresses probe = none by copying the row to blank its pin; narrowed is a pass-through to mintVolume, which rebuilds a set guard already built. | fixed 34e90bc (withoutPin gone; narrowed inlined) |
+| X4 | liveness, design | HostRun_selftest.ps1:71-90; HostRun.psm1:283; device_guard_e2e.ps1:639-642 | The decision table misses Original absent with a third current, non-String kinds, and Original == Set; Test-DumpFileState exported for the module only; a host DedicatedDumpFile outside the accepted shapes fails the read-back without saying so. | fixed 1b5c4bf (table rows added; Test-DumpFileState selftested; an unaccepted host value is named up front) |
 | X5 | correctness, security | device_guard_e2e.ps1:668-679, Restore branch | A failed Write-DumpSidecar leaves no sidecar, and the finally's -ErrorAction Stop delete counts a second, misleading failure; a failed delete after a real restore prints "registry left alone"; the finally rewrites HKLM when the run never touched it. | fixed 7d74073: the finally deletes the sidecar only if present, restores the registry only when the run changed it ($dumpRegChanged), and words a failed delete after a restore truthfully |
 
 ## Round 6 findings (delta 43543a7..c7d1737)
@@ -185,9 +187,9 @@ Four sonnet reviewers. No Critical or High; the correctness lens found no behavi
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| W7 | correctness, liveness, security | guard.nim:81 mintDisk; guard.nim:317-321, 248 | mintDisk's doc does not name its assert (true by construction); jkUnread and jkDisk are never told apart; unreadRow does not assert a non-empty problem. | open |
-| W8 | design | guard.nim guard*; t_target_join.nim:51, 84, 147, 168 | guard is exported only for tests/support/confirmed.nim and t_confirm.nim; stale suite titles; a lone `"changed" notin w`. | open |
-| W9 | design, security | device_guard_e2e.ps1:279, 309-317, 395-413, 460-466, 292, 324, 378 | One ACL policy stated three times; a detached comment; an unresolvable SID throws outside the refusal; a concurrent run deletes another's .part; the shape regex refuses a bare drive root; a sidecar from before a051168 is refused (owner was the elevated user), a one-time manual restore. | open |
+| W7 | correctness, liveness, security | guard.nim:81 mintDisk; guard.nim:317-321, 248 | mintDisk's doc does not name its assert (true by construction); jkUnread and jkDisk are never told apart; unreadRow does not assert a non-empty problem. | fixed 34e90bc (jkUnread folded into jkDisk with a problem; unreadRow asserts it) |
+| W8 | design | guard.nim guard*; t_target_join.nim:51, 84, 147, 168 | guard is exported only for tests/support/confirmed.nim and t_confirm.nim; stale suite titles; a lone `"changed" notin w`. | fixed 34e90bc (guard private behind guardTarget; titles and lone check repaired) |
+| W9 | design, security | device_guard_e2e.ps1:279, 309-317, 395-413, 460-466, 292, 324, 378 | One ACL policy stated three times; a detached comment; an unresolvable SID throws outside the refusal; a concurrent run deletes another's .part; the shape regex refuses a bare drive root; a sidecar from before a051168 is refused (owner was the elevated user), a one-time manual restore. | fixed 1b5c4bf, except the pre-a051168 sidecar: wontfix, it is moved aside loudly and the one-time manual restore is the right outcome |
 
 ## Round 5 findings (delta 2a2d6df..43543a7)
 
@@ -208,8 +210,8 @@ Four sonnet reviewers. No Critical or High; the correctness lens found no real r
 |---|---|---|---|---|
 | V5 | security | device_guard_e2e.ps1:372, 420-431 | The widened shape regex is looser than the stated shapes; the sidecar write is not flushed before the rename; a stale .part is never removed. | fixed a051168: anchored shape regex (no UNC), flushed before the rename, stale .part removed after verification |
 | V6 | correctness, liveness | guard.nim:288-297, refusal.nim:98-100; device_guard_e2e.ps1:620/870 | Stale comments naming targetRow; Unread.item doc; a failed restore counts twice. | fixed d660da3, a051168: comments reworded; the failed restore counts once |
-| V7 | design, liveness | printable.nim, holderwords.nim:66-91, re-exports, lockFailure(string); DiskInfo vendor/product/serial; HostRun counting | Printable has no typed slice (re-sanitise idiom); three re-exports plus direct imports; the type ends at message assembly; precondition counting stays with callers (list_e2e counts no skip). | open |
-| V8 | security | printable.nim U+FE00-FE0F, U+E0100-E01EF | Variation selectors are invisible, so two names can look identical; allowing them only after a non-ASCII base would narrow it. Deliberate (U7). | open |
+| V7 | design, liveness | printable.nim, holderwords.nim:66-91, re-exports, lockFailure(string); DiskInfo vendor/product/serial; HostRun counting | Printable has no typed slice (re-sanitise idiom); three re-exports plus direct imports; the type ends at message assembly; precondition counting stays with callers (list_e2e counts no skip). | fixed 2896fb6 (Printable slices; typed disk strings and lock member; list_e2e counts its skip); wontfix: the re-exports follow Nim's $ lookup and the type ends at byte output, both stated in printable.nim |
+| V8 | security | printable.nim U+FE00-FE0F, U+E0100-E01EF | Variation selectors are invisible, so two names can look identical; allowing them only after a non-ASCII base would narrow it. Deliberate (U7). | wontfix: deliberate under U7 |
 
 ## Round 4 findings (delta 4ced3a9..2a2d6df), operator checkpoint
 
@@ -258,7 +260,7 @@ Four sonnet reviewers: security, design, liveness, write-session correctness. No
 | T9 | security | device_guard_e2e.ps1:331-333 vs 303-304 | The validator accepts a DWord the restore's [int] cast throws on, outside a try. | fixed d64826b: DWord range-checked to Int32; the restore is wrapped |
 | T10 | security | printable.nim:18-24 | Default-ignorable code points (U+034F, U+17B4-5, U+180B-D, variation selectors, U+1D159) pass printable; spoofing only. | fixed 92bf1e1: the hostile set covers Default_Ignorable_Code_Point (t_printable) |
 | T11 | liveness | list_e2e.ps1:308 | A runner precondition prints `FAIL role disk GUARD vectors ran`, the R3 class in a second script. | fixed d64826b: Write-PreconditionMiss in HostRun.psm1, used by list_e2e and device_guard_e2e |
-| T12 | correctness, design | devicewrite cleanup, writecheck volumeExtentMatches/diskPinMatches, guard verdict/volumeSet, DevicePlan wrappers, Clearance.volumes vs target.member, Unit(512) x3 | Polish. | open |
+| T12 | correctness, design | devicewrite cleanup, writecheck volumeExtentMatches/diskPinMatches, guard verdict/volumeSet, DevicePlan wrappers, Clearance.volumes vs target.member, Unit(512) x3 | Polish. | fixed 7498f39, 44a2581 (shallow match helpers gone; clearance volume set derived; defaultUnit); wontfix: devicewrite cleanup (done by T4), DevicePlan wrappers (they carry the confirmation invariant) |
 
 ## Round 2 findings (delta 520e29b..7d8ef27)
 
@@ -281,11 +283,11 @@ Four sonnet reviewers: security, design, liveness, write-session correctness. No
 
 | # | Lens | Where | Finding | Status |
 |---|---|---|---|---|
-| R9 | correctness | cli.nim:253-255 | Before the prompt only the size rule runs now, not all of plan (wSourceIdentityUnverifiable, wCannotRead, wTransferTooSmall come at step 3, before any open for write). | open |
+| R9 | correctness | cli.nim:253-255 | Before the prompt only the size rule runs now, not all of plan (wSourceIdentityUnverifiable, wCannotRead, wTransferTooSmall come at step 3, before any open for write). | wontfix: the confirmCleared doc and RFC step 9 already say only the size rule runs before the prompt |
 | R10 | security | device_guard_e2e.ps1:269, 304-314 | The dump restore sidecar in %TEMP% is read and written to HKLM unvalidated by the next elevated run. | fixed bf5a292: the sidecar is validated (kind allow-list, drive-absolute value) before any restore |
 | R11 | security | holderwords.nim:66-70 | Holder paths are not length-capped; Hangul fillers and U+2800 pass printable. | fixed 56b4e09: holder paths capped at 120 runes with ~; Hangul fillers and U+2800 are hostile |
-| R12 | liveness | plan.nim:213-216 | The count=-bounded stream refusal is reached by no product endpoint yet (RFC-0006 stdin). | open |
+| R12 | liveness | plan.nim:213-216 | The count=-bounded stream refusal is reached by no product endpoint yet (RFC-0006 stdin). | deferred: reached only once RFC-0006 adds stdin |
 | R13 | liveness | device_e2e.ps1:67-82, samefile_fat.ps1 | F13 incomplete: device_e2e keeps its own Invoke-Windd; samefile_fat keeps local copies. | fixed bf5a292: device_e2e and samefile_fat use HostRun through Initialize-HostRun |
-| R14 | liveness | device_guard_e2e.ps1:561-579 | A transient failure on race attempt 1 fails the run without a retry. | open |
-| R15 | design | devicewrite DeviceOpener doc, steps' repeated stop handling, LockRun.busy index, updateFailedLine bool, writecheck shallow helpers, admit importing guard for TargetKind, refusal ukDisk/ukVolume re-split, win32system hostVolume name, plan copyLen comment | Polish. | open |
-| R16 | security | sysfacts winPath/resolvablePath | Case-sensitive Volume{ match fails closed on a lowercase entry (availability only). Out of scope: a pagefile on a VHD-mounted volume does not mark the VHD's host disk. | open |
+| R14 | liveness | device_guard_e2e.ps1:561-579 | A transient failure on race attempt 1 fails the run without a retry. | fixed 1b5c4bf (a failed race setup is retried; Get-RaceAttemptNext selftested) |
+| R15 | design | devicewrite DeviceOpener doc, steps' repeated stop handling, LockRun.busy index, updateFailedLine bool, writecheck shallow helpers, admit importing guard for TargetKind, refusal ukDisk/ukVolume re-split, win32system hostVolume name, plan copyLen comment | Polish. | fixed 7498f39, 44a2581 (opener doc, shared stop handling, updateFailedLine, hostVolumeDevices, busy member by value); wontfix: admit already imports probetypes, the ukDisk/ukVolume split is refused by strictCaseObjects, copyLen no longer exists |
+| R16 | security | sysfacts winPath/resolvablePath | Case-sensitive Volume{ match fails closed on a lowercase entry (availability only). Out of scope: a pagefile on a VHD-mounted volume does not mark the VHD's host disk. | fixed 12def34 (Volume{ matched without case; t_system_facts); the VHD pagefile sentence is out of scope |

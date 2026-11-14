@@ -42,6 +42,20 @@ type
     disk*: int
     off*, len*: int64
 
+type
+  ProbedExtentKind* = enum
+    peOne      ## the volume has the one extent a write can be pinned to
+    peSpanned  ## the volume has more than one extent (a spanned or striped dynamic volume)
+
+  ProbedExtent* = object
+    ## What the probe read of a volume's extents when it read the count: the one
+    ## extent, or that there are several. A spanned volume is a different answer
+    ## from an unread one (the guard refuses the first as spanned and the second
+    ## as unread), so it is an arm rather than the absence of a pin.
+    case kind*: ProbedExtentKind
+    of peOne: pin*: VolumePin
+    of peSpanned: count*: int
+
 func `==`*(a, b: DiskIdentity): bool =
   # Both sides are narrowed to their arm, which strictCaseObjects requires.
   case a.kind
@@ -54,6 +68,16 @@ func `==`*(a, b: DiskIdentity): bool =
     of dikGpt: a.guid == b.guid
     of dikMbr, dikRaw: false
   of dikRaw: b.kind == dikRaw
+
+func isWeak*(p: DiskPin): bool =
+  ## Whether the pin holds nothing that tells this disk from another of its size:
+  ## no partition table (a blank disk has no signature) and no serial. Two blank
+  ## disks of one capacity behind bridges that report no serial pin equal, so a
+  ## renumber between them is not caught by the compare. Nothing the Win32 API
+  ## offers on such a disk distinguishes it (its model and revision are shared by
+  ## clones), so the weakness is said, never papered over with an invented
+  ## identity.
+  p.identity.kind == dikRaw and p.serial.len == 0
 
 func `==`*(a, b: DiskPin): bool =
   a.identity == b.identity and a.serial == b.serial and a.size == b.size

@@ -59,8 +59,9 @@ proc confirmedVolumeTarget*(number: int): Confirmed =
                                                       deviceNumber: uint32(number),
                                                       partitionNumber: 2)),
                       pin: some(pin),
-                      extent: some(VolumePin(disk: number, off: confirmedExtent.off,
-                                             len: confirmedExtent.len)))
+                      extent: some(ProbedExtent(kind: peOne,
+                        pin: VolumePin(disk: number, off: confirmedExtent.off,
+                                       len: confirmedExtent.len))))
   let cleared = guardTarget(probed, [theDisk(number)], [], places, facts, GuardFlags(), tkVolume)
   doAssert cleared.isOk, (if cleared.isErr: render(cleared.error, spelled("", "vol:E")) else: "")
   let c = answer(cleared.get, true, none(string))

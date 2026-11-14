@@ -37,8 +37,9 @@ type
                                  ## session reads it (devquery.readDiskPin): on the probe handle for a
                                  ## whole disk, through a zero-access open of the disk for a volume
                                  ## (RFC-0002 s13a); none when any part was unread.
-    extent*: Option[VolumePin]   ## obStorageDevice on a volume only (a disk type with a partition
-                                 ## number): its one extent (devquery.readVolumePin); none when unread.
+    extent*: Option[ProbedExtent] ## obStorageDevice on a volume only (a disk type with a partition
+                                 ## number): its one extent, or that it has several
+                                 ## (devquery.readVolumeExtent); none when unread.
 
   TargetKind* = enum
     ## What a device write targets: the one fact admit, the guard and the write

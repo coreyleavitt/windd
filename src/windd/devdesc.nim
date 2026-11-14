@@ -399,6 +399,18 @@ func parseDiskExtents*(b: openArray[byte]; returned: int): Option[VolumeExtents]
     v.extents.add (disk: int(u32At(b, o)), off: i64At(b, o + 8), len: i64At(b, o + 16))
   some(v)
 
+func spannedCount*(b: openArray[byte]; reply: Result[int, Cause]): Option[int] =
+  ## The extent count of a volume that has more than one, from the reply to the
+  ## one-extent ask: a success that returned the count, or ERROR_MORE_DATA, which
+  ## fills NumberOfDiskExtents although it reports no byte count. None for a
+  ## volume of one extent, for any other failure, and for a reply too short to
+  ## hold the count.
+  let ex =
+    if reply.isOk: parseDiskExtents(b, reply.get)
+    elif reply.error.isWin32(errMoreData): parseDiskExtents(b, b.len)
+    else: none(VolumeExtents)
+  if ex.isSome and ex.get.count > 1: some(ex.get.count) else: none(int)
+
 # ---- the calls behind them, as injected replies ----
 #
 # win32inventory asks the kernel; what it does with the answers (the growing
@@ -428,6 +440,11 @@ proc readExtents*(call: BytesCall): tuple[extents: Extents, problem: string] =
       let ex = parseDiskExtents(buf, q.get)
       if ex.isNone:
         result.problem = stepFailed(step, truncatedReply())
+      elif ex.get.count != ex.get.extents.len:
+        # A reply that names more entries than it holds is a driver that did not
+        # say what the volume spans: a shorter list would read as fewer disks.
+        result.problem = step & ": the reply names " & $ex.get.count & " extents and holds " &
+                         $ex.get.extents.len
       else:
         result.extents = ex.get.extents
       return

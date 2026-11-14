@@ -107,7 +107,7 @@ proc probeSteps*(path: string; role: Role; stop: StopSignal; spec = esPath): Ask
         # A volume (RFC-0002 s13a): its own extent on this handle, and its disk's
         # pin through the disk itself, since the layout ioctl of the pin fails on
         # a volume handle. The write session reads both back the same two ways.
-        let ex = ?readVolumePin(h, stop)
+        let ex = ?readVolumeExtent(h, stop)
         if ex.isOk: p.extent = some(ex.get)
         p.pin = ?diskPinThroughDisk(int(dn.get.deviceNumber), stop)
   answered(p)

@@ -56,18 +56,21 @@ func isDottedLoopback(s: string): bool =
     if v > 255: return false
   true
 
-func isLoopbackServer*(server, computer: string): bool =
+func isLoopbackServer*(server: string; computers: openArray[string]): bool =
   ## Whether a UNC server name is this machine: `localhost`, `.`, an address in
   ## 127.0.0.0/8, the IPv6 loopback in its UNC spelling (`--1.ipv6-literal.net`)
-  ## or `computer` (the machine's own name, bare or with a DNS suffix). A name
+  ## or one of `computers` (the machine's own names, the DNS host name and the
+  ## NetBIOS one, as the system gives them; bare or with a DNS suffix). A name
   ## that merely resolves to a local address is not recognised: its lock fails
   ## busy, as any other source it could not place does.
   let s = server.toLowerAscii
   if s.len == 0: return false
   if s == "localhost" or s == "." or s == "--1.ipv6-literal.net": return true
   if isDottedLoopback(s): return true
-  let c = computer.toLowerAscii
-  c.len > 0 and (s == c or s.startsWith(c & "."))
+  for name in computers:
+    let c = name.toLowerAscii
+    if c.len > 0 and (s == c or s.startsWith(c & ".")): return true
+  false
 
 func localPathOf*(sharePath, rest: string): string =
   ## The local path of `rest` below a share exported from `sharePath` (`D:\data`,

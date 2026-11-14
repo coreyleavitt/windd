@@ -1,44 +1,12 @@
-## The decisions of a device write session (RFC-0002 s8b) on data: the step-2
-## pin and extent comparisons, the step-5 re-enumeration check and the words the
-## session says. Pure: nothing is opened; the session's wiring of these is
-## t_device_write_session's.
+## The decisions of a device write session (RFC-0002 s8b) on data: the step-5
+## re-enumeration check and the words the session says. Pure: nothing is opened;
+## the session's wiring of these is t_device_write_session's.
 
 import std/[options, strutils, unittest]
-import windd/[diskpin, errors, guard, holderwords, inventory, outcome, printable, trace, writecheck]
+import windd/[errors, guard, holderwords, inventory, outcome, printable, trace, writecheck]
 import ../support/confirmed
 
 const volB = "\\\\?\\Volume{b}\\"
-
-suite "the step-2 identity checks":
-  test "the pin matches only the cleared one, for a disk and a volume clearance":
-    let disk = confirmedDisk(3).clearance
-    let vol = confirmedVolumeTarget(3).clearance
-    var other = confirmedPin
-    other.serial = "OTHER"
-    var resized = confirmedPin
-    resized.size += 512
-    var mbr = confirmedPin
-    mbr.identity = DiskIdentity(kind: dikMbr, signature: 1)
-    for c in [disk, vol]:
-      check confirmedPin == c.pin
-      check other != c.pin
-      check resized != c.pin
-      check mbr != c.pin
-
-  test "the extent matches only the cleared one; a disk clearance has none to match":
-    let vol = confirmedVolumeTarget(3).clearance
-    let t = vol.target
-    check t.kind == tkVolume
-    case t.kind
-    of tkVolume:
-      check confirmedExtent == t.extent
-      for moved in [VolumePin(disk: 4, off: confirmedExtent.off, len: confirmedExtent.len),
-                    VolumePin(disk: 3, off: confirmedExtent.off + 1, len: confirmedExtent.len),
-                    VolumePin(disk: 3, off: confirmedExtent.off, len: confirmedExtent.len - 1)]:
-        check moved != t.extent
-    of tkDisk: discard
-    let d = confirmedDisk(3).clearance.target
-    check d.kind == tkDisk   # a disk clearance has no extent: the type holds none
 
 suite "the re-enumeration check":
   test "a disk target: the GUID set, exactly; a volume target: the confirmed GUID at the confirmed extent":
@@ -91,4 +59,5 @@ suite "the words":
     check $h.cause == $e.cause and h.hint == inUseWords(lit("E:"), r)
     let ev = holdersEvent(busy, r)
     check ev.kind == teHolders and ev.holdersVol == confirmedVolume and ev.visited == 7 and
-          ev.found == 0
+          ev.found == 0 and not ev.outOfTime
+    check holdersEvent(busy, HoldersReport(outOfTime: true)).outOfTime

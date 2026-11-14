@@ -38,7 +38,7 @@ type
       ## processes with File handles that refused PROCESS_DUP_HANDLE
     stalled*: int         ## handles abandoned when naming them stalled
     outOfTime*: bool      ## the walk's total budget ended it before every handle was reached
-    visited*: int        ## File handles of openable processes the walk reached
+    visited*: int         ## File handles of openable processes the walk reached
     named*: int           ## of those, disk files whose NT name was read
 
 const

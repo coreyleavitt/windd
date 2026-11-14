@@ -2,7 +2,7 @@
 ## flags, in the inventory's order. Pure; nothing is read from the system.
 
 import std/[options, unittest]
-import windd/[inventory, listdisks, printable, sysfacts]
+import windd/[guard, inventory, printable, sysfacts]
 
 const
   devOk = r"\Device\HarddiskVolume5"
@@ -25,10 +25,10 @@ proc facts(): SystemFacts =
 
 suite "the GUARD column":
   test "no disks, no words":
-    check guardWords(Inventory(), facts()).len == 0
+    check guardWords(Inventory().disks, Inventory().unmapped, facts()).len == 0
   test "one word per disk, in the inventory's order, each the verdict's with default flags":
     let inv = Inventory(disks: @[disk(1, btUsb, devOk),       # passes
                                  disk(2, btUsb, devSys),      # hosts the Windows volume
                                  disk(3, btSata, devOk),      # fixed, no --allow-fixed
                                  disk(4, btUsb, devOk, pin = false)])   # no pin: unread
-    check guardWords(inv, facts()) == @["ok", "system", "fixed", "unread"]
+    check guardWords(inv.disks, inv.unmapped, facts()) == @["ok", "system", "fixed", "unread"]

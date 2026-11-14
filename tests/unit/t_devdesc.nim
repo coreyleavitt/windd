@@ -304,6 +304,15 @@ suite "VOLUME_DISK_EXTENTS":
     put32(b, 0, 0xFFFFFFFF'u32)
     check parseDiskExtents(b, b.len).get.extents.len == 2
 
+  test "one extent is one; several are named; a count of one with its entry cut short says the reply was short":
+    var b = fixture()
+    put32(b, 0, 1)
+    check notOneExtent(parseDiskExtents(b, 8 + 24).get).isNone
+    let several = notOneExtent(parseDiskExtents(fixture(), 8 + 48).get)
+    check several.isSome and several.get.text == "the volume has 2 extents, not one"
+    let cut = notOneExtent(parseDiskExtents(b, 8 + 23).get)
+    check cut.isSome and cut.get.text == "the extent reply names 1 extent and holds 0"
+
 suite "returned beyond the buffer":
   test "a byte count larger than the buffer is clamped, never read past":
     var b = newSeq[byte](12)
@@ -380,7 +389,6 @@ suite "a storage property is decoded by its own decoder":
 
 
 suite "STORAGE_DEVICE_NUMBER: a whole disk and a volume (RFC-0002 s9c)":
-  const fileDeviceDisk = 0x07'u32
   const fileDeviceCdRom = 0x02'u32
   test "a disk type with partition number 0 is the whole disk":
     let dn = DeviceNumber(deviceType: fileDeviceDisk, deviceNumber: 3, partitionNumber: 0)

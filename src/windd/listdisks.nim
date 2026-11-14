@@ -7,18 +7,10 @@
 
 include "warnings.inc"
 
-import std/options
 import vendor/results
-import errors, guard, inventory, output, refusal, sysfacts, trace, tracewriter, win32inventory, win32system
+import errors, guard, inventory, output, trace, tracewriter, win32inventory, win32system
 
 {.push raises: [].}
-
-func guardWords*(inv: Inventory; sys: SystemFacts): seq[string] =
-  ## The GUARD column: one word per disk, `windd list`'s own verdict (default
-  ## flags) in the inventory's order.
-  result = @[]
-  for d in inv.disks:
-    result.add guardWord[verdict(d, inv.unmapped, sys, GuardFlags()).kind]
 
 proc listDisks*(): int =
   ## Prints the table and returns the exit code. Partial information is still
@@ -34,6 +26,6 @@ proc listDisks*(): int =
   defer: tr.close()
   let sys = readSystemFacts()
   tr.emit TraceEvent(kind: teSystem, facts: sys)
-  emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), guardWords(inv, sys), inv.unmapped,
+  emit(sOut, render(inv.disks, consoleWidthOr(sOut, 120), guardWords(inv.disks, inv.unmapped, sys), inv.unmapped,
                     inv.unreadable))
   exitCode(ecOk)

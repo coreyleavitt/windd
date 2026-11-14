@@ -138,11 +138,11 @@ suite "the other events":
   test "the holders line (s14): the busy volume and the walk's five counts, in order":
     const v = r"\\?\Volume{8f3a1c2e-0000-4000-8000-000000000001}\"
     let ev = TraceEvent(kind: teHolders, holdersVol: v, found: 2, uninspectable: 168, stalled: 1,
-                        visited: 21000, named: 6500)
-    check render(ev) == "holders vol=" & v & " found=2 uninspectable=168 stalled=1 visited=21000 named=6500"
+                        visited: 21000, named: 6500, outOfTime: true)
+    check render(ev) == "holders vol=" & v & " found=2 uninspectable=168 stalled=1 visited=21000 named=6500 outoftime=1"
     let r = parseTraceLine(render(ev))
     check r.event == "holders"
-    check r.keys == @["vol", "found", "uninspectable", "stalled", "visited", "named"]
+    check r.keys == @["vol", "found", "uninspectable", "stalled", "visited", "named", "outoftime"]
     check r.get("found") == "2"
   test "the system line: the facts in a fixed key order, parsed by the one reader":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),

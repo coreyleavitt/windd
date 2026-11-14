@@ -120,7 +120,8 @@ const
                "t_progress.nim", "t_refusal_text.nim",
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
                "t_guards.nim", "t_confirm.nim", "t_lockplan.nim", "t_target_join.nim",
-               "t_holderwords.nim", "t_printable.nim", "t_writecheck.nim", "t_place_path.nim"]
+               "t_holderwords.nim", "t_printable.nim", "t_writecheck.nim", "t_place_path.nim",
+               "t_listdisks.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
@@ -1560,6 +1561,7 @@ suite "the completeness lint":
     check completenessProblems(@[Row(rule: "warning", module: "plan.nim")], sources).len == 1
     check completenessProblems(@[planRow, Row(rule: "tags", module: "plan.nim")], sources).len == 0
 
+suite "the vendor lint":
   const readme = "# Vendored code\n\n## results.nim\n\n- Upstream: x\n\nImported as `import vendor/results`; exempt from the per-module rules.\n"
   let files = @["results.nim"]
   let listed = @["windd/cli.nim", "windd.nim", "vendor/results.nim"]

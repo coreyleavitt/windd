@@ -123,15 +123,6 @@ type
     bfUnbuffered    ## FILE_FLAG_NO_BUFFERING: the first open
     bfBuffered      ## the reopen after a filesystem refused the unbuffered one
 
-const bufferedUnit = defaultUnit
-  ## The unit of a buffered handle whose filesystem gave no usable one. A
-  ## buffered handle has no alignment requirement (RFC-0001 Endpoints, "Files":
-  ## the unit is the handle's logical sector size, which only unbuffered I/O
-  ## makes load-bearing), so the value is a convention, and 512 is the one that
-  ## keeps bs= / --transfer-size= multiples, the merge arithmetic and the
-  ## `unit=` trace field the same as for every other endpoint: the smallest
-  ## logical sector any device reports, and a power of two.
-
 proc fileUnit(h: WinFileHandle; role: Role; spelling: string;
               hooks: OpenHooks): Result[Unit, WinddError] =
   ## FileStorageInfo.LogicalBytesPerSector, validated like a device's unit
@@ -286,10 +277,13 @@ proc chooseUnit(h: WinFileHandle; role: Role; spelling: string;
   ## be established on this filesystem: the same class of refusal as a failed
   ## open or probe, so the buffered reopen may absorb it (the file exists now;
   ## phProbe reopens it as it is). A buffered handle needs no alignment, so it
-  ## does not depend on the query that failed, and bufferedUnit stands.
+  ## does not depend on the query that failed. Its unit is `defaultUnit`, a
+  ## convention (the unit is load-bearing only for unbuffered I/O) that keeps
+  ## bs= / --transfer-size= multiples, the merge arithmetic and the `unit=` trace
+  ## field the same as for every other endpoint.
   let q = fileUnit(h, role, spelling, hooks)
   if q.isOk: return ok(q.get)
-  if buffered: return ok(bufferedUnit)
+  if buffered: return ok(defaultUnit)
   err(atPhase(q.error, phProbe))
 
 proc asOpenFailure(e: WinddError): WinddError =

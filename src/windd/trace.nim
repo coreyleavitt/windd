@@ -70,7 +70,8 @@ type
       ## RFC-0002 s14: the handle-table walk after the lock schedule was exhausted
       ## busy, once. `found` holders, `uninspectable` processes that refused to be
       ## opened, `stalled` handles abandoned mid-name, `visited` File handles the
-      ## walk reached and `named` disk files among them. All zero when the table
+      ## walk reached, `named` disk files among them and `outoftime` (1) when the
+      ## walk's total budget ended it early. All zero when the table
       ## could not be read.
       holdersVol*: string   ## the volume GUID path that stayed busy
       found*: int
@@ -78,6 +79,7 @@ type
       stalled*: int
       visited*: int
       named*: int
+      outOfTime*: bool
 
 func devnumWord(p: Probed): string =
   ## `devnum=` of a device probe: the disk the object is, or sits on; none when
@@ -128,4 +130,5 @@ func render*(ev: TraceEvent): string =
   of teHolders:
     "holders vol=" & traceValue(ev.holdersVol) & " found=" & $ev.found &
       " uninspectable=" & $ev.uninspectable & " stalled=" & $ev.stalled &
-      " visited=" & $ev.visited & " named=" & $ev.named
+      " visited=" & $ev.visited & " named=" & $ev.named &
+      " outoftime=" & (if ev.outOfTime: "1" else: "0")

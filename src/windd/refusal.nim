@@ -370,7 +370,7 @@ func render*(rf: Refusal; spellings: Spellings; targetCreated = false): string =
       "'" & name & "' is a drive-relative path on Windows, not the volume; " &
         "use vol:" & name.substr(0, 0).toUpperAscii & " for the volume"
     of wInvalidPath: invalidPathWords(rf.why, name)
-    of wTargetChanged: named("target changed while opening", name) & "; nothing was written"
+    of wTargetChanged: named("target changed while opening, so nothing was written", name)
     of wIdentityUnreadable:
       openingTarget(name, "the probe could not read the file's identity, " &
                           "so it cannot be checked to be the file the probe saw")

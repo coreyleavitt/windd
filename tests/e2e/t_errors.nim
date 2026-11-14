@@ -536,7 +536,7 @@ suite "a target that is not what the probe saw (F66, F46)":
     writeBytes(dp, pattern(64 * K, seed = 5))
     let r = runSeam(@["if=" & sp, "of=" & dp])
     check r.code == 1
-    check r.err.errLines[0] == "windd: target changed while opening: " & dp & "; nothing was written"
+    check r.err.errLines[0] == "windd: target changed while opening, so nothing was written: " & dp
     check "records in" notin r.err           # no copy started
     check readFile(dp) == "THEIRS"
     check readFile(dp & ".swapped") == pattern(64 * K, seed = 5)
@@ -549,7 +549,7 @@ suite "a target that is not what the probe saw (F66, F46)":
     removeFile(dp)
     let r = runSeam(@["if=" & sp, "of=" & dp])
     check r.code == 1
-    check r.err.errLines[0] == "windd: target changed while opening: " & dp & "; nothing was written"
+    check r.err.errLines[0] == "windd: target changed while opening, so nothing was written: " & dp
     check readFile(dp) == "THEIRS"
     check not fileExists(dp & ".swapped")
 

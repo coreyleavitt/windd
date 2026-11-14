@@ -5,11 +5,11 @@ include "warnings.inc"
 
 import std/options
 import alignedbuf, devdesc, endpoint, nobuf, openplan, probe, refusal, setback, stop, stopwait, units, wide, win32,
-       win32error, win32handle, win32io, win32own
+       win32error, win32handle, win32io, win32own, win32place
 
 {.push raises: [].}
 
-export openplan
+export openplan, win32place
 
 type
   Win32File* = ref object of OverlappedEndpoint
@@ -21,62 +21,6 @@ const injectable* = defined(winddNobufSeam) or defined(winddUnitHooks)
   ## (-d:winddNobufSeam) and a unit test (-d:winddUnitHooks, in the harness's
   ## unit flags). The release exe has neither, so its OpenHooks is empty and
   ## every call below is the real operation, inlined.
-
-# ---- where a handle lives (RFC-0002 s3b) ----
-
-proc growTo(buf: var seq[uint16]; need: int) =
-  buf = newSeq[uint16](max(need, buf.len * 2))
-
-proc finalNtPath(h: WinFileHandle): Option[string] =
-  ## GetFinalPathNameByHandleW with VOLUME_NAME_NT: `\Device\HarddiskVolumeN\...`,
-  ## the path the handle resolves to after every link.
-  var buf = newSeq[uint16](512)
-  for _ in 0 ..< 4:
-    let n = int(getFinalPathNameByHandleW(h, addr buf[0], DWORD(buf.len),
-                                          FILE_NAME_NORMALIZED or VOLUME_NAME_NT))
-    if n == 0: return none(string)
-    if n < buf.len: return some(fromWide(buf.toOpenArray(0, n - 1)))
-    growTo(buf, n + 1)         # too small: n is the size needed, with the NUL
-  none(string)
-
-proc placeOfHandle*(h: WinFileHandle): Place =
-  ## The volume device the open handle lives on; unread when the system does not
-  ## say, or says a name with no device in it.
-  let p = finalNtPath(h)
-  if p.isNone: return Place(kind: spUnread)
-  let dev = ntVolumeDevice(p.get)
-  if dev.len == 0: Place(kind: spUnread) else: Place(kind: spFile, device: dev)
-
-proc placeOfPath*(path: string): Place =
-  ## Where a path lives (a directory included): a zero-access open with backup
-  ## semantics, then the handle's place. A failed open is unread.
-  if path.len == 0: return Place(kind: spUnread)
-  let w = toWide(path)
-  var opened = adopt(createFile(addr w[0], NO_ACCESS,
-                                FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
-                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS))
-  if opened.isErr: return Place(kind: spUnread)
-  placeOfHandle(borrow(opened.get))
-
-proc currentDirectoryPlace*(): Place =
-  ## Where the process's current directory lives.
-  var buf = newSeq[uint16](260)
-  for _ in 0 ..< 4:
-    let n = int(getCurrentDirectoryW(DWORD(buf.len), addr buf[0]))
-    if n == 0: return Place(kind: spUnread)
-    if n < buf.len: return placeOfPath(fromWide(buf.toOpenArray(0, n - 1)))
-    growTo(buf, n + 1)
-  Place(kind: spUnread)
-
-proc imagePlace*(): Place =
-  ## Where windd.exe's own image lives.
-  var buf = newSeq[uint16](260)
-  for _ in 0 ..< 4:
-    let n = int(getModuleFileNameW(nil, addr buf[0], DWORD(buf.len)))
-    if n == 0: return Place(kind: spUnread)
-    if n < buf.len: return placeOfPath(fromWide(buf.toOpenArray(0, n - 1)))
-    growTo(buf, buf.len * 2 + 1)   # truncated: the size needed is not reported
-  Place(kind: spUnread)
 
 proc realStorage(spelling: string; h: WinFileHandle;
                  storage: var FileStorageInfo): Result[void, Cause] =

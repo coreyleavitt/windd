@@ -370,3 +370,10 @@ proc getCurrentDirectoryW*(bufLen: DWORD; buf: pointer): DWORD
 
 proc getModuleFileNameW*(module: pointer; buf: pointer; size: DWORD): DWORD
   {.importc: "GetModuleFileNameW".}
+
+proc netShareGetInfo*(server: pointer; netName: pointer; level: DWORD; buf: ptr pointer): DWORD
+  {.importc: "NetShareGetInfo", dynlib: "netapi32".}
+  ## Level 2 names the share's local path, and takes an administrator.
+
+proc netApiBufferFree*(buf: pointer): DWORD
+  {.importc: "NetApiBufferFree", dynlib: "netapi32".}

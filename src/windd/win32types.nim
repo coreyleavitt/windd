@@ -569,3 +569,24 @@ const
   FILE_TYPE_DISK* = 0x0001'u32                     # GetFileType: a disk file or directory
   TOKEN_ADJUST_PRIVILEGES* = 0x0020'u32
   SE_PRIVILEGE_ENABLED* = 0x00000002'u32
+
+# ---- a share's local path (loopback SMB sources) ----
+
+type
+  ShareInfo2* = object                  # SHARE_INFO_2
+    netname*: pointer
+    kind*: uint32                       # shi2_type
+    remark*: pointer
+    permissions*, maxUses*, currentUses*: uint32
+    path*: pointer                      # shi2_path: the local path the share exports
+    passwd*: pointer
+
+static:
+  doAssert sizeof(ShareInfo2) == 56
+
+sdkLayout(ShareInfo2, kind, 8, 4)           # shi2_type
+sdkLayout(ShareInfo2, path, 40, 8)          # shi2_path
+
+const
+  STYPE_DISKTREE* = 0'u32                   # shi2_type of a disk share
+  STYPE_MASK* = 0x000000FF'u32              # the type, without the flag bits

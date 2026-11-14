@@ -130,7 +130,7 @@ const
                "t_progress.nim", "t_refusal_text.nim",
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
                "t_guards.nim", "t_confirm.nim", "t_lockplan.nim", "t_target_join.nim",
-               "t_holderwords.nim", "t_printable.nim", "t_writecheck.nim"]
+               "t_holderwords.nim", "t_printable.nim", "t_writecheck.nim", "t_place_path.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 

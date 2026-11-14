@@ -80,6 +80,15 @@ suite "path forms":
   test "a volume-GUID NT path becomes the Win32 volume path":
     check winPath("\\??\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys") ==
       "\\\\?\\Volume{11111111-2222-3333-4444-555555555555}\\pagefile.sys"
+  test "the Volume{ word matches without case, in a pagefile entry and a path":
+    const g = "11111111-2222-3333-4444-555555555555"
+    check winPath("\\??\\volume{" & g & "}\\pagefile.sys") ==
+      "\\\\?\\Volume{" & g & "}\\pagefile.sys"
+    check winPath("\\??\\VOLUME{" & g & "}\\pagefile.sys") ==
+      "\\\\?\\Volume{" & g & "}\\pagefile.sys"
+    check resolvablePath("\\\\?\\volume{" & g & "}\\pagefile.sys")
+    check resolvablePath("\\\\?\\VOLUME{" & g & "}\\x")
+    check not resolvablePath("\\\\?\\volume{x\\pagefile.sys")
   test "only a drive-absolute or volume-GUID path is resolvable":
     check resolvablePath("C:\\pagefile.sys")
     check resolvablePath("d:\\x\\dump.sys")

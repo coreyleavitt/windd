@@ -395,6 +395,8 @@ function Test-ElevationRefusal($ErrorRecord) {
     if ($e -is [UnauthorizedAccessException] -or $e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') { return $true }
     # E_ACCESSDENIED (0x80070005), however the exception is typed.
     if ($e.HResult -eq -2147024891) { return $true }
+    # ERROR_ACCESS_DENIED (5) from a native call.
+    if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 5) { return $true }
     $e = $e.InnerException
   }
   # The OS's own wording only ("Access is denied" / "Access denied"), not any

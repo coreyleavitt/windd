@@ -167,6 +167,10 @@ function Test-Contended([string] $name, [string] $spelling, [int] $disk, $vol, $
   $holders = Get-TraceLine $r 'holders '
   $found = if ($holders.Count -eq 1) { [int] (Get-Field $holders[0] 'found') } else { -1 }
   Vector "$name`: one holders line for $($vol.Path) with found >= 1" ($holders.Count -eq 1 -and (Get-Field $holders[0] 'vol') -eq $vol.Path -and $found -ge 1) "holders=$($holders -join ' | ')"
+  # The walk has a 10 s budget; a contention test on a tiny volume must not
+  # exhaust it, so outoftime= is present and 0 (not merely 0 or 1).
+  $oot = if ($holders.Count -eq 1 -and $holders[0] -match '\boutoftime=(\d+)\b') { [int] $Matches[1] } else { -1 }
+  Vector "$name`: the holders line carries outoftime=0" ($oot -eq 0) "holders=$($holders -join ' | ')"
   Write-Host "     $($holders -join ' | ')"
   # (a) The trace: the copy is step 7, after the lock (step 4); a session that
   # never held the lock traces nothing past the holders line and says nothing

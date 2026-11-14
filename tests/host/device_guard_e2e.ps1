@@ -999,25 +999,28 @@ try {
   # disk, the same refusal as the local spelling above.
   $smbOk = $false
   $smbWhy = $null
+  $lmStarted = $false
   if (-not (Get-Command New-SmbShare -ErrorAction SilentlyContinue)) { $smbWhy = 'the SmbShare cmdlets are not available' }
   else {
     try {
       $lm = Get-Service -Name LanmanServer -ErrorAction Stop
-      if ($lm.Status -ne 'Running') { Start-Service -Name LanmanServer -ErrorAction Stop; $lm.WaitForStatus('Running', [TimeSpan]::FromSeconds(30)) }
+      if ($lm.Status -ne 'Running') { Start-Service -Name LanmanServer -ErrorAction Stop; $lmStarted = $true; $lm.WaitForStatus('Running', [TimeSpan]::FromSeconds(30)) }
       $smbOk = $true
     } catch { $smbWhy = "the LanmanServer service is not running and could not be started ($($_.Exception.Message))" }
   }
   if (-not $smbOk) {
     Skip-OrFail 'loopback SMB source vectors' $smbWhy
   } else {
+    # Sweep the shares a killed run left behind: only this test's prefix.
+    foreach ($stale in @(Get-SmbShare -Name 'windd-e2e-*' -ErrorAction SilentlyContinue)) {
+      try { Remove-SmbShare -Name $stale.Name -Force -ErrorAction Stop } catch { Write-Host "FAIL could not remove the stale SMB share $($stale.Name): $($_.Exception.Message); remove it by hand"; $script:failures++ }
+    }
     $shareName = 'windd-e2e-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
     $shareDir = $fv.Root + 'smbshare'
-    $shareMade = $false
     try {
       $null = New-Item -ItemType Directory -Path $shareDir -Force
       Copy-Item -LiteralPath $small -Destination (Join-Path $shareDir 'src.bin') -Force
       $null = New-SmbShare -Name $shareName -Path $shareDir -ReadAccess 'Administrators' -ErrorAction Stop
-      $shareMade = $true
       foreach ($server in @('127.0.0.1', $env:COMPUTERNAME)) {
         $unc = "\\$server\$shareName\src.bin"
         $r = Invoke-Windd "loopback SMB source via $server" @("if=$unc", "of=disk:$nf", '--allow-fixed', '--yes')
@@ -1028,7 +1031,10 @@ try {
       }
     } catch { Vector 'loopback SMB source vectors ran' $false "threw: $($_.Exception.Message)" }
     finally {
-      if ($shareMade) { try { Remove-SmbShare -Name $shareName -Force -ErrorAction Stop } catch { Write-Host "FAIL could not remove the SMB share ${shareName}: $($_.Exception.Message); remove it by hand"; $script:failures++ } }
+      # By lookup, not by a flag: a New-SmbShare that threw may still have made the share.
+      if (Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue) { try { Remove-SmbShare -Name $shareName -Force -ErrorAction Stop } catch { Write-Host "FAIL could not remove the SMB share ${shareName}: $($_.Exception.Message); remove it by hand"; $script:failures++ } }
+      # A LanmanServer this test started is stopped again.
+      if ($lmStarted) { try { Stop-Service -Name LanmanServer -Force -ErrorAction Stop } catch { Write-Host "FAIL could not stop LanmanServer, which this test started: $($_.Exception.Message); stop it by hand"; $script:failures++ } }
       Remove-Item -LiteralPath $shareDir -Recurse -Force -ErrorAction SilentlyContinue
     }
   }

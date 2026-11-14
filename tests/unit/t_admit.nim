@@ -9,7 +9,7 @@ const
   fileDeviceDisk = 0x07'u32
 
 proc admitted(k: ObjectKind; spec = esPath): Result[DstRoute, Refusal] =
-  admitTarget(Probed(kind: k), spec)
+  admitTarget(Probed(kind: k), spec, tdAlways)
 
 proc srcRouteOf(k: ObjectKind): SrcRoute =
   let r = admitSource(k)
@@ -78,34 +78,44 @@ suite "target admission":
     check pinOf(admitted(obAbsent)).seen == pkAbsent
     check pinOf(admitted(obFile)).seen == pkUnidentified
     let id = FileIdentity(volume: 7, source: idFileId)
-    let pin = pinOf(admitTarget(Probed(kind: obFile, id: some(id)), esPath))
+    let pin = pinOf(admitTarget(Probed(kind: obFile, id: some(id)), esPath, tdAlways))
     check pin.seen == pkIdentified
     check pin.id.volume == 7
 
   test "a disk: spelling takes the disk route, whatever the probe read of it (RFC-0002 s9c)":
     check dstRouteOf(obStorageDevice, esDisk) == "disk"
-    check admitTarget(device(0), esDisk).get.label == "disk"
+    check admitTarget(device(0), esDisk, tdAlways).get.label == "disk"
     # The guard, not admission, refuses a probe with no number or pin.
-    check admitTarget(Probed(kind: obStorageDevice), esDisk).get.label == "disk"
+    check admitTarget(Probed(kind: obStorageDevice), esDisk, tdAlways).get.label == "disk"
 
   test "a vol: spelling takes the volume route, whatever the probe read (RFC-0002 s13a)":
     check dstRouteOf(obStorageDevice, esVolume) == "volume"
-    check admitTarget(device(0), esVolume).get.label == "volume"
-    check admitTarget(device(3), esVolume).get.label == "volume"
+    check admitTarget(device(0), esVolume, tdAlways).get.label == "volume"
+    check admitTarget(device(3), esVolume, tdAlways).get.label == "volume"
 
   test "a path spelling is told apart by the device number: a whole disk is a disk":
-    check admitTarget(device(0), esPath).get.label == "disk"
+    check admitTarget(device(0), esPath, tdAlways).get.label == "disk"
 
   test "a path spelling whose device number names a partition is a volume":
     for part in [1'u32, 7, 0xFFFFFFFF'u32]:
-      check admitTarget(device(part), esPath).get.label == "volume"
+      check admitTarget(device(part), esPath, tdAlways).get.label == "volume"
 
   test "a path spelling with no device number, or not a disk's, is the disk route (the guard refuses it as unread)":
     check dstRouteOf(obStorageDevice, esPath) == "disk"
-    check admitTarget(device(0, deviceType = 0x02), esPath).get.label == "disk"   # a CD-ROM
+    check admitTarget(device(0, deviceType = 0x02), esPath, tdAlways).get.label == "disk"   # a CD-ROM
 
   test "refusals name the spelling the caller gave":
-    let r = admitTarget(Probed(kind: obDirectory), esPath)
+    let r = admitTarget(Probed(kind: obDirectory), esPath, tdAlways)
     check render(r.error, spelled("", "C:\\some dir")).endsWith(": C:\\some dir")
-    let v = admitTarget(Probed(kind: obPipe), esVolume)
+    let v = admitTarget(Probed(kind: obPipe), esVolume, tdAlways)
     check render(v.error, spelled("", "vol:C")).endsWith(": vol:C")
+
+  test "conv=excl on a device is refused at admission, by every spelling, with the words the CLI always gave":
+    for spec in [esDisk, esVolume, esPath]:
+      let r = admitTarget(device(0), spec, tdCreateNew)
+      check r.isErr
+      check render(r.error, spelled("S", "disk:2")) ==
+        "conv=excl: the target exists (a device cannot be created): disk:2"
+    # conv=excl on a file or an absent leaf is the open's decision, not admission's.
+    check admitTarget(Probed(kind: obAbsent), esPath, tdCreateNew).isOk
+    check admitTarget(Probed(kind: obFile), esPath, tdCreateNew).isOk

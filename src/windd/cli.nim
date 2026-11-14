@@ -134,7 +134,7 @@ proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; tr: Tracer; stop: StopSign
   if srcRoute.isErr: return err(halt(usageFail(render(srcRoute.error, ops))))
   let dp = tracedProbe(tr, rDst, blocking(stop, stoppedEarly(a.dst), probe(ds.path, rDst, stop, ds.spec.kind)))
   if dp.isErr: return err(halt(reportProbe(dp.error, rDst, ds, ops)))
-  let dstRoute = admitTarget(dp.get, ds.spec.kind)
+  let dstRoute = admitTarget(dp.get, ds.spec.kind, a.policy.disposition)
   if dstRoute.isErr: return err(halt(usageFail(render(dstRoute.error, ops))))
   ok(Admitted(srcRoute: srcRoute.get, srcProbed: sp.get, route: dstRoute.get, probed: dp.get))
 
@@ -297,13 +297,8 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
                  phase: var Phase): int =
   ## A disk or volume target: guard, confirm, then the write session
   ## (devicewrite.nim), which opens, pins, plans, locks, copies, flushes and
-  ## releases, and traces its own open and xfer lines. conv=excl is a usage
-  ## refusal, as GNU dd's EEXIST is; conv=nocreat, conv=notrunc and oflag=direct
-  ## have no effect on a device (it exists, it cannot be truncated, and it is
-  ## always unbuffered).
+  ## releases, and traces its own open and xfer lines.
   let ops = spelled(a.src, a.dst)
-  if pol.disposition == tdCreateNew:
-    return usageFail("conv=excl: the target exists (a device cannot be created): " & a.dst)
   let confirmed = confirmDevice(a, probed, kind, srcEnd, req, tr, stop)
   if confirmed.isErr: return int(confirmed.error)
   if stop.stopped: return stoppedBeforeCopy(a.dst, false)

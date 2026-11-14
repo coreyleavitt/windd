@@ -15,7 +15,7 @@ proc sourceRefusal(k: ObjectKind): string =
   render(r.error, spelled("X", "X"))
 
 proc targetRefusal(k: ObjectKind; spec = esPath): string =
-  let r = admitTarget(Probed(kind: k), spec)
+  let r = admitTarget(Probed(kind: k), spec, tdAlways)
   doAssert r.isErr
   render(r.error, spelled("X", "X"))
 

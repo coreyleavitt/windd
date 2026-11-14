@@ -38,7 +38,7 @@ suite "a stop that became a setback":
     check render(Setback(kind: sbStopped, created: true), ops) == "interrupted while opening"
     check render(Setback(kind: sbFailed, err: io(opWrite)), ops) == $io(opWrite)
     check render(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wTargetChanged), rDst)), ops) ==
-      "target changed while opening: x"
+      "target changed while opening: x; nothing was written"
 
 suite "an independent 995 is an ordinary error":
   test "a 995 keeps its operation's class, with no stop in sight":

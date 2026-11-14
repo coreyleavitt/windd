@@ -1,1 +1,1 @@
-windd: target changed while opening: out.bin
+windd: target changed while opening: out.bin; nothing was written

@@ -90,7 +90,7 @@ proc admitVectors(): seq[Vector] =
   template src(name, spelling: string; kind: ObjectKind) =
     result.add ("refusal-admit-source-" & name, usageLine(render(admitSource(kind).error, spelled(spelling, ""))))
   template dst(name, spelling: string; found: ObjectKind; spec = esPath) =
-    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found), spec).error, spelled("", spelling))))
+    result.add ("refusal-admit-target-" & name, usageLine(render(admitTarget(Probed(kind: found), spec, tdAlways).error, spelled("", spelling))))
   src("null", "nul", obNull)
   src("directory", "C:\\data", obDirectory)
   src("pipe", "\\\\.\\pipe\\p", obPipe)
@@ -231,7 +231,7 @@ proc openVectors(): seq[Vector] =
   writeFile(ro, "x")
   setFilePermissions(ro, {fpUserRead})
   let spec = resolveOperand(ro, rDst).get
-  let pin = (let route = admitTarget(probe(spec.path, rDst, noStop()).get, esPath).get; doAssert route.kind == dsStream; let st = route.stream; doAssert st.kind == skFile; st.pin)
+  let pin = (let route = admitTarget(probe(spec.path, rDst, noStop()).get, esPath, tdAlways).get; doAssert route.kind == dsStream; let st = route.stream; doAssert st.kind == skFile; st.pin)
   let r = openAs(spec.path, pin)
   setFilePermissions(ro, {fpUserRead, fpUserWrite})
   doAssert r.isErr

@@ -579,6 +579,13 @@ $first = $null
 $raceNote = 'race vector did not run'
 $savedInterval = $env:WINDD_PROGRESS_INTERVAL_MS
 try {
+  # A scratch HKCU key left by a killed earlier run is removed before anything
+  # reads it (the dump vectors below recreate it).
+  $scratchKey = 'HKCU:\Software\windd-e2e-scratch'
+  if (Test-Path -LiteralPath $scratchKey) {
+    try { Remove-Item -LiteralPath $scratchKey -Recurse -Force -ErrorAction Stop; Write-Host "note: removed a stale scratch key $scratchKey" }
+    catch { Write-Host "warning: could not remove the stale scratch key ${scratchKey}: $($_.Exception.Message)" }
+  }
   $small = Join-Path $tmp 'small.bin'
   $null = New-RandomImage $small 1201 1MB
 
@@ -769,12 +776,18 @@ try {
   if (-not $probesOk) {
     Skip 'dump start-up restore vectors' 'the probe fixture state fails the shape check (counted above), so no probe sidecar would be valid'
   } else {
+    # The vectors whose sidecar Original is the host's own value need it to pass the
+    # shape check ($dumpHostOk); otherwise the sidecar is invalid and the vector
+    # would fail for a reason already counted.
     $nm = 'dump start-up restore: a sidecar whose Original is the current value is removed, nothing restored or refused'
+    if (-not $dumpHostOk) { Skip $nm 'the host DedicatedDumpFile is outside the sidecar shapes (counted above), so it cannot be a sidecar Original' }
+    else {
     Invoke-ProbeVector $nm $probeSidecar {
       param($p)
       Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState $fv.Root) }) $p
       $o = Restore-DumpFileFromSidecar $p
       Vector $nm ($o.Action -eq 'RemovedOnly' -and -not $o.Failed -and -not (Test-SidecarPresent $p) -and @(Get-ProbeAsides $p).Count -eq 0 -and (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))) "outcome=$($o.Action) failed=$($o.Failed) message=$($o.Message)"
+    }
     }
     $nm = 'dump start-up restore: a sidecar matching neither the current value is refused (changed since), renamed aside, registry unchanged'
     Invoke-ProbeVector $nm $probeSidecar {
@@ -813,6 +826,8 @@ try {
       Vector $nm (Test-ProbeRefusal $o 'the file is not admin-only' $true $p $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
     $nm = 'dump start-up restore: a sidecar that cannot be opened (held exclusively) is refused in place, not renamed, registry unchanged'
+    if (-not $dumpHostOk) { Skip $nm 'the host DedicatedDumpFile is outside the sidecar shapes (counted above)' }
+    else {
     Invoke-ProbeVector $nm $probeSidecar {
       param($p)
       Write-DumpSidecar ([pscustomobject]@{ Original = $dumpBefore; Set = (New-ProbeState $fv.Root) }) $p
@@ -822,7 +837,10 @@ try {
       # 'the registry could not be read'.
       Vector $nm (Test-ProbeRefusal $o 'it could not be read' $false $p $dumpBefore) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
+    }
     $nm = 'dump start-up restore: a sidecar that cannot be deleted is RemoveFailed, kept in place, not renamed, registry unchanged'
+    if (-not $dumpHostOk) { Skip $nm 'the host DedicatedDumpFile is outside the sidecar shapes (counted above)' }
+    else {
     Invoke-ProbeVector $nm $probeSidecar {
       param($p)
       # Original is the current value, so the decision is RemoveOnly and the only
@@ -833,13 +851,13 @@ try {
       try { $o = Restore-DumpFileFromSidecar $p } finally { $held.Dispose() }
       Vector $nm ($o.Action -eq 'RemoveFailed' -and $o.Failed -and (Test-SidecarPresent $p) -and -not $o.AsidePath -and @(Get-ProbeAsides $p).Count -eq 0 -and (Test-DumpFileStateEqual $dumpBefore (Get-DumpFileState))) "outcome=$($o.Action) failed=$($o.Failed) aside=$($o.AsidePath) message=$($o.Message)"
     }
+    }
 
     # Every kind of Original, restored for real, on a scratch key under HKCU:
     # HKLM is never written (a non-String Original is not a value the live sidecar
     # covers). The scratch value holds the sidecar's Set (a String), so the
     # decision is Restore; the Original must be written back, read back equal, and
     # the sidecar removed.
-    $scratchKey = 'HKCU:\Software\windd-e2e-scratch'
     $scratchSet = New-ProbeState $fv.Root
     $scratchOriginals = [ordered]@{
       'ExpandString' = [pscustomobject]@{ Existed = $true; Kind = 'ExpandString'; Value = '%SystemDrive%\windd-scratch.dmp' }
@@ -975,6 +993,46 @@ try {
   Vector 'source on the target volume: no open role=dst, no lock' (Test-NoWrite $r) "trace=$($r.Trace -join ' | ')"
   Remove-Item -LiteralPath $fSrc -Force
 
+  # A loopback SMB source (win32place placeOfNt -> shareLocalPath; placepath
+  # isLoopbackServer): a share of a directory on F's volume, named by 127.0.0.1
+  # and by this computer's name, resolves to its local path and so to the target
+  # disk, the same refusal as the local spelling above.
+  $smbOk = $false
+  $smbWhy = $null
+  if (-not (Get-Command New-SmbShare -ErrorAction SilentlyContinue)) { $smbWhy = 'the SmbShare cmdlets are not available' }
+  else {
+    try {
+      $lm = Get-Service -Name LanmanServer -ErrorAction Stop
+      if ($lm.Status -ne 'Running') { Start-Service -Name LanmanServer -ErrorAction Stop; $lm.WaitForStatus('Running', [TimeSpan]::FromSeconds(30)) }
+      $smbOk = $true
+    } catch { $smbWhy = "the LanmanServer service is not running and could not be started ($($_.Exception.Message))" }
+  }
+  if (-not $smbOk) {
+    Skip-OrFail 'loopback SMB source vectors' $smbWhy
+  } else {
+    $shareName = 'windd-e2e-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $shareDir = $fv.Root + 'smbshare'
+    $shareMade = $false
+    try {
+      $null = New-Item -ItemType Directory -Path $shareDir -Force
+      Copy-Item -LiteralPath $small -Destination (Join-Path $shareDir 'src.bin') -Force
+      $null = New-SmbShare -Name $shareName -Path $shareDir -ReadAccess 'Administrators' -ErrorAction Stop
+      $shareMade = $true
+      foreach ($server in @('127.0.0.1', $env:COMPUTERNAME)) {
+        $unc = "\\$server\$shareName\src.bin"
+        $r = Invoke-Windd "loopback SMB source via $server" @("if=$unc", "of=disk:$nf", '--allow-fixed', '--yes')
+        Vector "loopback SMB source via ${server}: exit 1, the source is on the target disk" `
+          ($r.Code -eq 1 -and $r.Output.Contains('refused: the source is on the target disk')) "code=$($r.Code) output=$($r.Output.Trim())"
+        Vector "loopback SMB source via ${server}: no open role=dst, no lock" (Test-NoWrite $r) "trace=$($r.Trace -join ' | ')"
+        Vector "loopback SMB source via ${server}: known.bin intact" (Test-KnownIntact)
+      }
+    } catch { Vector 'loopback SMB source vectors ran' $false "threw: $($_.Exception.Message)" }
+    finally {
+      if ($shareMade) { try { Remove-SmbShare -Name $shareName -Force -ErrorAction Stop } catch { Write-Host "FAIL could not remove the SMB share ${shareName}: $($_.Exception.Message); remove it by hand"; $script:failures++ } }
+      Remove-Item -LiteralPath $shareDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+
   $r = Invoke-Windd 'trace on the target volume' @("if=$small", "of=disk:$nf", '--allow-fixed') -TraceDir $fv.Root
   Vector 'WINDD_TRACE on the target volume: exit 1, the trace file is on the target disk' `
     ($r.Code -eq 1 -and $r.Output.Contains('refused: the trace file is on the target disk')) "code=$($r.Code) output=$($r.Output.Trim())"
@@ -1048,6 +1106,9 @@ try {
   $na = -1
   $nb = -1
   $attemptError = $null
+  # Every setup failure, by attempt: a clean miss on a later attempt must not
+  # hide an earlier attempt's failure when no attempt hit.
+  $setupErrors = @()
   # An attempt that fails in its setup (an attach that times out, a prompt that is
   # never printed, a pty that never pauses) is a transient host event like a missed
   # swap: it is cleaned up and retried, and fails the run only when no attempt is
@@ -1106,6 +1167,7 @@ try {
       }
     } catch {
       $attemptError = $_.Exception.Message
+      $setupErrors += "attempt ${attempt}: $attemptError"
       Write-Host "note: race attempt $attempt of $raceMax failed in its setup: $attemptError"
       if ($pty -and -not $pty.Process.HasExited) {
         try { & taskkill.exe /T /F /PID $pty.Process.Id | Out-Null } catch { }
@@ -1127,9 +1189,9 @@ try {
     Vector "race: B's bytes are unchanged (PhysicalDrive$nb)" ((Get-Hash (Read-PhysicalDisk $nb $bBytes)) -eq $pbHash)
     Dismount-TestVhd -Path $bVhd
     Vector "race: B's bytes are unchanged (the VHD file after detach)" ((Get-Hash (Read-VhdSlice -Path $bVhd -Offset 0 -Length $bBytes)) -eq $pbHash)
-  } elseif ($attemptError) {
-    $raceNote = "race did not run: attempt $attempt of $raceMax failed in its setup ($attemptError)"
-    Vector 'race: an attempt completed its setup' $false "all $attempt attempts failed; the last: $attemptError"
+  } elseif ($setupErrors.Count -gt 0) {
+    $raceNote = "race not reproduced; $($setupErrors.Count) of $attempt attempts failed in their setup ($($setupErrors -join ' | '))"
+    Vector 'race: no attempt reproduced it, and an attempt failed in its setup' $false "$($setupErrors.Count) of $attempt attempts failed in setup: $($setupErrors -join ' | ')"
   } else {
     $raceNote = "race NOT reproduced in $attempt attempts (last: A $na, B $nb; the pin vector did not run)"
     Skip-OrFail 'race: exit 1, target changed while opening' "race not reproduced in $attempt attempts (last: B got number $nb, A had $na)"

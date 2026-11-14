@@ -144,7 +144,11 @@ Check 'dump ref: \\?\Volume{G}\ (a bare volume root)' (Show-Ref (ConvertTo-DumpV
 Check 'dump ref: \??\Volume{G}\x resolves to the GUID (winPath)' (Show-Ref (ConvertTo-DumpVolumeRef "\??\Volume{$g}\x")) "Guid//$g"
 Check 'dump ref: Volume{G} without a trailing backslash is unread' (Show-Ref (ConvertTo-DumpVolumeRef "\\?\Volume{$g}")) 'Unread//'
 Check 'dump ref: an empty brace group is unread' (Show-Ref (ConvertTo-DumpVolumeRef '\\?\Volume{}\x')) 'Unread//'
-Check 'dump ref: volume is case-sensitive, as the Nim prefix test is' (Show-Ref (ConvertTo-DumpVolumeRef "\\?\volume{$g}\x")) 'Unread//'
+Check 'dump ref: \\?\volume{G}\x resolves to the GUID (startsWithNoCase)' (Show-Ref (ConvertTo-DumpVolumeRef "\\?\volume{$g}\x")) "Guid//$g"
+Check 'dump ref: \\?\VOLUME{G}\x resolves to the GUID, as written' (Show-Ref (ConvertTo-DumpVolumeRef "\\?\VOLUME{$g}\x")) "Guid//$g"
+Check 'dump ref: \??\volume{G}\x resolves to the GUID (winPath)' (Show-Ref (ConvertTo-DumpVolumeRef "\??\volume{$g}\x")) "Guid//$g"
+Check 'dump ref: \??\VOLUME{G}\x resolves to the GUID (winPath)' (Show-Ref (ConvertTo-DumpVolumeRef "\??\VOLUME{$g}\x")) "Guid//$g"
+Check 'state shape: a lower case volume{GUID} path is accepted' ($null -eq (Test-DumpFileState ([pscustomobject]@{ Existed = $true; Kind = 'String'; Value = "\\?\volume{$g}\x" }))) True
 Check 'dump ref: a UNC path is unread' (Show-Ref (ConvertTo-DumpVolumeRef '\\server\share\x')) 'Unread//'
 Check 'dump ref: a GLOBALROOT path is unread' (Show-Ref (ConvertTo-DumpVolumeRef '\\?\GLOBALROOT\Device\HarddiskVolume3\x')) 'Unread//'
 Check 'dump ref: an unexpanded %SystemRoot% path is unread' (Show-Ref (ConvertTo-DumpVolumeRef '%SystemRoot%\x')) 'Unread//'
@@ -224,6 +228,12 @@ $undef = try { & { Set-StrictMode -Version Latest; $undefinedVariable } } catch 
 Check 'elevation refusal: UnauthorizedAccessException' (Test-ElevationRefusal $denied) True
 Check 'elevation refusal: wrapped in an inner exception' (Test-ElevationRefusal $wrapped) True
 Check 'elevation refusal: an access-denied message' (Test-ElevationRefusal $access) True
+$elev = try { throw 'this operation requires elevation' } catch { $_ }
+$admin = try { throw 'run as an administrator' } catch { $_ }
+$hr = try { throw [Runtime.InteropServices.COMException]::new('denied by the host', -2147024891) } catch { $_ }
+Check 'elevation refusal: a message that only says requires elevation is not excused' (Test-ElevationRefusal $elev) False
+Check 'elevation refusal: a message that only mentions an administrator is not excused' (Test-ElevationRefusal $admin) False
+Check 'elevation refusal: E_ACCESSDENIED HResult' (Test-ElevationRefusal $hr) True
 Check 'elevation refusal: a strict-mode property throw is a defect' (Test-ElevationRefusal $strict) False
 Check 'elevation refusal: a strict-mode undefined variable is a defect' (Test-ElevationRefusal $undef) False
 

@@ -40,6 +40,7 @@ type
     context*: string  # the caller's words over the cause: what was being done
     cause*: Cause
     hint*: string   # advice appended after the code; empty for most errors
+    createRefused*: bool  ## the OS's refusal of the open's own CreateFile call, stamped where it is produced (`deviceOpenFailure`); the write-open's policy hints key on it
 
 type
   ExitClass* = enum

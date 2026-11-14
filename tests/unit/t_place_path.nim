@@ -37,6 +37,16 @@ suite "an NT path through the redirector":
     check uncOfNtPath("\\Device\\Mupx\\srv\\sh").isNone
     check uncOfNtPath("").isNone
 
+suite "the count a computer-name call reports (AC4)":
+  test "a success is the characters copied, without the NUL":
+    check nameCount(true, 4, 256) == 4
+    check nameCount(true, 0, 256) == 0
+  test "a failure that names a size beyond the buffer is that size, so the buffer grows":
+    check nameCount(false, 300, 256) == 300
+  test "any other failure is 0, so the loop stops":
+    check nameCount(false, 256, 256) == 0
+    check nameCount(false, 0, 256) == 0
+
 suite "a server that is this machine":
   test "the loopback names":
     check isLoopbackServer("localhost", ["BOX"])

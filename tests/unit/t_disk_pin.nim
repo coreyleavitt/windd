@@ -73,6 +73,14 @@ suite "parseDiskIdentity":
     check parseDiskIdentity(mbrImage(0x11223344'u32, 4), 48 + 144 * 4).get ==
       DiskIdentity(kind: dikMbr, signature: 0x11223344'u32)
 
+suite "VolumePin":
+  test "equality compares the disk, the offset and the length, each on its own (AC5)":
+    let p = VolumePin(disk: 3, off: 1024, len: 4096)
+    check p == VolumePin(disk: 3, off: 1024, len: 4096)
+    check p != VolumePin(disk: 4, off: 1024, len: 4096)
+    check p != VolumePin(disk: 3, off: 2048, len: 4096)
+    check p != VolumePin(disk: 3, off: 1024, len: 8192)
+
 suite "DiskPin":
   let mbr = DiskIdentity(kind: dikMbr, signature: 5)
   let gpt = DiskIdentity(kind: dikGpt, guid: guidBytes)

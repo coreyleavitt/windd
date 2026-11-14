@@ -6,13 +6,12 @@ import std/options
 import vendor/results
 import windd/[guard, inventory, probetypes, refusal, sysfacts, win32types]
 
-from windd/devdesc import fileDeviceDisk
 
 proc guardDisk*(row: DiskInfo; unmapped: openArray[VolumeInfo]; pin: Option[DiskPin];
                 src: SourcePlace; sys: SystemFacts; flags: GuardFlags): Result[Clearance, Refusal] =
   ## The guard over `row` as a whole-disk target whose probe read `pin`.
-  let probed = Probed(kind: obStorageDevice, deviceType: fileDeviceDisk,
-                      deviceNumber: some(DeviceNumber(deviceType: fileDeviceDisk,
+  let probed = Probed(kind: obStorageDevice, deviceType: FILE_DEVICE_DISK,
+                      deviceNumber: some(DeviceNumber(deviceType: FILE_DEVICE_DISK,
                                                       deviceNumber: uint32(row.number),
                                                       partitionNumber: 0)),
                       pin: pin)

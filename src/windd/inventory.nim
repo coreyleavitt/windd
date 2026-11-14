@@ -337,6 +337,12 @@ type
     disk*: int
     members*: seq[VolumeMember]
 
+func oneVolume*(disk: int; m: VolumeMember): VolumeSet =
+  ## The set of exactly one volume: what a volume target locks and what a
+  ## source is compared with. The one builder of a one-member set (the whole-disk
+  ## set is built member by member from the inventory).
+  VolumeSet(disk: disk, members: @[m])
+
 func memberWord*(m: VolumeMember): Printable =
   ## What a message calls a member: its drive letter (`E:`), or its GUID path
   ## when it has none, printable: the one way a member is shown.

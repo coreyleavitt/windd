@@ -56,6 +56,16 @@ func isDottedLoopback(s: string): bool =
     if v > 255: return false
   true
 
+func nameCount*(succeeded: bool; n, cap: int): int =
+  ## The count `readWide` reads from GetComputerNameExW, whose `n` is the
+  ## characters copied (without the NUL) on success and, on ERROR_MORE_DATA, the
+  ## size needed with the NUL. A success is below the buffer's capacity; a failure
+  ## that names a size beyond the capacity is "did not fit", which grows the
+  ## buffer; any other failure is 0, the failure `readWide` stops on.
+  if succeeded: n
+  elif n > cap: n
+  else: 0
+
 func isLoopbackServer*(server: string; computers: openArray[string]): bool =
   ## Whether a UNC server name is this machine: `localhost`, `.`, an address in
   ## 127.0.0.0/8, the IPv6 loopback in its UNC spelling (`--1.ipv6-literal.net`)

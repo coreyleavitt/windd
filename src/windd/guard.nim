@@ -100,11 +100,6 @@ func diskNumber*(c: Clearance): int =
 
 func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
 func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
-func oneVolume(disk: int; m: VolumeMember): VolumeSet =
-  ## The set of exactly one volume: what a volume target locks and what a
-  ## source is compared with (the one place that builds it).
-  VolumeSet(disk: disk, members: @[m])
-
 func volumes*(c: Clearance): VolumeSet =
   ## The volumes a write locks: every volume of the disk for a disk target, the
   ## one volume for a volume target (derived from its member, so the two cannot differ).

@@ -257,13 +257,6 @@ type
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
 
-func isCreateRefusal(e: WinddError): bool =
-  ## Whether `e` is the OS's refusal of the write-open call itself: the one
-  ## failure out of the open that carries no `context` (`deviceOpenFailure`
-  ## stamps none; every query made on the opened handle names what it asked, and
-  ## so is not a policy refusal). The write-open's policy hints key on this.
-  e.context.len == 0
-
 proc setupFailure(s: Session; stop: StopSignal; context: string; c: Cause): Setback =
   ## A query of the write handle that failed: a set-up failure (opOpen, exit 2)
   ## about the target, with what was being asked of it. A call that came back
@@ -397,11 +390,11 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
   let wplan = deviceWritePlan(c, job.writeThrough)
   let opened = blocked(stop, ports.device.open(wplan, job.spelling, stop))
   if opened.isErr:
-    # The write-open's own refusal (CreateFile: no context) is where the
-    # removable-media policy and write-protect hints belong; a query made on the
-    # opened handle (it names what it asked) is not a policy refusal.
+    # The write-open's own refusal (CreateFile, stamped `createRefused` where it
+    # is made) is where the removable-media policy and write-protect hints
+    # belong; any other failure out of the open is not a policy refusal.
     var failure = opened.error
-    if failure.kind == sbFailed and isCreateRefusal(failure.err):
+    if failure.kind == sbFailed and failure.err.createRefused:
       failure.err = withWriteHint(failure.err, true, true, ports.elevated)
     return err(failure)
   var s = Session(dst: opened.get, spelling: job.spelling)

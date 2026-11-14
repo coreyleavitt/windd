@@ -5,7 +5,6 @@
 import std/options
 import vendor/results
 import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
-from windd/devdesc import fileDeviceDisk
 import guarddisk
 
 const
@@ -54,8 +53,8 @@ proc confirmedDisk*(number: int; second = false): Confirmed =
 proc confirmedVolumeTarget*(number: int): Confirmed =
   ## The one volume (E:) of disk `number` as the target (RFC-0002 s13a): the
   ## probe read its partition number, its extent and its disk's pin.
-  let probed = Probed(kind: obStorageDevice, deviceType: fileDeviceDisk,
-                      deviceNumber: some(DeviceNumber(deviceType: fileDeviceDisk,
+  let probed = Probed(kind: obStorageDevice, deviceType: FILE_DEVICE_DISK,
+                      deviceNumber: some(DeviceNumber(deviceType: FILE_DEVICE_DISK,
                                                       deviceNumber: uint32(number),
                                                       partitionNumber: 2)),
                       pin: some(pin),

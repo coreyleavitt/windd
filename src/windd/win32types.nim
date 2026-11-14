@@ -589,4 +589,6 @@ sdkLayout(ShareInfo2, path, 40, 8)          # shi2_path
 
 const
   STYPE_DISKTREE* = 0'u32                   # shi2_type of a disk share
+  ComputerNamePhysicalNetBIOS* = 4'u32      # COMPUTER_NAME_FORMAT: this machine's NetBIOS name
+  ComputerNamePhysicalDnsHostname* = 5'u32  # ... and its DNS host name, without the domain
   STYPE_MASK* = 0x000000FF'u32              # the type, without the flag bits

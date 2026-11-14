@@ -39,25 +39,29 @@ suite "an NT path through the redirector":
 
 suite "a server that is this machine":
   test "the loopback names":
-    check isLoopbackServer("localhost", "BOX")
-    check isLoopbackServer("LocalHost", "BOX")
-    check isLoopbackServer(".", "BOX")
-    check isLoopbackServer("127.0.0.1", "")
-    check isLoopbackServer("127.12.0.200", "")
-    check isLoopbackServer("--1.ipv6-literal.net", "")
+    check isLoopbackServer("localhost", ["BOX"])
+    check isLoopbackServer("LocalHost", ["BOX"])
+    check isLoopbackServer(".", ["BOX"])
+    check isLoopbackServer("127.0.0.1", [""])
+    check isLoopbackServer("127.12.0.200", [""])
+    check isLoopbackServer("--1.ipv6-literal.net", [""])
   test "the machine's own name, bare or with a suffix":
-    check isLoopbackServer("box", "BOX")
-    check isLoopbackServer("BOX.corp.example", "box")
+    check isLoopbackServer("box", ["BOX"])
+    check isLoopbackServer("BOX.corp.example", ["box"])
   test "anything else is not":
-    check not isLoopbackServer("", "BOX")
-    check not isLoopbackServer("", "")
-    check not isLoopbackServer("srv", "BOX")
-    check not isLoopbackServer("boxx", "BOX")
-    check not isLoopbackServer("127.0.0", "")
-    check not isLoopbackServer("127.0.0.256", "")
-    check not isLoopbackServer("127.0.0.1.evil.example", "")
-    check not isLoopbackServer("128.0.0.1", "")
-    check not isLoopbackServer("10.0.0.1", "BOX")
+    check not isLoopbackServer("", ["BOX"])
+    check not isLoopbackServer("", [""])
+    check not isLoopbackServer("srv", ["BOX"])
+    check not isLoopbackServer("boxx", ["BOX"])
+    check not isLoopbackServer("127.0.0", [""])
+    check not isLoopbackServer("127.0.0.256", [""])
+    check not isLoopbackServer("127.0.0.1.evil.example", [""])
+    check not isLoopbackServer("128.0.0.1", [""])
+    check not isLoopbackServer("10.0.0.1", ["BOX"])
+    check isLoopbackServer("nbname", ["dnsname", "NBNAME"])   # either of the machine's names
+    check isLoopbackServer("dnsname.corp", ["dnsname", "NBNAME"])
+    check not isLoopbackServer("srv", ["dnsname", "NBNAME"])
+    check not isLoopbackServer("srv", newSeq[string]())
 
 suite "a share's local path":
   test "the rest joins below the exported path":

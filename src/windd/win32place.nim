@@ -4,7 +4,7 @@
 
 include "warnings.inc"
 
-import std/[options, os]
+import std/options
 import vendor/results
 import openinfo, placepath, wide, win32, win32own
 
@@ -39,6 +39,18 @@ proc finalNtPath(h: WinFileHandle): Option[string] =
            getFinalPathNameByHandleW(h, addr wbuf[0], DWORD(wbuf.len),
                                      FILE_NAME_NORMALIZED or VOLUME_NAME_NT))
 
+proc computerName(kind: DWORD): string =
+  ## One of this machine's names (GetComputerNameExW), "" when the system does
+  ## not give it: an empty name matches no server (`isLoopbackServer`).
+  var wbuf = newSeq[uint16](256)
+  for _ in 0 ..< maxGrows:
+    var n = DWORD(wbuf.len)
+    if getComputerNameExW(kind, addr wbuf[0], addr n) != 0:
+      return fromWide(wbuf.toOpenArray(0, int(n) - 1))
+    if int(n) <= wbuf.len: break          # a failure that is not "too short"
+    wbuf = newSeq[uint16](int(n))
+  ""
+
 proc shareLocalPath(share: string): Option[string] =
   ## The local path a disk share of this machine exports (NetShareGetInfo level 2,
   ## which takes an administrator: any other answer is none).
@@ -62,7 +74,8 @@ proc placeOfNt(nt: string; viaShare: bool): Place =
   ## that path is a volume's, never another share's); a share it cannot resolve
   ## is unread, the guard refusing what it cannot place.
   let unc = uncOfNtPath(nt)
-  if unc.isSome and viaShare and isLoopbackServer(unc.get.server, getEnv("COMPUTERNAME")):
+  if unc.isSome and viaShare and isLoopbackServer(unc.get.server, [computerName(ComputerNamePhysicalDnsHostname),
+                                                 computerName(ComputerNamePhysicalNetBIOS)]):
     let local = shareLocalPath(unc.get.share)
     if local.isNone: return Place(kind: spUnread)
     return placeOfPathIn(localPathOf(local.get, unc.get.rest), false)

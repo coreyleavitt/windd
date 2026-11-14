@@ -97,7 +97,7 @@ proc openTarget(route: StreamRoute; spec: OpenSpec; pol: CopyPolicy;
   ## `StreamRoute`: the write session opens it (writeDevice).
   case route.kind
   of skNull:
-    # nul has no length and no sectors; take the source's unit, at least 512.
+    # nul has no length and no sectors; take the source's unit, at least `defaultUnit`.
     ok(Endpoint(newNullEndpoint(max(src.endpoint.geo.unit, defaultUnit), spec.spelling)).asEnd(rDst))
   of skFile:
     # A probed file with no identity is refused by the open, before any handle,

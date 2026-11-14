@@ -373,13 +373,11 @@ proc gate() =
   doAssert not fileExists(workingState),
            "the long run's working state is present: remove " & workingState
   # An empty or missing corpus replays nothing and still passes: refuse it, so the
-  # gate always replays the committed cases.
-  var corpusBytes = 0'i64
-  if dirExists(corpusDir):
-    for kind, path in walkDir(corpusDir):
-      if kind == pcFile: corpusBytes += getFileSize(path)
-  doAssert corpusBytes > 0, "the committed corpus is empty or missing: " & corpusDir
+  # gate always replays the committed cases. The cases are counted from the
+  # database itself, so a directory holding only the log's 8-byte header is empty.
   let dbase = readOnlyDatabase(directoryBasedDatabase(corpusDir))
+  let committed = dbase.loadCorpus(fuzzId).len
+  doAssert committed > 0, "the committed corpus holds no case: " & corpusDir
   let r = forAllUsing(dbase, cases(), check1,
                       Settings(maxExamples: gateExamples, seed: seed, testId: fuzzId,
                                printEvents: false))

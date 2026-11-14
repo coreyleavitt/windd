@@ -2,11 +2,11 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
+from windd/devdesc import fileDeviceDisk
 import windd/[admit, endpoint, guard, identity, probetypes, refusal, spelling, win32types]
 
 const
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
-  fileDeviceDisk = 0x07'u32
 
 proc admitted(k: ObjectKind; spec = esPath): Result[DstRoute, Refusal] =
   admitTarget(Probed(kind: k), spec, tdAlways)

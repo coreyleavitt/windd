@@ -25,6 +25,7 @@ type
   Script = object
     ## What the fakes answer. The zero value is the success path.
     openFail: bool
+    openContext: string               # a contextual failure out of the open: a query's, not CreateFile's
     pinChanged, pinFail, pinStop: bool
     pinDenied: bool           ## the pin read fails ERROR_ACCESS_DENIED, not the usual code
     lockCode: uint32          ## every lock attempt's code: 0 held, 5 busy, 87 a failure
@@ -83,7 +84,8 @@ proc fakeOpen(wplan: DeviceWritePlan; spelling: string;
   log.add "open " & what & (if rw: " rw " else: " ro ") & spelling
   if sc.openFail:
     return err(Setback(kind: sbFailed, err: WinddError(op: opOpen, role: rDst,
-                                                       endpoint: spelling, cause: code(5))))
+                                                       endpoint: spelling, context: sc.openContext,
+                                                       cause: code(5))))
   ok(Endpoint(target).asEnd(rDst))
 
 proc fakePin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
@@ -329,6 +331,13 @@ suite "the device write session":
     sc.openFail = true
     check failure(run()).hint == removableWritePolicyHint
 
+  test "an access-denied failure out of the open that names what it asked is not the create call's: no policy hint":
+    sc.openFail = true
+    sc.openContext = "reading the device length"
+    let e = failure(run())
+    check e.cause.isWin32(errAccessDenied) and e.op == opOpen
+    check e.hint == ""
+
   test "an access-denied query on the opened handle is not a policy refusal: no hint (L11)":
     sc.pinFail = true
     sc.pinDenied = true
@@ -394,7 +403,7 @@ suite "the device write session":
     check e.hint == "E: is in use; held by: pwsh.exe (51000) " & heldPath &
                     "; 1 process windd could not inspect (System); 1 handle could not be named in time"
     check $e == "locking target E:: Access is denied (error 5); " & e.hint
-    check r.trace[^1] == "holders vol=" & volA & " found=1 uninspectable=1 stalled=1 visited=300 named=120"
+    check r.trace[^1] == "holders vol=" & volA & " found=1 uninspectable=1 stalled=1 visited=300 named=120 outoftime=0"
     check log.filterIt(it.startsWith("write")).len == 0
     check target.contents == pattern(diskBytes, 7)
 
@@ -416,7 +425,7 @@ suite "the device write session":
     let r = run()
     check failure(r).hint == "E: is in use; windd could not read the system handle table; " &
                              "see Resource Monitor > CPU > Associated Handles for E:"
-    check r.trace[^1] == "holders vol=" & volA & " found=0 uninspectable=0 stalled=0 visited=0 named=0"
+    check r.trace[^1] == "holders vol=" & volA & " found=0 uninspectable=0 stalled=0 visited=0 named=0 outoftime=0"
 
   test "the walk runs on no other way out: a failed lock, a stop, a success":
     for prep in [proc () = sc.lockCode = 87, proc () = sc.stopOnLock = true,

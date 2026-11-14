@@ -26,7 +26,7 @@ type
     dtPipe, dtNull, dtCdrom, dtStorage, dtChar
 
 const
-  fileDeviceDisk = 0x07'u32
+  fileDeviceDisk* = 0x07'u32      # FILE_DEVICE_DISK
   fileDeviceCdRom = 0x02'u32
   fileDeviceCdRomFileSystem = 0x03'u32
   fileDeviceDvd = 0x33'u32
@@ -410,6 +410,17 @@ func spannedCount*(b: openArray[byte]; reply: Result[int, Cause]): Option[int] =
     elif reply.error.isWin32(errMoreData): parseDiskExtents(b, b.len)
     else: none(VolumeExtents)
   if ex.isSome and ex.get.count > 1: some(ex.get.count) else: none(int)
+
+func notOneExtent*(ex: VolumeExtents): Option[Cause] =
+  ## Why a volume's extent reply is not the one extent a pin is made of: none when
+  ## it is. A count other than one says so; a count of one whose entry the reply
+  ## did not hold (a short reply) says that, not that the volume has several.
+  if ex.count != 1:
+    some(ownCause("the volume has " & $ex.count & " extents, not one"))
+  elif ex.extents.len != 1:
+    some(ownCause("the extent reply names 1 extent and holds " & $ex.extents.len))
+  else:
+    none(Cause)
 
 # ---- the calls behind them, as injected replies ----
 #

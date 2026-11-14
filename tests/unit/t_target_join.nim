@@ -6,13 +6,13 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
+from windd/devdesc import fileDeviceDisk
 import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
 
 const
   devA = "\\Device\\HarddiskVolume5"
   devX = "\\Device\\HarddiskVolume9"
   target = 3
-  fileDeviceDisk = 0x07'u32
   fileDeviceCdRom = 0x02'u32
   rowPin = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 100)
   otherPin = DiskPin(identity: DiskIdentity(kind: dikRaw), serial: "SN", size: 200)

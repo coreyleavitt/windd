@@ -60,7 +60,7 @@ func holdersEvent*(busy: VolumeMember; r: HoldersReport): TraceEvent =
   ## The `holders` trace line of the walk's report, for the busy member.
   TraceEvent(kind: teHolders, holdersVol: busy.guidPath, found: r.holders.len,
              uninspectable: r.uninspectable.len, stalled: r.stalled, visited: r.visited,
-             named: r.named)
+             named: r.named, outOfTime: r.outOfTime)
 
 func writtenAndFlushed*(f: Finished): bool =
   ## Whether the session may say the disk was written and flushed: the copy

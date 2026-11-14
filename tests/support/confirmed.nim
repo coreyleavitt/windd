@@ -5,6 +5,7 @@
 import std/options
 import vendor/results
 import windd/[guard, inventory, openinfo, printable, probetypes, refusal, sysfacts, win32types]
+from windd/devdesc import fileDeviceDisk
 import guarddisk
 
 const
@@ -21,7 +22,6 @@ const
     ## That volume's extent, for `confirmedVolumeTarget(3)`: what a fake write
     ## handle must read back for a volume target.
   pin = confirmedPin
-  fileDeviceDisk = 0x07'u32
 
 proc theDisk(number: int; second = false): DiskInfo =
   let size = 64'i64 * 1024 * 1024

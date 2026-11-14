@@ -235,8 +235,8 @@ proc readVolumeExtent*(h: WinFileHandle; stop: StopSignal): Called[ProbedExtent]
   if r.isErr: return failed(r.error)
   let ex = parseDiskExtents(buf, r.get)
   if ex.isNone: return failed(truncatedReply())
-  if ex.get.count != 1 or ex.get.extents.len != 1:
-    return failed(ownCause("the volume has " & $ex.get.count & " extents, not one"))
+  let why = notOneExtent(ex.get)
+  if why.isSome: return failed(why.get)
   let e = ex.get.extents[0]
   answered(ProbedExtent(kind: peOne, pin: VolumePin(disk: e.disk, off: e.off, len: e.len)))
 

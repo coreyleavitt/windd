@@ -5,14 +5,14 @@
 
 include "warnings.inc"
 
-import endpoint
+import endpoint, units
 
 {.push raises: [].}
 
 type
   NullEndpoint* = ref object of Endpoint
 
-proc newNullEndpoint*(unit = Unit(512); spelling = "nul"): NullEndpoint =
+proc newNullEndpoint*(unit = defaultUnit; spelling = "nul"): NullEndpoint =
   result = NullEndpoint()
   result.init(OpenInfo(
     role: rDst, spelling: spelling, kind: ekNull,

@@ -100,13 +100,18 @@ func diskNumber*(c: Clearance): int =
 
 func disk*(c: Clearance): lent DiskInfo = ClearanceBody(c.body).disk
 func pin*(c: Clearance): DiskPin = ClearanceBody(c.body).pin
+func oneVolume(disk: int; m: VolumeMember): VolumeSet =
+  ## The set of exactly one volume: what a volume target locks and what a
+  ## source is compared with (the one place that builds it).
+  VolumeSet(disk: disk, members: @[m])
+
 func volumes*(c: Clearance): VolumeSet =
   ## The volumes a write locks: every volume of the disk for a disk target, the
   ## one volume for a volume target (derived from its member, so the two cannot differ).
   let t = ClearanceBody(c.body).target
   case t.kind
   of tkDisk: t.locked
-  of tkVolume: VolumeSet(disk: t.diskNo, members: @[t.member])
+  of tkVolume: oneVolume(t.diskNo, t.member)
 func target*(c: Clearance): ClearanceTarget =
   ## Whether the target is the whole disk or one volume of it, and for a volume
   ## its member and extent. Bind it to a local and `case` on its kind.
@@ -213,6 +218,14 @@ func verdict*(t: DiskInfo; unmapped: openArray[VolumeInfo]; sys: SystemFacts;
   ## default flags.
   classify(t, t.pin.isSome, unmapped, sys, flags)
 
+func guardWords*(disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
+                 sys: SystemFacts): seq[string] =
+  ## The GUARD column: one word per disk, `windd list`'s own verdict (default
+  ## flags) in the inventory's order.
+  result = @[]
+  for d in disks:
+    result.add guardWord[verdict(d, unmapped, sys, GuardFlags()).kind]
+
 # ---- the probed target (RFC-0002 s9c, s13a) ----------------------------------------
 
 func volumeAt(t: DiskInfo; extent: VolumePin): Option[VolumeInfo] =
@@ -311,7 +324,7 @@ func guard(j: Joined; unmapped: openArray[VolumeInfo]; probe: Option[DiskPin];
   if vs.isOk:
     let written =
       case j.kind
-      of jkVolume: VolumeSet(disk: vs.get.disk, members: @[memberOf(j.volume)])
+      of jkVolume: oneVolume(vs.get.disk, memberOf(j.volume))
       of jkDisk, jkSpanned: vs.get
     let hit = sourceOnTarget(src, written)
     if hit.isSome: return refused(Why(kind: wSourceOnTarget, what: hit.get))
@@ -322,14 +335,18 @@ func guard(j: Joined; unmapped: openArray[VolumeInfo]; probe: Option[DiskPin];
   let v = classify(t, t.pin.isSome and probe.isSome, unmapped, sys, flags,
                    probeSpans = j.kind == jkSpanned)
   if v.kind != gkOk: return refused(Why(kind: wGuard, guard: v))
-  # By construction: the verdict fires on every reason volumeSet refuses, on a
-  # probe that read no pin and on a spanned probe, so none of them is here.
-  doAssert vs.isOk and probe.isSome and j.kind != jkSpanned,
-           "an ok verdict has a volume set, a probe pin and a target of one extent"
+  # By construction the verdict above fires on every reason volumeSet refuses
+  # and on a probe that read no pin, so those are not here. A spanned probe is
+  # refused by the verdict too (`probeSpans`); its arm answers the same word, so
+  # the case is total without an assert that contradicts it.
   case j.kind
-  of jkDisk: ok(mintDisk(t, probe.get, vs.get))
-  of jkVolume: ok(mintVolume(t, probe.get, j.volume, j.extent))
   of jkSpanned: refused(Why(kind: wGuard, guard: GuardVerdict(kind: gkSpanned)))
+  of jkDisk:
+    doAssert vs.isOk and probe.isSome, "an ok verdict has a volume set and a probe pin"
+    ok(mintDisk(t, probe.get, vs.get))
+  of jkVolume:
+    doAssert probe.isSome, "an ok verdict has a probe pin"
+    ok(mintVolume(t, probe.get, j.volume, j.extent))
 
 func guardTarget*(probed: Probed; disks: openArray[DiskInfo]; unmapped: openArray[VolumeInfo];
                   src: SourcePlace; sys: SystemFacts; flags: GuardFlags; kind: TargetKind

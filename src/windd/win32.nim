@@ -365,6 +365,11 @@ proc getFinalPathNameByHandleW*(h: WinFileHandle; buf: pointer; bufLen: DWORD;
                                 flags: DWORD): DWORD
   {.importc: "GetFinalPathNameByHandleW".}
 
+proc getComputerNameExW*(nameType: DWORD; buf: pointer; size: ptr DWORD): int32
+  {.importc: "GetComputerNameExW".}
+  ## Fails with ERROR_MORE_DATA and the size needed (with the NUL) when the buffer
+  ## is short; on success the size is the count written, without the NUL.
+
 proc getCurrentDirectoryW*(bufLen: DWORD; buf: pointer): DWORD
   {.importc: "GetCurrentDirectoryW".}
 

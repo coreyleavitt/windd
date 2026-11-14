@@ -102,6 +102,25 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | fixed c1a6166, 1b5c4bf |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | fixed 4790c0f (the gate fails on an empty corpus) |
 
+## Round 11 findings (delta 8aed457..45359f7, the Low fixes)
+
+Four sonnet reviewers (correctness, security, design, liveness and tests). No Critical or High; no reviewer found a path where a Low fix admits a write that was refused before. Two Mediums.
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| AB1 | design, security, liveness | HostRun.psm1 ConvertTo-DumpVolumeRef; HostRun_selftest.ps1 | Medium. windd now matches `Volume{` without case (R16), the host mirror still matches it with case, and a selftest row pins the old reading: a lowercase `volume{` dump value makes Get-DumpDisk throw where windd reads the volume. | open |
+| AB2 | liveness | win32place placeOfNt/shareLocalPath; no tests/host vector | Medium. The loopback SMB resolution (L20) runs on no host: only its pure parse is tested, so the Mup path form, the ShareInfo2 read and the source-on-target refusal through a share are unproven. | open |
+| AB3 | design, liveness | t_compile_rules.nim ~1563 | Low. The vendor-lint suite header was deleted with the awaiting-caller suite. | open |
+| AB4 | liveness | writecheck holdersEvent | Low. outOfTime is not in the holders trace event. | open |
+| AB5 | liveness | t_engine_fuzz gate | Low. The corpus assert passes with only the .head file. | open |
+| AB6 | design | nullendpoint.nim:15, cli.nim:100, win32file bufferedUnit | Low. One Unit(512) and a stale comment missed; an alias of an alias. | open |
+| AB7 | design, correctness | guard.nim guard, volumes*; listdisks guardWords; devicewrite write-open hint; devquery readVolumeExtent words | Low. A dead jkSpanned arm after its assert; the one-member set built twice; a pure function in an I/O module; the hint keyed on an empty context; a wrong word for a short extents reply. | open |
+| AB8 | security, correctness | placepath isLoopbackServer, win32place | Low. COMPUTERNAME read from the environment (false refusal only). | open |
+| AB9 | tests | t_writecheck, test constants, holders/holderwords/win32lock layout, t_holders | Low. Operator-only tests with stale titles; FILE_DEVICE_DISK duplicated; layout; the in-flight abandon branch untested. | open |
+| AB10 | security, liveness | device_guard_e2e.ps1 probe vectors, scratch key, race retry; HostRun Test-ElevationRefusal | Low. Vectors gated on probes only; no start-up removal of a stale scratch key; a later clean miss masks an earlier setup failure; the elevation fallback matches any "administrator". | open |
+
+Out of scope: a constant placeholder serial pins as strong; unreadRow(0) for a target with no device number (predates the delta); netapi32 loaded by default search order (needs write access to the exe directory); concurrent e2e runs share the live sidecar path.
+
 ## Round 10 findings (delta f358c58..c358ec0, with host.yml run 43151053959): the floor
 
 Four sonnet reviewers, with the elevated run's transcript as evidence (run 43151053959 at 4da56cd, all 16 gates pass; every vector of the delta ran and can fail, including RemoveFailed, both RestoreFailed vectors, the Restore vector and the strict-mode smoke rows). No Critical, High or Medium in any lens. Trend of in-scope Mediums per round: 15, 8, 7, 5, 4, 6, 2, 2, 3, 0.

@@ -155,7 +155,7 @@ proc describeDisk(n: int; elevated: Elevated; layoutOf: LayoutReader): DiskInfo 
     if p.isSome:
       let u = toUnit(p.get)
       if u.isSome: d.physicalSector = u
-  d.maxTransfer = some(boundedBytes(adapterMaxTransfer(h, d.logicalSector.get(Unit(512)))))
+  d.maxTransfer = some(boundedBytes(adapterMaxTransfer(h, d.logicalSector.get(defaultUnit))))
 
   var at: array[16, byte]
   let atQuery = callBytes(h, ioctlDiskAttributes, at)

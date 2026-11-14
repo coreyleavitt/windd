@@ -45,7 +45,8 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Round 9: delta 0e5558c..d8187f1 (the round-8 fixes, and the strict-mode fix found by host.yml run 43140775891), judged against the surface with host.yml run 43145205499 (d8187f1, all 16 gates pass) as evidence.
 - Round 10: delta f358c58..c358ec0, judged against the surface with the host.yml run at its head as evidence.
 - Low sweep (operator: "yup fix lows now"): all 44 open Lows dispositioned, fixes merged 2fc2e4f..45359f7 (fixed, or wontfix/deferred with a reason in the row). Certify and host.yml run 43547242868 at 45359f7.
-- Round 11: delta 8aed457..45359f7 (the Low fixes), judged against the surface: no Low fix may introduce a Critical, High or Medium.
+- Round 11: delta 8aed457..45359f7 (the Low fixes), judged against the surface: no Low fix may introduce a Critical, High or Medium. 45359f7 CERTIFIED (18.2 min). Two Mediums (AB1, AB2).
+- Round 12: delta 45359f7..419e628 (the round-11 fixes): 0 Critical, High or Medium.
 
 ## Round 1 findings (surface at 27a9656)
 
@@ -102,22 +103,34 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 | L27 | tests | device_guard_e2e.ps1:15-17, unelevated_errors.ps1:159-166 | Stale comments. | fixed c1a6166, 1b5c4bf |
 | L28 | tests | t_engine_fuzz.nim:373-380 | The fuzz gate does not assert a non-empty corpus. | fixed 4790c0f (the gate fails on an empty corpus) |
 
+## Round 12 findings (delta 45359f7..419e628, the round-11 fixes): the floor again
+
+Three sonnet reviewers (correctness and security, design, liveness and tests). No Critical, High or Medium. A failed computer-name read fails closed (the share is not local, the place is unread, the guard refuses).
+
+| # | Source | File | Issue | Status |
+|---|---|---|---|---|
+| AC1 | security, liveness | device_guard_e2e.ps1 SMB vector | Low. A LanmanServer the test started is left running; a share created by a throwing New-SmbShare is not removed; no start-up sweep of a share left by a killed run. | open |
+| AC2 | design, liveness | devicewrite isCreateRefusal | Low. Still keyed on an empty context; a contextless sector-size failure passes it (harmless: the hint needs a Win32 cause). | open |
+| AC3 | design | devdesc fileDeviceDisk*, devquery peSpanned words, guard oneVolume | Low. A test-motivated export (FILE_DEVICE_* belong in win32types); the extent words spelled again in devquery; oneVolume's "one place" comment overclaims (win32lock and inventory build the set too). | open |
+| AC4 | design, liveness | win32place computerName | Low. A third grow loop; the DNS-name arm and the growth path covered nowhere. | open |
+| AC5 | liveness, tests | t_trace title, contention e2e, HostRun selftest, t_writecheck | Low. A stale title (five counts); no live trace asserts outoftime=; a selftest row that passed before the delta; Test-ElevationRefusal misses Win32Exception code 5; VolumePin inequality on its three fields is not tested directly. | open |
+
 ## Round 11 findings (delta 8aed457..45359f7, the Low fixes)
 
 Four sonnet reviewers (correctness, security, design, liveness and tests). No Critical or High; no reviewer found a path where a Low fix admits a write that was refused before. Two Mediums.
 
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
-| AB1 | design, security, liveness | HostRun.psm1 ConvertTo-DumpVolumeRef; HostRun_selftest.ps1 | Medium. windd now matches `Volume{` without case (R16), the host mirror still matches it with case, and a selftest row pins the old reading: a lowercase `volume{` dump value makes Get-DumpDisk throw where windd reads the volume. | open |
-| AB2 | liveness | win32place placeOfNt/shareLocalPath; no tests/host vector | Medium. The loopback SMB resolution (L20) runs on no host: only its pure parse is tested, so the Mup path form, the ShareInfo2 read and the source-on-target refusal through a share are unproven. | open |
-| AB3 | design, liveness | t_compile_rules.nim ~1563 | Low. The vendor-lint suite header was deleted with the awaiting-caller suite. | open |
-| AB4 | liveness | writecheck holdersEvent | Low. outOfTime is not in the holders trace event. | open |
-| AB5 | liveness | t_engine_fuzz gate | Low. The corpus assert passes with only the .head file. | open |
-| AB6 | design | nullendpoint.nim:15, cli.nim:100, win32file bufferedUnit | Low. One Unit(512) and a stale comment missed; an alias of an alias. | open |
-| AB7 | design, correctness | guard.nim guard, volumes*; listdisks guardWords; devicewrite write-open hint; devquery readVolumeExtent words | Low. A dead jkSpanned arm after its assert; the one-member set built twice; a pure function in an I/O module; the hint keyed on an empty context; a wrong word for a short extents reply. | open |
-| AB8 | security, correctness | placepath isLoopbackServer, win32place | Low. COMPUTERNAME read from the environment (false refusal only). | open |
-| AB9 | tests | t_writecheck, test constants, holders/holderwords/win32lock layout, t_holders | Low. Operator-only tests with stale titles; FILE_DEVICE_DISK duplicated; layout; the in-flight abandon branch untested. | open |
-| AB10 | security, liveness | device_guard_e2e.ps1 probe vectors, scratch key, race retry; HostRun Test-ElevationRefusal | Low. Vectors gated on probes only; no start-up removal of a stale scratch key; a later clean miss masks an earlier setup failure; the elevation fallback matches any "administrator". | open |
+| AB1 | design, security, liveness | HostRun.psm1 ConvertTo-DumpVolumeRef; HostRun_selftest.ps1 | Medium. windd now matches `Volume{` without case (R16), the host mirror still matches it with case, and a selftest row pins the old reading: a lowercase `volume{` dump value makes Get-DumpDisk throw where windd reads the volume. | fixed 079edaa (case-insensitive prefix, four selftest rows) |
+| AB2 | liveness | win32place placeOfNt/shareLocalPath; no tests/host vector | Medium. The loopback SMB resolution (L20) runs on no host: only its pure parse is tested, so the Mup path form, the ShareInfo2 read and the source-on-target refusal through a share are unproven. | fixed 079edaa (device_guard_e2e shares a fixture directory, reads it through 127.0.0.1 and the computer name, asserts the source-on-target refusal; fails on CI without SMB) |
+| AB3 | design, liveness | t_compile_rules.nim ~1563 | Low. The vendor-lint suite header was deleted with the awaiting-caller suite. | fixed 63b91d2 |
+| AB4 | liveness | writecheck holdersEvent | Low. outOfTime is not in the holders trace event. | fixed 63b91d2 |
+| AB5 | liveness | t_engine_fuzz gate | Low. The corpus assert passes with only the .head file. | fixed 63b91d2 (cases counted via loadCorpus) |
+| AB6 | design | nullendpoint.nim:15, cli.nim:100, win32file bufferedUnit | Low. One Unit(512) and a stale comment missed; an alias of an alias. | fixed 63b91d2 |
+| AB7 | design, correctness | guard.nim guard, volumes*; listdisks guardWords; devicewrite write-open hint; devquery readVolumeExtent words | Low. A dead jkSpanned arm after its assert; the one-member set built twice; a pure function in an I/O module; the hint keyed on an empty context; a wrong word for a short extents reply. | fixed 63b91d2 |
+| AB8 | security, correctness | placepath isLoopbackServer, win32place | Low. COMPUTERNAME read from the environment (false refusal only). | fixed 63b91d2 (GetComputerNameExW) |
+| AB9 | tests | t_writecheck, test constants, holders/holderwords/win32lock layout, t_holders | Low. Operator-only tests with stale titles; FILE_DEVICE_DISK duplicated; layout; the in-flight abandon branch untested. | fixed 63b91d2, except the in-flight abandon branch: wontfix, no seam holds a worker at the deadline without a production test hook |
+| AB10 | security, liveness | device_guard_e2e.ps1 probe vectors, scratch key, race retry; HostRun Test-ElevationRefusal | Low. Vectors gated on probes only; no start-up removal of a stale scratch key; a later clean miss masks an earlier setup failure; the elevation fallback matches any "administrator". | fixed 079edaa |
 
 Out of scope: a constant placeholder serial pins as strong; unreadRow(0) for a target with no device number (predates the delta); netapi32 loaded by default search order (needs write access to the exe directory); concurrent e2e runs share the live sidecar path.
 

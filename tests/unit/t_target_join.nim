@@ -114,9 +114,7 @@ suite "the guard over the probe":
   test "every refusal names the target's spelling":
     for p in [Probed(kind: obStorageDevice), probed(target, partition = 2), probed(7),
               probed(target, pin = none(DiskPin)), probed(target, pin = some(otherPin))]:
-      # the target-changed refusal alone closes with its "nothing was written" tail
-      # (tests/golden/error-target-changed.txt); the spelling ends every other
-      check words(judged(p)).replace("; nothing was written", "").endsWith(": disk:3")
+      check words(judged(p)).endsWith(": disk:3")
 
   test "the flags and the places reach the guard":
     var fixed = disk(target)

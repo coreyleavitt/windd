@@ -393,8 +393,12 @@ try {
   Remove-Job $reader -Force -ErrorAction SilentlyContinue
   $reader = $null
   Write-Host "s11 background reader: $($counts.Ok) reads succeeded, $($counts.Failed) failed"
-  Vector 's11: the background reader finished and read known.bin at least once without a failed read' `
-    ($null -ne $counts -and $counts.Ok -ge 1 -and $counts.Failed -eq 0) "counts=$($counts | ConvertTo-Json -Compress)"
+  # Reads fail once the volume is dismounted and overwritten (known.bin is gone
+  # from the written image), and the reader runs until windd has returned, so
+  # failed reads are expected: what is asserted is that the job ran to its end
+  # and read the file before the write took the volume.
+  Vector 's11: the background reader finished and read known.bin at least once' `
+    ($null -ne $counts -and $counts.Ok -ge 1) "counts=$($counts | ConvertTo-Json -Compress)"
   $detail = "code=$($r.Code) stderr=$($r.StdErr.Trim()) trace=$($r.Trace -join ' | ')"
 
   Vector 's11: exit 0' ($r.Code -eq 0) $detail

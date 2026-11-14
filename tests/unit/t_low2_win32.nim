@@ -91,6 +91,12 @@ suite "the elevation hint on a device, through the funnel (F31)":
     check elevationHintFor(denied.cause, true, notElevated).isSome
     check elevationHintFor(denied.cause, false, neverAsked).isNone
 
+  test "deviceOpenFailure stamps the refusal of the open's own CreateFile; other failures are not stamped":
+    let refused = deviceOpenFailure(rDst, "\\\\.\\PhysicalDrive3", win32Cause(Win32Code(87), "x"))
+    check refused.createRefused
+    check refused.op == opOpen and refused.role == rDst
+    check not hintedOnDevice(denied, isElevated).createRefused
+
 suite "settled never reads a pending status as the answer (F71, F101)":
   proc pendingIosb(): IoStatusBlock =
     IoStatusBlock(status: cast[pointer](uint(uint32(STATUS_PENDING))))

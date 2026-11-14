@@ -47,6 +47,7 @@ Status values: open | fixed | deferred | wontfix | refuted | out-of-scope.
 - Low sweep (operator: "yup fix lows now"): all 44 open Lows dispositioned, fixes merged 2fc2e4f..45359f7 (fixed, or wontfix/deferred with a reason in the row). Certify and host.yml run 43547242868 at 45359f7.
 - Round 11: delta 8aed457..45359f7 (the Low fixes), judged against the surface: no Low fix may introduce a Critical, High or Medium. 45359f7 CERTIFIED (18.2 min). Two Mediums (AB1, AB2).
 - Round 12: delta 45359f7..419e628 (the round-11 fixes): 0 Critical, High or Medium.
+- Verify-only (AC1-AC5): delta bd2deb5..4a8898b plus 12f47c6, every AC row confirmed fixed. One Medium: 12f47c6 relaxed s11's reader assert to near-vacuous (host.yml run 43547242868 had failed on the reads after the dismount, which are expected); 935bde9 asserts instead that the reader is running as the write starts. Certify 419e628 CERTIFIED (14.8 min).
 
 ## Round 1 findings (surface at 27a9656)
 
@@ -109,11 +110,11 @@ Three sonnet reviewers (correctness and security, design, liveness and tests). N
 
 | # | Source | File | Issue | Status |
 |---|---|---|---|---|
-| AC1 | security, liveness | device_guard_e2e.ps1 SMB vector | Low. A LanmanServer the test started is left running; a share created by a throwing New-SmbShare is not removed; no start-up sweep of a share left by a killed run. | open |
-| AC2 | design, liveness | devicewrite isCreateRefusal | Low. Still keyed on an empty context; a contextless sector-size failure passes it (harmless: the hint needs a Win32 cause). | open |
-| AC3 | design | devdesc fileDeviceDisk*, devquery peSpanned words, guard oneVolume | Low. A test-motivated export (FILE_DEVICE_* belong in win32types); the extent words spelled again in devquery; oneVolume's "one place" comment overclaims (win32lock and inventory build the set too). | open |
-| AC4 | design, liveness | win32place computerName | Low. A third grow loop; the DNS-name arm and the growth path covered nowhere. | open |
-| AC5 | liveness, tests | t_trace title, contention e2e, HostRun selftest, t_writecheck | Low. A stale title (five counts); no live trace asserts outoftime=; a selftest row that passed before the delta; Test-ElevationRefusal misses Win32Exception code 5; VolumePin inequality on its three fields is not tested directly. | open |
+| AC1 | security, liveness | device_guard_e2e.ps1 SMB vector | Low. A LanmanServer the test started is left running; a share created by a throwing New-SmbShare is not removed; no start-up sweep of a share left by a killed run. | fixed 817a230; the LanmanServer stop runs even when the start times out (935bde9) |
+| AC2 | design, liveness | devicewrite isCreateRefusal | Low. Still keyed on an empty context; a contextless sector-size failure passes it (harmless: the hint needs a Win32 cause). | fixed c632d15: `createRefused` is stamped in `deviceOpenFailure` and the hint keys on it; t_low2_win32 asserts the stamp |
+| AC3 | design | devdesc fileDeviceDisk*, devquery peSpanned words, guard oneVolume | Low. A test-motivated export (FILE_DEVICE_* belong in win32types); the extent words spelled again in devquery; oneVolume's "one place" comment overclaims (win32lock and inventory build the set too). | fixed c632d15: FILE_DEVICE_* in win32types, one `spannedWords`, `oneVolume` exported from inventory and used by guard and win32lock |
+| AC4 | design, liveness | win32place computerName | Low. A third grow loop; the DNS-name arm and the growth path covered nowhere. | fixed c632d15: computerName reads through `readWide` with a pure `nameCount`; the DNS arm and a real growth stay host-only (accepted) |
+| AC5 | liveness, tests | t_trace title, contention e2e, HostRun selftest, t_writecheck | Low. A stale title (five counts); no live trace asserts outoftime=; a selftest row that passed before the delta; Test-ElevationRefusal misses Win32Exception code 5; VolumePin inequality on its three fields is not tested directly. | fixed 817a230, c632d15 |
 
 ## Round 11 findings (delta 8aed457..45359f7, the Low fixes)
 

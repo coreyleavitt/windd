@@ -17,6 +17,12 @@ resolves = ["cost-target"]
 state    = "accepted"
 body     = "Corey, 2026-11-15, picking cost-target.A. diskspd (-s sequential, -Su: unbuffered and not write-through, as windd opens without oflag=sync) on the same device, block size and queue depth is the reference; s2's gate fails a copy below 95% of it. At -o1 diskspd does synchronous I/O, so the QD 1 reference is a synchronous loop (IORequestGenerator.cpp:2119 at v2.3). The bench host carries diskspd 2.3 or later."
 
+[[decision]]
+id       = "D-io-model"
+title    = "The copy engine is one thread on an I/O completion port, batched dequeue, skip-on-success and skip-set-event"
+resolves = ["io-model"]
+state    = "accepted"
+body     = "Corey, 2026-11-16, picking io-model.B on s0's figures: events, iocp and ioring tie on copy throughput (NVMe 1M QD 2: 1,703 / 1,708 / 1,713 MB/s; USB stick: all at the device's 10 and 20 MB/s), and only the completion port held diskspd's figure in every cell (events fell to 0.78 at 4K QD 16). IoRing's saving is CPU alone: 0.58 against 0.41 GHz on the NVMe copy at 1M, 3-4% of one core, nothing measurable on a stick, while it would need a second executor on Windows 10 and Server 2022. Corey's bar: resource use matters, but not for a small difference with no speed difference. IoRing returns as its own RFC only with a measurement where a device outruns the port; its bindings would then be their own module (win32ioring.nim), not a separate package."
 [[slice]]
 id    = "s0"
 title = "Measurement spike: every io-model candidate (bench/iospike.nim) beside diskspd's three engines, bs 4K..16M x QD 1..16, file target states, copies and flashes, on NVMe, SATA SSD and a USB 3 stick; record results in this RFC"
@@ -46,11 +52,13 @@ gate  = "tests/unit/t_autotune.nim"
 id       = "io-model"
 title    = "Which overlapped I/O completion model?"
 question = "Should the pipeline drive overlapped I/O with event handles on one thread, an I/O completion port, or two threads doing synchronous I/O over a shared ring?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "io-model.B"
 lean     = "From s0 (this RFC's Measurements section): at copy block sizes (1M, 4M) events, iocp and ioring tie on throughput on NVMe and USB, all three at diskspd's figure, and threads trails them by 25-45% on NVMe. They part at small blocks and depth: reading 4K at QD 16 on NVMe, iocp holds 0.98 of diskspd where events falls to 0.78, and the cost target is owed at whatever bs and QD the user picks. ioring is cheapest per I/O (about a third fewer cycles in copies) but has no writes before Windows 11 22H2 and none on Server 2022 or Windows 10, so it needs a second executor for a CPU saving the devices do not turn into throughput. The completion port is the one model that met the target in every cell measured and runs everywhere windd does."
+choice = "io-model.B"
+reason = "Corey, 2026-11-16: s0 shows events/iocp/ioring tie on copy throughput, only iocp met the diskspd target in every cell, and IoRing saves 3-4% of one core at NVMe speed (none on USB) for a second executor; not worth it. See D-io-model."
 
 [[option]]
 id    = "io-model.A"

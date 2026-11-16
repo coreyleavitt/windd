@@ -15,14 +15,14 @@ id       = "D-cost-target"
 title    = "windd owes at least 95% of diskspd's sequential throughput at the same bs and QD"
 resolves = ["cost-target"]
 state    = "accepted"
-body     = "Corey, 2026-11-15, picking cost-target.A. diskspd (-Sh -si, sequential, caching off) on the same device, block size and queue depth is the reference; s2's gate fails a copy below 95% of it. The bench host carries diskspd."
+body     = "Corey, 2026-11-15, picking cost-target.A. diskspd (-s sequential, -Su: unbuffered and not write-through, as windd opens without oflag=sync) on the same device, block size and queue depth is the reference; s2's gate fails a copy below 95% of it. At -o1 diskspd does synchronous I/O, so the QD 1 reference is a synchronous loop (IORequestGenerator.cpp:2119 at v2.3). The bench host carries diskspd 2.3 or later."
 
 [[slice]]
 id    = "s0"
-title = "Measurement spike: diskspd baseline vs RFC-0001 sync loop vs overlapped QD 2/4/8 at bs 64K..16M on NVMe, SATA SSD, USB 3 stick; record results in this RFC"
+title = "Measurement spike: every io-model candidate (bench/iospike.nim) beside diskspd's three engines, bs 4K..16M x QD 1..16, file target states, copies and flashes, on NVMe, SATA SSD and a USB 3 stick; record results in this RFC"
 state = "pending"
 gate  = "bench/spike.ps1"
-body  = "Fixes the design before it is written: queue depth, buffer count, default bs, and whether reader/writer need separate threads. Without this table the rest of the RFC is guesswork."
+body  = "Fixes the design before it is written: the io-model choice, queue depth per side, buffer count, default bs, and how a file target is prepared. bench/iospike.nim runs one sequential stream through each candidate (sync, threads, events, iocp, ioring), proven byte-exact by bench/build_iospike.nim; bench/spike.ps1 runs them beside diskspd (default, -x, -u) in four phases (A model, B profile, C target state, D copy and flash) and writes bench/results/spike-<stamp>.csv and .md. Run elevated on the bench host; the tables it produces go into this RFC's Measurements section. Without this table the rest of the RFC is guesswork."
 
 [[slice]]
 id    = "s1"
@@ -49,8 +49,7 @@ question = "Should the pipeline drive overlapped I/O with event handles on one t
 state    = "open"
 owner    = "corey"
 kind     = "design"
-recommendation = "io-model.B"
-lean     = "One thread on a completion port, dequeuing in batches (GetQueuedCompletionStatusEx) with FILE_SKIP_COMPLETION_PORT_ON_SUCCESS and FILE_SKIP_SET_EVENT_ON_HANDLE: the engine diskspd itself runs, so the 95%-of-diskspd target compares like with like and the residual is the copy, not the completion path. At 1 MiB blocks any model keeps up; at small bs the per-completion cost decides, and a batched port beats a per-event WaitForMultipleObjects scan. Ordering is unchanged: writes are still issued in source order, which a file target needs anyway (a write past the valid data length is zero-filled and serviced synchronously). IoRing (registered buffers and handles, Windows 11 22H2+) is measured in s0 as the challenger; departing from the port needs that measurement."
+lean     = "No recommendation until spike s0 measures the candidates: the research (this RFC's Research section) settles what each model is and costs to build, not which is fastest here. Microsoft's guidance names event-signalled overlapped I/O for single-threaded, low-volume work, which this is; diskspd, the cost target, uses a completion port without the skip flags at QD > 1 and synchronous I/O at QD 1; IoRing has no published comparison. The pick follows phase A's small-block cycles per I/O and phase B/D's ratio to diskspd."
 
 [[option]]
 id    = "io-model.A"
@@ -61,14 +60,20 @@ cost  = "64-handle wait limit caps the ring (far above any useful depth). This i
 [[option]]
 id    = "io-model.B"
 of    = "io-model"
-title = "Single thread, I/O completion port, batched dequeue, skip-on-success and skip-set-event"
-cost  = "The executor changes from RFC-0001's per-record events to the port: each endpoint handle is associated with the port when opened, and an inline success is completed by the issuer rather than dequeued."
+title = "Single thread, I/O completion port, batched dequeue (GetQueuedCompletionStatusEx), skip-on-success and skip-set-event"
+cost  = "The executor changes from RFC-0001's per-record events to the port: each endpoint handle is associated with the port when opened (permanently, as are the skip flags once set), and an inline success is completed by the issuer rather than dequeued."
 
 [[option]]
 id    = "io-model.C"
 of    = "io-model"
 title = "Reader and writer threads, synchronous I/O, bounded ring"
 cost  = "Cross-thread synchronization over the ring (threads:on is already the Nim 2 default); QD capped at 1 per side."
+
+[[option]]
+id    = "io-model.D"
+of    = "io-model"
+title = "Single thread, IoRing with registered handles and buffers"
+cost  = "Writes need IORING_VERSION_3 (Windows 11 22H2, build 22621+); Server 2022 and Windows 10 have no IoRing, so windd would keep a second executor for them, and a user-mode-emulated IoRing (IORING_FEATURE_UM_EMULATION) is slower than either. No published benchmark against a completion port."
 
 [[item]]
 id       = "cost-target"
@@ -116,24 +121,78 @@ against every RFC-0001 E2E vector.**
 ## Method
 
 Per the flow's algorithm rule, the design is fixed by measurement, not
-asserted. Spike s0 runs before any engine code changes:
+asserted. Spike s0 runs before any engine code changes.
 
-- **Baseline:** `diskspd -b<bs> -o<qd> -t1 -w0/-w100 -Sh -si` (sequential,
-  caching disabled) per device and block size, giving the device's attainable
-  bandwidth.
-- **Candidates:** the RFC-0001 sync loop, and an overlapped prototype at
-  queue depth 2, 4 and 8.
-- **Output:** a table in this RFC (device × bs × QD × MB/s) that fixes the
-  default `bs`, ring depth, and `io-model`.
+- **Reference:** `diskspd -b<bs> -o<qd> -t1 -s -Su` (sequential, one thread,
+  unbuffered, not write-through: windd opens unbuffered and adds write-through
+  only for `oflag=sync`), `-w0` reading the raw disk, `-w100` writing a
+  scratch file or the opted-in raw stick. Its three engines are all run:
+  default (a completion port above `-o1`), `-x` (completion routines) and
+  `-u` (IoRing).
+- **Candidates:** `bench/iospike.nim` drives one sequential stream through
+  each io-model candidate with the same buffers, alignment and accounting:
+  `sync` (QD 1, RFC-0001's shape), `threads` (option C), `events` (option A),
+  `iocp` (option B), `ioring` (option D). `bench/build_iospike.nim` proves
+  every model copies byte-exact before a figure from it is trusted.
+- **Phases (`bench/spike.ps1`):** A, each model beside each diskspd engine at
+  bs 4K/64K/1M x QD 1/4/16 (small blocks expose per-completion cost, reported
+  as process cycles per I/O); B, the bs x QD profile (64K..16M x 1..16) for
+  diskspd and the leading models; C, the file target's state (extending, set
+  EOF, set valid data length, rewrite); D, disk-to-file copies and, on an
+  opted-in USB or SD stick, file-to-disk flashes, every model plus today's
+  windd.exe, against the slower of diskspd's read and write.
+- **Output:** the tables `spike.ps1` writes (median of interleaved, rotated
+  repeats), copied into this RFC; they fix `io-model`, the default `bs`, and
+  ring depth per side.
+
+## Research
+
+What each io-model candidate is, and what the reference does, from sources
+read for s0 (no throughput claim is taken from them; s0 measures that):
+
+- **diskspd 2.3 (commit 5e7025b).** At `-o1` it issues synchronous I/O
+  (`IORequestGenerator.cpp:2119`), so the QD 1 reference is a sync loop, not
+  overlapped I/O. Above `-o1` each thread owns a completion port of
+  concurrency 1 (`:2141`) and dequeues with `GetQueuedCompletionStatusEx` in
+  batches of up to 16 (`-oc`; `:942`, `:1068`; `Common.h:137-138`). It never
+  calls `SetFileCompletionNotificationModes`, so the skip flags option B adds
+  are not part of the reference. `-x` uses completion routines; there is no
+  event engine. `-u` uses IoRing (`IORING_VERSION_3`, registered buffers).
+- **Synchronous extension (KB156932).** An unbuffered write that extends a
+  file, or lies past its valid data length, is serviced synchronously however
+  deep the queue; compressed and EFS files force synchronous I/O. The
+  workarounds are setting end of file first (the region beyond valid data is
+  still zero-filled synchronously) or `SetFileValidData`, which needs
+  `SeManageVolumePrivilege` and can expose another user's old data. Phase C
+  measures what each costs; a raw device target has no valid data length.
+- **Event-signalled overlapped I/O (option A).** Microsoft's I/O completion
+  port page recommends events for single-threaded, low-volume I/O; a port's
+  benefit is thread pooling across many handles, which a two-handle copy does
+  not use. `WaitForMultipleObjects` caps the ring at 64 handles, above any
+  useful depth.
+- **Completion port flags (option B).** `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`
+  completes an inline success at the issuer; `FILE_SKIP_SET_EVENT_ON_HANDLE`
+  stops the handle's event being set. Neither can be cleared once set (the
+  documented caveat is for sockets); setting the low bit of an OVERLAPPED's
+  `hEvent` keeps that one completion off the port.
+- **IoRing (option D).** Build 22000 shipped reads only; writes and flush
+  arrived with `IORING_VERSION_3` (300) in Windows 11 22H2 (`ntioring_x.h:39-41`).
+  Server 2022 and Windows 10 have none, so a windd on them needs a second
+  executor; `IORING_FEATURE_UM_EMULATION` marks a user-mode emulation.
+  iospike loads it at run time from kernelbase.dll and reports exit 3 where it
+  is missing or cannot write.
+- **Devices.** USB Bulk-Only Transport carries one command at a time, so QD
+  above 1 on a stick can only overlap the host side; the effect of QD on SATA
+  and NVMe is what phase B measures. classpnp splits a transfer at the
+  adapter's `MaximumTransferLength` or `MaximumPhysicalPages`
+  (`xferpkt.c:70-73`, `class.c:2965-2973`), so a bs above that limit is several
+  device commands.
 
 Io model A (OVERLAPPED plus a manual-reset event per record, the executor
 owning the wait through `waitAny`) is the base primitive, shipped by RFC-0001.
-An I/O completion port stays a later executor choice behind the same
-`start`; it has no ordering advantage, because event completions need the same
-re-ordering of writes into source order. One input for s0: NTFS performs
-file-extending unbuffered writes synchronously, so a write past the current
-end of a target file does not overlap however deep the queue; the spike must
-measure extending and preallocated targets separately.
+Whichever model s0 picks, ordering is the same: writes are issued in source
+order, so a file target never has a hole and an extending write never jumps
+ahead.
 
 The pipeline itself is the standard bounded producer/consumer ring. Each
 buffer is a state machine (free → reading → full → writing → free). Writes

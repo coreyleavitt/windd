@@ -6,3 +6,4 @@ nimcache/
 *.vhdx
 testresults/
 bin/
+bench/tools/

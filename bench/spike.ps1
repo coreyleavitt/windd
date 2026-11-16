@@ -249,6 +249,7 @@ if ('D' -in $Phases) {
         foreach ($qd in 2, 8) {
           foreach ($e in $copyModels) { Add-Cell 'D' $dir $s $d $e $bs $qd $state }
         }
+        Add-Cell 'D' $dir $s $d 'sync' $bs 1 $state     # sync is QD 1; the loop above skips it
         if ($dir -eq 'copy') { Add-Cell 'D' 'copy' $s $d 'iocp' $bs 8 'extend' }
         Add-Cell 'D' $dir $s $d 'windd' $bs 1 $state
       }
@@ -342,8 +343,12 @@ function Get-EndpointArgs($c) {
 }
 
 function Invoke-IoSpike($c) {
-  $argv = @('--model', $c.Engine, '--bs', $c.Bs, '--qd', "$($c.Qd)", '--seconds', "$Seconds", '--warmup', "$Warmup") +
-    (Get-EndpointArgs $c)
+  # Phase C measures one pass over a freshly prepared region, no warmup and no
+  # wrap: an extend or eof target is only that state until it is written once,
+  # so a timed run past the region end measures rewrites instead.
+  $timing = if ($c.Phase -eq 'C') { @('--seconds', '3600', '--warmup', '0', '--bytes', "$($c.Dst.FileGiB)G") }
+            else { @('--seconds', "$Seconds", '--warmup', "$Warmup") }
+  $argv = @('--model', $c.Engine, '--bs', $c.Bs, '--qd', "$($c.Qd)") + $timing + (Get-EndpointArgs $c)
   $out = & $iospike @argv 2>&1 | Out-String
   if ($LASTEXITCODE -eq 3) { return @{ Unsupported = $out.Trim() } }
   if ($LASTEXITCODE -ne 0) { return @{ Error = "iospike exit $LASTEXITCODE`: $($out.Trim())" } }

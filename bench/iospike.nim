@@ -353,11 +353,13 @@ proc prepareTarget(cfg: Config; region: int64) =
   of dsExtend:
     discard closeHandle(openEndpoint(cfg.dst, true, cfg, false, CREATE_ALWAYS))
   of dsEof, dsVdl:
+    # NTFS checks the privilege when the handle is opened, not at
+    # SetFileValidData: it must be enabled before the open.
+    if cfg.dstState == dsVdl: enableManageVolume()
     let h = openEndpoint(cfg.dst, true, cfg, false, CREATE_ALWAYS)
     check(setFilePointerEx(h, region, nil, FILE_BEGIN), "SetFilePointerEx")
     check(setEndOfFile(h), "SetEndOfFile")
     if cfg.dstState == dsVdl:
-      enableManageVolume()
       if setFileValidData(h, region) == 0:
         let e = getLastError()
         fail(if e == 1314: "SetFileValidData: SeManageVolumePrivilege not held (error 1314); run elevated"

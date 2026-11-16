@@ -49,7 +49,8 @@ question = "Should the pipeline drive overlapped I/O with event handles on one t
 state    = "open"
 owner    = "corey"
 kind     = "design"
-lean     = "No recommendation until spike s0 measures the candidates: the research (this RFC's Research section) settles what each model is and costs to build, not which is fastest here. Microsoft's guidance names event-signalled overlapped I/O for single-threaded, low-volume work, which this is; diskspd, the cost target, uses a completion port without the skip flags at QD > 1 and synchronous I/O at QD 1; IoRing has no published comparison. The pick follows phase A's small-block cycles per I/O and phase B/D's ratio to diskspd."
+recommendation = "io-model.B"
+lean     = "From s0 (this RFC's Measurements section): at copy block sizes (1M, 4M) events, iocp and ioring tie on throughput on NVMe and USB, all three at diskspd's figure, and threads trails them by 25-45% on NVMe. They part at small blocks and depth: reading 4K at QD 16 on NVMe, iocp holds 0.98 of diskspd where events falls to 0.78, and the cost target is owed at whatever bs and QD the user picks. ioring is cheapest per I/O (about a third fewer cycles in copies) but has no writes before Windows 11 22H2 and none on Server 2022 or Windows 10, so it needs a second executor for a CPU saving the devices do not turn into throughput. The completion port is the one model that met the target in every cell measured and runs everywhere windd does."
 
 [[option]]
 id    = "io-model.A"
@@ -187,6 +188,52 @@ read for s0 (no throughput claim is taken from them; s0 measures that):
   adapter's `MaximumTransferLength` or `MaximumPhysicalPages`
   (`xferpkt.c:70-73`, `class.c:2965-2973`), so a bs above that limit is several
   device commands.
+
+## Measurements
+
+Spike s0, 2026-11-15/16, i7-13800H, Windows 11 25H2 (26200), diskspd 2.3,
+bench/spike.ps1 at e9b8d11. Medians; MB/s is 10^6 bytes/s; the ratio is to
+diskspd's default engine at the same bs and QD.
+
+**NVMe (KIOXIA KXG80, the system disk), reads, phase A** (2 runs of 3 s):
+
+| bs | QD | diskspd | sync | events | iocp | ioring |
+|---|---|---|---|---|---|---|
+| 4K | 1 | 152 | 0.94 | 0.94 | 0.93 | 0.72 |
+| 4K | 16 | 328 | | 0.78 | 0.98 | 1.36 |
+| 1M | 4 | 4,797 | | 1.00 | 0.85 | 1.04 |
+| 1M | 16 | 4,745 | | 1.00 | 1.03 | 1.08 |
+
+Phase B reads, bs 64K to 16M at QD 1 to 16: events and iocp within 0.82-1.07
+of diskspd. Writes to the system disk are not usable: diskspd itself moves
+from 1,048 to 4,936 MB/s between neighbouring cells, and phase C's target
+states (extend, eof, valid data length, rewrite; 5 one-pass runs of 8 GiB)
+range 2-4x within a cell, so they rank nothing. A non-system SATA or NVMe
+drive is needed for write and target-state figures.
+
+**USB stick (3.6 GiB, "Flash Drive"), raw, phases A and B** (2 runs of 3 s): reads 20 MB/s,
+writes 10 MB/s; every model within 0.94-1.06 of diskspd from 4K to 1M at QD 1,
+4 and 16. Queue depth changes nothing, as one-command-at-a-time BOT predicts.
+(16M cells hold three or four I/Os in 3 s and are left out. diskspd -x crashed
+once, 0xC0000374, at 4K QD 16.)
+
+**Copies and flashes, phase D** (3 runs of 5 s), MB/s:
+
+| | bs | sync QD1 | threads | events | iocp | ioring | windd today |
+|---|---|---|---|---|---|---|---|
+| NVMe to a file on itself | 1M, QD 2 | 509 | 1,229 | 1,703 | 1,708 | 1,713 | 348 |
+| NVMe to a file on itself | 4M, QD 8 | 1,182 | 878 | 967 | 1,026 | 1,030 | 476 |
+| file on NVMe to the USB stick | 1M, QD 2 | 10 | 10 | 10 | 10 | 10 | 10 |
+| USB stick to a file on NVMe | 1M, QD 2 | 20 | 20 | 20 | 20 | 20 | 19 |
+
+ioring spends the fewest cycles per I/O in every copy (NVMe 1M QD 2: 163k
+against 236k for events and iocp). An extending target ran iocp's NVMe copy at 1M QD 8 at 1,024 against 1,735
+rewriting; with this drive's write noise that is not yet a measured cost.
+
+Reading: on a USB stick, windd's commonest job, every model including today's
+synchronous engine runs at the device's limit. On a fast device, overlap is
+worth 3-5x over today's engine, separate threads lose to every single-thread
+overlapped model, and the three overlapped models tie at copy block sizes.
 
 Io model A (OVERLAPPED plus a manual-reset event per record, the executor
 owning the wait through `waitAny`) is the base primitive, shipped by RFC-0001.

@@ -10,6 +10,13 @@ size       = "m"
 value      = "med"
 blocked_by = ["0001", "0007"]
 
+[[decision]]
+id       = "D-cost-target"
+title    = "windd owes at least 95% of diskspd's sequential throughput at the same bs and QD"
+resolves = ["cost-target"]
+state    = "accepted"
+body     = "Corey, 2026-11-15, picking cost-target.A. diskspd (-Sh -si, sequential, caching off) on the same device, block size and queue depth is the reference; s2's gate fails a copy below 95% of it. The bench host carries diskspd."
+
 [[slice]]
 id    = "s0"
 title = "Measurement spike: diskspd baseline vs RFC-0001 sync loop vs overlapped QD 2/4/8 at bs 64K..16M on NVMe, SATA SSD, USB 3 stick; record results in this RFC"
@@ -42,8 +49,8 @@ question = "Should the pipeline drive overlapped I/O with event handles on one t
 state    = "open"
 owner    = "corey"
 kind     = "design"
-recommendation = "io-model.A"
-lean     = "Two handles and a handful of buffers is far below the scale where IOCP pays off; one thread waiting on per-buffer events keeps ordering trivial and has no locking. To be confirmed or overturned by spike s0."
+recommendation = "io-model.B"
+lean     = "One thread on a completion port, dequeuing in batches (GetQueuedCompletionStatusEx) with FILE_SKIP_COMPLETION_PORT_ON_SUCCESS and FILE_SKIP_SET_EVENT_ON_HANDLE: the engine diskspd itself runs, so the 95%-of-diskspd target compares like with like and the residual is the copy, not the completion path. At 1 MiB blocks any model keeps up; at small bs the per-completion cost decides, and a batched port beats a per-event WaitForMultipleObjects scan. Ordering is unchanged: writes are still issued in source order, which a file target needs anyway (a write past the valid data length is zero-filled and serviced synchronously). IoRing (registered buffers and handles, Windows 11 22H2+) is measured in s0 as the challenger; departing from the port needs that measurement."
 
 [[option]]
 id    = "io-model.A"
@@ -54,8 +61,8 @@ cost  = "64-handle wait limit caps the ring (far above any useful depth). This i
 [[option]]
 id    = "io-model.B"
 of    = "io-model"
-title = "I/O completion port"
-cost  = "More machinery for two handles."
+title = "Single thread, I/O completion port, batched dequeue, skip-on-success and skip-set-event"
+cost  = "The executor changes from RFC-0001's per-record events to the port: each endpoint handle is associated with the port when opened, and an inline success is completed by the issuer rather than dequeued."
 
 [[option]]
 id    = "io-model.C"
@@ -67,11 +74,13 @@ cost  = "Cross-thread synchronization over the ring (threads:on is already the N
 id       = "cost-target"
 title    = "What throughput does windd owe?"
 question = "What absolute throughput target should the gate in s2 enforce?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "cost-target.A"
 lean     = "diskspd is Microsoft's reference for what a device can sustain; matching it within a small margin is a target that means something on every device, unlike a fixed MB/s."
+choice = "cost-target.A"
+reason = "Corey, 2026-11-15: at least 95% of diskspd's sequential read+write throughput at the same bs and QD."
 
 [[option]]
 id    = "cost-target.A"

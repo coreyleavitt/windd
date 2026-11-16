@@ -7,3 +7,4 @@ nimcache/
 testresults/
 bin/
 bench/tools/
+bench/results/

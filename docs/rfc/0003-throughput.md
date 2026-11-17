@@ -23,12 +23,20 @@ title    = "The copy engine is one thread on an I/O completion port, batched deq
 resolves = ["io-model"]
 state    = "accepted"
 body     = "Corey, 2026-11-16, picking io-model.B on s0's figures: events, iocp and ioring tie on copy throughput (NVMe 1M QD 2: 1,703 / 1,708 / 1,713 MB/s; USB stick: all at the device's 10 and 20 MB/s), and only the completion port held diskspd's figure in every cell (events fell to 0.78 at 4K QD 16). IoRing's saving is CPU alone: 0.58 against 0.41 GHz on the NVMe copy at 1M, 3-4% of one core, nothing measurable on a stick, while it would need a second executor on Windows 10 and Server 2022. Corey's bar: resource use matters, but not for a small difference with no speed difference. IoRing returns as its own RFC only with a measurement where a device outruns the port; its bindings would then be their own module (win32ioring.nim), not a separate package."
-[[slice]]
-id    = "s0"
-title = "Measurement spike: every io-model candidate (bench/iospike.nim) beside diskspd's three engines, bs 4K..16M x QD 1..16, file target states, copies and flashes, on NVMe, SATA SSD and a USB 3 stick; record results in this RFC"
-state = "pending"
-gate  = "bench/spike.ps1"
-body  = "Fixes the design before it is written: the io-model choice, queue depth per side, buffer count, default bs, and how a file target is prepared. bench/iospike.nim runs one sequential stream through each candidate (sync, threads, events, iocp, ioring), proven byte-exact by bench/build_iospike.nim; bench/spike.ps1 runs them beside diskspd (default, -x, -u) in four phases (A model, B profile, C target state, D copy and flash) and writes bench/results/spike-<stamp>.csv and .md. Run elevated on the bench host; the tables it produces go into this RFC's Measurements section. Without this table the rest of the RFC is guesswork."
+[[task]]
+id     = "s0"
+title  = "Measurement spike: every io-model candidate (bench/iospike.nim) beside diskspd's three engines, bs 4K..16M x QD 1..16, copies and flashes, on the system NVMe and a USB 3 stick; record results in this RFC"
+owner  = "corey"
+state  = "done"
+reason = "Corey, 2026-11-17: closed on the NVMe and USB figures (Measurements), which decided io-model; the fast-drive gap moves to t-fast-drive."
+body   = "Stage-1 evidence, measured before the design is fixed, so a task rather than a build slice. Fixes the design before it is written: the io-model choice, queue depth per side, buffer count, default bs, and how a file target is prepared. bench/iospike.nim runs one sequential stream through each candidate (sync, threads, events, iocp, ioring), proven byte-exact by bench/build_iospike.nim; bench/spike.ps1 runs them beside diskspd (default, -x, -u) in four phases (A model, B profile, C target state, D copy and flash) and writes bench/results/spike-<stamp>.csv and .md. Run elevated on the bench host; the tables it produces go into this RFC's Measurements section. Closed 2026-11-17 on the NVMe and USB figures, which decided io-model; scope narrowed from NVMe, SATA SSD and USB by Corey's call: write and target-state figures on a fast non-system drive, and SATA, wait for hardware (task t-fast-drive)."
+
+[[task]]
+id    = "t-fast-drive"
+title = "Rerun bench/spike.ps1 phases A-D on a fast non-system drive (SATA SSD, or NVMe in a UASP or Thunderbolt enclosure) and add its figures to Measurements"
+owner = "corey"
+state = "open"
+body  = "s0 measured writes and file target states (extend, eof, vdl, rewrite) only on the system NVMe, where background I/O made them vary 2-4x; they rank nothing yet. A separate drive gives usable write and target-state figures, and SATA defaults for s3. A USB enclosure must be UASP (Device Manager: USB Attached SCSI), not BOT. Run: format NTFS, then bench/spike.ps1 -Disks N elevated."
 
 [[slice]]
 id    = "s1"
@@ -216,8 +224,9 @@ Phase B reads, bs 64K to 16M at QD 1 to 16: events and iocp within 0.82-1.07
 of diskspd. Writes to the system disk are not usable: diskspd itself moves
 from 1,048 to 4,936 MB/s between neighbouring cells, and phase C's target
 states (extend, eof, valid data length, rewrite; 5 one-pass runs of 8 GiB)
-range 2-4x within a cell, so they rank nothing. A non-system SATA or NVMe
-drive is needed for write and target-state figures.
+range 2-4x within a cell, so they rank nothing. Known limit: write and
+target-state figures, and SATA, wait for a fast non-system drive (task
+t-fast-drive); no decision depends on them.
 
 **USB stick (3.6 GiB, "Flash Drive"), raw, phases A and B** (2 runs of 3 s): reads 20 MB/s,
 writes 10 MB/s; every model within 0.94-1.06 of diskspd from 4K to 1M at QD 1,

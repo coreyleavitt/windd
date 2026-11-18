@@ -60,6 +60,20 @@ title = "The ring offers two ordered taps: filled (source order, at read complet
 state = "accepted"
 body  = "Architecture round 1, 2026-11-17. Today's Observer fires after the write is confirmed; on one port thread a hash there serialises with completion handling. The ring exposes both points and holds the buffer until both have run, so RFC-0004 chooses where its hash runs without reshaping the ring; progress and today's Observer bind to confirmed. Both are in plan order, so RFC-0004's 'must not reuse a buffer until observers have seen it, in source order' holds either way."
 
+[[decision]]
+id       = "D-target-prep"
+title    = "Measure first: new file targets keep extending and stay out of the gate until t-fast-drive's figures choose a preparation"
+resolves = ["target-prep"]
+state    = "accepted"
+body     = "Corey, 2026-11-17, picking target-prep.C. Neither setting EOF up front nor SetFileValidData is known to help on s0's data, and setting EOF alone may leave writes past valid data length synchronous. Until t-fast-drive measures them on a drive that can, a new file target is extended as today and compare.ps1 does not gate the extending cell; the trace names the preparation. On those figures a new fork picks between set-EOF and an opt-in SetFileValidData (never a default: a kill exposes stale data), and s10 implements it."
+
+[[decision]]
+id       = "D-default-target"
+title    = "At default operands windd owes 95% of diskspd's best sequential cell on that device"
+resolves = ["default-target"]
+state    = "accepted"
+body     = "Corey, 2026-11-17, picking default-target.A as the best-in-class design. The same-shape target (D-cost-target) passes a depth-1 engine, so it cannot tell whether the defaults use the pipeline; this one can. With no --transfer-size and no --queue-depth, windd's rate is held against the best median diskspd cell over transfer 64K..16M x depth 1..16 on the same device (for a copy, the slower side's best), at the same 0.95 and with the same inconclusive band. compare.ps1 runs that grid once per device; s8's provisional default and s12's per-bus table must each earn it."
+
 [[task]]
 id     = "s0"
 title  = "Measurement spike: every io-model candidate (bench/iospike.nim) beside diskspd's three engines, bs 4K..16M x QD 1..16, copies and flashes, on the system NVMe and a USB 3 stick; record results in this RFC"
@@ -143,7 +157,7 @@ id    = "s10"
 title = "File target preparation, per item target-prep"
 state = "pending"
 gate  = "tests/unit/t_engine_presize.nim"
-body  = "Waits on item target-prep, which waits on t-fast-drive's figures. Whatever is chosen, the target's length after a fault, a stop and a Defect is finalEof's (the confirmed prefix), and the trace names the preparation used. Modules: engine.nim, plan.nim."
+body  = "Per D-target-prep: waits on t-fast-drive's figures and the fork they settle (set-EOF or opt-in SetFileValidData). Whatever is chosen, the target's length after a fault, a stop and a Defect is finalEof's (the confirmed prefix), and the trace names the preparation used. Modules: engine.nim, plan.nim."
 
 [[slice]]
 id    = "s11"
@@ -163,11 +177,13 @@ body  = "Pure table, consulted only when the user gave neither --transfer-size n
 id       = "target-prep"
 title    = "How is a new file target prepared, given that extending unbuffered writes are synchronous?"
 question = "A copy to a new file today truncates the target and extends it with every write, which Windows services synchronously at any queue depth (KB156932), so the overlapped pipeline may collapse to depth 1 on the write side for windd's default device-to-file shape. Should windd set the file's end up front, use SetFileValidData when the privilege is held, or keep extending and leave extending targets out of the cost-target gate until t-fast-drive's figures show which preparation works?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "target-prep.C"
 lean     = "Neither preparation is known to help on this data: s0's one extending figure (1,024 against 1,735 MB/s) is on the drive whose writes vary 2-4x, and setting the end of file alone may still leave every write beyond valid data length synchronous. C ships the pipeline without guessing, keeps today's on-disk behaviour, and decides A or B on a drive that can measure them; B is never a default either way, because a kill exposes another user's old data."
+choice = "target-prep.C"
+reason = "Corey, 2026-11-17: measure first; keep extending and leave extending file targets out of the gate until t-fast-drive's figures decide between setting EOF and SetFileValidData. See D-target-prep."
 
 [[option]]
 id    = "target-prep.A"
@@ -199,24 +215,26 @@ id    = "target-prep.c2"
 of    = "target-prep.C"
 text  = "s0's only extending-target figure is iocp at 1M QD 8: 1,024 MB/s against 1,735 rewriting, on the system NVMe whose writes vary 2-4x between runs."
 basis = "ran"
-ev    = ["docs/rfc/0003-throughput.md#L645-L646"]
+ev    = ["docs/rfc/0003-throughput.md#L663-L664"]
 
 [[claim]]
 id    = "target-prep.c3"
 of    = "target-prep.A"
 text  = "Setting end of file first still leaves the region beyond valid data length to be zero-filled synchronously, per KB156932 as read for s0."
 basis = "read"
-ev    = ["docs/rfc/0003-throughput.md#L576-L580"]
+ev    = ["docs/rfc/0003-throughput.md#L594-L598"]
 
 [[item]]
 id       = "default-target"
 title    = "What does windd owe at its default operands?"
 question = "The decided cost target compares windd with diskspd at the same transfer size and queue depth, and at depth 1 the reference is a synchronous loop, so a depth-1 engine already meets it: nothing in the target fails if the defaults never use the pipeline. Should the defaults owe more: windd with no --transfer-size or --queue-depth reaching 95% of diskspd's best sequential cell on that device, or only beating windd's own depth 1, or nothing beyond the same-shape target?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "default-target.A"
 lean     = "The user-visible claim (3-5x on fast devices) lives entirely in the defaults, and A is the only option that turns a gate red if the defaults regress to depth 1. It is device-relative like the decided target, it reuses the same 95%, and it is measured by the same compare.ps1; the grid it searches is bounded (transfer 64K..16M, depth 1..16) so the reference is a finite set of diskspd runs."
+choice = "default-target.A"
+reason = "Corey, 2026-11-17: the best-in-class design; at default operands windd owes 95% of diskspd's best sequential cell on the device. See D-default-target."
 
 [[option]]
 id    = "default-target.A"
@@ -248,14 +266,14 @@ id    = "default-target.c2"
 of    = "default-target.C"
 text  = "At QD 1 the cost target's reference is diskspd's synchronous loop, and s0's sync model ran at 0.94 of it reading NVMe at 4K and at the device's limit on the stick."
 basis = "ran"
-ev    = ["docs/rfc/0003-throughput.md#L567-L569", "docs/rfc/0003-throughput.md#L615"]
+ev    = ["docs/rfc/0003-throughput.md#L585-L587", "docs/rfc/0003-throughput.md#L633"]
 
 [[claim]]
 id    = "default-target.c3"
 of    = "default-target.A"
 text  = "On the NVMe copy, depth 2 ran at 1,708 MB/s against 509 for the synchronous loop and 348 for today's windd."
 basis = "ran"
-ev    = ["docs/rfc/0003-throughput.md#L639"]
+ev    = ["docs/rfc/0003-throughput.md#L657"]
 
 [[item]]
 id       = "io-model"

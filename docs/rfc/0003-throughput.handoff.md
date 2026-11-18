@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 2 architect   •   **Round:** 1 done; round 2 next
-- **Resume:** answer the open forks (`target-prep`, `default-target`), then `/architect docs/rfc/0003-throughput.md round 2`
+- **Resume:** `/architect docs/rfc/0003-throughput.md round 2`
 
 ## State
 
@@ -11,12 +11,9 @@
 - Slices: s1-s12, none started.
 - Tasks: s0 (spike) done; t-fast-drive open, waiting on a non-system drive.
 
-## Open forks awaiting Corey
+## Forks
 
-- `target-prep`: set EOF up front, SetFileValidData (opt-in), or keep
-  extending and exclude extending targets until t-fast-drive. Lean C.
-- `default-target`: what windd owes at default operands. Lean A (95% of
-  diskspd's best cell on the device).
+None open. Round 1's two were decided 2026-11-17: target-prep C (measure first; D-target-prep) and default-target A (95% of diskspd's best cell at default operands; D-default-target).
 
 ## Round 1 (2026-11-17, five lenses on Fable)
 

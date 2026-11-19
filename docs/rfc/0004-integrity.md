@@ -8,7 +8,7 @@ wiring     = "unproven"
 review     = "unreviewed"
 size       = "s"
 value      = "med"
-blocked_by = ["0001", "0007"]
+blocked_by = ["0001", "0003", "0007"]
 
 [[slice]]
 id    = "s1"

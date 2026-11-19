@@ -1,6 +1,6 @@
 # RFC-0003 throughput — handoff
 
-- **Stage:** 2 architect done (rounds 1 and 2); state `ready`; stage 3 next
+- **Stage:** 2 architect done (rounds 1-3); state `ready`; stage 3 next
 - **Resume:** `/tdd docs/rfc/0003-throughput.md s1`
 
 ## State
@@ -12,55 +12,85 @@
   D-stop-wake, D-io-size, D-taps.
 - Round 2 decisions: D-settle, D-records, D-drain, D-wake, D-depth-one,
   D-error-ending, D-tune, D-close-event.
-- Slices: s1-s19, none started. s19 (target preparation) and s18's SATA rows
-  are blocked on t-fast-drive.
+- Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
+  D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
+- Slices: s1-s25, none started.
+  - s1-s21 are "done now": the system NVMe and the USB stick.
+  - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
+    per-bus table and target preparation.
 - Tasks: s0 (spike) done; t-fast-drive open, waiting on a non-system drive.
 
 ## Forks
 
 None open.
 
-## Round 2 (2026-11-18, five lenses on Fable)
+## Round 3 (2026-11-18, five lenses on Fable)
 
 Applied:
 
-- **Settle point (D-settle):** finish stays, non-waiting, as the one settle and
-  decorate point. FaultEndpoint's midfail, ioref and indexdefect keep working,
-  and reap returns records.
-- **Records (D-records):** newIo(e, q) attaches on first use, and the Win32
-  Completions owns the table. Port creation failure is exit 2, and only copy
-  commands create a port.
-- **Drain vs close (D-drain):** drain per copy, close once at the root. Normal
-  endings drain through the pipeline; the finally is a Defect backstop, and an
-  unknown entry is raised only after outstanding reaches 0.
-- **Wake (D-wake):** reap takes no StopSignal and returns 0 on a wake. The
-  stop is read at the top of each turn. stop.nim holds an opaque Waker, called
-  each cancel round and by TestStop.trigger, so quiet shields and stale wakes
-  are safe.
-- **Depth 1 (D-depth-one):** one read and one write in flight, since a serial
-  depth 1 fails D-cost-target by construction. Equivalence with today is
-  asserted against a pure serial reference model, not command order. This
-  supersedes one sentence of D-one-executor.
-- **Error ending (D-error-ending):** a failure at f still copies windows
-  below f. Engine-cancelled reads are abandoned, not errors.
-- **Tune and shape (D-tune):** tune runs before plan and shapeFor after.
-  maxDepth is an endpoint fact, a reduced depth gets a notice, and a mixed or
-  unknown bus is handled.
-- **Close event (D-close-event):** a console close cancels writes as well.
-- **Body:** warning-severity statuses settled by severity, a notrunc grown
-  file cut, an attached-handle type, progress timeout claim dropped, budget
-  arithmetic, compare.ps1's grid cache, windd-spread inconclusive and sha
-  provenance.
-- **Definition of done:** split into "done now" (NVMe read and USB) and
-  "done on t-fast-drive". The mutation table was rebuilt so each row names a
-  gate that turns red.
-- **Re-slice (s1-s19):** trace fields come first, and the contract change
-  follows expand, switch, contract (s5 and s6 additive, s9 switch, s10
-  cleanup) so the tree is green after every slice. s9 owns the call sites and
-  t_compile_rules' anchors; depth 2 becomes reachable through windd.exe at
-  s14.
-- **Other RFCs:** RFC-0004's Observer sentence now names the taps, and
-  RFC-0005 says "depth 1 per side".
+- **Settle ownership (D-io-states):** reap only releases a record and
+  finish is the one writer of the result.
+  - pend is the only way to return stPending, and it counts the record; drain
+    is a plain proc over reap.
+  - The tag on Io is opaque, so endpoint.nim never names a pipeline type.
+  - retire runs at copy end. During the transition a record's mode decides
+    whether finish waits.
+- **Inline FALSE returns (D-inline-status):** settled from GetLastError when
+  the IOSB was never written, which includes EOF. A warning status is
+  settled and its OVERLAPPED tombstoned, never predicted. This supersedes
+  round 2's severity prediction; s3 characterizes what the kernel does.
+- **Error key (D-error-key):** the reported error is the minimum (window,
+  phase). bytesIn is the payload of whole joins below it. Serial equivalence
+  holds for failures and prefix consistency for stops, with a close as its
+  own row. This fixes round 2's overclaimed invariant.
+- **Stop kind (D-stop-kind):** a kind enum in a pure leaf. A close
+  escalates a Ctrl+C in progress, and a close-cancelled write ends the copy
+  as a stop with a notice.
+- **Waker (D-waker):** one slot in Region, with the raw port handle as its
+  env. One wake is queued at a time.
+- **Ring floor (D-ring-floor):** the budget reduces depth, then slots from 3
+  to 1. Only a budget-forced one-slot ring is serial. A staged plan needs
+  readDepth stages.
+- **Protocol (D-protocol):**
+  - The verdict is an interval test on interleaved repeats.
+  - The grid only nominates a cell, which is rerun for the verdict.
+  - Both tools read the same extent; runs last at least 10 s on a quiesced
+    host.
+  - Reruns are capped, then the cell becomes a task.
+- **Provisional default (D-provisional-default):** taken from s2's measured
+  disk:0 read grid. s0 suggests 1 MiB at depth 2 fails default-target, and
+  depth 4 is likely.
+- **Bus scope (D-bus-scope):** the per-bus work moves behind t-fast-drive.
+  Null carries no bus constraint, and the bus enum moves to a pure leaf so
+  RFC-0008 s6c inherits it.
+- **Interfaces:**
+  - Cmd is a case object carrying arena Spans.
+  - records returns a (src, dst) pair and side() names a record's side.
+  - next is `next(x, c: var Cmd): bool` and halt is `halt(x, why)`.
+  - Shape gains slots, with Tuned and Fit beside it.
+  - IoResult moves to errors.nim, and Outcome gains beyond and later.
+  - Completions sits in the Endpoint family, and its facade is the
+    constructor only.
+- **Re-slice (s1-s25):**
+  - s1 declares every trace field and converts the exact-line asserts to
+    field reads.
+  - s2's selftest moves to tests/host.
+  - The serial model is proven against today's engine (s4).
+  - Tagged calls and DataHandle are split (s8, s9).
+  - The executor work runs shell (s11), switch (s12), delete (s13), cleanup
+    (s14).
+  - Endings are reported (s18) before depth is reachable (s19), and the
+    default flips separately (s20).
+  - A mutation slice measures the rows (s21).
+- **Definition of done:** "done now" is s1-s21 and "done on t-fast-drive" is
+  s22-s25. The mutation table gained 12 rows and lost the unkillable
+  attach-at-open row.
+- **Other RFCs:**
+  - RFC-0004 and RFC-0005 now list 0003 in blocked_by.
+  - RFC-0005's rescue re-read is a pipeline policy, not a waiting finish.
+  - RFC-0006's pipe note is in 0003's Other RFCs.
 
-Noted for RFC-0008's own review, not edited there: its s2 wait facade should
-be validated against D-completions, and 0003's s3-s10 land before it.
+Noted for RFC-0008's own review, not edited there: its s2 wait facade and
+Async I/O row should be revised against D-completions and D-io-states; 0003's
+s3-s14 land before 0008's s2; 0008 s6c inherits s22's bus enum. RFC-0006 s1
+must run its blocking pipe read inside the cancellable region.

@@ -8,7 +8,7 @@ wiring     = "unproven"
 review     = "unreviewed"
 size       = "m"
 value      = "med"
-blocked_by = ["0001", "0007"]
+blocked_by = ["0001", "0003", "0007"]
 
 [[slice]]
 id    = "s1"
@@ -67,9 +67,9 @@ cost  = "No interop; another format to version."
 
 # RFC-0005 — Rescue reads: conv=noerror,sync and bad-sector maps
 
-**Depends on:** RFC-0001 (engine, device sources). The rescue wrapper is an
-`Endpoint` whose `finish`, on a read error, re-issues the transfer as
-`len / unit` sector reads on the inner endpoint. Resume widens RFC-0001's
+**Depends on:** RFC-0001 (engine, device sources) and RFC-0003 (the executor). A read error
+is re-issued as
+`len / unit` sector reads by a policy on the pipeline's error latch (RFC-0003 D-error-key), not by an Endpoint `finish`, which never waits (RFC-0003 D-settle). Resume widens RFC-0001's
 single-range `plan` to a list of ranges.
 This is more than widening the plan: `CopyPlan` is one contiguous extent, and the
 engine's confirmed-prefix invariant (exit 3 and 4 leave the target exactly the
@@ -91,7 +91,7 @@ which every readable sector is correct and every unreadable sector is
 zero-filled, plus a map that records exactly which ranges are bad.**
 
 A rescue runs RFC-0003's executor at queue depth 1 per side (one executor; depth is
-its parameter, RFC-0003 D-one-executor): overlapping
+its parameter, RFC-0003 D-one-executor and D-depth-one): overlapping
 reads on failing media multiply the retries the drive firmware performs.
 
 ## Method

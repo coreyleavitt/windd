@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0003"
 title      = "RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth"
-state      = "draft"
+state      = "ready"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"

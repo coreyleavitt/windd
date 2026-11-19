@@ -75,7 +75,7 @@ cost  = "Vendored code to audit and keep current."
 **Depends on:** RFC-0001 (the Observer the hash taps; verify is a plan over the
 target into NullEndpoint). This RFC depends on the Observer as the engine now
 has it, `Observer = proc (dstOff: Pos[spDst]; payload: openArray[byte])`
-(`engine.nim`), whose payload view is exactly the bytes copied (no discarded
+(`engine.nim`; under RFC-0003 D-taps it is the confirmed tap of `Taps`, beside a filled tap in source order), whose payload view is exactly the bytes copied (no discarded
 source head, no merged or zeroed target bytes), since the hash is its first
 reader. Verify
 refuses targets the trace reports as compressed or encrypted: NTFS serves

@@ -1,8 +1,8 @@
 +++
 type       = "rfc"
 id         = "0003"
-title      = "RFC-0003 — Throughput: overlapped I/O pipeline and block-size selection"
-state      = "seed"
+title      = "RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth"
+state      = "draft"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
@@ -65,14 +65,62 @@ id       = "D-target-prep"
 title    = "Measure first: new file targets keep extending and stay out of the gate until t-fast-drive's figures choose a preparation"
 resolves = ["target-prep"]
 state    = "accepted"
-body     = "Corey, 2026-11-17, picking target-prep.C. Neither setting EOF up front nor SetFileValidData is known to help on s0's data, and setting EOF alone may leave writes past valid data length synchronous. Until t-fast-drive measures them on a drive that can, a new file target is extended as today and compare.ps1 does not gate the extending cell; the trace names the preparation. On those figures a new fork picks between set-EOF and an opt-in SetFileValidData (never a default: a kill exposes stale data), and s10 implements it."
+body     = "Corey, 2026-11-17, picking target-prep.C. Neither setting EOF up front nor SetFileValidData is known to help on s0's data, and setting EOF alone may leave writes past valid data length synchronous. Until t-fast-drive measures them on a drive that can, a new file target is extended as today and compare.ps1 does not gate the extending cell; the trace names the preparation. On those figures a new fork picks between set-EOF and an opt-in SetFileValidData (never a default: a kill exposes stale data), and s19 implements it."
 
 [[decision]]
 id       = "D-default-target"
 title    = "At default operands windd owes 95% of diskspd's best sequential cell on that device"
 resolves = ["default-target"]
 state    = "accepted"
-body     = "Corey, 2026-11-17, picking default-target.A as the best-in-class design. The same-shape target (D-cost-target) passes a depth-1 engine, so it cannot tell whether the defaults use the pipeline; this one can. With no --transfer-size and no --queue-depth, windd's rate is held against the best median diskspd cell over transfer 64K..16M x depth 1..16 on the same device (for a copy, the slower side's best), at the same 0.95 and with the same inconclusive band. compare.ps1 runs that grid once per device; s8's provisional default and s12's per-bus table must each earn it."
+body     = "Corey, 2026-11-17, picking default-target.A as the best-in-class design. The same-shape target (D-cost-target) passes a depth-1 engine, so it cannot tell whether the defaults use the pipeline; this one can. With no --transfer-size and no --queue-depth, windd's rate is held against the best median diskspd cell over transfer 64K..16M x depth 1..16 on the same device (for a copy, the slower side's best), at the same 0.95 and with the same inconclusive band. compare.ps1 runs that grid once per device; s14's provisional default (the first reachable through windd.exe) and s18's per-bus table must each earn it."
+
+[[decision]]
+id    = "D-settle"
+title = "One settle point: finish never waits, and the executor calls it for every completion, inline or reaped"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. Refines D-completions without reversing it: the blocking finish leaves, a non-waiting finish stays. Three things can happen only at the endpoint when a record completes: FaultEndpoint injects .midfail., .ioref. and .indexdefect. over the inner result (faults.nim), the Win32 arm maps a status with the role and spelling it holds, and GetOverlappedResult needs the handle. So finish(e, io): IoResult is legal after stDone or after the record is reaped, never waits, and is forwarded through decorators like every other method. reap returns records, not results (a Completion pair would duplicate Io's result); post(q, io) enqueues a record whose result its poster already set, under its own completion key, so GetOverlappedResult runs only for kernel packets. The executor's two arrival points, stDone at start and a reaped record, meet in one line: pipeline.done(io.rec, e.finish(io))."
+
+[[decision]]
+id    = "D-records"
+title = "A record is made against its queue: newIo(e, q) attaches on first use, and the Win32 Completions owns the record table"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. Replaces D-completions' separate attach method, whose 'before the first start' ordering nothing enforced. newIo(e, q) is called at copy start, after every probe, so D-port-lifetime's 'attach in the executor' holds: the first call on a handle associates it with q's port and sets the skip flags (idempotent for the same port, refused for another), and the Win32 arm registers the record's OVERLAPPED in q's table, which also keeps the record alive while the kernel holds it. reap demuxes, so the table belongs to the Win32 Completions, not to the portable executor. A record cannot exist without its queue, and a decorator still returns inner.newIo(q), RFC-0001's rule. A port is created only by the commands that copy; its creation failure is an open-class failure (exit 2, before any I/O), as an allocation failure is."
+
+[[decision]]
+id    = "D-drain"
+title = "drain(q) ends a copy and close(q) ends the session; a normal ending drains through the pipeline, and the finally is only a backstop"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. The port is session-scoped (D-port-lifetime), so the executor's finally cannot close it: a second copy and RFC-0004's verify pass reuse it. drain(q) reaps until q's outstanding count is 0 and never dequeues with nothing outstanding; close(q) runs once at the composition root, asserts nothing is outstanding, unregisters the waker and closes the port. On an error, a stop or the plan running out, the pipeline enters its draining state (cancel commands, no new issue) and the shell keeps feeding done until inFlight is 0, so every write completion reaches the pipeline and bytesOut, the confirmed tap and the traced errors stay exact. Only a Defect unwinding takes the backstop: the finally cancels every pending read record directly (it cannot ask the pipeline) and calls drain. An entry the table does not hold, seen while draining, is recorded and raised once outstanding reaches 0, so the safety rule survives the Defect."
+
+[[decision]]
+id    = "D-wake"
+title = "reap returns on any wake; the stop is read from the StopSignal at the top of each turn; stop.nim registers an opaque waker"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. Refines D-stop-wake's mechanism (still a posted packet, still under the Region lock). reap(q, into) takes no StopSignal: a second stop channel can disagree with the first, as under shielded(stop, quiet), where RFC-0004's verify runs on the same port. reap settles every entry of a dequeued batch before it returns their count; a wake packet is never outstanding, makes reap return 0 when the batch held nothing else, and a stale one (posted after an earlier copy's last reap) is harmless. The shell's only stop path is 'if stop.stopped: pipeline.stop()' at the top of each turn. stop.nim stays core (RFC-0008): it holds an opaque Waker (a nimcall proc and an env pointer) that the Win32 Completions registers at creation and unregisters at close, and wakeAll runs inside locked from the handler on every round of its cancel loop (a failed PostQueuedCompletionStatus is retried 50 ms later) and from TestStop.trigger, so a test stop wakes a real port. The StopSignal also says whether the stop is a console close (D-close-event)."
+
+[[decision]]
+id    = "D-depth-one"
+title = "Per-side depth 1 is one read and one write in flight, as diskspd -o1 on each side; there is no serial shape"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. Supersedes D-one-executor's sentence that Shape(1, 1) emits today's command sequence; the rest of D-one-executor (one executor, the step loop deleted) stands. D-cost-target owes 95% of the slower of diskspd reading at -o1 and writing at -o1, and a serial copy runs near 1/(1/r + 1/w): s0 measured 509 MB/s for the serial loop against 1,708 at depth 2, so a serial depth 1 would fail its own gate by construction. RFC-0005 needs read depth 1 (one command on failing media) and write depth 1 (the target is exactly the confirmed prefix), and this keeps both. Equivalence with today is asserted on outcomes, not on command order: t_pipeline holds every shape's error, bytesIn, bytesOut and target bytes to a pure serial reference model of RFC-0001's engine over the same plan and fault script."
+
+[[decision]]
+id    = "D-error-ending"
+title = "A failure at window f still copies every window below f; error, bytesIn and bytesOut equal the serial model's under every completion order"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. Cancelling every pending read on any ending would drop readable windows below an early failure, so bytesOut would depend on timing and fall short of what depth 1 writes. On a failure at window f, reads above f are cancelled, reads below f complete and their writes issue in plan order, and a write failure at j < f then supersedes, as it would serially. A stop still cancels every pending read. A read the engine cancelled carries a cancel-requested bit in the pipeline: ERROR_OPERATION_ABORTED on it is abandoned (not an error, not traced as one); on any other read it keeps today's meaning (a stop, or an ordinary error when there is none)."
+
+[[decision]]
+id    = "D-tune"
+title = "tune runs before plan and fixes the transfer size and depths; shapeFor runs after it and fits the ring to the budget"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. The transfer size is part of CopyPlan, so a function of the finished plan cannot choose it. tune(asked, src, dst): Tuned is pure and runs on the opened endpoints' facts before plan(): when the user gave neither --transfer-size nor --queue-depth it takes the default (s13) or the per-bus table (s18), keyed on the slower side's bus, and an unknown bus takes the default. shapeFor(plan, depths, budget) is pure and runs after: per-side depth is min(tuned, the endpoint's maxDepth), then reduced until the ring fits the budget. maxDepth is a fact of the opened endpoint beside maxTransfer: 1 for a pipe, the buffered fallback, a compressed or EFS file on either side (KB156932), and a POSIX synchronous endpoint. A depth the user asked for and the budget or maxDepth reduced is named in a stderr notice and in the trace, never silently: the cost target is owed at the depth the user picks."
+
+[[decision]]
+id    = "D-close-event"
+title = "A console close cancels in-flight writes too; Ctrl+C and Ctrl+Break never do"
+state = "accepted"
+body  = "Architecture round 2, 2026-11-18. interrupt.nim gives a CTRL_CLOSE_EVENT 4.5 s (closeWaitMs) before the system ends the process, and in-flight writes can take longer on a slow device at a user-chosen shape (writeDepth windows: 128 MiB at 16 MiB x 8 is about 13 s on the measured 10 MB/s stick). The kernel cancels them at termination anyway, and then the flush, the unlock and the summary never run. So on a close the executor cancels pending writes as well as reads and drains; the bytes beyond bytesOut are then indeterminate, as after a failed write, and the summary says so. Ctrl+C and Ctrl+Break keep today's rule that writes are never cancelled."
 
 [[task]]
 id     = "s0"
@@ -80,98 +128,147 @@ title  = "Measurement spike: every io-model candidate (bench/iospike.nim) beside
 owner  = "corey"
 state  = "done"
 reason = "Corey, 2026-11-17: closed on the NVMe and USB figures (Measurements), which decided io-model; the fast-drive gap moves to t-fast-drive."
-body   = "Stage-1 evidence, measured before the design is fixed, so a task rather than a build slice. bench/iospike.nim runs one sequential stream through each candidate (sync, threads, events, iocp, ioring), proven byte-exact by bench/build_iospike.nim; bench/spike.ps1 runs them beside diskspd (default, -x, -u) in four phases (A model, B profile, C target state, D copy and flash) and writes bench/results/spike-<stamp>.csv and .md. It fixed io-model; target preparation and the per-bus defaults it did not fix, and they are item target-prep and slice s12. Scope narrowed from NVMe, SATA SSD and USB by Corey's call: write and target-state figures on a fast non-system drive, and SATA, wait for hardware (task t-fast-drive)."
+body   = "Stage-1 evidence, measured before the design is fixed, so a task rather than a build slice. bench/iospike.nim runs one sequential stream through each candidate (sync, threads, events, iocp, ioring), proven byte-exact by bench/build_iospike.nim; bench/spike.ps1 runs them beside diskspd (default, -x, -u) in four phases (A model, B profile, C target state, D copy and flash) and writes bench/results/spike-<stamp>.csv and .md. It fixed io-model; target preparation and the per-bus defaults it did not fix, and they are item target-prep and slice s18. Scope narrowed from NVMe, SATA SSD and USB by Corey's call: write and target-state figures on a fast non-system drive, and SATA, wait for hardware (task t-fast-drive)."
 
 [[task]]
 id    = "t-fast-drive"
 title = "Rerun bench/spike.ps1 phases A-D on a fast non-system drive (SATA SSD, or NVMe in a UASP or Thunderbolt enclosure) and add its figures to Measurements"
 owner = "corey"
 state = "open"
-body  = "s0 measured writes and file target states (extend, eof, vdl, rewrite) only on the system NVMe, where background I/O made them vary 2-4x; they rank nothing yet. Its figures decide item target-prep, fill s12's SATA rows, and give compare.ps1 its write and copy cells. A USB enclosure must be UASP (Device Manager: USB Attached SCSI), not BOT. Run: format NTFS, then bench/spike.ps1 -Disks N elevated."
+body  = "s0 measured writes and file target states (extend, eof, vdl, rewrite) only on the system NVMe, where background I/O made them vary 2-4x; they rank nothing yet. Its figures decide item target-prep, fill s18's SATA rows, and give compare.ps1 its write and copy cells. A USB enclosure must be UASP (Device Manager: USB Attached SCSI), not BOT. Run: format NTFS, then bench/spike.ps1 -Disks N elevated."
 
 [[slice]]
 id    = "s1"
-title = "bench/compare.ps1: the cost-target verdict (pass, fail, inconclusive) for windd.exe against diskspd, per the protocol in Design"
+title = "Trace: the xfer line names each side's depth, the executor and the target preparation, and a closing line gives the transfer loop's elapsed time and byte counts, at today's values"
 state = "pending"
-gate  = "bench/compare_selftest.ps1"
-body  = "First, so the load-bearing property is measured from slice 1 and every later slice is judged by it. Cut from spike.ps1's Invoke-Windd and Invoke-DiskSpd; runs bin/windd.exe at the shape its trace reports, diskspd at the same transfer size and per-side depth, interleaved repeats, and prints a verdict per cell. The selftest feeds canned CSV (pass, fail, an inconclusive spread, a copy's min-of-two reference) in the style of tests/host/*_selftest.ps1. The first live run on today's exe is recorded in Measurements as the red baseline. Modules: bench/compare.ps1, bench/compare_selftest.ps1."
+gate  = "tests/e2e/t_golden_trace.nim"
+body  = "First, because the protocol reads windd's shape and rate from the trace and today's xfer line is 'xfer size=N' only (trace.nim). Values now: rdepth=1 wdepth=1 exec=step prep=extend|rewrite|device|null; the closing line carries bytesIn, bytesOut and the loop's own nanoseconds (lock, dismount and the final flush outside it). Later slices change values, never the format. Gate: t_trace (rendering) and t_golden_trace (the contract grows the fields; the elapsed figure masked). Modules: trace.nim, cli.nim, devicewrite.nim."
 
 [[slice]]
 id    = "s2"
-title = "Completion-port bindings and owner: CreateIoCompletionPort, GetQueuedCompletionStatusEx, PostQueuedCompletionStatus, SetFileCompletionNotificationModes; an Owned port; win32port.nim"
+title = "bench/compare.ps1: same-shape and default-target verdicts (pass, fail, inconclusive) for windd.exe against diskspd, per the protocol in Design; the red baseline"
 state = "pending"
-gate  = "tests/unit/t_port.nim"
-body  = "OVERLAPPED_ENTRY with an sdkLayout assert; a port handle kind in win32own; win32port.nim creates a port, associates a handle and sets the skip flags (returning which mode took), reaps a batch, posts. Gate, in the container: an inline success on an attached buffered file posts no packet; a named-pipe read forced pending posts exactly one; a call whose hEvent carries the low bit posts none; a second association to another port is refused. Modules: win32.nim, win32types.nim, win32own.nim, win32port.nim (new; rules.list rows including raises)."
+gate  = "bench/compare_selftest.ps1"
+body  = "Cut from spike.ps1's Invoke-DiskSpd; windd's rate and shape come from s1's trace, not a stopwatch. Runs the same-shape cell and the default-target grid (best median diskspd cell over transfer 64K..16M x depth 1..16, cached per device in bench/results with the diskspd version and date, refreshed by -Regrid). Prints windd --version and refuses a -dirty exe, so a verdict names its sha. The selftest feeds canned CSV: pass, fail, inconclusive by diskspd's spread and by windd's, a copy's min-of-two reference, and a best-of-grid default-target case. The first live run is recorded in Measurements as the red baseline: default-target on disk:0 to null, which today's depth-1 exe fails (the same-shape cells at depth 1 it already passes). compare_selftest joins host.yml's selftest list. Modules: bench/compare.ps1, bench/compare_selftest.ps1, .github/workflows/host.yml."
 
 [[slice]]
 id    = "s3"
-title = "ring.nim: the sans-I/O pipeline state machine (slots, joins, in-order write issue, ordered taps, stop and error latch)"
+title = "Completion-port bindings and owner: CreateIoCompletionPort, GetQueuedCompletionStatusEx, PostQueuedCompletionStatus, SetFileCompletionNotificationModes; an Owned port; win32port.nim"
 state = "pending"
-gate  = "tests/unit/t_ring.nim"
-body  = "Pure, per Design: the ring. initRing(plan, shape), next() yields commands, done(slot, kind, res) feeds results, stop(), inFlight(), outcome(). Needs a plan cursor: plan.nim exports first(p) and after(p, t), the schedule itself unchanged. Gate: over enumerated and randomised completion orders, inline and deferred, a failure at slot k and a stop at step j: writes issue in plan order, write k only after reads 0..k completed, in-flight never exceeds the shape, filled and confirmed run in plan order, bytesOut is the contiguous confirmed prefix, inFlight is 0 at the end; Shape(1, 1) emits today's command sequence; a same-file notrunc copy with the target behind the source matches a Mem oracle. Modules: ring.nim (new; pure rows: raises, tags, noSideEffect), plan.nim (cursor)."
+gate  = "tests/unit/t_port.nim"
+body  = "OVERLAPPED_ENTRY with an sdkLayout assert; a port handle kind in win32own; win32port.nim creates a port, associates a handle and sets the skip flags (returning which mode took, with a forced-mode parameter for tests), reaps a batch, posts under a key. Bindings only. Gate, in the container (overlapped named pipes already run there, t_cancel_real): an inline success on an attached buffered file posts no packet in skip mode and one in always-dequeue mode; a named-pipe read forced pending posts exactly one; a call whose hEvent carries the low bit posts none; a message-mode pipe read returning ERROR_MORE_DATA (a warning status) is counted in both modes, pinning the rule in Design: the Windows completion port; a second association to another port is refused. Modules: win32.nim, win32types.nim, win32own.nim, win32port.nim (new; rules.list rows including raises)."
 
 [[slice]]
 id    = "s4"
-title = "The Completions contract on Endpoint (attach, start's stDone meaning, reap, post, close) and its test consumers"
+title = "pipeline.nim: the sans-I/O state machine (records, joins, in-order write issue, tap commands, draining, stop and error latch) and the serial reference model"
 state = "pending"
-gate  = "tests/unit/t_completions.nim"
-body  = "Per Design: the executor contract. A ScriptedCompletions in tests/support holds stPending records and releases them in a scripted order through post; ManualEndpoint and the fHang fault complete through post instead of setEvent; Mem and Null stay inline. Gate: an inline start is never reaped; a scripted out-of-order release reaps in that order; close() with records pending drains them all; a stop posted while reaping returns the stop. Modules: endpoint.nim, faults.nim, tests/support/manualendpoint.nim."
+gate  = "tests/unit/t_pipeline.nim"
+body  = "Pure, per Design: the pipeline. Declares Shape and Rec. Commands carry Pos[rSrc] and Pos[rDst], so RFC-0007's position rules hold on them. Short-read, short-write and target-shorter checks move into done. Needs a plan cursor: plan.nim exports first(p) and after(p, t), the schedule unchanged. A pure serial reference model of RFC-0001's engine (outcome and target bytes for a plan and a fault script) is the oracle. Gate: over enumerated and randomised completion orders, inline and deferred, a failure at window f and a stop at step j: writes issue in plan order, write k only after reads 0..k completed, in flight per side never exceeds the shape, merge reads count against the target's depth, filled and confirmed run in plan order, every shape's error, bytesIn, bytesOut and target bytes equal the serial model's, a cancel-requested ABORTED is abandoned, next() is non-empty or inFlight > 0 until the end, inFlight is 0 at the end; a same-file notrunc copy with the target behind the source matches a Mem oracle. Modules: pipeline.nim (new; pure rows: raises, tags, noSideEffect), plan.nim (cursor)."
 
 [[slice]]
 id    = "s5"
-title = "Win32 Completions: the port behind the contract, record-table demux, per-handle skip mode, settle through GetOverlappedResult(bWait=FALSE)"
+title = "The Completions contract, added beside the old methods: newIo(e, q), the non-waiting finish, reap, post, drain, close; Scripted and Deferred fakes; one conformance suite"
 state = "pending"
-gate  = "tests/unit/t_overlapped.nim"
-body  = "win32io's records lose their per-record event; a dequeued entry is found in the executor's record table (an unknown OVERLAPPED is a Defect) and settled through GetOverlappedResult(bWait=FALSE), so the Win32 error codes in RFC-0001's vectors keep one mapping. Gate extends t_overlapped: inline, pending through a pipe, a handle in always-dequeue mode never settles twice, close() drains. Modules: win32io.nim, win32port.nim."
+gate  = "tests/unit/t_completions.nim"
+body  = "Additive: Io.wake, poll and the waiting finish stay until s10, so the tree and the exe stay green. tests/support gains ScriptedCompletions (holds stPending records, releases them in a scripted order through post) and DeferredCompletions (issues a pending start only at the next reap, the ring-API rule of D-completions). t_completions is one conformance suite instantiated over each Completions arm (s6 adds the port): an inline start is never reaped; a scripted release reaps in that order; a batch is settled whole; a wake returns 0 and is never outstanding; drain returns only at outstanding 0 and never dequeues with none; finish forwards through a decorator. The contract freezes at s9, when an executor has run on it. Modules: endpoint.nim, tests/support/completions.nim (new), tests/support/manualendpoint.nim."
 
 [[slice]]
 id    = "s6"
-title = "The executor at depth N: engine.nim as a shell over ring and Completions; the step loop deleted; the stop wake posted under the Region lock"
+title = "Win32 Completions, added beside the record events: the port behind the contract, the record table, per-handle skip mode, settle by severity"
 state = "pending"
-gate  = "tests/unit/t_engine_depth.nim"
-body  = "engine.nim: perform ring commands until none, reap, feed done, with one try/finally that closes the queue (the safety rule, now in close). The shell checks the stop between commands, so an all-inline stream still sees it. stop.nim gains the port registration; interrupt.nim posts the stop packet. Gate: two or more reads started before the first completes; reverse-order completion is byte-exact; a fault at slot k drains every record; a Defect leaves every record finished; t_engine_slots and t_engine_fuzz run at depths 1, 2 and 8, the fuzz's 'target is exactly the confirmed prefix' restated per Design: failure at depth. Modules: engine.nim, stop.nim, interrupt.nim."
+gate  = "tests/unit/t_overlapped.nim"
+body  = "Per Design: the Windows completion port. newIo(e, q) attaches and registers; reap demuxes through the table, settles kernel packets through GetOverlappedResult(bWait=FALSE) and returns records; a non-pending FALSE return is stDone or stPending by the severity of ov.Internal and the handle's mode. Records keep their event until s10 (an attached handle still posts), so the step loop still runs. Gate: t_overlapped (inline; pending through a pipe; a forced always-dequeue handle never settles twice; drain) and t_completions instantiated over the port. Modules: win32io.nim, win32port.nim."
 
 [[slice]]
 id    = "s7"
-title = "Foreign overlapped calls on an attached handle: one tagged helper in win32io; devquery and the open probe use it; no file-object waits after attach"
+title = "Foreign overlapped calls on an attached handle: one tagged helper in win32io; devquery and the open probe use it; an attached handle is its own type"
 state = "pending"
 gate  = "tests/unit/t_ioctl_call.nim"
-body  = "devquery's ioctl and settled path and win32file's open probe build their OVERLAPPED through the helper (hEvent low bit set, an owned event to wait on). The host vector proves the synchronous calls too: FlushFileBuffers and SetEndOfFile on an attached device handle complete, and no stray packet reaches the next reap (tests/host/device_write_e2e.ps1 gains the case). Modules: win32io.nim, devquery.nim, win32file.nim."
+body  = "devquery's ioctl and settle and win32file's open probe build their OVERLAPPED through the helper (hEvent low bit set, an owned event to wait on), and leave the record events. Attaching yields a distinct handle type that win32handle's settled (a file-object wait whose cancel is CancelIoEx(h, nil)) and the ntQuery calls do not accept, so 'no file-object wait after attach' is a type error, not a convention. Gate, in the container: t_ioctl_call gains an attached-port case (the ioctl completes and the next reap sees no packet); t_overlapped_handle gains SetEndOfFile and FlushFileBuffers on an attached file handle after a pending write (finalEof and conv=fsync); t_stop_wait stays green. Modules: win32io.nim, devquery.nim, win32file.nim."
 
 [[slice]]
 id    = "s8"
-title = "Shape: shape.nim (requested depth, endpoint maxDepth, 256 MiB ring budget, default depth 2) and the --queue-depth=N switch"
+title = "The stop wake: an opaque Waker in stop.nim, wakeAll from the handler's cancel loop and TestStop.trigger, the close flag on StopSignal"
 state = "pending"
-gate  = "tests/unit/t_shape.nim"
-body  = "Pure shapeFor(plan, src, dst, asked): Shape, per Design: memory and shape. The default is phase D's best copy cell (transfer 1 MiB, depth 2 per side) until s12's table replaces it. --queue-depth=N beside --transfer-size, with its help row and goldens. Gate: t_shape (budget reduces depth before failing; one slot that does not fit is the allocation failure it is today; a staged plan counts its stage per slot) and t_operands. Modules: shape.nim (new, pure), operands.nim, help.nim."
+gate  = "tests/unit/t_interrupt_handler.nim"
+body  = "Per D-wake and D-close-event; independent of the executor. Gate: t_interrupt_handler (each round of a held press calls the waker under the lock; a CTRL_CLOSE_EVENT sets the close flag) and t_port (a thread blocked in reap on a real port wakes on a TestStop.trigger; a wake under shielded(stop, quiet) and a stale wake are discarded). Modules: stop.nim, interrupt.nim, tests/support/teststop.nim."
 
 [[slice]]
 id    = "s9"
-title = "Wiring: the Completions at cli's composition root, both copy call sites (cli, devicewrite) on the new executor, depth and executor on the trace's xfer line"
+title = "The executor switch at Shape(1, 1): engine.nim as a shell over pipeline and Completions; the port at cli's composition root; both copy call sites; faults through finish"
 state = "pending"
-gate  = "tests/e2e/t_copy_depth.nim"
-body  = "The property becomes reachable through windd.exe with default operands here. Gate: t_copy_depth runs the golden vectors through windd.exe at --queue-depth 1, 2 and 8 and asserts the trace's depth fields; t_golden_trace's contract grows the fields; tests/host/device_write_e2e.ps1 and device_e2e.ps1 pass on the host; compare.ps1's read cell turns green on the bench host. Modules: cli.nim, devicewrite.nim, trace.nim."
+gate  = "tests/unit/t_engine_slots.nim"
+body  = "copy takes the queue and the shape; the step loop is deleted; the Observer becomes Taps (filled, confirmed). cli creates the port for copy commands only and closes it last; cli.nim and devicewrite.nim pass it. fHang posts through the queue; .midfail., .ioref. and .indexdefect. stay in FaultEndpoint.finish. t_compile_rules' engine anchors (posEdits, xferAnchor, endEdits) move to the shell and pipeline.nim, and the rules sweep's time bound is re-measured. Gate: the whole existing e2e suite and certify unchanged (the regression net), t_engine_slots and t_engine_aligned rewritten on the shell, a Defect leaves every record finished, and on the host device_write_e2e gains flush and set-end on an attached device handle with no stray packet. Modules: engine.nim, cli.nim, devicewrite.nim, faults.nim; tests/unit/t_compile_rules.nim."
 
 [[slice]]
 id    = "s10"
-title = "File target preparation, per item target-prep"
+title = "Contract cleanup: Io.wake, setWake, poll, the waiting finish, the record events and stopwait's (Endpoint, Io) adapter leave"
 state = "pending"
-gate  = "tests/unit/t_engine_presize.nim"
-body  = "Per D-target-prep: waits on t-fast-drive's figures and the fork they settle (set-EOF or opt-in SetFileValidData). Whatever is chosen, the target's length after a fault, a stop and a Defect is finalEof's (the confirmed prefix), and the trace names the preparation used. Modules: engine.nim, plan.nim."
+gate  = "tests/unit/t_faultmethods.nim"
+body  = "After s9 nothing reaches them. t_manual_wait is deleted, and t_engine_slots' 'no usable wake' case with it; t_nobuf, t_faultmethods, t_cancel_real, t_overlapped and tests/support/golden_vectors.nim move to the contract. Gate: t_faultmethods on the contract alone, certify green, and a source check that poll, setWake and wake( are absent from src/windd. Modules: endpoint.nim, win32io.nim, stopwait.nim."
 
 [[slice]]
 id    = "s11"
-title = "The bus fact on the opened endpoint (EndpointInfo), for shape and trace"
+title = "Depth N: the shell at any shape, one carved arena, Mem in deferred mode so the fuzz reorders"
 state = "pending"
-gate  = "tests/unit/t_devicecap.nim"
-body  = "Today bus type reaches only the inventory rows. A file endpoint joins its volume to its disk. Lands after RFC-0008 s6c's BusType rename or adopts its name. Modules: openinfo.nim, win32device.nim."
+gate  = "tests/unit/t_engine_depth.nim"
+body  = "alignedbuf carves every slot from one aligned allocation before the first transfer (t_engine_aligned's allocation sequence and the error-alloc-failure golden follow). memendpoint.nim gains a deferred mode that completes through DeferredCompletions in an order the fuzzer picks; without it t_engine_fuzz at depth is vacuous. Gate: two or more reads in flight before the first completes; reverse-order completion is byte-exact; a failure at window f writes every window below f; a fault drains every record; a Defect leaves every record finished; t_engine_slots and t_engine_fuzz at shapes (1,1), (2,2), (8,8), the fuzz's prefix property restated per Design: failure at depth. Modules: engine.nim, alignedbuf.nim, tests/support/memendpoint.nim."
 
 [[slice]]
 id    = "s12"
-title = "Per-bus defaults: autotune.nim's table (transfer size and depth by bus) behind shapeFor, from s0 and t-fast-drive's figures"
+title = "maxDepth: the opened endpoint's depth limit beside maxTransfer"
+state = "pending"
+gate  = "tests/unit/t_open_plan.nim"
+body  = "Per D-tune: 1 for a pipe, the buffered fallback and a compressed or EFS file on either side; unbounded otherwise. Gate: t_open_plan and t_nobuf over each case. Modules: openinfo.nim, win32file.nim, nullendpoint.nim."
+
+[[slice]]
+id    = "s13"
+title = "shape.nim (tune and shapeFor, the 256 MiB budget, default transfer 1 MiB and depth 2) and the --queue-depth=N switch"
+state = "pending"
+gate  = "tests/unit/t_shape.nim"
+body  = "Pure, per D-tune and Design: memory and shape. Gate: t_shape (tune's defaults and the user's choices; maxDepth clamps; the budget reduces depth before failing and reports the reduction; one slot that does not fit is the allocation failure it is today; a staged slot is two windows and a unit) and both t_operands (range, zero, beside --transfer-size). Modules: shape.nim (new, pure; rules.list rows), operands.nim, help.nim (and tests/golden/help.txt)."
+
+[[slice]]
+id    = "s14"
+title = "Depth wiring: both call sites run tune before plan and shapeFor after, so windd.exe copies at depth 2 by default; the trace carries the values"
+state = "pending"
+gate  = "tests/e2e/t_copy_depth.nim"
+body  = "The property becomes reachable through windd.exe with default operands here. Gate: t_copy_depth runs the golden vectors at --queue-depth 1, 2 and 8 and asserts the trace's depth fields, and asserts depth 2 at default operands (the container's red for 'default depth 1'); t_golden_trace's values; on the bench host compare.ps1 passes the same-shape cells at depth 2 and 8 and default-target on disk:0 to null. Modules: cli.nim, devicewrite.nim, trace.nim."
+
+[[slice]]
+id    = "s15"
+title = "Endings at depth, reported: windows written beyond bytesOut, a reduced depth, drained errors"
+state = "pending"
+gate  = "tests/e2e/t_summary.nim"
+body  = "Outcome gains the bytes written beyond bytesOut and a bounded list of drained errors; cli renders a notice beside the buffered notices (the three-line summary is unchanged) and traces each drained error; a depth the budget or maxDepth reduced is a notice. A notrunc file target that grew is cut to max(its old length, dstOff + bytesOut). Gate: t_summary with a fault at window k at depth 2 on a notrunc device-like target and on a growing notrunc file; t_summary_render. Modules: outcome.nim, summary.nim, cli.nim."
+
+[[slice]]
+id    = "s16"
+title = "The bus fact on the opened endpoint (EndpointInfo), pure, with its trace field"
+state = "pending"
+gate  = "tests/unit/t_devicecap.nim"
+body  = "Today bus type reaches only the inventory rows. A disk endpoint carries its bus; the open trace line names it. Lands after RFC-0008 s6c's BusType rename or adopts its name. Modules: openinfo.nim, win32device.nim, trace.nim."
+
+[[slice]]
+id    = "s17"
+title = "The file endpoint's bus: join a file's volume to its disk"
+state = "pending"
+gate  = "tests/host/device_e2e.ps1"
+body  = "Host-only: the container cannot see a disk. A file on a single-disk volume takes that disk's bus; a spanned, network or virtual volume is unknown and tune takes the default. Modules: win32file.nim, sysfacts.nim."
+
+[[slice]]
+id    = "s18"
+title = "Per-bus defaults: autotune.nim's table (transfer size and depth by bus) behind tune, from s0's figures"
 state = "pending"
 gate  = "tests/unit/t_autotune.nim"
-body  = "Pure table, consulted only when the user gave neither --transfer-size nor --queue-depth. The NVMe and USB rows come from s0; the SATA rows wait on t-fast-drive. Done when compare.ps1 at default operands passes per default-target on each measured bus class. Modules: autotune.nim (new, pure), shape.nim."
+body  = "Pure table, consulted only when the user gave neither --transfer-size nor --queue-depth; a mixed pair takes the slower side's row, an unknown bus the default. The NVMe and USB rows come from s0; the SATA rows wait on t-fast-drive. Gate: t_autotune (rows, mixed pairs, unknown) and t_shape with a row that differs from the default, so 'table ignored' turns a container gate red; done when compare.ps1 at default operands passes per default-target on each measured bus class. Modules: autotune.nim (new, pure; rules.list rows), shape.nim."
+
+[[slice]]
+id    = "s19"
+title = "File target preparation, per D-target-prep"
+state = "pending"
+gate  = "tests/unit/t_engine_presize.nim"
+body  = "Blocked on t-fast-drive and the fork its figures settle (set-EOF or opt-in SetFileValidData). Whatever is chosen, the target's length after a fault, a stop and a Defect is finalEof's (the confirmed prefix), and the trace's prep field names it. Modules are fixed by the fork; likely win32file.nim, endpoint.nim, trace.nim."
 
 [[item]]
 id       = "target-prep"
@@ -215,14 +312,14 @@ id    = "target-prep.c2"
 of    = "target-prep.C"
 text  = "s0's only extending-target figure is iocp at 1M QD 8: 1,024 MB/s against 1,735 rewriting, on the system NVMe whose writes vary 2-4x between runs."
 basis = "ran"
-ev    = ["docs/rfc/0003-throughput.md#L663-L664"]
+ev    = ["docs/rfc/0003-throughput.md#L845-L846"]
 
 [[claim]]
 id    = "target-prep.c3"
 of    = "target-prep.A"
 text  = "Setting end of file first still leaves the region beyond valid data length to be zero-filled synchronously, per KB156932 as read for s0."
 basis = "read"
-ev    = ["docs/rfc/0003-throughput.md#L594-L598"]
+ev    = ["docs/rfc/0003-throughput.md#L776-L780"]
 
 [[item]]
 id       = "default-target"
@@ -266,14 +363,14 @@ id    = "default-target.c2"
 of    = "default-target.C"
 text  = "At QD 1 the cost target's reference is diskspd's synchronous loop, and s0's sync model ran at 0.94 of it reading NVMe at 4K and at the device's limit on the stick."
 basis = "ran"
-ev    = ["docs/rfc/0003-throughput.md#L585-L587", "docs/rfc/0003-throughput.md#L633"]
+ev    = ["docs/rfc/0003-throughput.md#L767-L769", "docs/rfc/0003-throughput.md#L815"]
 
 [[claim]]
 id    = "default-target.c3"
 of    = "default-target.A"
 text  = "On the NVMe copy, depth 2 ran at 1,708 MB/s against 509 for the synchronous loop and 348 for today's windd."
 basis = "ran"
-ev    = ["docs/rfc/0003-throughput.md#L657"]
+ev    = ["docs/rfc/0003-throughput.md#L839"]
 
 [[item]]
 id       = "io-model"
@@ -336,170 +433,238 @@ title = "Fixed numbers per device class (for example, saturate USB 3 at 400 MB/s
 cost  = "Device-dependent; passes or fails on hardware rather than on the code."
 +++
 
-# RFC-0003 — Throughput: overlapped I/O pipeline and block-size selection
+# RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth
 
-**Depends on:** RFC-0001 (engine contract and E2E vectors)
+**Depends on:** RFC-0001 (engine contract and E2E vectors) and RFC-0007 (the
+typed positions and compile rules the pipeline's commands keep).
 
 ## Summary
 
 RFC-0001's engine runs depth 1: the source idles while each buffer is
 written and the target idles while each buffer is read. This RFC keeps
 RFC-0001's schedule (`transfers(plan)`, the windows, the merges) and replaces
-the executor: a pure ring decides what to issue, one thread issues it and
+the executor: a pure pipeline decides what to issue, one thread issues it and
 reaps completions from an I/O completion port (D-io-model), and a copy keeps
 several reads and writes in flight. The Endpoint interface changes with it:
-endpoints still issue, but a completion queue, not a per-record event, tells
-the executor what finished (D-completions). There is one executor; depth is
-its parameter (D-one-executor).
+endpoints still issue and settle, but a completion queue, not a per-record
+event, tells the executor what finished (D-completions, D-settle). There is
+one executor; depth is its parameter (D-one-executor, D-depth-one).
 
 ## Load-bearing property
 
 **`windd.exe` copying device to null, device to file, and file to an
 opted-in raw device reaches at least 95% of diskspd's sequential throughput
-at the transfer size and per-side queue depth its trace reports (the
-protocol below), and stays byte-exact against every RFC-0001 E2E vector.**
-What it owes at its default operands is item `default-target`; which file
-targets the gate covers before `target-prep` is decided is that item's
-answer.
+at the transfer size and per-side queue depth its trace reports, and at its
+default operands 95% of diskspd's best cell on that device (the protocol
+below), and stays byte-exact against every RFC-0001 E2E vector.** Extending
+file targets join the gate when `target-prep`'s follow-up fork is decided
+(D-target-prep).
 
 Done is an end-to-end run, not a passing suite: see Definition of done.
 
 ## Design
 
-### The executor contract (D-completions)
+### The executor contract (D-completions, D-settle, D-records, D-drain, D-wake)
 
 ```nim
 type
-  Completions* = ref object of RootObj      # the port (Windows), a FIFO (tests)
-  Completion* = object
-    io*: Io
-    res*: IoResult
-method attach*(e: Endpoint; q: Completions): VoidResult {.base.}  # before the first start; idempotent
-method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base.}    # stDone: result is in io now
+  Completions* = ref object of RootObj      # the port (Windows), fakes (tests)
+method newIo*(e: Endpoint; q: Completions): Result[Io, WinddError] {.base.}
+  ## at copy start, after every probe; the first call on a handle attaches it
+method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base.}
+  ## stDone: complete now, call finish; stPending: q will return it from reap
+method finish*(e: Endpoint; io: Io): IoResult {.base.}
+  ## never waits; the one settle and decorate point, after stDone or a reap
 method cancel*(e: Endpoint; io: Io) {.base.}
-method reap*(q: Completions; into: var openArray[Completion];
-             stop: StopSignal): Answer[int] {.base.}             # >= 1 completion, or the stop
-method post*(q: Completions; io: Io; res: IoResult) {.base.}     # decorators, fakes
-proc close*(q: Completions)                                      # drains every pending record
+method reap*(q: Completions; into: var openArray[Io]): int {.base.}
+  ## blocks until a record completes or a wake; settles the whole batch;
+  ## 0 means woken with nothing (check the stop)
+method post*(q: Completions; io: Io) {.base.}   # its result already set
+method drain*(q: Completions) {.base.}          # per copy: reap to outstanding 0
+method close*(q: Completions) {.base.}          # once, at the composition root
 ```
 
-`Io.wake`, `poll` and the blocking `finish` leave the interface. `stDone`
-covers every completion the executor learns of at issue: Mem and Null, an
-issue-time error, and a skip-on-success inline completion. A pending start
-may reach the kernel as late as the next `reap`, which is the rule that lets
-a submission-ring backend (io_uring, IoRing) implement the same contract.
-`awaitOrStop` stays for probes and ioctls, which are not ring I/O.
+`Io.wake`, `setWake`, `poll` and the waiting `finish` leave the interface
+(s10). `stDone` covers every completion the executor learns of at issue:
+Mem and Null, an issue-time error, and a skip-on-success inline completion.
+A pending start may reach the kernel as late as the next `reap`, which lets a
+submission-ring backend (io_uring, IoRing) implement the same contract;
+`DeferredCompletions` in tests/support is that backend's stand-in, so the
+contract is exercised by two arms before it freezes (s9). `awaitOrStop` stays
+for probes and ioctls, which are not pipeline I/O.
 
-### The ring (pure, `ring.nim`)
+### The pipeline (pure, `pipeline.nim`)
 
-The ring owns no I/O: `initRing(plan, shape)`, `next()` yields the next
-command (read, merge read, compose, write, retire, cancel), `done(slot, kind,
-res)` feeds a result, `stop()` latches, `outcome()` reports. The executor is
-a shell of a few dozen lines: perform commands until `next` has none, `reap`,
-feed `done`, checking the stop between commands (an all-inline stream, such
-as a cached file to null, never reaches a `reap`), all inside one
-`try/finally` that calls `close`.
+The pipeline owns no I/O.
 
-A slot moves free → reading → filled → writing → written → free. *reading*
-is a join: the window read plus, on the first and last windows of a merged
-plan, the merge reads of the target's kept sectors, then a compose. A
-written slot waits for its predecessors before it retires, because the taps
-run in plan order (D-taps): *filled* fires in source order once a slot's
-read is complete and every earlier slot's has fired; *confirmed* fires in
-plan order after the write; the slot is free after both. Progress and the
-Observer bind to *confirmed*.
+```nim
+type
+  Rec* = distinct int32                      # a record's dense id; the shell
+                                             # keeps it on the Io (user_data)
+  Shape* = object
+    readDepth*, writeDepth*: int
+  CmdKind* = enum
+    cRead, cMergeRead, cCompose, cWrite, cCancel, cFilled, cConfirmed
+  Cmd* = object
+    kind*: CmdKind
+    rec*: Rec
+    t*: Transfer                             # Pos[rSrc] / Pos[rDst], RFC-0007
+func initPipeline*(p: CopyPlan; s: Shape): Pipeline
+func records*(s: Shape): int
+func next*(x: var Pipeline): Opt[Cmd]
+func done*(x: var Pipeline; rec: Rec; res: IoResult)
+func stop*(x: var Pipeline; close: bool)
+func inFlight*(x: Pipeline): int
+func outcome*(x: Pipeline): Outcome
+```
 
-**Invariants** (each a `t_ring` property):
+The short-read, short-write and target-shorter checks live in `done`, so the
+first-error-in-plan-order rule has one home. Taps are commands carrying a
+resolved view, so the shell runs them without knowing slots.
+
+A slot moves free → reading → filled → writing → written → free, and on an
+ending a reading slot may be cancelled (dropped). *reading* is a join: the
+window read plus, on the first and last windows of a merged plan, the merge
+reads of the target's kept sectors, then a compose. *filled* fires in source
+order once a slot's read is complete and every earlier slot's has fired;
+*confirmed* fires in plan order after the write; the slot is free after both
+(D-taps). Progress and the Observer bind to *confirmed*.
+
+**The shell** (`engine.nim`) owns: the carved arena (one aligned allocation,
+`alignedbuf.carve`), the records and their failure exits, the stop check at
+the top of each turn, the truncate, one arm per command kind, the single
+feed line `pipeline.done(io.rec, e.finish(io))` for both arrival points, the
+final set-end, and the backstop `finally`. Its length is whatever those take;
+the decisions live in the pipeline.
+
+**Invariants** (each a `t_pipeline` property):
 
 - Target windows are pairwise disjoint and kept sectors occur only in the
   first and last windows, so a merge read conflicts with no other window's
   write: there is no cross-window barrier, only the join inside one slot.
 - Writes are issued in plan order, and write *k* only after reads 0..*k*
-  completed. That is what makes an admitted same-file `notrunc` copy with
-  the target behind the source safe at any depth: write *k* lands below
-  every source byte not yet read.
-- In flight never exceeds the shape's per-side depth.
-- Every issued record is reaped before `close` returns.
+  completed. That makes an admitted same-file `notrunc` copy with the target
+  behind the source safe at any depth: write *k* lands below every source
+  byte not yet completed.
+- In flight per side never exceeds the shape; merge reads count against the
+  target's depth.
+- Liveness: until the end, `next` yields a command or `inFlight > 0`, so the
+  shell never reaps with nothing outstanding.
+- Every shape's error, `bytesIn`, `bytesOut` and target bytes equal the
+  serial reference model's (D-depth-one, D-error-ending).
+- Every issued record is reaped before `drain` returns.
 
-`Shape(readDepth: 1, writeDepth: 1)` emits exactly today's command sequence.
+### The Windows completion port (D-port-lifetime, D-records)
 
-### The Windows completion port (D-port-lifetime)
+One port per process, created at the composition root (`cli`) for the copy
+commands only, and closed after the last endpoint. The first `newIo` on a
+handle associates it, sets `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS |
+FILE_SKIP_SET_EVENT_ON_HANDLE`, and records which mode took; the trace's
+open line names the mode. A handle where the flags failed runs
+always-dequeue: its inline successes are reaped, never settled at issue.
+Attaching the same handle again is a no-op, which RFC-0004's verify pass and
+a second `copy` on one endpoint rely on.
 
-One port per process, created at the composition root (`cli`) before any
-endpoint and closed after the last. `attach` runs in the executor after every
-probe: it associates the handle, sets `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS |
-FILE_SKIP_SET_EVENT_ON_HANDLE`, and records per handle which mode took. A
-handle where the flags failed runs always-dequeue: its inline successes are
-reaped, never settled at issue. Attaching the same handle again is a no-op,
-which is what RFC-0004's verify pass and the second `copy` on one endpoint
-rely on.
+**Settle by severity.** A non-pending FALSE return is not always free of a
+packet: the I/O manager queues a completion whose status is a warning
+(`NT_WARNING`: `STATUS_BUFFER_OVERFLOW`, `STATUS_VERIFY_REQUIRED`,
+`STATUS_MEDIA_CHANGED` and kin, the statuses removable media raise) and
+suppresses one only for an error. So `start` decides stDone or stPending from
+the severity in `ov.Internal` and the handle's mode, and a record is never
+re-armed while a packet for it may be queued. s3's gate pins this with a
+message-mode pipe read returning `ERROR_MORE_DATA` in both modes.
 
-A dequeued entry is looked up in the executor's record table; an OVERLAPPED
-the table does not hold is a Defect. Each entry is settled through
-`GetOverlappedResult(bWait=FALSE)`, so a status reaches the error vectors
-through the same mapping as today. Every overlapped call on an attached
-handle that is not ring I/O (devquery's ioctls and its settle, the open
-probe, the pin re-reads) goes through one win32io helper that sets the low
-bit of `hEvent` and waits on its own event, so it posts no packet; nothing
-waits on the file object after attach. The synchronous calls a device write
-makes afterwards (`FlushFileBuffers`, `SetEndOfFile`) are proven on an
-attached handle by a host vector (s7).
+**Demux.** The Win32 Completions owns the record table: a dequeued entry with
+the kernel key is looked up, an OVERLAPPED the table does not hold is a
+Defect (raised after a drain reaches 0, D-drain), and the record is settled
+through `GetOverlappedResult(bWait=FALSE)`, so a status reaches the error
+vectors through the same mapping as today. A posted record (its own key) and
+a wake (a third key) are never passed to `GetOverlappedResult`.
 
-### Stop and drain (D-stop-wake)
+**Foreign calls.** Every overlapped call on an attached handle that is not
+pipeline I/O (devquery's ioctls and settle, the open probe, the pin re-reads)
+goes through one win32io helper that sets the low bit of `hEvent` and waits
+on its own event, so it posts no packet. Attaching yields a distinct handle
+type that `win32handle.settled` (a file-object wait whose cancel is
+`CancelIoEx(h, nil)`, which would abort pipeline writes) does not accept. The
+synchronous calls made afterwards (`FlushFileBuffers`, `SetEndOfFile`, the
+final EOF) are proven on attached handles in the container (s7) and on a
+device on the host (s9).
 
-The interrupt handler, holding the Region lock it already takes, signals the
-stop event and posts a reserved-key packet to the registered port; `reap`
-returns the stop on that key. A Completions object registers its port with
-the Region at creation and unregisters it at close under the same lock.
+### Stop and drain (D-stop-wake, D-wake, D-drain, D-close-event)
 
-On any ending (the plan ran out, an error, a stop, a Defect unwinding) the
-ring issues nothing more, the executor cancels every pending read
-(`CancelIoEx` per record), and `close` reaps until nothing is outstanding.
-`close` never dequeues with nothing outstanding, so a stream that completed
-everything inline cannot hang there. Writes are never cancelled, as today;
-the stop latency is the in-flight write bytes over the device's write rate:
-2 MiB at the default shape, at most the 256 MiB ring budget on a user-chosen
-shape (about 25 s on the measured 10 MB/s stick).
+The interrupt handler, on every round of its cancel loop and inside the
+Region lock, calls the registered waker, which posts a wake packet to the
+port; `reap` returns 0 on it, and the shell reads the stop from the
+StopSignal at the top of its next turn. A wake is never outstanding and a
+stale one is harmless.
+
+Endings:
+
+- **The plan ran out:** the pipeline issues nothing more and the shell feeds
+  completions until `inFlight` is 0.
+- **A failure at window *f*:** reads above *f* are cancelled, reads below *f*
+  complete and their writes issue in order (D-error-ending).
+- **A stop:** every pending read is cancelled (`CancelIoEx` per record);
+  writes are not, except on a console close, which cancels them too
+  (D-close-event). Filled but unwritten buffers are dropped.
+- **A Defect unwinding:** the `finally` cancels every pending read record and
+  calls `drain`.
+
+In every case `drain` returns only when nothing is outstanding and never
+dequeues with nothing outstanding, so a stream that completed everything
+inline cannot hang there. Without a close, the stop latency is the in-flight
+write bytes over the device's write rate: 2 MiB at the default shape, at most
+`writeDepth` windows on a user-chosen shape.
 
 ### Failure at depth
 
 - The error reported is the first in plan order. Later completions are
-  drained, and their errors are traced, not reported.
-- `bytesIn` is the contiguous completed-read prefix and `bytesOut` the
-  contiguous confirmed-write prefix (`bytesIn >= bytesOut`). Both are
-  deterministic under any completion order.
-- A resizable target is cut to `finalEof` of `bytesOut`, as today.
+  drained; their errors are traced and listed (s15), not reported.
+- `bytesIn` is the contiguous completed-read prefix up to the first failing
+  window, and `bytesOut` the contiguous confirmed-write prefix (`bytesIn >=
+  bytesOut`). Both equal the serial model's under any completion order.
+- A resizable target is cut to `finalEof` of `bytesOut`, as today. A
+  `notrunc` file target that grew is cut to max(its old length, `dstOff +
+  bytesOut`), so no zero-filled gap a failed write left can survive.
 - A device or `notrunc` target may hold up to `writeDepth - 1` written
-  windows beyond `bytesOut`, never a hole below it. The summary says so when
-  it happens. RFC-0005, which needs "the target is exactly the confirmed
-  prefix", runs at write depth 1.
+  windows beyond `bytesOut`, and the failed window itself is indeterminate;
+  never a hole below `bytesOut`. A notice says so when it happens (s15).
+  RFC-0005, which needs "the target is exactly the confirmed prefix", runs
+  at write depth 1.
 - On a stop, filled but unwritten buffers are dropped, so `bytesIn >
   bytesOut` is expected.
 
-### Memory and shape
+### Memory and shape (D-tune)
 
-`shapeFor(plan, src, dst, asked)` is pure.
+`tune(asked, src, dst)` runs before `plan` and fixes the transfer size and
+per-side depth; `shapeFor(plan, depths, budget)` runs after it. Both are
+pure (`shape.nim`).
 
-- **Per-side depth:** `min(asked or the default, the endpoint's maxDepth)`.
-  A pipe, a buffered fallback, a compressed or EFS target, and a POSIX
-  synchronous endpoint are depth 1.
-- **Slots:** `readDepth + writeDepth + 1`, each one window plus, for a
-  staged plan, one stage.
-- **Budget:** depth is reduced until the ring fits 256 MiB (16 MiB x 16
-  slots). Only a single slot that does not fit is the allocation failure it
-  is today (exit 2, before any I/O).
-- **Allocation:** all slots are carved from one aligned allocation made
+- **Per-side depth:** `min(tuned, the endpoint's maxDepth)`. A pipe, the
+  buffered fallback, a compressed or EFS file on either side, and a POSIX
+  synchronous endpoint have maxDepth 1.
+- **Depth 1:** one read and one write in flight (D-depth-one).
+- **Slots:** `readDepth + writeDepth + 1`, each one window, plus for a staged
+  plan a stage of one window and one unit.
+- **Budget:** depth is reduced until the ring fits 256 MiB (at a 16 MiB
+  transfer, 16 slots, depth 7 and 8). A reduction of a depth the user asked
+  for is a notice and a trace field. Only a single slot that does not fit is
+  the allocation failure it is today (exit 2, before any I/O).
+- **Allocation:** every slot is carved from one aligned allocation made
   before the first transfer.
 - **Default:** transfer 1 MiB (today's default) and depth 2 per side, phase
-  D's best copy cell, until s12's per-bus table replaces it.
+  D's best copy cell, until s18's per-bus table replaces it; a mixed pair
+  takes the slower side's row and an unknown bus the default.
 
-### Operands and trace (D-io-size)
+### Operands, trace and progress (D-io-size)
 
 `--queue-depth=N` sits beside `--transfer-size=N`; `bs` keeps its dd meaning.
-The trace's xfer line gains each side's depth, the executor and the target
-preparation used, so every gate asserts what ran. While a copy is in flight,
-progress ticks on a `reap` timeout as well as on *confirmed*, so the meter
-does not stall between bursts.
+The trace's xfer line names each side's depth, the executor and the target
+preparation, and a closing line gives the transfer loop's elapsed time and
+byte counts (s1, at today's values; later slices change values, never the
+format). Progress ticks on *confirmed*, as today's meter ticks in the
+Observer; it does not tick while every write is stalled, as today.
 
 ### The cost-target protocol (`bench/compare.ps1`)
 
@@ -507,47 +672,64 @@ does not stall between bursts.
   same transfer size (`-b`) and depth (`-o`), `-s -Su -t1`.
 - **Copy reference:** the slower of diskspd reading the source (`-w0`) and
   writing the target (`-w100`).
+- **Default operands:** windd with no `--transfer-size` and no
+  `--queue-depth` against diskspd's best median cell over transfer 64K..16M
+  x depth 1..16 on the device (for a copy, the slower side's best). The grid
+  is cached per device in `bench/results` with the diskspd version and date;
+  `-Regrid` refreshes it.
 - **Repeats and statistic:** at least 5 interleaved repeats of each, rotated;
   the statistic is the median.
 - **Verdict:**
   - *pass* at or above 0.95;
   - *fail* below it;
-  - *inconclusive* when diskspd's own spread in that cell (max over min,
-    minus 1) exceeds 5%, as on the system disk's writes.
-- **windd's rate** is the transfer loop's own elapsed time, from the trace.
-  Lock, dismount and the final flush are outside it, as diskspd has none.
+  - *inconclusive* when diskspd's or windd's own spread in that cell (max
+    over min, minus 1) exceeds 5%. An inconclusive cell is rerun; it never
+    counts toward done.
+- **windd's rate** is the transfer loop's own elapsed time, from the trace's
+  closing line. Lock, dismount and the final flush are outside it, as
+  diskspd has none.
+- **Provenance:** compare.ps1 prints `windd --version` and refuses a
+  `-dirty` exe, so every verdict names a sha.
 - **Gated cells:**
   - `disk:N` to null;
-  - `disk:N` to a file being rewritten;
+  - `disk:N` to a file being rewritten, on a non-system disk;
   - a file to an opted-in raw USB or SD disk;
-  - a new, extending file target, once `target-prep` is decided.
+  - a new, extending file target, once D-target-prep's follow-up fork is
+    decided.
 - **Outside the gate:** writes to the system disk, `oflag=sync` (its
   reference would be `-Sh`), the buffered fallback, staged (unaligned
-  skip/seek) plans and compressed or EFS targets. These are traced, not
+  skip/seek) plans and compressed or EFS files. These are traced, not
   gated.
 
 s0's own prototype read 0.85 of diskspd at 1M QD 4 and 0.82-1.07 across
-phase B on the system disk. The inconclusive band exists for that disk's
-noise, and the gated cells are judged on t-fast-drive's drive.
+phase B on the system disk; the windd-spread rule makes such a run
+inconclusive rather than a fail.
 
 ### Other RFCs
 
 - **RFC-0001:** its line that RFC-0003 "waits with `waitAny` on their `wake`
   handles" is superseded by D-completions. Its fuzz property "the target is
-  exactly the confirmed prefix" holds as stated for resizable targets and
-  at write depth 1.
-- **RFC-0004:** chooses *filled* or *confirmed* for its hash (D-taps). Its
-  verify pass reuses the attached handle (D-port-lifetime).
-- **RFC-0005:** runs the same executor at depth 1 (amended in 0005).
+  exactly the confirmed prefix" holds as stated for resizable targets and at
+  write depth 1. Its rule that a decorator returns `inner.newIo()` becomes
+  `inner.newIo(q)`.
+- **RFC-0004:** chooses *filled* or *confirmed* for its hash (D-taps); the
+  Observer it cites becomes the confirmed tap of `Taps`. Its verify pass
+  reuses the attached handle (D-port-lifetime) and runs under a quiet shield
+  without seeing a stop (D-wake).
+- **RFC-0005:** runs the same executor at depth 1 per side (amended in
+  0005). Continuing past a read error is its own pipeline policy, which 0005
+  adds to `done`'s error latch without reshaping the pipeline.
 - **RFC-0006:** a pipe cannot be attached and has no offsets, so it is a
-  depth-1, always-`stDone` endpoint on this executor. `conv=sparse` skips
+  maxDepth-1, always-`stDone` endpoint on this executor. `conv=sparse` skips
   target preparation.
+- **RFC-0007:** pipeline commands carry `Pos[rSrc]` and `Pos[rDst]`, and
+  t_compile_rules' engine anchors move to the shell and pipeline.nim (s9).
 - **RFC-0008:** `Completions` is a platform facade
-  (`platform/completions`). The port stays in the Windows adapter and the
-  ring and the executor shell stay core. 0008's s2 wait facade
-  (`Waitable`, `waitAny`) should be validated against this contract, not
-  against the event executor this RFC retires, so 0003's s2-s6 land before
-  0008's s2. 0008 s6c's `BusType` rename precedes s11.
+  (`platform/completions`); the port stays in the Windows adapter, and the
+  pipeline, the shell and stop.nim's opaque waker stay core. 0008's s2 wait
+  facade (`Waitable`, `waitAny`) should be validated against this contract,
+  not against the event executor this RFC retires, so 0003's s3-s10 land
+  before 0008's s2. 0008 s6c's `BusType` rename precedes s16.
 
 ## Method
 
@@ -673,24 +855,45 @@ overlapped model, and the three overlapped models tie at copy block sizes.
 
 ## Definition of done
 
-The container-built `windd.exe`, elevated on the bench host with default
-operands:
+Everything below runs on one sha: the container-built `windd.exe`, elevated
+on the bench host, with compare.ps1 naming that sha.
 
-- `disk:N` to null, `disk:N` to a rewritten file, and a file to an opted-in
-  raw stick each pass compare.ps1 at the traced shape, and at default
-  operands as `default-target` decides;
-- a new file target passes as `target-prep` decides;
-- `tools/certify.ps1` is green at the same sha.
+**Done now** (the hardware at hand: the system NVMe and a USB stick):
+
+- `disk:0` to null passes compare.ps1 at the traced shape (depth 1, 2 and 8)
+  and at default operands per `default-target`. This is the one cell
+  available today where depth changes the figure.
+- The USB stick: a file to the opted-in raw stick, and the stick to null,
+  pass at the traced shape and at default operands. They pass at any depth
+  (one command at a time), so they guard against regression only.
+- `tools/certify.ps1`, `tests/host/device_e2e.ps1` and
+  `tests/host/device_write_e2e.ps1` are green at the same sha.
+
+**Done on t-fast-drive** (a fast non-system drive):
+
+- `disk:N` to a rewritten file on that drive passes at the traced shape and
+  at default operands.
+- s18's SATA rows, and s19 per the fork its figures settle; a new file target
+  then passes as that fork decides.
+
+The RFC reaches `implemented` only when both lists are green.
 
 Each mutation below must turn a named gate red:
 
 | Mutation | Gate that fails |
 |---|---|
-| default depth 1 | compare.ps1 at default operands (per `default-target`) |
-| writes issued in completion order | t_ring |
-| write *k* issued before read *k* completes | t_ring (same-file oracle) |
-| `close` returns with a record outstanding | t_completions, t_engine_depth |
-| attach at open instead of in the executor | t_ioctl_call, device_write_e2e |
-| foreign ioctl without the `hEvent` tag | t_port, t_ioctl_call |
-| target preparation skipped | t_engine_presize, compare.ps1 extending cell |
-| autotune table ignored | t_autotune, compare.ps1 per bus |
+| default depth 1 | t_copy_depth (trace at default operands); compare.ps1 default-target |
+| writes issued in completion order | t_pipeline |
+| write *k* issued before read *k* completes | t_pipeline (same-file oracle) |
+| every pending read cancelled on a failure | t_pipeline (serial model), t_engine_depth |
+| an ending drained by the backstop, not the pipeline | t_pipeline (bytesOut), t_engine_depth |
+| `drain` returns with a record outstanding | t_completions, t_engine_depth |
+| a warning-status FALSE return settled at issue | t_port, t_overlapped |
+| `newIo` before the probes (attach at open) | t_ioctl_call (attached-port case), device_write_e2e |
+| foreign ioctl without the `hEvent` tag | t_ioctl_call (attached-port case) |
+| a file-object wait on an attached handle | compile error (s7's handle type) |
+| the waker not called from `TestStop.trigger` | t_port, t_completions |
+| a stop read from the wake packet, not the signal | t_port (quiet shield) |
+| decorator faults bypassed on reaped records | t_faultmethods, t_errors |
+| autotune table ignored | t_autotune, t_shape (a row unlike the default) |
+| target preparation skipped (after t-fast-drive) | t_engine_presize, compare.ps1 extending cell |

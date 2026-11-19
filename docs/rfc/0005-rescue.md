@@ -90,7 +90,7 @@ and refined.
 which every readable sector is correct and every unreadable sector is
 zero-filled, plus a map that records exactly which ranges are bad.**
 
-A rescue runs RFC-0003's executor at queue depth 1 (one executor; depth is
+A rescue runs RFC-0003's executor at queue depth 1 per side (one executor; depth is
 its parameter, RFC-0003 D-one-executor): overlapping
 reads on failing media multiply the retries the drive firmware performs.
 

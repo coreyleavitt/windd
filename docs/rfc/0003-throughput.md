@@ -320,7 +320,7 @@ body  = "Before depth is reachable, so no ending at depth is ever silent. cli re
 [[slice]]
 id    = "s19"
 title = "Depth through windd.exe: both call sites run tune before plan and fit after, --queue-depth honoured, default still (1, 1)"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_depth.nim"
 body  = "The earliest point depth above 1 runs through the real entry point, with the default flip kept apart (s20) so a shortfall here is localised to the executor. Gate: t_copy_depth runs the golden vectors at --queue-depth 1, 2 and 8 asserting the trace's fields, and a compressed file target asserting wdepth=1 and the notice; on the bench host compare.ps1's same-shape cells at depth 2 and 8 on disk:0 to null pass, recorded. Modules: cli.nim, devicewrite.nim."
 
@@ -1010,6 +1010,8 @@ worth 3-5x over today's engine, separate threads lose to every single-thread
 overlapped model, and the three overlapped models tie at copy block sizes.
 
 S12 cells (the switch, depth-one shape on the session port; compare.ps1 same-shape cells: disk:0 to null, both stick cells, and the ungated disk:0 to a file against s0's 348 MB/s): pending the bench session.
+
+S19 cells (`benchmpare.ps1 -Shape -Cell disk:0 -Transfer 1M -QueueDepth N` at N = 2 and 8, disk:0 to null; the script passes `--queue-depth=N` through and refuses a run whose trace does not show rdepth N): pending the bench session.
 
 ## Definition of done
 

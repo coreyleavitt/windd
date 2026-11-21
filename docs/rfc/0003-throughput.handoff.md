@@ -14,7 +14,7 @@
   D-error-ending, D-tune, D-close-event.
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
-- Slices: s1, s3-s11 done (gated, pushed up to s10 at a74fb9d, whose host cancel-latency measurement is pending the bench session; s11 committed locally, awaiting the control loop's gate); s2 code landed (2bcdd3f), live run pending; s12-s25 remaining.
+- Slices: s1, s3-s11 done (gated, pushed; s11 at 415dec7; s10's host cancel-latency measurement pending the bench session); s2 code landed (2bcdd3f), live run pending; s12-s25 remaining.
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
     per-bus table and target preparation.
@@ -98,7 +98,7 @@ must run its blocking pipe read inside the cancellable region.
 ## Grind method
 
 - One slice at a time: a sonnet agent in the live checkout, which commits on main and does not push. Fable only for research or very hard slices.
-- After each commit the control loop runs `dev.ps1 test tests` from a worktree at that sha, then pushes and runs `quipu warm --push`.
+- After each commit the control loop runs `dev.ps1 test tests` and then `dev.ps1 rules` (the full sweep, as tools/certify.ps1 does) from a worktree at that sha, then pushes. The sweep was skipped for s6-s10 and a win32io raises-removed failure slipped in (fixed at 415dec7: the Win32Completions overrides carry their own `raises: []`). Then it and runs `quipu warm --push`.
 - Host measurements (s2's grid and red baseline, s10's cancel latency, s12/s19/s20's compare cells) need an elevated shell (UAC) and the USB stick, on a quiet host with no container build running; they are batched into a bench session with Corey present. s2 stays pending until its live run is recorded.
 
 ## Facts for later slices

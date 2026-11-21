@@ -4,7 +4,7 @@
 ## human_space_before_unit | human_SI | human_B), not read back from windd.
 
 import std/[options, strutils, times, unittest]
-import windd/[operands, outcome, summary]
+import windd/[errors, operands, outcome, stopkind, summary]
 
 proc outcome(n: int64): Outcome =
   Outcome(bytesIn: n, bytesOut: n)
@@ -92,3 +92,58 @@ suite "status":
   test "progress ends in the same summary as the default":
     check render(outcome(1553), 512, 512, secs(2), some(stProgress)) ==
           render(outcome(1553), 512, 512, secs(2), none(Status))
+
+suite "endingNotices (RFC-0003 s18)":
+  proc write87(at: int64; role = rDst): WinddError =
+    WinddError(op: opWrite, role: role, at: at,
+               cause: win32Cause(Win32Code(87), "The parameter is incorrect."))
+
+  const pastTwo = "windd: 2 windows past the reported output may have been written to the target; " &
+                  "their content is indeterminate\n"
+  const pastOne = "windd: 1 window past the reported output may have been written to the target; " &
+                  "its content is indeterminate\n"
+
+  test "a clean ending says nothing":
+    check endingNotices(Outcome(bytesIn: 8, bytesOut: 8), skNone, true, "a", "b") == ""
+
+  test "windows past the output on an indeterminate target: counted, content indeterminate":
+    let o = Outcome(bytesIn: 8, bytesOut: 4, beyond: 2, ending: failedEnd(write87(4)))
+    check endingNotices(o, skNone, true, "a", "b") == pastTwo
+
+  test "one window is singular":
+    check endingNotices(Outcome(beyond: 1, ending: failedEnd(write87(0))), skNone, true, "a", "b") == pastOne
+
+  test "a target that is cut to the confirmed prefix has no indeterminate windows":
+    check endingNotices(Outcome(beyond: 3, ending: failedEnd(write87(0))), skNone, false, "a", "b") == ""
+
+  test "a stopped copy with windows past the output says so too":
+    check endingNotices(Outcome(beyond: 1, ending: stoppedEnd()), skInterrupt, true, "a", "b") == pastOne
+
+  test "a console close: in-flight reads and writes were cancelled":
+    check endingNotices(Outcome(ending: stoppedEnd()), skClose, true, "a", "b") ==
+      "windd: the console was closed; in-flight reads and writes were cancelled\n"
+
+  test "a Ctrl+C stop adds no close notice":
+    check endingNotices(Outcome(ending: stoppedEnd()), skInterrupt, true, "a", "b") == ""
+
+  test "a close that ended nothing early says nothing":
+    check endingNotices(Outcome(ending: Ending(kind: ekEnded)), skClose, true, "a", "b") == ""
+
+  test "drained errors: the count and the first, named by the side's spelling":
+    let o = Outcome(ending: failedEnd(write87(4)), later: @[write87(8), write87(12)])
+    let t = endingNotices(o, skNone, false, "src.bin", "dst.bin")
+    check t.startsWith("windd: 2 more errors arrived after the copy's ending was decided; the first: " &
+                       "writing target dst.bin")
+    check t.endsWith("\n")
+    check "offset 8" in t
+
+  test "one drained error is singular":
+    let o = Outcome(ending: failedEnd(write87(4)), later: @[write87(8)])
+    check endingNotices(o, skNone, false, "s", "d").startsWith(
+      "windd: 1 more error arrived after the copy's ending was decided; the first: ")
+
+  test "order: close, windows, drained":
+    let o = Outcome(beyond: 1, ending: stoppedEnd(), later: @[write87(8)])
+    let t = endingNotices(o, skClose, true, "a", "b")
+    check t.find("console was closed") < t.find("past the reported output")
+    check t.find("past the reported output") < t.find("more error")

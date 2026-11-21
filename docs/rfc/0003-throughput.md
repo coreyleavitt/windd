@@ -313,7 +313,7 @@ body  = "alignedbuf carves every slot and stage from one aligned allocation. mem
 [[slice]]
 id    = "s18"
 title = "Endings at depth, reported: windows beyond bytesOut, a reduced depth or ring, drained errors, a close"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_summary.nim"
 body  = "Before depth is reachable, so no ending at depth is ever silent. cli renders notices beside the buffered notices (the three-line summary unchanged) and a trace line per drained error. Gate: t_summary with a fault at window k at depth 2 on a device-like and a growing notrunc target; t_summary_render; t_errors' stderr goldens for every .midfail. vector. Modules: summary.nim, cli.nim, trace.nim."
 

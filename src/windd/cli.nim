@@ -177,7 +177,12 @@ proc observer(r: ptr Running; a: CopyOperands): Observer =
     r.seen += payload.len
     emit(sErr, r.prog.tick(r.seen, getMonoTime() - r.started, r.width))
 
+proc traceDrained(tr: Tracer; outcome: Outcome) =
+  ## One `drained` line per error that arrived after the ending was decided, after `done`.
+  for e in outcome.later: tr.emit TraceEvent(kind: teDrained, drainedErr: e)
+
 proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError]; deviceTarget: bool;
+                indeterminate: bool; stop: StopSignal;
                 notices: string; r: Running): int =
   ## The copy's error, the exit code and the statistics. The flush's error was
   ## already printed by whoever flushed. Interrupted: the engine has already
@@ -192,6 +197,8 @@ proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
   of ekEnded, ekStopped: discard
   let code = exitCode(copyClass(outcome.ending, flushErr))
   if a.status != some(stNone): emit(sErr, notices)
+  # Safety notices are not informational: they print under every status=, as the error does.
+  emit(sErr, endingNotices(outcome, stop.kind, indeterminate, a.src, a.dst))
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - r.started, a.status))
   code
 
@@ -236,6 +243,7 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,
                      doneNs: (getMonoTime() - r.started).inNanoseconds,
                      srcMode: src.mode, dstMode: dst.mode)
+  traceDrained(tr, outcome)
   phase = phAfterCopy
   emit(sErr, r.prog.finish())
 
@@ -250,7 +258,7 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
       flushErr = some(fl.error)
     else:
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
-  reportCopy(a, outcome, flushErr, false, notices, r)
+  reportCopy(a, outcome, flushErr, false, a.eof == eofKeep and dst.facts.kind == ekFile, stop, notices, r)
 
 # ---- a disk or volume target (RFC-0002 s9c, s13a) -----------------------------
 
@@ -347,7 +355,8 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   if f.flush.isSome: complain(f.flush.get, a.dst)
   if f.updateFailed.isSome:      # a fault, like the flush error: under every status=
     say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.diskNumber, f))
-  reportCopy(a, f.outcome, f.flush, true, bufferedNotice(src.facts), r)
+  traceDrained(tr, f.outcome)
+  reportCopy(a, f.outcome, f.flush, true, true, stop, bufferedNotice(src.facts), r)
 
 proc runCopy(a: CopyOperands; phase: var Phase): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once

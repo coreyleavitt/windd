@@ -194,6 +194,17 @@ suite "the other events":
     check r.event == "holders"
     check r.keys == @["vol", "found", "uninspectable", "stalled", "visited", "named", "outoftime"]
     check r.get("found") == "2"
+  test "the drained line (s18): an error that arrived after the ending was decided":
+    let e = WinddError(op: opWrite, role: rDst, at: 131072,
+                       cause: win32Cause(Win32Code(87), "The parameter is incorrect."))
+    let line = render(TraceEvent(kind: teDrained, drainedErr: e))
+    check line == "drained op=write role=dst at=131072 why=" & traceValue($e.cause)
+    let r = parseTraceLine(line)
+    check r.event == "drained"
+    check r.keys == @["op", "role", "at", "why"]
+    check r.get("op") == "write"
+    check r.get("at") == "131072"
+    check r.get("why") == $e.cause
   test "the system line: the facts in a fixed key order, parsed by the one reader":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),
                         pagefiles: some(@["\\Device\\HarddiskVolume3"]), dump: some(none(string)))

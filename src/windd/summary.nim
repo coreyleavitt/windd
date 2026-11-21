@@ -10,7 +10,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, times]
-import operands, outcome
+import errors, operands, outcome, stopkind
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -149,3 +149,29 @@ func render*(o: Outcome; ibs, obs: int; elapsed: Duration; status: Option[Status
            $w.full & "+" & $w.partial & " records out\n"
   if status != some(stNoxfer):
     result.add transferLine(o.bytesOut, elapsed) & "\n"
+
+func plural(n: int; one, many: string): string =
+  $n & " " & (if n == 1: one else: many)
+
+func endingNotices*(o: Outcome; stop: StopKind; indeterminate: bool; src, dst: string): string =
+  ## The notices of an ending at depth (RFC-0003 s18), each a stderr line with its
+  ## newline, in order: a console close (it cancelled in-flight reads and
+  ## writes; a Ctrl+C is not one, and a copy that ended whole needs none), the
+  ## windows whose write was issued and not confirmed (`indeterminate`: the
+  ## target is a device or a notrunc file, which no cut to the confirmed prefix
+  ## cleans), and the errors drained after the ending was decided (the count and
+  ## the first, named as `complain` names an error). `src` and `dst` are the
+  ## spellings the user typed.
+  result = ""
+  if stop == skClose and o.ending.kind == ekStopped:
+    result.add "windd: the console was closed; in-flight reads and writes were cancelled\n"
+  if indeterminate and o.beyond > 0:
+    result.add "windd: " & plural(o.beyond, "window", "windows") &
+               " past the reported output may have been written to the target; " &
+               (if o.beyond == 1: "its" else: "their") & " content is indeterminate\n"
+  if o.later.len > 0:
+    var first = o.later[0]
+    if first.endpoint.len == 0: first.endpoint = (if first.role == rSrc: src else: dst)
+    result.add "windd: " & plural(o.later.len, "more error", "more errors") &
+               " arrived" &
+               " after the copy's ending was decided; the first: " & $first & "\n"

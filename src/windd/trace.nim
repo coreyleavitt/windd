@@ -36,7 +36,7 @@ const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trac
 
 type
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
-                       teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders
+                       teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained
 
   Prep* = enum
     ## The xfer line's `prep=`: what the target needs before the loop writes it
@@ -102,6 +102,23 @@ type
       visited*: int
       named*: int
       outOfTime*: bool
+    of teDrained:
+      ## RFC-0003 s18: an error that arrived after the copy's ending was decided
+      ## (`Outcome.later`), one line each, after `done`.
+      drainedErr*: WinddError
+
+func opWord(op: IoOp): string =
+  ## The words of an operation in a trace line; no `else`, so a new one needs its word.
+  case op
+  of opOpen: "open"
+  of opRead: "read"
+  of opWrite: "write"
+  of opSetEof: "seteof"
+  of opTruncate: "truncate"
+  of opFlush: "flush"
+  of opAlloc: "alloc"
+  of opLock: "lock"
+  of opDismount: "dismount"
 
 func devnumWord(p: Probed): string =
   ## `devnum=` of a device probe: the disk the object is, or sits on; none when
@@ -181,3 +198,7 @@ func render*(ev: TraceEvent): string =
       " uninspectable=" & $ev.uninspectable & " stalled=" & $ev.stalled &
       " visited=" & $ev.visited & " named=" & $ev.named &
       " outoftime=" & (if ev.outOfTime: "1" else: "0")
+  of teDrained:
+    # After `done`: `at` is the offset of the failed transfer (0 where none applies).
+    "drained op=" & opWord(ev.drainedErr.op) & " role=" & $ev.drainedErr.role &
+      " at=" & $ev.drainedErr.at & " why=" & traceValue($ev.drainedErr.cause)

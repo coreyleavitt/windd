@@ -99,7 +99,7 @@ must run its blocking pipe read inside the cancellable region.
 
 - One slice at a time: a sonnet agent in the live checkout, which commits on main and does not push. Fable only for research or very hard slices.
 - After each commit the control loop runs `dev.ps1 test tests` and then `dev.ps1 rules` (the full sweep, as tools/certify.ps1 does) from a worktree at that sha, then pushes. The sweep was skipped for s6-s10 and a win32io raises-removed failure slipped in (fixed at 415dec7: the Win32Completions overrides carry their own `raises: []`). Then it runs `quipu warm --push`.
-- Host measurements (s2's grid and red baseline, s10's cancel latency, s12/s19/s20's compare cells) need an elevated shell (UAC) and the USB stick, on a quiet host with no container build running; they are batched into a bench session with Corey present. s2 stays pending until its live run is recorded.
+- Host measurements (s2's grid and red baseline, s10's cancel latency, s12/s19/s20's compare cells) need an elevated shell (UAC) and the USB stick, on a quiet host with no container build running; they are batched into a bench session with Corey present. s2 stays pending until its live run is recorded. The bench session is one elevated command, `pwsh -NoProfile -File bench\session.ps1` (clean tree; it builds, confirms the stick with Corey, runs those cells, device_write_e2e and the cancel probe, and writes `bench\results\session-<stamp>\summary.md`).
 
 ## Facts for later slices
 

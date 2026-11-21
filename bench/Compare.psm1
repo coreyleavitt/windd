@@ -17,6 +17,9 @@
 #   ConvertFrom-DiskSpdXml  bytes and rate from diskspd -Rxml
 #   Test-WinddVersion     a version string naming a commit, and not -dirty
 #   Get-QuiesceWarning    what is not quiet on the host
+#   Test-WriteTargetDisk  a copy cell may write only a USB disk that is not system or boot
+#   Test-ScratchSpace     free space for a copy cell's scratch file plus headroom
+#   Get-FigureSummary     an ungated cell: median, range and ratio to a recorded baseline
 
 Set-StrictMode -Version Latest
 
@@ -152,6 +155,44 @@ function ConvertFrom-DiskSpdXml {
   [pscustomobject]@{ Bytes = [int64]$total; Seconds = $s; Mbps = $total / $s / 1e6 }
 }
 
+function Test-WriteTargetDisk {
+  # A copy cell writes to a device: only a USB disk that is neither the system
+  # nor the boot disk (windd refuses those itself; this refuses first, so a
+  # bench never reaches the write path against the wrong disk).
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][AllowEmptyString()][string] $BusType, [bool] $IsSystem, [bool] $IsBoot)
+  $reason = if ($IsSystem) { 'it is the system disk' }
+            elseif ($IsBoot) { 'it is the boot disk' }
+            elseif ($BusType -ne 'USB') { "its bus type is '$BusType', not USB" }
+            else { '' }
+  [pscustomobject]@{ Ok = (-not $reason); Reason = $reason }
+}
+
+function Test-ScratchSpace {
+  # The scratch file a copy cell makes is at most one extent; keep Headroom free after it.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][int64] $ExtentBytes, [Parameter(Mandatory)][int64] $FreeBytes, [int64] $Headroom = 2GB)
+  $need = $ExtentBytes + $Headroom
+  [pscustomobject]@{
+    Ok = ($FreeBytes -ge $need); NeedBytes = $need
+    Reason = $(if ($FreeBytes -ge $need) { '' } else { "$ExtentBytes bytes plus $Headroom headroom needs $need free, $FreeBytes is" })
+  }
+}
+
+function Get-FigureSummary {
+  # An ungated cell: windd's repeats against a recorded baseline, no verdict.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][double[]] $Windd, [Parameter(Mandatory)][double] $Baseline)
+  if ($Windd.Count -eq 0) { throw 'a figure needs at least one run' }
+  if ($Baseline -le 0) { throw "a baseline of $Baseline is not a measurement" }
+  foreach ($r in $Windd) { if ($r -le 0) { throw "a rate of $r is not a measurement" } }
+  $m = Get-Median $Windd
+  [pscustomobject]@{
+    Median = $m; Min = ($Windd | Measure-Object -Minimum).Minimum; Max = ($Windd | Measure-Object -Maximum).Maximum
+    Baseline = $Baseline; Ratio = $m / $Baseline; Repeats = $Windd.Count
+  }
+}
+
 function Test-WinddVersion {
   # `windd --version` output (or the bare version): Ok when it names a commit
   # and is not a dirty build, so every verdict names a sha.
@@ -180,4 +221,5 @@ function Get-QuiesceWarning {
 
 Export-ModuleMember -Function Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
   Get-GridCells, Select-GridCell, Select-DefaultShape, Get-Extent, ConvertFrom-WinddTrace,
-  ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning
+  ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
+  Test-ScratchSpace, Get-FigureSummary

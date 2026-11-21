@@ -144,5 +144,21 @@ Check 'quiesce: a scan and battery warn' $q.Count 2
 $q = @(Get-QuiesceWarning -SearchStatus $null -DefenderRealTime $null -DefenderScanning $null -OnAc $null)
 Check 'quiesce: unknown states warn once each' $q.Count 4
 
+# ---- the copy cells' guards and the ungated figure ----
+Check 'write target: a USB data disk is allowed' (Test-WriteTargetDisk -BusType USB -IsSystem $false -IsBoot $false).Ok True
+Check 'write target: the system disk is refused' (Test-WriteTargetDisk -BusType USB -IsSystem $true -IsBoot $false).Ok False
+Check 'write target: the boot disk is refused' (Test-WriteTargetDisk -BusType USB -IsSystem $false -IsBoot $true).Ok False
+Check 'write target: NVMe is refused' (Test-WriteTargetDisk -BusType NVMe -IsSystem $false -IsBoot $false).Ok False
+Check 'write target: a blank bus type is refused' (Test-WriteTargetDisk -BusType '' -IsSystem $false -IsBoot $false).Ok False
+Check 'scratch: room for the extent and headroom' (Test-ScratchSpace -ExtentBytes 4GB -FreeBytes 7GB).Ok True
+Check 'scratch: exactly the need fits' (Test-ScratchSpace -ExtentBytes 4GB -FreeBytes 6GB).Ok True
+Check 'scratch: one byte short is refused' (Test-ScratchSpace -ExtentBytes 4GB -FreeBytes (6GB - 1)).Ok False
+$f = Get-FigureSummary -Windd 340, 350, 360, 330, 345 -Baseline 348
+Check 'figure: median' $f.Median 345
+Check 'figure: range' "$($f.Min)-$($f.Max)" '330-360'
+Check 'figure: ratio to the baseline' (Rnd $f.Ratio) (Rnd (345 / 348))
+Check 'figure: no runs is refused' (Outcome { Get-FigureSummary -Windd @() -Baseline 348 }) threw
+Check 'figure: a zero baseline is refused' (Outcome { Get-FigureSummary -Windd 1 -Baseline 0 }) threw
+
 if ($failures -gt 0) { Write-Host "COMPARE-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'COMPARE-SELFTEST: PASS'

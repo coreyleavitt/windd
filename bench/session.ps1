@@ -1,0 +1,272 @@
+# session.ps1 - the RFC-0003 bench session as one elevated command: s2's grids
+# and red baseline, s12's same-shape cells, s19's queue-depth cells, s12's
+# device_write_e2e host gate, and s10's CancelIoEx latency. Everything measured
+# or recorded for those slices comes from one run on one sha.
+#
+#   pwsh -NoProfile -File bench\session.ps1          (from an ELEVATED shell)
+#
+# What it does, in order:
+#   preflight   elevation; a clean tree; one `dev.ps1 test bench/build_cancelprobe.nim`
+#               container build (bin\windd.exe, bin\ptyrun.exe, bin\bench\cancelprobe.exe),
+#               then Assert-WinddBuild (the exe names HEAD and is not -dirty); the
+#               stick, found as the single USB disk that is neither system nor boot,
+#               and its number and size confirmed by you before anything writes to it;
+#               the quiesce record (Windows Search, Defender, mains power).
+#   s2          compare.ps1 -Regrid disk:0; -Regrid disk:1 -Flat; -Default disk:0
+#               (the red baseline: a fail is its expected outcome, not an error)
+#   s12         -Shape: disk:0 to null; file to the stick (a write; the stick is
+#               wiped first, diskspd cannot write into a mounted volume); the
+#               stick to a file; and the ungated disk:0 to a file figure
+#   s19         -Shape -Transfer 1M -QueueDepth 2 and 8, disk:0 to null
+#   s12 gate    tests\host\device_write_e2e.ps1 (VHD fixtures; the stick is untouched)
+#   s10         the stick is re-formatted (FAT32) so there is a volume to lock,
+#               then bin\bench\cancelprobe.exe: lock and dismount, an in-flight
+#               16 MiB overlapped write, CancelIoEx, the time to the reaped
+#               completion, 7 repeats, median and max
+#
+# A step that errors is recorded and the session goes on. The stick's contents
+# are destroyed. Output: bench\results\session-<stamp>\ holds transcript.txt,
+# summary.md (every verdict and figure, with the windd --version sha) and a copy
+# of each compare run's .md and .csv. The window waits for a key at the end.
+[CmdletBinding()]
+param(
+  [int] $Repeats = 7,
+  [int] $CancelAfterMs = 200
+)
+$ErrorActionPreference = 'Stop'
+
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$windd = Join-Path $repo 'bin\windd.exe'
+$probe = Join-Path $repo 'bin\bench\cancelprobe.exe'
+
+function Stop-Session([string] $msg) {
+  [Console]::Error.WriteLine("session: $msg")
+  exit 1
+}
+
+# ---- preflight, part 1: nothing is touched yet ----
+
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+  Stop-Session 'this session reads and writes raw disks and must run from an ELEVATED shell (start pwsh as administrator, then run: pwsh -NoProfile -File bench\session.ps1)'
+}
+$dirty = (& git -C $repo status --porcelain 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { Stop-Session "cannot read the git status of ${repo}: $dirty" }
+if ($dirty) { Stop-Session "the working tree is not clean; commit or stash first, so the build and every verdict name one sha:`n$dirty" }
+
+Import-Module (Join-Path $PSScriptRoot 'Compare.psm1') -Force
+Import-Module (Join-Path $repo 'tests\host\WinddBuild.psm1') -Force
+
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$sessionDir = Join-Path $repo "bench\results\session-$stamp"
+New-Item -ItemType Directory -Force $sessionDir | Out-Null
+$transcript = Join-Path $sessionDir 'transcript.txt'
+$summaryPath = Join-Path $sessionDir 'summary.md'
+New-Item -ItemType File -Force $transcript | Out-Null
+
+function Write-Log([string] $line) {
+  Write-Host $line
+  Add-Content -LiteralPath $transcript -Value $line
+}
+
+# One step: its command, its output teed into the transcript, its exit code.
+# Never throws; the record is what the summary reads.
+$steps = [Collections.Generic.List[object]]::new()
+function Invoke-Step([string] $Name, [string] $Expect, [string[]] $Command) {
+  Write-Log ''
+  Write-Log "==== $Name  ($(Get-Date -Format 'HH:mm:ss'))"
+  Write-Log "     > $($Command -join ' ')"
+  $lines = [Collections.Generic.List[string]]::new()
+  $started = Get-Date
+  $code = -1
+  $err = ''
+  try {
+    $ErrorActionPreference = 'Continue'
+    & $Command[0] @($Command | Select-Object -Skip 1) 2>&1 | ForEach-Object {
+      $l = "$_"
+      $lines.Add($l)
+      Write-Log $l
+    }
+    $code = $LASTEXITCODE
+  } catch {
+    $err = $_.Exception.Message
+    Write-Log "step error: $err"
+  } finally { $ErrorActionPreference = 'Stop' }
+  $secs = [math]::Round(((Get-Date) - $started).TotalSeconds)
+  Write-Log "---- $Name exit $code in $secs s"
+  $rec = [pscustomobject]@{ Name = $Name; Expect = $Expect; Code = $code; Error = $err; Lines = $lines.ToArray(); Seconds = $secs }
+  $steps.Add($rec)
+  $rec
+}
+
+# ---- preflight, part 2: the build ----
+
+Write-Log "session $stamp on $env:COMPUTERNAME"
+Write-Log 'building bin\windd.exe, bin\ptyrun.exe and the cancel probe (one container build)'
+$build = Invoke-Step 'build' 'exit 0' @('pwsh', '-NoProfile', '-File', (Join-Path $repo 'dev.ps1'), 'test', 'bench/build_cancelprobe.nim')
+if ($build.Code -ne 0) { Stop-Session "the build failed (exit $($build.Code)); see $transcript" }
+try { $null = Assert-WinddBuild -Exe $windd -Repo $repo -Ptyrun } catch { Stop-Session $_.Exception.Message }
+if (-not (Test-Path -LiteralPath $probe)) { Stop-Session "$probe was not built" }
+$vt = Test-WinddVersion ((& $windd --version | Out-String).Trim())
+if (-not $vt.Ok) { Stop-Session "windd --version: $($vt.Reason)" }
+$version = $vt.Version
+Write-Log "windd $version"
+$steps.Clear()
+
+# ---- preflight, part 3: the stick ----
+
+$candidates = @(Get-Disk | Where-Object { "$($_.BusType)" -eq 'USB' -and -not $_.IsSystem -and -not $_.IsBoot })
+if ($candidates.Count -ne 1) {
+  Stop-Session "expected exactly one USB disk that is neither system nor boot, found $($candidates.Count): $((Get-Disk | ForEach-Object { "disk $($_.Number) $($_.FriendlyName) $($_.BusType)" }) -join '; ')"
+}
+$stick = $candidates[0]
+$stickNo = [int]$stick.Number
+$parts = @(Get-Partition -DiskNumber $stickNo -ErrorAction SilentlyContinue)
+Write-Log ''
+Write-Log "The stick: disk $stickNo, $($stick.FriendlyName), $([math]::Round($stick.Size / 1GB, 2)) GiB, $($stick.PartitionStyle), $($parts.Count) partition(s)"
+foreach ($p in $parts) {
+  $v = $p | Get-Volume -ErrorAction SilentlyContinue
+  Write-Log "  partition $($p.PartitionNumber): $([math]::Round($p.Size / 1MB)) MiB $(if ($v) { "$($v.FileSystem) '$($v.FileSystemLabel)' $($p.DriveLetter)" })"
+}
+Write-Log "ITS CONTENTS WILL BE DESTROYED. Disk 0 is never written."
+$answer = Read-Host "Type the disk number ($stickNo) to confirm this is the stick and may be wiped, anything else aborts"
+if ($answer.Trim() -ne "$stickNo") { Stop-Session 'not confirmed; nothing was written' }
+Add-Content -LiteralPath $transcript -Value "confirmed disk $stickNo ($($stick.FriendlyName), $($stick.Size) bytes) at $(Get-Date -Format s)"
+
+# ---- the quiesce record ----
+
+$search = (Get-Service WSearch -ErrorAction SilentlyContinue).Status
+$mp = $null; try { $mp = Get-MpComputerStatus -ErrorAction Stop } catch { }
+$defRt = if ($mp) { [bool]$mp.RealTimeProtectionEnabled } else { $null }
+$defScan = if ($mp) { [bool](Get-Process MpCmdRun -ErrorAction SilentlyContinue) } else { $null }
+$battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
+$onAc = if (-not $battery) { $true } else { @($battery)[0].BatteryStatus -ne 1 }
+$quiesce = @(
+  "WSearch: $(if ($null -eq $search) { 'not installed' } else { $search })",
+  "Defender real-time: $(if ($null -eq $defRt) { 'unknown' } else { $defRt })",
+  "Defender scan running: $(if ($null -eq $defScan) { 'unknown' } else { $defScan })",
+  "AC power: $onAc")
+$quiesceWarnings = @(Get-QuiesceWarning -SearchStatus $search -DefenderRealTime $defRt -DefenderScanning $defScan -OnAc $onAc)
+$quiesce | ForEach-Object { Write-Log "quiesce: $_" }
+$quiesceWarnings | ForEach-Object { Write-Log "WARNING host not quiet: $_" }
+
+# ---- the steps ----
+
+$compare = Join-Path $PSScriptRoot 'compare.ps1'
+function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArgs) {
+  $cmd = @('pwsh', '-NoProfile', '-File', $compare) + $CompareArgs
+  $r = Invoke-Step $Name $Expect $cmd
+  # keep each run's own record beside the transcript
+  foreach ($l in $r.Lines) {
+    if ($l -match '^wrote (?<csv>.+\.csv) and (?<md>.+\.md)$') {
+      foreach ($f in $Matches['csv'], $Matches['md']) { if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $sessionDir } }
+      $r | Add-Member -NotePropertyName Md -NotePropertyValue (Join-Path $sessionDir (Split-Path $Matches['md'] -Leaf)) -Force
+    }
+  }
+}
+
+# s2
+Invoke-Compare 's2 grid disk:0'        'exit 0' @('-Regrid', '-Cell', 'disk:0')
+Invoke-Compare 's2 grid disk:1 (flat)' 'exit 0' @('-Regrid', '-Cell', 'disk:1', '-Flat')
+Invoke-Compare 's2 red baseline: disk:0 default' 'fail expected (about 0.41)' @('-Default', '-Cell', 'disk:0')
+# s12
+Invoke-Compare 's12 disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0')
+Invoke-Compare "s12 file to stick (disk:$stickNo write)" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
+Invoke-Compare "s12 stick (disk:$stickNo) to file" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-ToFile')
+Invoke-Compare 's12 disk:0 to file (ungated, vs 348)' 'figure only' @('-Shape', '-Cell', 'disk:0', '-ToFile', '-Figure')
+# s19
+Invoke-Compare 's19 disk:0 1M depth 2' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '2')
+Invoke-Compare 's19 disk:0 1M depth 8' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '8')
+# s12 host gate
+$null = Invoke-Step 's12 gate: device_write_e2e' 'DEVICE-WRITE-E2E: PASS' @('pwsh', '-NoProfile', '-File', (Join-Path $repo 'tests\host\device_write_e2e.ps1'))
+
+# s10: give the stick a volume to lock (the compare steps left it blank), then probe.
+$probeVolumes = @()
+$restage = ''
+try {
+  $ErrorActionPreference = 'Stop'
+  if (@(Get-Partition -DiskNumber $stickNo -ErrorAction SilentlyContinue).Count -eq 0) {
+    if ("$((Get-Disk -Number $stickNo).PartitionStyle)" -eq 'RAW') { Initialize-Disk -Number $stickNo -PartitionStyle MBR }
+    $np = New-Partition -DiskNumber $stickNo -UseMaximumSize -AssignDriveLetter
+    $null = $np | Format-Volume -FileSystem FAT32 -NewFileSystemLabel WINDDBENCH -Confirm:$false
+  }
+  foreach ($p in @(Get-Partition -DiskNumber $stickNo)) {
+    $v = $p | Get-Volume -ErrorAction SilentlyContinue
+    if ($v -and $v.UniqueId) { $probeVolumes += ($v.UniqueId.TrimEnd('\') -replace '^\\\\\?\\', '\\.\') }
+  }
+  $restage = "volumes to lock: $($probeVolumes -join ', ')"
+} catch { $restage = "re-staging the stick failed: $($_.Exception.Message); the probe runs on whatever the disk holds" }
+Write-Log ''
+Write-Log "s10 stage: $restage"
+$probeCmd = @($probe, '--disk', "$stickNo", '--repeats', "$Repeats", '--cancel-after-ms', "$CancelAfterMs")
+foreach ($v in $probeVolumes) { $probeCmd += '--volume'; $probeCmd += $v }
+$cancel = Invoke-Step 's10 CancelIoEx latency, 16 MiB write on the stick' 'recorded' $probeCmd
+
+# ---- the summary ----
+
+function Get-StepResult($s) {
+  # -> Result (what the table shows), Note
+  $outcomeLine = @($s.Lines | Where-Object { $_ -match '^outcome: ' }) | Select-Object -Last 1
+  $figureLine = @($s.Lines | Where-Object { $_ -match '^figure: ' }) | Select-Object -Last 1
+  $bestLine = @($s.Lines | Where-Object { $_ -match '^best .* default shape ' }) | Select-Object -Last 1
+  $verdictLine = @($s.Lines | Where-Object { $_ -match '^batch \d+: (pass|fail|inconclusive)' }) | Select-Object -Last 1
+  if ($s.Error) { return [pscustomobject]@{ Result = 'ERROR'; Note = $s.Error } }
+  if ($s.Name -like 's12 gate*') {
+    $pass = @($s.Lines | Where-Object { $_ -eq 'DEVICE-WRITE-E2E: PASS' }).Count -gt 0
+    $fails = @($s.Lines | Where-Object { $_ -match '^FAIL ' })
+    return [pscustomobject]@{ Result = $(if ($pass -and $s.Code -eq 0) { 'PASS' } else { 'FAIL' }); Note = "exit $($s.Code); $($fails.Count) FAIL line(s)" }
+  }
+  if ($s.Name -like 's10*') {
+    $sum = @($s.Lines | Where-Object { $_ -match '^summary ' }) | Select-Object -Last 1
+    if ($s.Code -ne 0 -or -not $sum) { return [pscustomobject]@{ Result = 'ERROR'; Note = "exit $($s.Code), no summary line" } }
+    $m = [regex]::Match($sum, 'repeats=(\d+) aborted=(\d+) median_us=(\d+) max_us=(\d+)')
+    $note = "{0} of {1} repeats aborted; median {2:N1} ms, max {3:N1} ms" -f $m.Groups[2].Value, $m.Groups[1].Value, ([double]$m.Groups[3].Value / 1000), ([double]$m.Groups[4].Value / 1000)
+    return [pscustomobject]@{ Result = 'RECORDED'; Note = $note }
+  }
+  if ($outcomeLine) {
+    $o = ($outcomeLine -replace '^outcome: ', '')
+    $note = if ($verdictLine) { ($verdictLine -replace '^batch \d+: ', '') } elseif ($figureLine) { ($figureLine -replace '^figure: ', '') } else { '' }
+    return [pscustomobject]@{ Result = $o; Note = "exit $($s.Code); $note" }
+  }
+  if ($bestLine) { return [pscustomobject]@{ Result = 'GRID'; Note = $bestLine } }
+  [pscustomobject]@{ Result = 'ERROR'; Note = "exit $($s.Code), no outcome line" }
+}
+
+$sum = [Collections.Generic.List[string]]::new()
+$sum.Add("# RFC-0003 bench session $stamp")
+$sum.Add('')
+$sum.Add("- windd: $version (``bin\windd.exe --version``, built from clean HEAD $((& git -C $repo rev-parse --short HEAD).Trim()))")
+$sum.Add("- host: $env:COMPUTERNAME, $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+$sum.Add("- stick: disk $stickNo, $($stick.FriendlyName), $([math]::Round($stick.Size / 1GB, 2)) GiB (wiped by the session)")
+$sum.Add('- quiesce:')
+foreach ($q in $quiesce) { $sum.Add("  - $q") }
+foreach ($q in $quiesceWarnings) { $sum.Add("  - WARNING $q") }
+$sum.Add('')
+$sum.Add('| step | expected | result | detail |')
+$sum.Add('|---|---|---|---|')
+foreach ($s in $steps) {
+  $r = Get-StepResult $s
+  $sum.Add("| $($s.Name) | $($s.Expect) | **$($r.Result)** | $(($r.Note) -replace '\|', '/') |")
+}
+$sum.Add('')
+$sum.Add('A fail on the red baseline is its expected outcome, not a session error. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
+$sum.Add('')
+$sum.Add('## Cancel latency (s10)')
+$sum.Add('')
+foreach ($l in $cancel.Lines) { if ($l -match '^(repeat|summary) ') { $sum.Add("    $l") } }
+foreach ($s in $steps) {
+  if ($s.PSObject.Properties['Md'] -and (Test-Path -LiteralPath $s.Md)) {
+    $sum.Add('')
+    $sum.Add("## $($s.Name)")
+    $sum.Add('')
+    foreach ($l in (Get-Content -LiteralPath $s.Md)) { $sum.Add(($l -replace '^(#+) ', '$1# ')) }
+  }
+}
+$sum | Set-Content -LiteralPath $summaryPath -Encoding utf8
+
+Write-Log ''
+Write-Log "summary: $summaryPath"
+Write-Log "transcript: $transcript"
+Write-Host 'Press any key to close this window.'
+try { $null = [Console]::ReadKey($true) } catch { $null = Read-Host 'Press Enter to close' }

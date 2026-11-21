@@ -23,6 +23,21 @@
 #             would pick (the smallest cell within 2% of the best) is printed.
 #
 # Cells: disk:N to null (windd if=\\.\PhysicalDriveN of=nul, diskspd #N -w0).
+# -Shape also takes the copy cells (D-cost-target: a copy's reference is, per
+# repeat, the slower of diskspd reading the source and writing the target at
+# windd's traced read and write depths over the same extent):
+#   -ToFile    disk:N to a file under bench\results\scratch-<pid> (on the repo's
+#              drive, deleted afterwards): reference = min(diskspd read of #N,
+#              diskspd write of the file). With -Figure the cell is ungated: windd
+#              alone, -Repeats runs, median against -FigureBaseline (s0's 348 MB/s
+#              for disk:0 to a file), no verdict.
+#   -FromFile  a file to disk:N: a WRITE to the device, so N must be a USB disk
+#              that is neither system nor boot (refused otherwise), and windd
+#              writes it through its normal device-write path (--yes). diskspd
+#              cannot write into a mounted volume, so a disk that has partitions
+#              is refused unless -ClearTarget wipes it (Clear-Disk -RemoveData:
+#              the stick's contents are destroyed). Reference = min(diskspd read
+#              of the file, diskspd write of #N).
 # windd's rate is the done line's bytesOut over its loop nanoseconds, from
 # WINDD_TRACE; windd's shape is the xfer line's size, rdepth and wdepth.
 #
@@ -38,11 +53,19 @@
 #   pwsh -NoProfile -File bench\compare.ps1 -Regrid -Cell disk:2 -Flat         # a flat device (stick)
 #   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:0 -Transfer 1M   # same shape
 #   pwsh -NoProfile -File bench\compare.ps1 -Default -Cell disk:0              # default-target
+#   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:1 -FromFile -ClearTarget   # file to the stick
+#   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:1 -ToFile        # the stick to a file
+#   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:0 -ToFile -Figure   # ungated, against 348
 [CmdletBinding()]
 param(
   [switch] $Regrid,
   [switch] $Shape,
   [switch] $Default,
+  [switch] $ToFile,
+  [switch] $FromFile,
+  [switch] $Figure,
+  [switch] $ClearTarget,
+  [double] $FigureBaseline = 348,
   [string] $Cell = 'disk:0',
   [switch] $Flat,
   [string] $Transfer = '1M',
@@ -62,8 +85,13 @@ Import-Module (Join-Path $repo 'tests\host\WinddBuild.psm1') -Force
 
 $modes = @($Regrid, $Shape, $Default) | Where-Object { $_ }
 if ($modes.Count -ne 1) { throw 'name exactly one of -Regrid, -Shape, -Default' }
-if ($Cell -notmatch '^disk:(?<n>\d+)$') { throw "-Cell '$Cell' is not supported: only disk:N to null so far" }
+if ($Cell -notmatch '^disk:(?<n>\d+)$') { throw "-Cell '$Cell' is not supported: name the device as disk:N (-ToFile and -FromFile pick the file side)" }
 $disk = [int]$Matches['n']
+if ($ToFile -and $FromFile) { throw 'name at most one of -ToFile and -FromFile' }
+$copy = [bool]($ToFile -or $FromFile)
+if ($copy -and -not $Shape) { throw '-ToFile and -FromFile are -Shape cells' }
+if ($Figure -and -not $ToFile) { throw '-Figure is for -ToFile (the ungated disk to file figure)' }
+if ($ClearTarget -and -not $FromFile) { throw '-ClearTarget is for -FromFile' }
 if ($Repeats -lt 5) { throw '-Repeats below 5 cannot give a verdict' }
 if ($Seconds -lt 10) { throw '-Seconds below 10 breaks the protocol (each run lasts at least 10 s)' }
 if ($QueueDepth -lt 0) { throw '-QueueDepth must be positive' }
@@ -81,6 +109,17 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) { throw 'compare.ps1 reads raw disks: run it from an elevated shell' }
 $d = Get-Disk -Number $disk -ErrorAction Stop
 if ($d.IsOffline) { throw "disk $disk is offline" }
+if ($FromFile) {
+  $wt = Test-WriteTargetDisk -BusType "$($d.BusType)" -IsSystem ([bool]$d.IsSystem) -IsBoot ([bool]$d.IsBoot)
+  if (-not $wt.Ok) { throw "refusing to write disk ${disk}: $($wt.Reason)" }
+  if (@(Get-Partition -DiskNumber $disk -ErrorAction SilentlyContinue).Count -gt 0) {
+    if (-not $ClearTarget) {
+      throw "disk $disk has partitions and diskspd cannot write into a mounted volume: pass -ClearTarget to wipe the disk ($($d.FriendlyName), $([math]::Round($d.Size / 1GB, 1)) GiB)"
+    }
+    Write-Host "clearing disk $disk ($($d.FriendlyName)): its contents are destroyed"
+    Clear-Disk -Number $disk -RemoveData -RemoveOEM -Confirm:$false
+  }
+}
 
 $version = $null
 if (-not $Regrid) {
@@ -127,10 +166,15 @@ $quiesceWarnings | ForEach-Object { Write-Warning "host not quiet: $_" }
 
 # ---- runners ----
 
-function Invoke-DiskSpd([int64] $bs, [int] $qd, [double] $secs, [int64] $extent = 0) {
-  $argv = @("-b$bs", "-o$qd", '-t1', '-s', '-Su', '-w0', "-d$([int][math]::Ceiling($secs))", '-W0', '-C0', '-Rxml')
+function Invoke-DiskSpd([int64] $bs, [int] $qd, [double] $secs, [int64] $extent = 0, [string] $Target = "#$disk", [switch] $Write) {
+  $argv = @("-b$bs", "-o$qd", '-t1', '-s', '-Su', $(if ($Write) { '-w100' } else { '-w0' }), "-d$([int][math]::Ceiling($secs))", '-W0', '-C0', '-Rxml')
   if ($extent -gt 0) { $argv += "-f$extent" }
-  $argv += "#$disk"
+  if ($Write -and $Target -notlike '#*') {
+    # a file target is made fresh (as windd's is) at the extent, or 1 GiB for the calibration
+    Remove-Item -LiteralPath $Target -ErrorAction SilentlyContinue
+    $argv += "-c$(if ($extent -gt 0) { $extent } else { 1GB })"
+  }
+  $argv += $Target
   $merged = & $diskspdExe @argv 2>&1
   $code = $LASTEXITCODE
   $out = $merged | Where-Object { $_ -is [string] } | Out-String
@@ -141,7 +185,9 @@ function Invoke-DiskSpd([int64] $bs, [int] $qd, [double] $secs, [int64] $extent 
 function Invoke-Windd([int64] $blocks, [int64] $bs, [bool] $explicitShape) {
   $trace = Join-Path $env:TEMP "compare-trace-$PID.txt"
   Remove-Item -LiteralPath $trace -ErrorAction SilentlyContinue
-  $argv = @("if=\\.\PhysicalDrive$disk", 'of=nul', "bs=$bs", "count=$blocks", 'status=none')
+  $argv = @("if=$srcArg", "of=$dstArg", "bs=$bs", "count=$blocks", 'status=none')
+  if ($FromFile) { $argv += '--yes' }
+  if ($ToFile) { Remove-Item -LiteralPath $scratchOut -ErrorAction SilentlyContinue }
   if ($explicitShape) { $argv += "--transfer-size=$bs" }
   if ($QueueDepth -gt 0 -and $explicitShape) { $argv += "--queue-depth=$QueueDepth" }
   $old = $env:WINDD_TRACE
@@ -153,11 +199,32 @@ function Invoke-Windd([int64] $blocks, [int64] $bs, [bool] $explicitShape) {
   $t
 }
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $resultsDir = Join-Path $repo 'bench\results'
 New-Item -ItemType Directory -Force $resultsDir | Out-Null
 $rows = [Collections.Generic.List[object]]::new()
-$header = @("# compare: $(if ($Regrid) { 'regrid' } elseif ($Shape) { 'shape' } else { 'default' }) $Cell", '',
+# The copy cells' files: scratch under the results dir, on the repo's drive.
+$scratch = Join-Path $resultsDir "scratch-$PID"
+$scratchSrc = Join-Path $scratch 'src.bin'     # FromFile: windd's source and diskspd's read target
+$scratchOut = Join-Path $scratch 'out.bin'     # ToFile: windd's target
+$scratchRef = Join-Path $scratch 'ref.bin'     # ToFile: diskspd's write target
+$srcArg = if ($FromFile) { $scratchSrc } else { "\\.\PhysicalDrive$disk" }
+$dstArg = if ($ToFile) { $scratchOut } elseif ($FromFile) { "\\.\PhysicalDrive$disk" } else { 'nul' }
+$cellName = if ($ToFile) { "disk:$disk to file" } elseif ($FromFile) { "file to disk:$disk" } else { "disk:$disk to null" }
+$cellSuffix = if ($ToFile) { '-tofile' } elseif ($FromFile) { '-fromfile' } else { '' }
+function New-ScratchFile([string] $Path, [int64] $Bytes) {
+  # Random bytes, in 4 MiB chunks: a file of zeros is a cheat on a controller that compresses.
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  $buf = [byte[]]::new(4MB)
+  $fs = [IO.File]::Create($Path)
+  try {
+    for ($left = $Bytes; $left -gt 0; $left -= $buf.Length) {
+      $rng.GetBytes($buf)
+      $fs.Write($buf, 0, [int][math]::Min($buf.Length, $left))
+    }
+  } finally { $fs.Dispose(); $rng.Dispose() }
+}
+$header = @("# compare: $(if ($Regrid) { 'regrid' } elseif ($Shape) { 'shape' } else { 'default' }) $cellName", '',
   "- date: $(Get-Date -Format 'yyyy-MM-dd HH:mm')",
   "- windd: $(if ($version) { $version } else { 'not run' })",
   "- diskspd: $diskspdVersion",
@@ -219,10 +286,15 @@ if ($Default) {
   Write-Host "nominated: $($ref.Transfer) x $($ref.Depth) at $($ref.Mbps) MB/s (default shape by s20's rule: $($pick.Transfer) x $($pick.Depth))"
 }
 
+$exitCode = 0
+if ($copy) { New-Item -ItemType Directory -Force $scratch | Out-Null }
+try {
+
 # windd's shape: a short run of the cell's operands, read from its trace.
 $probeBs = if ($Default) { 512 } else { $size }
 $probeBlocks = if ($Default) { 64MB / 512 } else { 64 }
-$probe = Invoke-Windd $probeBlocks $probeBs ([bool]$Shape)
+if ($FromFile) { New-ScratchFile $scratchSrc ($probeBlocks * $probeBs) }   # the probe writes 64 blocks to the device
+$probe =Invoke-Windd $probeBlocks $probeBs ([bool]$Shape)
 if ($Shape -and $probe.Size -ne $size) { throw "windd traced transfer size $($probe.Size), not the $size asked for" }
 if ($Shape -and $QueueDepth -gt 0 -and $probe.RDepth -ne $QueueDepth) {
   throw "windd traced rdepth $($probe.RDepth), not the --queue-depth $QueueDepth asked for"
@@ -235,64 +307,135 @@ $refDepth = if ($Default) { [int]$ref.Depth } else { $probe.RDepth }
 # reference shape; windd's count is sized to it. A 10% pad keeps windd's run
 # at or above Seconds when it is a little faster.
 $runSeconds = [math]::Ceiling($Seconds * 1.1)
-$cal = Invoke-DiskSpd $refSize $refDepth $runSeconds
-$extent = (Get-Extent -Bytes $cal.Bytes -Size $refSize) * $refSize
+$calNote = ''
+if ($copy) {
+  # A copy runs at its slower side: the extent is what the slower diskspd side
+  # covers in one timed run, each side at windd's own depth. The ungated
+  # figure has no diskspd side; its extent is twice Seconds at the baseline rate.
+  $readDepth = $probe.RDepth
+  $writeDepth = $probe.WDepth
+  if ($Figure) {
+    $extent = [int64][math]::Ceiling(2 * $Seconds * $FigureBaseline * 1e6 / $refSize) * $refSize
+    $calNote = "twice $Seconds s at the $FigureBaseline MB/s baseline"
+  } elseif ($ToFile) {
+    $calR = Invoke-DiskSpd $refSize $readDepth $runSeconds
+    $calW = Invoke-DiskSpd $refSize $writeDepth $runSeconds -Target $scratchRef -Write
+    Remove-Item -LiteralPath $scratchRef -ErrorAction SilentlyContinue
+    $extent = (Get-Extent -Bytes ([math]::Min($calR.Bytes, $calW.Bytes)) -Size $refSize) * $refSize
+    $calNote = "the slower of diskspd's read ($($calR.Bytes) bytes) and file write ($($calW.Bytes) bytes) in $runSeconds s"
+  } else {
+    $calW = Invoke-DiskSpd $refSize $writeDepth $runSeconds -Target "#$disk" -Write
+    $extent = (Get-Extent -Bytes $calW.Bytes -Size $refSize) * $refSize
+    $calNote = "diskspd's write of the device ($($calW.Bytes) bytes) in $runSeconds s; the file read side is faster"
+  }
+  $free = (Get-PSDrive -Name ([IO.Path]::GetPathRoot($resultsDir).Substring(0, 1))).Free
+  $sp = Test-ScratchSpace -ExtentBytes $extent -FreeBytes $free
+  if (-not $sp.Ok) { throw "scratch space: $($sp.Reason)" }
+  if ($FromFile) { New-ScratchFile $scratchSrc $extent }
+} else {
+  $cal = Invoke-DiskSpd $refSize $refDepth $runSeconds
+  $extent = (Get-Extent -Bytes $cal.Bytes -Size $refSize) * $refSize
+  $calNote = "$($cal.Seconds) s of diskspd at $refSize x $refDepth"
+}
 $winddBs = if ($Default) { 512 } else { $probe.Size }
 $winddBlocks = [int64]($extent / $winddBs)
-Write-Host "extent $extent bytes from offset 0 ($($cal.Seconds) s of diskspd at $refSize x $refDepth)"
-
+Write-Host "extent $extent bytes from offset 0 ($calNote)"
 $batch = 0
 $reruns = 0
 $action = 'rerun'
 $final = $null
+$refRates = @()
+$mode = if ($Shape) { 'shape' } else { 'default' }
 while ($action -eq 'rerun') {
   $batch++
   $w = [Collections.Generic.List[double]]::new()
   $s = [Collections.Generic.List[double]]::new()
+  $sr = [Collections.Generic.List[double]]::new()
+  $sw = [Collections.Generic.List[double]]::new()
   for ($rep = 1; $rep -le $Repeats; $rep++) {
     # Interleaved and rotated: the first tool alternates each repeat.
-    $order = if ($rep % 2) { 'windd', 'diskspd' } else { 'diskspd', 'windd' }
+    $order = if ($Figure) { @('windd') } elseif ($rep % 2) { 'windd', 'diskspd' } else { 'diskspd', 'windd' }
     foreach ($tool in $order) {
       if ($tool -eq 'windd') {
         $r = Invoke-Windd $winddBlocks $winddBs ([bool]$Shape)
         $secs = $r.Ns / 1e9
         if ($secs -lt $Seconds) { Write-Warning "windd's run was $([math]::Round($secs, 2)) s, under $Seconds s" }
         $w.Add($r.Mbps)
-        $rows.Add([pscustomobject]@{ Mode = $(if ($Shape) { 'shape' } else { 'default' }); Cell = $Cell; Batch = $batch; Repeat = $rep; Tool = 'windd'
+        $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'windd'
             Transfer = $r.Size; Depth = $r.RDepth; Mbps = [math]::Round($r.Mbps, 1); Seconds = [math]::Round($secs, 2); Bytes = $r.BytesOut })
         Write-Host ("batch {0} rep {1}  windd   {2,8:N1} MB/s ({3:N1} s)" -f $batch, $rep, $r.Mbps, $secs)
+      } elseif ($copy) {
+        # the copy's two diskspd sides, each at windd's depth for it, over the same extent
+        if ($ToFile) {
+          $rr = Invoke-DiskSpd $refSize $readDepth $runSeconds $extent
+          $rw = Invoke-DiskSpd $refSize $writeDepth $runSeconds $extent -Target $scratchRef -Write
+          Remove-Item -LiteralPath $scratchRef -ErrorAction SilentlyContinue
+        } else {
+          $rr = Invoke-DiskSpd $refSize $readDepth $runSeconds $extent -Target $scratchSrc
+          $rw = Invoke-DiskSpd $refSize $writeDepth $runSeconds $extent -Target "#$disk" -Write
+        }
+        $sr.Add($rr.Mbps)
+        $sw.Add($rw.Mbps)
+        $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd-read'
+            Transfer = $refSize; Depth = $readDepth; Mbps = [math]::Round($rr.Mbps, 1); Seconds = $rr.Seconds; Bytes = $rr.Bytes })
+        $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd-write'
+            Transfer = $refSize; Depth = $writeDepth; Mbps = [math]::Round($rw.Mbps, 1); Seconds = $rw.Seconds; Bytes = $rw.Bytes })
+        Write-Host ("batch {0} rep {1}  diskspd read {2,8:N1} MB/s, write {3,8:N1} MB/s (reference: the slower)" -f $batch, $rep, $rr.Mbps, $rw.Mbps)
       } else {
         $r = Invoke-DiskSpd $refSize $refDepth $runSeconds $extent
         $s.Add($r.Mbps)
-        $rows.Add([pscustomobject]@{ Mode = $(if ($Shape) { 'shape' } else { 'default' }); Cell = $Cell; Batch = $batch; Repeat = $rep; Tool = 'diskspd'
+        $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd'
             Transfer = $refSize; Depth = $refDepth; Mbps = [math]::Round($r.Mbps, 1); Seconds = $r.Seconds; Bytes = $r.Bytes })
         Write-Host ("batch {0} rep {1}  diskspd {2,8:N1} MB/s ({3:N1} s)" -f $batch, $rep, $r.Mbps, $r.Seconds)
       }
     }
   }
-  $final = Get-CellVerdict -Windd $w.ToArray() -Diskspd $s.ToArray()
+  if ($Figure) { $action = 'figure'; break }
+  $refRates = if ($copy) { @(Get-CopyReference -Read $sr.ToArray() -Write $sw.ToArray()) } else { $s.ToArray() }
+  $final = Get-CellVerdict -Windd $w.ToArray() -Diskspd $refRates
   $action = Get-RerunAction -Verdict $final.Verdict -Reruns $reruns
   Write-Host ("batch {0}: {1} (windd min / diskspd max {2:N3}, windd max / diskspd min {3:N3})" -f $batch, $final.Verdict, $final.MinRatio, $final.MaxRatio)
   if ($action -eq 'rerun') { $reruns++; Write-Host "inconclusive: rerun $reruns of 3" }
 }
-$outcome = if ($action -eq 'task') { 'TASK for Corey: inconclusive after 3 reruns' } else { $final.Verdict.ToUpper() }
 
-$kind = if ($Shape) { 'shape' } else { 'default' }
-$md = $header + @('## Verdict', '',
-  "- cell: $Cell, $kind",
-  "- windd shape: size $($probe.Size), rdepth $($probe.RDepth), wdepth $($probe.WDepth)",
-  "- reference: diskspd -b$refSize -o$refDepth -s -Su -t1 -w0 over the first $extent bytes",
-  "- extent: $extent bytes from offset 0 ($winddBlocks blocks of $winddBs for windd)",
-  "- batches: $batch ($reruns reruns), the verdict is the last batch's",
-  "- windd median: $([math]::Round($final.WinddMedian, 1)) MB/s; diskspd median: $([math]::Round($final.DiskspdMedian, 1)) MB/s",
-  "- windd min / diskspd max: $([math]::Round($final.MinRatio, 3)) (pass at 0.95 or more)",
-  "- windd max / diskspd min: $([math]::Round($final.MaxRatio, 3)) (fail below 0.95)",
-  "- outcome: **$outcome**", '')
-$csv = Join-Path $resultsDir "compare-$stamp-$kind-disk$disk.csv"
+$kind = if ($Figure) { 'figure' } else { $mode }
+$shapeLine = "- windd shape: size $($probe.Size), rdepth $($probe.RDepth), wdepth $($probe.WDepth)"
+$extentLine = "- extent: $extent bytes from offset 0 ($winddBlocks blocks of $winddBs for windd)"
+if ($Figure) {
+  $fig = Get-FigureSummary -Windd $w.ToArray() -Baseline $FigureBaseline
+  $outcome = 'FIGURE (ungated, no verdict)'
+  $md = $header + @('## Figure', '',
+    "- cell: $cellName, $kind",
+    $shapeLine, $extentLine,
+    "- windd: median $([math]::Round($fig.Median, 1)) MB/s, range $([math]::Round($fig.Min, 1))-$([math]::Round($fig.Max, 1)) over $($fig.Repeats) runs",
+    "- baseline: $($fig.Baseline) MB/s (s0, windd today); median / baseline: $([math]::Round($fig.Ratio, 3))",
+    "- outcome: **$outcome**", '')
+  Write-Host ("figure: median {0:N1} MB/s over {1} runs against {2} ({3:N3})" -f $fig.Median, $fig.Repeats, $fig.Baseline, $fig.Ratio)
+} else {
+  $outcome = if ($action -eq 'task') { 'TASK for Corey: inconclusive after 3 reruns' } else { $final.Verdict.ToUpper() }
+  $refLine = if ($copy) {
+    "- reference: per repeat the slower of diskspd -b$refSize -o$readDepth reading the source and -o$writeDepth writing the target (-s -Su -t1), over the first $extent bytes"
+  } else {
+    "- reference: diskspd -b$refSize -o$refDepth -s -Su -t1 -w0 over the first $extent bytes"
+  }
+  $md = $header + @('## Verdict', '',
+    "- cell: $cellName, $kind",
+    $shapeLine, $refLine, $extentLine,
+    "- batches: $batch ($reruns reruns), the verdict is the last batch's",
+    "- windd median: $([math]::Round($final.WinddMedian, 1)) MB/s; diskspd median: $([math]::Round($final.DiskspdMedian, 1)) MB/s",
+    "- windd min / diskspd max: $([math]::Round($final.MinRatio, 3)) (pass at 0.95 or more)",
+    "- windd max / diskspd min: $([math]::Round($final.MaxRatio, 3)) (fail below 0.95)",
+    "- outcome: **$outcome**", '')
+  if ($action -eq 'task') { $exitCode = 2 } elseif ($final.Verdict -eq 'fail') { $exitCode = 1 }
+}
+$csv = Join-Path $resultsDir "compare-$stamp-$kind-disk$disk$cellSuffix.csv"
 $mdPath = [IO.Path]::ChangeExtension($csv, '.md')
 $rows | Export-Csv -LiteralPath $csv -NoTypeInformation
 $md | Set-Content -LiteralPath $mdPath -Encoding utf8
 Write-Host "outcome: $outcome"
 Write-Host "wrote $csv and $mdPath"
-if ($action -eq 'task') { exit 2 }
-if ($final.Verdict -eq 'fail') { exit 1 }
+
+} finally {
+  if ($copy) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $exitCode

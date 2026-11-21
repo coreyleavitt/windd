@@ -1,0 +1,183 @@
+# Compare.psm1 - the pure verdict logic of bench\compare.ps1 (RFC-0003
+# D-protocol). No process is launched and no device is touched here, so
+# tests\host\compare_selftest.ps1 feeds it canned rows unelevated.
+#
+# Rates are MB/s (1e6 bytes per second) throughout.
+#
+#   Get-CellVerdict       windd and diskspd rates of one cell, at least 5 interleaved
+#                         repeats -> pass | fail | inconclusive, with both ratios
+#   Get-RerunAction       final | rerun | task, inconclusive up to 3 reruns
+#   Get-CopyReference     a copy's reference: per repeat, the slower of diskspd
+#                         reading the source and writing the target
+#   Get-GridCells         the grid's (transfer, depth) cells; -Flat stops at 1M, depth 1..4
+#   Select-GridCell       the best-median cell: the grid only nominates it
+#   Select-DefaultShape   the smallest cell within a tolerance (2%) of the best
+#   Get-Extent            windd's count, sized to the bytes diskspd covered from offset 0
+#   ConvertFrom-WinddTrace  size, depths, bytes and the loop's rate from the trace
+#   ConvertFrom-DiskSpdXml  bytes and rate from diskspd -Rxml
+#   Test-WinddVersion     a version string naming a commit, and not -dirty
+#   Get-QuiesceWarning    what is not quiet on the host
+
+Set-StrictMode -Version Latest
+
+$script:Threshold = 0.95
+$script:MinRepeats = 5
+$script:RerunCap = 3
+$script:MinIos = 64
+
+function Get-Median {
+  param([Parameter(Mandatory, Position = 0)][double[]] $Values)
+  $s = @($Values | Sort-Object)
+  if ($s.Count -eq 0) { throw 'median of no values' }
+  if ($s.Count % 2) { $s[($s.Count - 1) / 2] } else { ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2 }
+}
+
+function Get-CellVerdict {
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][double[]] $Windd,
+    [Parameter(Mandatory)][double[]] $Diskspd,
+    [double] $Threshold = $script:Threshold
+  )
+  if ($Windd.Count -ne $Diskspd.Count) { throw "windd has $($Windd.Count) repeats and diskspd $($Diskspd.Count): they are interleaved, so the counts match" }
+  if ($Windd.Count -lt $script:MinRepeats) { throw "$($Windd.Count) repeats: a verdict needs at least $($script:MinRepeats)" }
+  foreach ($r in $Windd + $Diskspd) { if ($r -le 0) { throw "a rate of $r is not a measurement" } }
+  $wMin = ($Windd | Measure-Object -Minimum).Minimum
+  $wMax = ($Windd | Measure-Object -Maximum).Maximum
+  $dMin = ($Diskspd | Measure-Object -Minimum).Minimum
+  $dMax = ($Diskspd | Measure-Object -Maximum).Maximum
+  $minRatio = $wMin / $dMax      # windd's worst against diskspd's best
+  $maxRatio = $wMax / $dMin      # windd's best against diskspd's worst
+  $verdict = if ($minRatio -ge $Threshold) { 'pass' }
+             elseif ($maxRatio -lt $Threshold) { 'fail' }
+             else { 'inconclusive' }
+  [pscustomobject]@{
+    Verdict = $verdict; MinRatio = $minRatio; MaxRatio = $maxRatio
+    WinddMedian = Get-Median $Windd; DiskspdMedian = Get-Median $Diskspd
+    Repeats = $Windd.Count
+  }
+}
+
+function Get-RerunAction {
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][ValidateSet('pass', 'fail', 'inconclusive')][string] $Verdict,
+    [Parameter(Mandatory)][int] $Reruns
+  )
+  if ($Verdict -ne 'inconclusive') { return 'final' }
+  if ($Reruns -lt $script:RerunCap) { 'rerun' } else { 'task' }
+}
+
+function Get-CopyReference {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][double[]] $Read, [Parameter(Mandatory)][double[]] $Write)
+  if ($Read.Count -ne $Write.Count) { throw "read has $($Read.Count) repeats and write $($Write.Count)" }
+  for ($i = 0; $i -lt $Read.Count; $i++) { [math]::Min($Read[$i], $Write[$i]) }
+}
+
+function Get-GridCells {
+  [CmdletBinding()]
+  param([switch] $Flat)
+  if ($Flat) { foreach ($d in 1, 2, 4) { [pscustomobject]@{ Transfer = 1MB; Depth = $d } }; return }
+  foreach ($t in 64KB, 128KB, 256KB, 512KB, 1MB, 2MB, 4MB, 8MB, 16MB) {
+    foreach ($d in 1, 2, 4, 8, 16) { [pscustomobject]@{ Transfer = [int]$t; Depth = $d } }
+  }
+}
+
+function Select-GridCell {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][AllowEmptyCollection()][object[]] $Grid)
+  if ($Grid.Count -eq 0) { throw 'an empty grid nominates nothing' }
+  $Grid | Sort-Object { [double]$_.Mbps } -Descending | Select-Object -First 1
+}
+
+function Select-DefaultShape {
+  # The smallest cell within Tolerance of the best, smallest by bytes in
+  # flight (transfer x depth), then by transfer.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][object[]] $Grid, [double] $Tolerance = 0.02)
+  $best = (Select-GridCell -Grid $Grid).Mbps
+  $Grid | Where-Object { [double]$_.Mbps -ge $best * (1 - $Tolerance) } |
+    Sort-Object { [int64]$_.Transfer * [int64]$_.Depth }, { [int64]$_.Transfer } |
+    Select-Object -First 1
+}
+
+function Get-Extent {
+  # windd's count, in blocks of Size, over the bytes diskspd covered from offset 0.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][int64] $Bytes, [Parameter(Mandatory)][int64] $Size)
+  $count = [int64][math]::Floor($Bytes / $Size)
+  if ($count -lt $script:MinIos) { throw "$count I/Os of $Size bytes: a run needs at least $($script:MinIos)" }
+  $count
+}
+
+function Get-TraceFields([string] $Line) {
+  $f = @{}
+  foreach ($m in [regex]::Matches($Line, '(?<k>\w+)=(?<v>\S+)')) { $f[$m.Groups['k'].Value] = $m.Groups['v'].Value }
+  $f
+}
+
+function ConvertFrom-WinddTrace {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string[]] $Lines)
+  $xferLine = @($Lines | Where-Object { $_ -match '^xfer ' }) | Select-Object -Last 1
+  $doneLine = @($Lines | Where-Object { $_ -match '^done ' }) | Select-Object -Last 1
+  if (-not $xferLine) { throw 'the trace has no xfer line' }
+  if (-not $doneLine) { throw 'the trace has no done line (windd did not finish its loop)' }
+  $x = Get-TraceFields $xferLine
+  $d = Get-TraceFields $doneLine
+  foreach ($k in 'size', 'rdepth', 'wdepth') { if (-not $x.ContainsKey($k)) { throw "the xfer line has no $k=" } }
+  foreach ($k in 'bytesIn', 'bytesOut', 'ns') { if (-not $d.ContainsKey($k)) { throw "the done line has no $k=" } }
+  $ns = [int64]$d['ns']
+  if ($ns -le 0) { throw "the done line's ns=$ns is not a duration" }
+  $out = [int64]$d['bytesOut']
+  [pscustomobject]@{
+    Size = [int64]$x['size']; RDepth = [int]$x['rdepth']; WDepth = [int]$x['wdepth']
+    BytesIn = [int64]$d['bytesIn']; BytesOut = $out; Ns = $ns
+    Mbps = [double]$out / $ns * 1e3         # bytes per ns x 1e9 / 1e6
+  }
+}
+
+function ConvertFrom-DiskSpdXml {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Xml)
+  try { $x = [xml]$Xml } catch { throw "diskspd output is not XML: $($Xml.Substring(0, [math]::Min(200, $Xml.Length)))" }
+  $secs = $x.SelectSingleNode('//TimeSpan/TestTimeSeconds')
+  $nodes = $x.SelectNodes('//TimeSpan/Thread/Target/BytesCount')
+  if (-not $secs -or $nodes.Count -eq 0) { throw 'diskspd XML has no TimeSpan/TestTimeSeconds or Thread/Target/BytesCount' }
+  $total = 0.0
+  foreach ($n in $nodes) { $total += [double]$n.InnerText }
+  $s = [double]$secs.InnerText
+  if ($s -le 0) { throw "diskspd reports $s seconds" }
+  [pscustomobject]@{ Bytes = [int64]$total; Seconds = $s; Mbps = $total / $s / 1e6 }
+}
+
+function Test-WinddVersion {
+  # `windd --version` output (or the bare version): Ok when it names a commit
+  # and is not a dirty build, so every verdict names a sha.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Text)
+  $v = $Text.Trim() -replace '^windd\s+', ''
+  $dirty = $v -match '-dirty$'
+  $sha = if ($v -match '-g(?<sha>[0-9a-f]{7,40})(-dirty)?$') { $Matches['sha'] } else { $null }
+  $reason = if ($dirty) { "dirty build ($v)" } elseif (-not $sha) { "no commit in '$v'" } else { '' }
+  [pscustomobject]@{ Ok = (-not $reason); Version = $v; Sha = $sha; Dirty = $dirty; Reason = $reason }
+}
+
+function Get-QuiesceWarning {
+  # One message per state that is not quiet; $null is unknown and warns too.
+  [CmdletBinding()]
+  param($SearchStatus, $DefenderRealTime, $DefenderScanning, $OnAc)
+  if ($null -eq $SearchStatus) { 'Windows Search status unknown' }
+  elseif ("$SearchStatus" -eq 'Running') { 'Windows Search is running (stop WSearch)' }
+  if ($null -eq $DefenderRealTime) { 'Defender real-time status unknown' }
+  elseif ($DefenderRealTime) { 'Defender real-time protection is on' }
+  if ($null -eq $DefenderScanning) { 'Defender scan status unknown' }
+  elseif ($DefenderScanning) { 'a Defender scan is running' }
+  if ($null -eq $OnAc) { 'power source unknown' }
+  elseif (-not $OnAc) { 'on battery power' }
+}
+
+Export-ModuleMember -Function Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
+  Get-GridCells, Select-GridCell, Select-DefaultShape, Get-Extent, ConvertFrom-WinddTrace,
+  ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning

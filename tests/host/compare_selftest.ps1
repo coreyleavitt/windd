@@ -1,0 +1,148 @@
+# compare_selftest.ps1 - unelevated check of bench\Compare.psm1, the verdict
+# logic of bench\compare.ps1 (RFC-0003 D-protocol). Canned rows only: no
+# device, no diskspd, no windd, no elevation.
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '..\..\bench\Compare.psm1') -Force
+
+$failures = 0
+function Check([string] $what, $got, $want) {
+  if ("$got" -ne "$want") { Write-Host "FAIL $what : got $got, want $want"; $script:failures++ }
+  else { Write-Host "ok   $what" }
+}
+function Outcome([scriptblock] $b) { try { & $b | Out-Null; 'ok' } catch { 'threw' } }
+function Rnd([double] $x) { [math]::Round($x, 4) }
+
+# ---- the interval test ----
+$ds = 2000, 2010, 1990, 2005, 1995
+$v = Get-CellVerdict -Windd 1990, 2000, 2010, 1995, 2005 -Diskspd $ds
+Check 'pass: verdict' $v.Verdict pass
+Check 'pass: min ratio (windd min / diskspd max)' (Rnd $v.MinRatio) (Rnd (1990 / 2010))
+Check 'pass: max ratio (windd max / diskspd min)' (Rnd $v.MaxRatio) (Rnd (2010 / 1990))
+
+$v = Get-CellVerdict -Windd 800, 820, 810, 805, 815 -Diskspd $ds
+Check 'fail: verdict' $v.Verdict fail
+Check 'fail: min ratio' (Rnd $v.MinRatio) (Rnd (800 / 2010))
+Check 'fail: max ratio (windd max / diskspd min)' (Rnd $v.MaxRatio) (Rnd (820 / 1990))
+
+# windd's range straddles 0.95: min/max < 0.95 and max/min >= 0.95
+$v = Get-CellVerdict -Windd 1700, 1900, 1950, 2000, 1800 -Diskspd 1950, 2000, 2050, 1980, 2020
+Check 'straddle: verdict' $v.Verdict inconclusive
+Check 'straddle: min ratio' (Rnd $v.MinRatio) (Rnd (1700 / 2050))
+Check 'straddle: max ratio' (Rnd $v.MaxRatio) (Rnd (2000 / 1950))
+
+# the 0.95 edge is inclusive for pass and exclusive for fail
+$v = Get-CellVerdict -Windd 95, 95, 95, 95, 95 -Diskspd 100, 100, 100, 100, 100
+Check 'exactly 0.95 passes' $v.Verdict pass
+$v = Get-CellVerdict -Windd 94.9, 94.9, 94.9, 94.9, 94.9 -Diskspd 100, 100, 100, 100, 100
+Check 'just under 0.95 fails' $v.Verdict fail
+
+Check 'fewer than 5 repeats is refused' (Outcome { Get-CellVerdict -Windd 1, 2, 3, 4 -Diskspd 1, 2, 3, 4 }) threw
+Check 'unequal repeat counts are refused' (Outcome { Get-CellVerdict -Windd 1, 2, 3, 4, 5 -Diskspd 1, 2, 3, 4, 5, 6 }) threw
+Check 'a zero rate is refused' (Outcome { Get-CellVerdict -Windd 0, 2, 3, 4, 5 -Diskspd 1, 2, 3, 4, 5 }) threw
+
+# ---- the rerun cap ----
+Check 'rerun: a pass is final' (Get-RerunAction -Verdict pass -Reruns 0) final
+Check 'rerun: a fail is final' (Get-RerunAction -Verdict fail -Reruns 2) final
+Check 'rerun: inconclusive, none yet' (Get-RerunAction -Verdict inconclusive -Reruns 0) rerun
+Check 'rerun: inconclusive, 2 reruns' (Get-RerunAction -Verdict inconclusive -Reruns 2) rerun
+Check 'rerun: inconclusive after 3 reruns becomes a task' (Get-RerunAction -Verdict inconclusive -Reruns 3) task
+
+# a capped cell end to end: the loop the driver runs, over canned straddling rows
+$reruns = 0; $action = 'rerun'
+while ($action -eq 'rerun') {
+  $v = Get-CellVerdict -Windd 1700, 1900, 1950, 2000, 1800 -Diskspd 1950, 2000, 2050, 1980, 2020
+  $action = Get-RerunAction -Verdict $v.Verdict -Reruns $reruns
+  if ($action -eq 'rerun') { $reruns++ }
+}
+Check 'capped cell: reruns used' $reruns 3
+Check 'capped cell: ends as a task' $action task
+
+# ---- a copy's reference ----
+$ref = Get-CopyReference -Read 3000, 2500, 3100, 2900, 3000 -Write 2800, 2600, 2400, 3500, 2900
+Check 'copy reference: min of the two per repeat' ($ref -join ',') '2800,2500,2400,2900,2900'
+Check 'copy reference: lengths must match' (Outcome { Get-CopyReference -Read 1, 2 -Write 1 }) threw
+$v = Get-CellVerdict -Windd 2100, 2150, 2200, 2080, 2120 -Diskspd $ref
+Check 'copy reference feeds the verdict: min ratio' (Rnd $v.MinRatio) (Rnd (2080 / 2900))
+Check 'copy reference feeds the verdict: fail' $v.Verdict fail
+
+# ---- the grid, its nomination and the default shape ----
+$grid = @(
+  [pscustomobject]@{ Transfer = 64KB; Depth = 1; Mbps = 900 }
+  [pscustomobject]@{ Transfer = 1MB; Depth = 1; Mbps = 2122 }
+  [pscustomobject]@{ Transfer = 1MB; Depth = 2; Mbps = 3900 }
+  [pscustomobject]@{ Transfer = 1MB; Depth = 4; Mbps = 5100 }
+  [pscustomobject]@{ Transfer = 1MB; Depth = 16; Mbps = 5190 }
+  [pscustomobject]@{ Transfer = 4MB; Depth = 4; Mbps = 5160 }
+  [pscustomobject]@{ Transfer = 16MB; Depth = 16; Mbps = 5000 }
+)
+$best = Select-GridCell -Grid $grid
+Check 'nominated cell: transfer' $best.Transfer 1MB
+Check 'nominated cell: depth' $best.Depth 16
+Check 'nominated cell: rate' $best.Mbps 5190
+# 5100 is 98.3% of 5190, inside 2%; 4M x 4 is also inside but larger in flight
+$d = Select-DefaultShape -Grid $grid
+Check 'default shape within 2% of best: transfer' $d.Transfer 1MB
+Check 'default shape within 2% of best: depth' $d.Depth 4
+$d = Select-DefaultShape -Grid $grid -Tolerance 0.01
+Check 'a tighter band picks the best cell: depth' $d.Depth 16
+Check 'an empty grid is refused' (Outcome { Select-GridCell -Grid @() }) threw
+
+# a per-cell median over the grid's repeats
+Check 'median, odd' (Get-Median 3, 1, 2) 2
+Check 'median, even' (Get-Median 4, 1, 2, 3) 2.5
+
+# the grid's shape: full, and the flat device's
+$full = @(Get-GridCells)
+Check 'full grid: transfers x depths' $full.Count (9 * 5)
+Check 'full grid: smallest transfer' (($full | Measure-Object Transfer -Minimum).Minimum) 64KB
+Check 'full grid: largest transfer' (($full | Measure-Object Transfer -Maximum).Maximum) 16MB
+Check 'full grid: deepest' (($full | Measure-Object Depth -Maximum).Maximum) 16
+$flat = @(Get-GridCells -Flat)
+Check 'flat grid: 1M only' (($flat | ForEach-Object Transfer | Select-Object -Unique) -join ',') 1MB
+Check 'flat grid: depth 1..4' (($flat | ForEach-Object Depth) -join ',') '1,2,4'
+
+# ---- the same extent ----
+Check 'extent: windd count sized to diskspd bytes' (Get-Extent -Bytes 21474836480 -Size 1MB) 20480
+Check 'extent: a partial block is dropped' (Get-Extent -Bytes (100MB + 5) -Size 1MB) 100
+Check 'extent: fewer than 64 I/Os is refused' (Outcome { Get-Extent -Bytes 63MB -Size 1MB }) threw
+
+# ---- the trace ----
+$trace = @(
+  'open role=src path=\\.\PhysicalDrive0 mode=00000001',
+  'xfer size=1048576 rdepth=4 wdepth=2 asked=none slots=1 exec=step prep=null',
+  'done bytesIn=2000000000 bytesOut=2000000000 ns=1000000000 srcmode=none dstmode=none')
+$t = ConvertFrom-WinddTrace -Lines $trace
+Check 'trace: size' $t.Size 1048576
+Check 'trace: rdepth' $t.RDepth 4
+Check 'trace: wdepth' $t.WDepth 2
+Check 'trace: bytesOut' $t.BytesOut 2000000000
+Check 'trace: rate is bytesOut over loop ns, in MB/s' $t.Mbps 2000
+Check 'trace: no done line is refused' (Outcome { ConvertFrom-WinddTrace -Lines $trace[0..1] }) threw
+Check 'trace: no xfer line is refused' (Outcome { ConvertFrom-WinddTrace -Lines @($trace[2]) }) threw
+Check 'trace: zero ns is refused' (Outcome { ConvertFrom-WinddTrace -Lines @($trace[1], 'done bytesIn=1 bytesOut=1 ns=0') }) threw
+
+# ---- diskspd's XML ----
+$xml = '<Results><TimeSpan><TestTimeSeconds>10.00</TestTimeSeconds><Thread><Target><BytesCount>20000000000</BytesCount></Target></Thread></TimeSpan></Results>'
+$x = ConvertFrom-DiskSpdXml -Xml $xml
+Check 'diskspd xml: bytes' $x.Bytes 20000000000
+Check 'diskspd xml: MB/s' $x.Mbps 2000
+Check 'diskspd xml: garbage is refused' (Outcome { ConvertFrom-DiskSpdXml -Xml 'not xml' }) threw
+
+# ---- the build ----
+Check 'version: a clean build' (Test-WinddVersion 'windd 0.0.0-77-gfc4a7d9').Ok True
+Check 'version: names the sha' (Test-WinddVersion 'windd 0.0.0-77-gfc4a7d9').Version '0.0.0-77-gfc4a7d9'
+Check 'version: -dirty is refused' (Test-WinddVersion 'windd 0.0.0-77-gfc4a7d9-dirty').Ok False
+Check 'version: no commit is refused' (Test-WinddVersion 'windd 0.0.0').Ok False
+
+# ---- the quiesce record ----
+$q = @(Get-QuiesceWarning -SearchStatus Running -DefenderRealTime $true -DefenderScanning $false -OnAc $true)
+Check 'quiesce: search running and defender real-time warn' $q.Count 2
+$q = @(Get-QuiesceWarning -SearchStatus Stopped -DefenderRealTime $false -DefenderScanning $false -OnAc $true)
+Check 'quiesce: quiet host has no warnings' $q.Count 0
+$q = @(Get-QuiesceWarning -SearchStatus Stopped -DefenderRealTime $false -DefenderScanning $true -OnAc $false)
+Check 'quiesce: a scan and battery warn' $q.Count 2
+$q = @(Get-QuiesceWarning -SearchStatus $null -DefenderRealTime $null -DefenderScanning $null -OnAc $null)
+Check 'quiesce: unknown states warn once each' $q.Count 4
+
+if ($failures -gt 0) { Write-Host "COMPARE-SELFTEST: FAIL ($failures)"; exit 1 }
+Write-Host 'COMPARE-SELFTEST: PASS'

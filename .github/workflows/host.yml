@@ -18,9 +18,9 @@ jobs:
     # Budget: container gates ~11 min (run 40478175416), 16 min (42461165073) and
     # over 20 min (42463345267, timed out) as the suite grew; host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (35 + 25 + 85 min) plus checkout and upload, so every
+    # step limits below (35 + 25 + 90 min) plus checkout and upload, so every
     # step timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 150
+    timeout-minutes: 155
     defaults:
       run:
         shell: pwsh
@@ -54,11 +54,12 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 16 scripts x 300 s (4x the slowest recorded run) = 80 min < the 85 min
-      # step limit: the 16 scripts listed (HostRun_selftest, a few seconds, was
+      # 17 scripts x 300 s (4x the slowest recorded run) = 85 min < the 90 min
+      # step limit: the 17 scripts listed (HostRun_selftest, a few seconds, was
       # the fifteenth, which moved the step limit from 75 to 80 and the job's
       # from 140 to 145; MutationVerdict_selftest, also seconds, the sixteenth,
-      # which moved them to 85 and 150). The budget was set at s10 for the
+      # which moved them to 85 and 150; compare_selftest, the seventeenth, to 90 and
+      # 155). The budget was set at s10 for the
       # three device-write scripts at once with one row held open for
       # device_contention_e2e (s14), so adding s12's row moved nothing and
       # s14's row (two contended runs of about 15 s of backoff each) closed
@@ -68,10 +69,11 @@ jobs:
       # captured to testresults\transcripts (uploaded even on failure, timeout
       # or cancel) and echoed into this log.
       - name: Host gates
-        timeout-minutes: 85
+        timeout-minutes: 90
         run: |
           $expected = [ordered]@{
             ci_probe            = 'CI-PROBE token='
+            compare_selftest    = 'COMPARE-SELFTEST: PASS'
             dd_differential     = 'DD-DIFFERENTIAL: PASS'
             device_contention_e2e = 'DEVICE-CONTENTION-E2E: PASS'
             device_e2e          = 'DEVICE-E2E: PASS'

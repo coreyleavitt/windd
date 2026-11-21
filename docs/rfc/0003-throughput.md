@@ -334,7 +334,7 @@ body  = "Per D-provisional-default. Gate: t_copy_depth asserts the trace's depth
 [[slice]]
 id    = "s21"
 title = "Every done-now mutation-table row measured red"
-state = "pending"
+state = "done"
 gate  = "tests/host/MutationVerdict_selftest.ps1"
 body  = "As RFC-0002 s19: each row is a throwaway mut/<row> branch with one mutation; container rows run their named gate in a worktree at that sha; host rows dispatch mutation.yml. Each row records its slice, mutation and the run that measured it red. Rows whose gates belong to s22-s25 are measured in s25. Modules: none in src; the RFC's table."
 
@@ -1030,7 +1030,7 @@ D-protocol.
   (one command at a time), so they guard against regression only.
 - `tools/certify.ps1`, `tests/host/device_e2e.ps1` and
   `tests/host/device_write_e2e.ps1` are green at the same sha.
-- Every mutation row below whose gate is in s1-s20 is measured red (s21).
+- Every mutation row below whose gate is in s1-s19 is measured red (s21); "default depth 1" is measured with s20.
 
 **Done on t-fast-drive** (slices s22-s25; a fast non-system drive):
 
@@ -1043,30 +1043,39 @@ D-protocol.
 
 The RFC reaches `implemented` only when both lists are green.
 
-Each mutation below must turn a named gate red:
+Each mutation below must turn a named gate red. s21 measured every row whose
+gate is in s1-s20 as RFC-0002 s19 did, in the container: a throwaway
+`mut/0003-<row>` branch cut from main carrying the one mutation, the row's
+named gate run from a `git worktree` at the mutant's sha (`dev.ps1 test
+<file>`), then the worktree and branch deleted. The mutant shas below are of
+those deleted local branches, recorded as RFC-0002 recorded run ids. No row
+needed `mutation.yml`: every gate is a unit or e2e test file. A gate that stayed
+green against its mutant is recorded as survived beside the one that went red.
+"default depth 1" is measured in s20 (its gate waits on the bench session) and
+the three t-fast-drive rows in s25.
 
-| Mutation | Gate that fails |
-|---|---|
-| default depth 1 | t_copy_depth (trace at default operands); compare.ps1 default-target |
-| writes issued in completion order | t_pipeline |
-| write *k* issued before join *k* completes | t_pipeline (same-file oracle) |
-| every pending read cancelled on a failure | t_pipeline (serial model), t_engine_depth |
-| error latched first-seen, not minimum key | t_pipeline (serial model) |
-| an ending drained by the backstop, not the pipeline | t_pipeline (bytesOut), t_engine_depth |
-| `drain` returns with a record outstanding | t_completions, t_engine_depth |
-| `.hang.` pends without `pend` | t_completions (decorator-pended Defect case) |
-| a warning-status inline return not tombstoned | t_overlapped |
-| foreign ioctl without the `hEvent` tag | t_ioctl_call (attached-port case) |
-| a file-object wait on a data handle | t_compile_rules (s9's mutant) |
-| the waker not called from `TestStop.trigger` | t_port |
-| a stop read from the wake packet, not the signal | t_port (quiet shield) |
-| a close during Ctrl+C terminates | t_interrupt_handler |
-| a close does not cancel writes, or Ctrl+C does | t_pipeline, t_engine_depth |
-| a close-cancelled write reported as a failure | t_pipeline, t_summary |
-| decorator faults bypassed on reaped records | t_faultmethods, t_errors |
-| maxDepth ignored | t_copy_depth (compressed target, wdepth=1) |
-| a budget or clamp reduction made silently | t_shape, t_summary |
-| `retire` skipped at copy end | t_completions, t_device_write_session (second copy) |
-| autotune table ignored (t-fast-drive) | t_autotune, t_shape (a row unlike the default) |
-| table keyed on the faster side (t-fast-drive) | t_autotune |
-| target preparation skipped (t-fast-drive) | t_engine_presize, compare.ps1 extending cell |
+| Mutation | Gate that fails | Slice | Measured |
+|---|---|---|---|
+| default depth 1 | t_copy_depth (trace at default operands); compare.ps1 default-target | s20 | measured in s20 |
+| writes issued in completion order | t_pipeline | s5 | RED at d6cf71b: pipeline.nim step 5 writes any composed window, lowest first, not window `written`. t_pipeline: pipesim.nim:250 "writes out of plan order" (7 tests). |
+| write *k* issued before join *k* completes | t_pipeline (same-file oracle) | s5 | RED at 2a7c533: pipeline.nim step 3 composes a window without the `joined` test. t_pipeline: pipesim.nim:233 "a compose before its join is whole"; "notrunc onto itself matches the Mem oracle" also fails (7 tests). |
+| every pending read cancelled on a failure | t_pipeline (serial model), t_engine_depth | s5 | RED at 4b2d8e9: pipeline.nim `wantsCancel` cancels every pending read once `hasKey`. t_pipeline: t_pipeline.nim:108 "bytesIn 0, model 512" (5 tests); t_engine_depth: :423 over (1,1), (2,2), (8,8). |
+| error latched first-seen, not minimum key | t_pipeline (serial model) | s5 | RED at f7f1772: pipeline.nim `fail` latches only when no key is held. t_pipeline: t_pipeline.nim:112 "error at opRead/src/1024, model opWrite/dst/512" (5 tests). |
+| an ending drained by the backstop, not the pipeline | t_pipeline (bytesOut), t_engine_depth | s11 | RED at 1ffe4e8: pipeline.nim `done` drops a write that completes after the halt, so the ending's writes are never counted. t_pipeline: t_pipeline.nim:343 "(bytesOut, beyond) == (512, 0)" and four more tests; t_engine_depth: :216 "o.bytesOut > 0". |
+| `drain` returns with a record outstanding | t_completions, t_engine_depth | s6 | RED at 9af6e29: endpoint.nim `drain` loops while `outstanding > 1`. t_completions: :195 and :221 "q.outstanding == 0". t_engine_depth SURVIVED: its Defect test reaps two a time and ends on an even count, so only an odd count leaves a record (recommendation: run that case at batch 1 and 3 too). |
+| `.hang.` pends without `pend` | t_completions (decorator-pended Defect case) | s6 | RED at d23b5f7: faults.nim `FaultEndpoint.start` returns `stPending` instead of `io.pend()`. t_completions: :188 "q.outstanding == 1" (decorator-pended Defect case) and :218 (over the port). |
+| a warning-status inline return not tombstoned | t_overlapped | s7 | RED at 9d24e42: win32io.nim `settleRefused` skips the tombstone for a status of warning severity. t_overlapped: :363 "q.tombstones == 1", :365 (the OVERLAPPED was not replaced) and a stale-packet Defect. |
+| foreign ioctl without the `hEvent` tag | t_ioctl_call (attached-port case) | s8 | RED at ec531d9: win32io.nim `foreignCall` stores the event untagged. t_ioctl_call: :103 "packets == 0" (the attached port saw a packet) and :122 (tag bit). |
+| a file-object wait on a data handle | t_compile_rules (s9's mutant) | s9 | RED at 87dad11 (no new mutation: the mutant lives in t_compile_rules, `block dataHandle`, cfDataHandle lines 4-6 refused with "has no type", with the aliased control compiling): `dev.ps1 test tests/unit/t_compile_rules.nim` passed in 121.6 s, "every mutant is rejected for the expected reason" among its checks. |
+| the waker not called from `TestStop.trigger` | t_port | s10 | RED at 82d38db: tests/support/teststop.nim `trigger` no longer calls `wake` under the region lock. t_port: :254 and :269 "finish(q, r)" (the blocked reap never returns). |
+| a stop read from the wake packet, not the signal | t_port (quiet shield) | s10 | RED at f48a23b: stop.nim `kind` reports a stop once a reap has seen a wake packet (win32io.nim sets a global on `keyWake`). t_port: :272 "quiet.kind == skNone" (quiet shield) and :286 (stale wake). |
+| a close during Ctrl+C terminates | t_interrupt_handler | s10 | RED at 94469a8: interrupt.nim `handleCtrl` returns false for any press while one is handled. t_interrupt_handler: :412-414 (the close must wait closeWaitMs, return true and leave kind skClose). |
+| a close does not cancel writes, or Ctrl+C does | t_pipeline, t_engine_depth | s5 | Both halves. RED at 08b2276 (a write is never cancelled): t_pipeline :325-326 and pipesim.nim:308 "a write left pending after the close"; t_engine_depth :199 "r.dst.cancels > 0". RED at 7a119c0 (a write is cancelled on any halt): t_pipeline :336 and pipesim.nim:266 "a write cancelled without a close"; t_engine_depth :213 "r.dst.cancels == 0". |
+| a close-cancelled write reported as a failure | t_pipeline, t_summary | s5 | RED at 8d69e8e: pipeline.nim `done` no longer abandons an ABORTED write, so after a close it is counted in `later`. t_pipeline: :334 (later.len), :403 and pipesim.nim:95 "later holds 1 of 0 failures". t_summary SURVIVED: a console close is not reachable at e2e (s18), so only the pure gate holds it. |
+| decorator faults bypassed on reaped records | t_faultmethods, t_errors | s14 | RED at 42c40f6 after a gate fix. At 87dad11 the mutant (faults.nim `FaultEndpoint.finish` returns the inner result for an `ioCompleted` record) SURVIVED t_faultmethods and t_errors: no case finished a reaped record through the decorator, and t_errors' file targets complete inline. 963f2b8 added the case to t_faultmethods; it fails at the mutant: t_faultmethods.nim:147 "r.isErr". t_errors still survives; t_faultmethods holds the row. |
+| maxDepth ignored | t_copy_depth (compressed target, wdepth=1) | s19 | RED at b43b0c2: cli.nim `copyToFile` tunes with no endpoint maxDepth. t_copy_depth: :87 wdepth == 1, :89 slots == 10, :91 the reduction notice. |
+| a budget or clamp reduction made silently | t_shape, t_summary | s16 | Two variants. RED at 98cbf59 (shape.nim `cutNotices` renders nothing): t_summary :200 "a ring cut by the budget is noticed on a file copy"; t_shape SURVIVED (it checks `Reduction`s, not `cutNotices`). RED at 133d115 (`fit` does not record the ring cut): t_shape :82, :94 and :111 "f.cuts.len"; t_summary SURVIVED (its budget vector is a depth cut). |
+| `retire` skipped at copy end | t_completions, t_device_write_session (second copy) | s6 | RED at 57c5735: engine.nim `retireAll` retires nothing. t_device_write_session: :699 "a second copy ... runs on the same queue from an empty table" (table=0). t_completions SURVIVED: it does not run the engine. |
+| autotune table ignored (t-fast-drive) | t_autotune, t_shape (a row unlike the default) | s24 | measured in s25 |
+| table keyed on the faster side (t-fast-drive) | t_autotune | s24 | measured in s25 |
+| target preparation skipped (t-fast-drive) | t_engine_presize, compare.ps1 extending cell | s25 | measured in s25 |

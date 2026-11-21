@@ -236,7 +236,7 @@ body  = "Additive, per D-io-states: a record made by newIo(e) keeps the waiting 
 [[slice]]
 id    = "s7"
 title = "Win32 Completions beside the record events: the port behind the contract, the table and tombstones, the wake key"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_overlapped.nim"
 body  = "Per Design: the Windows completion port and D-inline-status. newIo(e, q) attaches and registers; reap demuxes by key (kernel, posted record, wake), marks kernel records completed, discards tombstone packets; finish settles through GetOverlappedResult(bWait=FALSE). Records keep their event until s14, so the step loop still runs. Gate: t_overlapped (inline; pending through a pipe; a forced always-dequeue handle never settles twice; an EOF read inline and pending in both modes; a warning return tombstones; drain) and t_completions instantiated over the port. Modules: win32io.nim, win32port.nim."
 

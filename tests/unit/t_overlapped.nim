@@ -149,3 +149,266 @@ suite "the end-of-file code and the transfer length (L12, L13)":
       discard dwordLen(int(high(uint32)) + 1)
     expect AssertionDefect:
       discard dwordLen(-1)
+
+# RFC-0003 s7: a record of the Win32 queue. The handle is associated with the
+# queue's port by newIo(e, q); start settles at issue or pends from the call's
+# own return; reap marks a record completed; finish reads the result without
+# waiting. The pipe and file rigs are ordinary OverlappedEndpoints.
+
+import std/importutils
+import windd/[errors, wide, win32error, win32own, win32port]
+
+privateAccess(Win32Io)
+privateAccess(OvBox)
+
+const deleteOnClose = OpenFlags(0x04000000'u32)   # FILE_FLAG_DELETE_ON_CLOSE
+
+var qSerial = 0
+
+proc newQ(): Win32Completions =
+  let q = newWin32Completions()
+  require q.isOk
+  q.get
+
+proc info(spelling: string): OpenInfo =
+  OpenInfo(role: rSrc, spelling: spelling,
+           geo: Geometry(unit: Unit(512), maxTransfer: unlimited), caps: {cRead})
+
+proc pipeEnd(message = false): (OverlappedEndpoint, Owned[WinFileHandle]) =
+  ## A pipe server end as an endpoint, and the client end that feeds it.
+  inc qSerial
+  let name = toWide(r"\\.\pipe\windd-s7-" & $qSerial)
+  let kind = if message: PIPE_TYPE_MESSAGE or PIPE_READMODE_MESSAGE else: PIPE_TYPE_BYTE
+  var s = adopt(createNamedPipeW(unsafeAddr name[0], PIPE_ACCESS_INBOUND or DWORD(FILE_FLAG_OVERLAPPED),
+                                 kind or PIPE_WAIT, 1, 512, 512, 0, nil))
+  require s.isOk
+  var c = adopt(createFile(unsafeAddr name[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS))
+  require c.isOk
+  let e = OverlappedEndpoint(fh: move(s.get))
+  e.init(info("pipe"))
+  (e, move(c.get))
+
+proc send(c: Owned[WinFileHandle]; n: int) =
+  var buf: array[512, byte]
+  var wrote: DWORD
+  check writeFile(borrow(c), addr buf[0], DWORD(n), addr wrote, nil) != 0
+
+proc bufferedFile(): OverlappedEndpoint =
+  ## A buffered overlapped file holding 4096 bytes: a read at the start completes
+  ## inline, a read at 8192 is end of file.
+  inc qSerial
+  let w = toWide(getTempDir() / ("windd-s7-" & $qSerial & ".bin"))
+  var h = adopt(createFile(unsafeAddr w[0], GENERIC_READ or GENERIC_WRITE, NO_SHARE,
+                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_OVERLAPPED or deleteOnClose))
+  require h.isOk
+  var data: array[4096, byte]
+  var ov = Overlapped(hEvent: createEventW(nil, 1, 0, nil))
+  var n: DWORD
+  if writeFile(borrow(h.get), addr data[0], 4096, nil, addr ov) == 0:
+    check lastError() == errIoPending
+  check getOverlappedResult(borrow(h.get), addr ov, addr n, 1) != 0
+  discard closeHandle(ov.hEvent)
+  result = OverlappedEndpoint(fh: move(h.get))
+  result.init(info("file"))
+
+proc go(e: Endpoint; io: Io; off: int64; len: int; buf: var array[512, byte]): Started =
+  e.rawStart(io, ioRead, off, len, cast[ptr UncheckedArray[byte]](addr buf[0]))
+
+proc reapOne(q: Win32Completions): seq[Io] =
+  var batch: array[8, Io]
+  let n = q.reap(batch)
+  for i in 0 ..< n: result.add batch[i]
+
+suite "records of the Win32 completion queue":
+  test "an inline success settles at issue in skip mode: no packet, nothing outstanding":
+    let q = newQ()
+    let e = bufferedFile()
+    let io = e.newIo(q).get
+    check e.mode == cmSkip
+    check q.tableSize == 1
+    var buf: array[512, byte]
+    check e.go(io, 0, 512, buf) == stDone
+    check q.outstanding == 0
+    check e.finish(io).get == 512
+    q.drain()                                  # nothing outstanding: no dequeue
+    q.retire(io)
+    check q.tableSize == 0
+    q.close()
+
+  test "a forced always-dequeue handle pends an inline success and settles it once":
+    let q = newQ()
+    q.forceMode(mrAlwaysDequeue)
+    let e = bufferedFile()
+    let io = e.newIo(q).get
+    check e.mode == cmAlwaysDequeue
+    var buf: array[512, byte]
+    check e.go(io, 0, 512, buf) == stPending
+    check q.outstanding == 1
+    let got = q.reapOne()
+    check got.len == 1 and got[0] == io
+    check q.outstanding == 0
+    check io.state == ioCompleted
+    check e.finish(io).get == 512
+    q.wake()
+    check q.reapOne().len == 0                 # no second packet for the same transfer
+    check q.outstanding == 0
+    q.close()
+
+  test "a read pending through a pipe is released by its packet":
+    let q = newQ()
+    let (e, c) = pipeEnd()
+    let io = e.newIo(q).get
+    var buf: array[512, byte]
+    check e.go(io, 0, 512, buf) == stPending
+    check q.outstanding == 1
+    c.send(5)
+    let got = q.reapOne()
+    check got.len == 1 and got[0] == io
+    check e.finish(io).get == 5
+    check io.state == ioSettled
+    q.retire(io)
+    q.close()
+
+  test "a message-mode short read pends with a warning and finishes as ERROR_MORE_DATA":
+    let q = newQ()
+    let (e, c) = pipeEnd(message = true)
+    c.send(100)
+    let io = e.newIo(q).get
+    var buf: array[512, byte]
+    check e.go(io, 0, 10, buf) == stPending
+    check q.reapOne().len == 1
+    let r = e.finish(io)
+    check r.isErr
+    if r.isErr: check r.error.cause.code == errMoreData
+    check q.tombstones == 0
+    q.close()
+
+  for want in [mrAuto, mrAlwaysDequeue]:
+    test "an inline end-of-file read is stDone, ok(0), no packet, no tombstone (" & $want & ")":
+      let q = newQ()
+      q.forceMode(want)
+      let e = bufferedFile()
+      let io = e.newIo(q).get
+      var buf: array[512, byte]
+      check e.go(io, 8192, 512, buf) == stDone
+      check io.state == ioSettled
+      check e.finish(io).get == 0
+      check q.outstanding == 0
+      check q.tombstones == 0
+      q.close()
+
+    test "a pending end-of-file read is released by its packet and finishes ok(0) (" & $want & ")":
+      # No kernel path here ends a pending read with STATUS_END_OF_FILE, so the
+      # status is written where the kernel would write it, and its packet posted.
+      let q = newQ()
+      q.forceMode(want)
+      let (e, c) = pipeEnd()
+      discard c
+      let io = e.newIo(q).get
+      io.arm(rawXfer(ioRead, 0, 512, nil))
+      discard io.pend()
+      Win32Io(io).box.ov.internal = 0xC0000011'u        # STATUS_END_OF_FILE
+      check win32port.post(q.portHandle, keyKernel, addr Win32Io(io).box.ov).isOk
+      check q.reapOne().len == 1
+      check e.finish(io).get == 0
+      q.close()
+
+  test "a refused call with the IOSB unwritten is an error with no packet and no tombstone":
+    let q = newQ()
+    let (e, c) = pipeEnd()
+    discard c
+    let io = e.newIo(q).get
+    io.arm(rawXfer(ioRead, 0, 512, nil))
+    check settleRefused(rSrc, "pipe", io, errAccessDenied, uint(uint32(STATUS_PENDING))) == stDone
+    check io.state == ioSettled
+    check io.res.isErr
+    check q.tombstones == 0
+    check q.outstanding == 0
+    q.close()
+
+  test "a refused call that left a warning tombstones its OVERLAPPED, and the stale packet is discarded":
+    # No real call has been seen to return this (s3 found none); the return is
+    # supplied to the settle decision, the one place the branch lives.
+    let q = newQ()
+    let (e, c) = pipeEnd()
+    discard c
+    let io = e.newIo(q).get
+    io.arm(rawXfer(ioRead, 0, 512, nil))
+    let old = addr Win32Io(io).box.ov
+    check settleRefused(rSrc, "pipe", io, errMoreData, uint(uint32(STATUS_BUFFER_OVERFLOW))) == stDone
+    check io.state == ioSettled
+    check io.res.isErr
+    check q.tombstones == 1
+    check q.tableSize == 1                                   # re-enrolled under the fresh OVERLAPPED
+    check (addr Win32Io(io).box.ov) != old
+    check pointer(Win32Io(io).box.ov.hEvent) == pointer(borrow(Win32Io(io).ev))    # the same event
+    check q.outstanding == 0
+    check win32port.post(q.portHandle, keyKernel, old).isOk   # the packet arrives late
+    q.wake()
+    check q.reapOne().len == 0                               # discarded, not a Defect
+    check q.tombstones == 0
+    q.close()
+
+  test "a packet for an OVERLAPPED the table never held is a Defect once nothing is outstanding":
+    let q = newQ()
+    var stranger: Overlapped
+    check win32port.post(q.portHandle, keyKernel, addr stranger).isOk
+    expect AssertionDefect:
+      discard q.reapOne()
+
+  test "a stranger seen while a record is outstanding is raised when that record is reaped":
+    let q = newQ()
+    let (e, c) = pipeEnd()
+    let io = e.newIo(q).get
+    var buf: array[512, byte]
+    check e.go(io, 0, 512, buf) == stPending
+    var stranger: Overlapped
+    check win32port.post(q.portHandle, keyKernel, addr stranger).isOk
+    c.send(1)
+    expect AssertionDefect:
+      q.drain()
+    check q.outstanding == 0
+    check io.state == ioCompleted
+
+  test "drain reaps every pending read":
+    let q = newQ()
+    let (e, c) = pipeEnd()
+    var bufs: array[3, array[512, byte]]
+    var ios: seq[Io]
+    for i in 0 ..< 3:
+      ios.add e.newIo(q).get
+      check e.go(ios[i], 0, 1, bufs[i]) == stPending
+    check q.outstanding == 3
+    c.send(3)
+    q.drain()
+    check q.outstanding == 0
+    for io in ios:
+      check io.state == ioCompleted
+      check e.finish(io).get == 1
+      q.retire(io)
+    check q.tableSize == 0
+    q.close()
+    check q.closed
+
+  test "newIo on the same queue is idempotent, another queue or a handle on a foreign port is refused":
+    let q = newQ()
+    let (e, c) = pipeEnd()
+    discard c
+    check e.newIo(q).isOk
+    check e.newIo(q).isOk                                    # the kernel would refuse a second association
+    let other = newQ()
+    let r = e.newIo(other)
+    check r.isErr
+    if r.isErr: check r.error.op == opOpen
+    let (e2, c2) = pipeEnd()
+    discard c2
+    check associate(other.portHandle, borrow(e2.fh), 9).isOk
+    let r2 = e2.newIo(q)
+    check r2.isErr
+    if r2.isErr: check r2.error.op == opOpen
+
+  test "newIo with a queue that is not the Win32 queue is a Defect":
+    let (e, c) = pipeEnd()
+    discard c
+    expect AssertionDefect:
+      discard e.newIo(Completions())

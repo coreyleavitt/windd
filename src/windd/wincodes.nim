@@ -37,6 +37,7 @@ const
   errAlreadyExists* = Win32Code(183)
   errMoreData* = Win32Code(234)
   errNoMoreItems* = Win32Code(259)
+  errIoIncomplete* = Win32Code(996)
   errOperationAborted* = Win32Code(995)
   errIoPending* = Win32Code(997)
   errIoDevice* = Win32Code(1117)

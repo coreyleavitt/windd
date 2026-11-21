@@ -3,11 +3,11 @@
 ## completed, finish settles it. The arms are InlineCompletions (nothing
 ## pends), ScriptedCompletions (the test orders the releases) and
 ## DeferredCompletions (a pended start is issued at the next reap, the ring-API
-## rule); s7 adds the real port.
+## rule) and the real port (Win32Completions, over plain records posted to it).
 
 import std/unittest
 import vendor/results
-import windd/[endpoint, faults]
+import windd/[endpoint, faults, win32io]
 import ../support/[completions, manualendpoint, memendpoint, rawoff]
 
 type
@@ -54,15 +54,24 @@ suite "an inline queue":
     expect AssertionDefect:
       discard q.reap(batch)
 
+proc wake(q: Completions) =
+  if q of FakeCompletions: wake(FakeCompletions(q)) else: wake(Win32Completions(q))
+proc tableSize(q: Completions): int =
+  if q of FakeCompletions: tableSize(FakeCompletions(q)) else: tableSize(Win32Completions(q))
+proc closed(q: Completions): bool =
+  if q of FakeCompletions: closed(FakeCompletions(q)) else: closed(Win32Completions(q))
+
 template overArms(body: untyped) =
-  ## The same test over the two queues that can pend. `mk` makes a fresh one;
-  ## `ordered` is true where the test names the release order.
-  for arm in ["scripted", "deferred"]:
+  ## The same test over the queues that can pend. `ordered` is true where the
+  ## test names the release order (the port releases in post order, as deferred does).
+  for arm in ["scripted", "deferred", "port"]:
     block:
       let ordered {.inject, used.} = arm == "scripted"
-      let q {.inject.}: FakeCompletions =
-        if ordered: FakeCompletions(newScriptedCompletions(batchMax = 3))
-        else: FakeCompletions(newDeferredCompletions())
+      let q {.inject.}: Completions =
+        case arm
+        of "scripted": Completions(newScriptedCompletions(batchMax = 3))
+        of "deferred": Completions(newDeferredCompletions())
+        else: Completions(newWin32Completions().get)
       let e {.inject.} = newManualEndpoint()
       body
 
@@ -201,3 +210,16 @@ suite "decorators":
     check reapAll(q, 1).len == 1
     check d.finish(ios[0]).get == 256
     check d.finish(ios[0]).get == 256                 # idempotent once settled
+
+  test "over the port, a decorator-pended record is released by the cancel's post":
+    let q = newWin32Completions().get
+    let d = withFaults(newStub("src.hang.bin"))
+    let io = d.newIo(q).get
+    check d.rawStart(io, ioRead, 0, 512, nil) == stPending
+    check q.outstanding == 1
+    d.cancel(io)
+    q.drain()
+    check q.outstanding == 0
+    check d.finish(io).isErr
+    q.retire(io)
+    q.close()

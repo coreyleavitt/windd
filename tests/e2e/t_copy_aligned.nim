@@ -89,7 +89,7 @@ suite "windd file copy, aligned":
       check hexField(line, "attrs") != 0
     check field(srcOpens[0], "endpoint") == src
     check field(dstOpens[0], "endpoint") == dst
-    check r.linesOf("xfer") == @["xfer size=65536"]
+    check r.xferSize == "65536"
     removeFile(src)
     removeFile(dst)
 
@@ -100,7 +100,7 @@ suite "windd file copy, aligned":
     writeFile(src, data)
     let r = copyFiles(src, dst)
     check r.code == 0
-    check r.linesOf("xfer") == @["xfer size=1048576"]
+    check r.xferSize == "1048576"
     check readFile(dst) == data
     removeFile(src)
     removeFile(dst)
@@ -114,7 +114,7 @@ suite "windd file copy, aligned":
                          ("--transfer-size=1M", "1048576")]:
       let r = copyFiles(src, dst, [flag])
       check r.code == 0
-      check r.linesOf("xfer") == @["xfer size=" & want]
+      check r.xferSize == want
     removeFile(src)
     removeFile(dst)
 

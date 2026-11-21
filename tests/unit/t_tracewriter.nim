@@ -4,17 +4,22 @@
 
 import std/[os, sequtils, strutils, unittest]
 import windd/[endpoint, openinfo, trace, tracewriter, win32file, win32own]
+import ../support/trace_parse
 
 suite "tracer":
   test "no path is silent; a path is opened once and appended to":
-    emit(newTracer(""), TraceEvent(kind: teXfer, size: 1))
+    emit(newTracer(""), todayXfer(1, prNull))
     let p = getTempDir() / ("windd_trace_unit_" & $getCurrentProcessId() & ".txt")
     removeFile(p)
     let t = newTracer(p)
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
-    t.emit TraceEvent(kind: teXfer, size: 512)
+    t.emit todayXfer(512, prNull)
     t.close()
-    check readFile(p).splitLines == @["flush role=dst", "xfer size=512", ""]
+    let lines = readFile(p).splitLines
+    check lines.len == 3 and lines[2] == ""
+    check lines[0] == "flush role=dst"
+    check parseTraceLine(lines[1]).event == "xfer"
+    check parseTraceLine(lines[1]).get("size") == "512"
     removeFile(p)
 
   test "a target in the device namespace is refused, not appended to (L4, F38)":
@@ -62,7 +67,7 @@ suite "tracer":
     let before = toSeq(walkDir(getCurrentDir())).len
     let t = newTracer("NUL")
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
-    t.emit TraceEvent(kind: teXfer, size: 1)
+    t.emit todayXfer(1, prNull)
     t.close()
     check toSeq(walkDir(getCurrentDir())).len == before
 
@@ -88,7 +93,7 @@ suite "tracer":
     let t = newTracer(p)
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
     createDir(d)
-    t.emit TraceEvent(kind: teXfer, size: 1)
+    t.emit todayXfer(1, prNull)
     t.close()
     check not fileExists(p)
     removeDir(d)
@@ -111,8 +116,10 @@ proc collect(line: string) {.raises: [], gcsafe.} = sunk.add line
 suite "sink":
   test "emit renders the event for any sink":
     sunk = @[]
-    emit(collect, TraceEvent(kind: teXfer, size: 7))
-    check sunk == @["xfer size=7"]
+    emit(collect, todayXfer(7, prNull))
+    check sunk.len == 1
+    check parseTraceLine(sunk[0]).event == "xfer"
+    check parseTraceLine(sunk[0]).get("size") == "7"
 
 suite "the tracer's place (RFC-0002 s3b)":
   test "a tracer with no file has no place, one with a file lives where the file does":
@@ -120,7 +127,7 @@ suite "the tracer's place (RFC-0002 s3b)":
     let p = getTempDir() / ("windd_trace_place_" & $getCurrentProcessId() & ".txt")
     removeFile(p)
     let t = newTracer(p)
-    t.emit TraceEvent(kind: teXfer, size: 1)
+    t.emit todayXfer(1, prNull)
     check t.place.kind == spFile
     check t.place.device.startsWith("\\Device\\")
     check t.place == placeOfPath(getTempDir())

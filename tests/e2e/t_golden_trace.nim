@@ -57,8 +57,32 @@ suite "trace goldens":
     check field(opens[0], "place").len > "\\Device\\".len
     check "place=" notin opens[1]
 
+  test "the xfer and done lines carry the depth-era fields at today's values, prep from the target":
+    # RFC-0003 s1: later slices change these values only. The done line closes
+    # the loop: its first word is not `xfer`, its ns is the machine's.
+    for (name, prep) in [("copy-aligned", "extend"), ("copy-to-nul", "null"),
+                         ("copy-notrunc-existing", "rewrite")]:
+      for v in vectors():
+        if v.name != name: continue
+        let r = runVector(exe, v)
+        check r.code == 0
+        let x = r.linesOf("xfer ")
+        let d = r.linesOf("done ")
+        check x.len == 1
+        check d.len == 1
+        for (k, w) in [("rdepth", "1"), ("wdepth", "1"), ("asked", "none"), ("slots", "1"),
+                     ("exec", "step"), ("prep", prep)]:
+          check field(x[0], k) == w
+        check field(d[0], "bytesIn") == $v.srcSize
+        check field(d[0], "bytesOut") == $v.srcSize
+        check parseBiggestInt(field(d[0], "ns")) > 0
+        check field(d[0], "srcmode") == "none"
+        check field(d[0], "dstmode") == "none"
+        check r.trace.find(x[0]) < r.trace.find(d[0])
+        for o in r.linesOf("open role="): check field(o, "bus") == "unknown"
+
   test "the masked fields are exactly the machine-dependent ones":
-    check @maskedKeys == @["endpoint", "id", "mode", "attrs", "place"]
+    check @maskedKeys == @["endpoint", "id", "mode", "attrs", "place", "ns"]
     check masked("open role=src endpoint=C:/t/a.bin unit=512 mode=0x00000008 attrs=0x20 id=fileid") ==
       "open role=src endpoint=* unit=512 mode=* attrs=* id=*"
 

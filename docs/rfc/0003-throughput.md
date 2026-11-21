@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0003"
 title      = "RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth"
-state      = "ready"
+state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
@@ -194,7 +194,7 @@ body  = "s0 measured writes and file target states (extend, eof, vdl, rewrite) o
 [[slice]]
 id    = "s1"
 title = "Trace: every depth-era field declared now at today's values, a closing 'done' line with the loop's time and bytes, and exact-line asserts made field reads"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_golden_trace.nim"
 body  = "First, because the protocol reads windd's shape and rate from the trace and today's xfer line is 'xfer size=N' only (trace.nim). The xfer line gains rdepth, wdepth, asked (the user's depth or none), slots, exec=step and prep=extend|rewrite|device|null; the open line gains bus=unknown. A closing line, whose first word is not 'xfer' (the host scripts count Get-TraceLine 'xfer '), carries bytesIn, bytesOut, the loop's nanoseconds and each side's completion mode (none until s12). cli and devicewrite time the copy call itself, so lock, dismount and the final flush stay outside. Later slices change values only. The exact-line asserts become field reads here, so s12, s19 and s20 do not redo them: t_copy_aligned, t_operands (unit and e2e), t_endpoints' event list, t_device_write_session's sequences, t_trace, trace_vectors' maskedKeys and t_golden_trace's pin of it; the 10 trace goldens are regenerated. Modules: trace.nim, cli.nim, devicewrite.nim."
 

@@ -1042,9 +1042,27 @@ parse it, so its keys are a contract:
 probe role=src kind=file|directory|device|null|pipe|char|absent devtype=0x07
 open role=src endpoint=<spelling> kind=file|disk|volume|cdrom|null unit=512 maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid
 open role=src endpoint=<spelling> kind=disk|volume|cdrom unit=512 maxxfer=4294966784 mode=0x00000008 attrs=0x00000000 buffered=0 id=none evidence=hint|cdrom|extents|layout|none
-xfer size=1048576
+xfer size=1048576 rdepth=1 wdepth=1 asked=none slots=1 exec=step prep=extend|rewrite|device|null
+done bytesIn=262144 bytesOut=262144 ns=1234567 srcmode=none dstmode=none
 flush role=dst
 ```
+
+RFC-0003 s1 declares the fields of its throughput work at today's values; later
+slices change values only. Every `open` line ends, before `evidence`, with
+`bus=unknown` (the transport the device sits on). The `xfer` line, written once
+after the plan, adds `rdepth` and `wdepth` (I/Os in flight per side, 1), `asked`
+(the user's `--queue-depth`, `none` when not given), `slots` (1), `exec` (the
+loop, `step`) and `prep`: `null` for a nul target, `device` for a disk or
+volume, `rewrite` for an existing file whose final length as planned does not
+exceed its current length, `extend` otherwise (a new file, or one that grows).
+The `done` line closes the copy call: its first word is not `xfer`, so a count
+of `xfer ` lines stays one. It is written when the engine's `copy` returns, so
+the lock, the dismount, the flush and the progress meter lie outside it, and
+before the `flush` line. `bytesIn` and `bytesOut` are the outcome's counts, `ns`
+the copy call's own nanoseconds (a volatile value: the trace goldens hold `*`
+for it), and `srcmode` and `dstmode` each side's completion mode, `none` until
+RFC-0003 s12. A refused plan or a failed lock writes no `done` line. Tests read
+these lines as fields, never as whole lines, so a later field does not break them.
 
 The `probe` line is written after a successful zero-access probe and always
 precedes the `open` line of the same role; `devtype` is the device type the

@@ -63,8 +63,18 @@ suite "open line from OpenInfo":
     let i = OpenInfo(role: rSrc, spelling: "a.bin", kind: ekFile,
                      geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(4294966784'i64.int)),
                      mode: 0x08, attrs: 0x20, identity: fileId(idFileId))
-    check render(openEv(i)) == "open role=src endpoint=a.bin kind=file unit=512 " &
-      "maxxfer=4294966784 mode=0x00000008 attrs=0x00000020 buffered=0 id=fileid place=unread"
+    let r = parseTraceLine(render(openEv(i)))
+    check r.keys == @["role", "endpoint", "kind", "unit", "maxxfer", "mode", "attrs",
+                      "buffered", "id", "place", "bus"]
+    check r.get("endpoint") == "a.bin"
+    check r.get("unit") == "512"
+    check r.get("maxxfer") == "4294966784"
+    check r.get("mode") == "0x00000008"
+    check r.get("attrs") == "0x00000020"
+    check r.get("buffered") == "0"
+    check r.get("id") == "fileid"
+    check r.get("place") == "unread"
+    check r.get("bus") == "unknown"
   test "a buffered index-sourced target":
     let i = OpenInfo(role: rDst, spelling: "b", kind: ekFile,
                      geo: Geometry(unit: Unit(512), maxTransfer: boundedBytes(512)),
@@ -75,28 +85,35 @@ suite "open line from OpenInfo":
     let i = OpenInfo(role: rSrc, spelling: "vol:C", kind: ekVolume,
                      geo: Geometry(unit: Unit(4096), maxTransfer: boundedBytes(65536)),
                      evidence: some(evExtents))
-    check render(openEv(i)).endsWith(" buffered=0 id=none place=unread evidence=extents")
+    check render(openEv(i)).endsWith(" buffered=0 id=none place=unread bus=unknown evidence=extents")
     check " kind=volume " in render(openEv(i))
 
 suite "the source's place":
   proc srcLine(p: Place): string =
     render(openEv(OpenInfo(role: rSrc, spelling: "a", kind: ekFile, place: p)))
   test "the source line carries place before evidence, in the words of Place":
-    check srcLine(Place(kind: spDisk, disk: 3)).endsWith(" id=none place=disk:3")
-    check srcLine(Place(kind: spNone)).endsWith(" place=none")
-    check srcLine(Place(kind: spFile, device: "dev")).endsWith(" place=dev")
-    check srcLine(Place()).endsWith(" place=unread")
+    check srcLine(Place(kind: spDisk, disk: 3)).endsWith(" id=none place=disk:3 bus=unknown")
+    check srcLine(Place(kind: spNone)).endsWith(" place=none bus=unknown")
+    check srcLine(Place(kind: spFile, device: "dev")).endsWith(" place=dev bus=unknown")
+    check srcLine(Place()).endsWith(" place=unread bus=unknown")
     let d = render(openEv(OpenInfo(role: rSrc, spelling: "v", kind: ekDisk,
                                     place: Place(kind: spDisk, disk: 1), evidence: some(evHint))))
-    check d.endsWith(" place=disk:1 evidence=hint")
+    check d.endsWith(" place=disk:1 bus=unknown evidence=hint")
   test "the target line has no place":
     check "place=" notin render(openEv(OpenInfo(role: rDst, spelling: "b", kind: ekFile)))
 
 suite "endpoints describe themselves":
   test "nul reports kind=null, its spelling and no identity":
     let n = newNullEndpoint(Unit(4096), "nul")
-    check render(openEv(n.facts)) == "open role=dst endpoint=nul kind=null unit=4096 " &
-      "maxxfer=9223372036854775807 mode=0x00000000 attrs=0x00000000 buffered=0 id=none"
+    let r = parseTraceLine(render(openEv(n.facts)))
+    check r.get("role") == "dst"
+    check r.get("endpoint") == "nul"
+    check r.get("kind") == "null"
+    check r.get("unit") == "4096"
+    check r.get("maxxfer") == "9223372036854775807"
+    check r.get("id") == "none"
+    check r.get("bus") == "unknown"
+    check not r.has("evidence")
 
 suite "values with whitespace are quoted (amends RFC-0001 Trace)":
   proc openOf(spelling: string): string =
@@ -117,12 +134,45 @@ suite "values with whitespace are quoted (amends RFC-0001 Trace)":
 
 suite "the other events":
   test "xfer, flush and fault lines":
-    check render(TraceEvent(kind: teXfer, size: 65536)) == "xfer size=65536"
+    let x = parseTraceLine(render(todayXfer(65536, prExtend)))
+    check x.event == "xfer"
+    check x.keys == @["size", "rdepth", "wdepth", "asked", "slots", "exec", "prep"]
+    check x.get("size") == "65536"
+    check x.get("rdepth") == "1"
+    check x.get("wdepth") == "1"
+    check x.get("asked") == "none"
+    check x.get("slots") == "1"
+    check x.get("exec") == "step"
+    check x.get("prep") == "extend"
     check render(TraceEvent(kind: teFlush, flushRole: rDst)) == "flush role=dst"
     check render(TraceEvent(kind: teFault, fault: "hang", state: "pending")) ==
       "fault hang pending"
     check render(TraceEvent(kind: teFault, fault: "overflowdefect",
                             state: "wrapped to -5")) == "fault overflowdefect wrapped to -5"
+  test "prep has four words and asked renders a number when the user gave one":
+    for (p, w) in [(prExtend, "extend"), (prRewrite, "rewrite"), (prDevice, "device"),
+                   (prNull, "null")]:
+      check parseTraceLine(render(todayXfer(1, p))).get("prep") == w
+    var ev = todayXfer(1, prNull)
+    ev.asked = some(4)
+    check parseTraceLine(render(ev)).get("asked") == "4"
+  test "prep follows the target and the planned final length":
+    check prepFor(ekNull, false, 5, 0) == prNull
+    check prepFor(ekDisk, false, 5, 9) == prDevice
+    check prepFor(ekVolume, false, 5, 9) == prDevice
+    check prepFor(ekFile, true, 0, 0) == prExtend        # a new file, even an empty one
+    check prepFor(ekFile, false, 9, 9) == prRewrite
+    check prepFor(ekFile, false, 4, 9) == prRewrite
+    check prepFor(ekFile, false, 10, 9) == prExtend
+  test "the done line closes the loop: bytes, nanoseconds and each side's mode":
+    let d = parseTraceLine(render(TraceEvent(kind: teDone, doneIn: 7, doneOut: 5, doneNs: 123)))
+    check d.event == "done"
+    check d.keys == @["bytesIn", "bytesOut", "ns", "srcmode", "dstmode"]
+    check d.get("bytesIn") == "7"
+    check d.get("bytesOut") == "5"
+    check d.get("ns") == "123"
+    check d.get("srcmode") == "none"
+    check d.get("dstmode") == "none"
   test "the lock-sequence lines: key=value, the volume GUID path bare":
     const v = r"\\?\Volume{8f3a1c2e-0000-4000-8000-000000000001}\"
     check render(TraceEvent(kind: teLock, lockVol: v, lockDisk: 3, attempt: 2)) ==

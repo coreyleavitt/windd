@@ -92,7 +92,7 @@
 
 include "warnings.inc"
 
-import std/options
+import std/[monotimes, options, times]
 import vendor/results
 import alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
        inventory, openplan, operands, output, plan, refusal, setback, spelling, stop, trace,
@@ -302,7 +302,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   let planned = plan(job.plan, job.src.endpoint.info, s.dst.endpoint.info)
   if planned.isErr: return err(Setback(kind: sbRefused, refusal: planned.error))
   s.plan = planned.get
-  tr.emit TraceEvent(kind: teXfer, size: s.plan.transfer)
+  tr.emit todayXfer(s.plan.transfer, prDevice)
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held. A set
@@ -348,7 +348,10 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   if stop.stopped: return err(Setback(kind: sbStopped))
   phase = phDuringCopy
   s.copied = true
+  let began = getMonoTime()
   s.fin.outcome = copy(s.plan, job.src, s.dst, job.obs, stop, ports.alloc)
+  tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
+                     doneNs: (getMonoTime() - began).inNanoseconds)
   phase = phAfterDeviceCopy
   ok()
 

@@ -167,7 +167,7 @@ suite "block sizes, counts, skips and seeks":
     writeFile(sp, pattern(9 * M))
     let r = run(@["if=" & sp, "of=" & dp, "bs=4M"])
     check r.code == 0
-    check r.linesOf("xfer") == @["xfer size=4194304"]
+    check r.xferSize == "4194304"
     check readFile(dp) == pattern(9 * M)
     removeFile(sp)
     removeFile(dp)
@@ -180,7 +180,7 @@ suite "block sizes, counts, skips and seeks":
     let r = run(@["if=" & sp, "of=" & dp, "ibs=1K", "obs=2M", "skip=2", "seek=1",
                   "count=3"])
     check r.code == 0
-    check r.linesOf("xfer") == @["xfer size=2097152"]
+    check r.xferSize == "2097152"
     check readFile(dp) == oracle(pattern(64 * K, 9), pattern(64 * K), 2 * K, 2 * M, 3 * K, false)
     removeFile(sp)
     removeFile(dp)
@@ -286,9 +286,9 @@ suite "block sizes, counts, skips and seeks":
                         ("--transfer-size=4096", 4096)]:
       let r = run(@["if=" & sp, "of=" & dp, arg])
       check r.code == 0
-      check r.linesOf("xfer") == @["xfer size=" & $size]
+      check r.xferSize == $size
       check readFile(dp) == pattern(256 * K)
-    check run(@["if=" & sp, "of=" & dp]).linesOf("xfer") == @["xfer size=1048576"]
+    check run(@["if=" & sp, "of=" & dp]).xferSize == "1048576"
     removeFile(sp)
     removeFile(dp)
 
@@ -321,6 +321,10 @@ suite "flags a healthy file leaves unchanged":
     let dp = scratch("dst.bin")
     writeFile(sp, pattern(8 * K))
     writeFile(dp, pattern(8 * K, 3))
+    # Every line is compared whole, except the done line's ns, which is the
+    # loop's own clock.
+    proc untimed(line: string): string =
+      if line.startsWith("done "): line.replace(" ns=" & field(line, "ns"), "") else: line
     let base = run(@["if=" & sp, "of=" & dp])
     check base.code == 0
     check base.trace.len > 0
@@ -330,7 +334,7 @@ suite "flags a healthy file leaves unchanged":
       let r = run(@["if=" & sp, "of=" & dp] & args)
       check r.code == 0
       check readFile(dp) == pattern(8 * K)
-      check r.trace == base.trace
+      check r.trace.mapIt(untimed(it)) == base.trace.mapIt(untimed(it))
       check (r.dstMode and fileNoIntermediateBuffering) != 0
     removeFile(sp)
     removeFile(dp)

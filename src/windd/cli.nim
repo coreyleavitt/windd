@@ -6,7 +6,7 @@
 
 include "warnings.inc"
 
-import std/[monotimes, options, os]
+import std/[monotimes, options, os, times]
 import elevation, errors, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
        listdisks, progress, seam, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory,
@@ -208,7 +208,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   let p = plan(req, src.info, dst.info)
   if p.isErr:
     return usageFail(render(p.error, ops, created))
-  tr.emit TraceEvent(kind: teXfer, size: p.get.transfer)
+  let finalLen = int64(finalEof(p.get, p.get.len))
+  tr.emit todayXfer(p.get.transfer, prepFor(dst.facts.kind, created, finalLen, int64(p.get.oldLen)))
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
@@ -217,6 +218,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   var r = startRunning()
   phase = phDuringCopy
   let outcome = copy(p.get, srcEnd, dstEnd, observer(addr r, a), stop, allocatorFor(a.dst))
+  tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,
+                     doneNs: (getMonoTime() - r.started).inNanoseconds)
   phase = phAfterCopy
   emit(sErr, r.prog.finish())
 

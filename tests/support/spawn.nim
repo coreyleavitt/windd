@@ -205,3 +205,11 @@ proc field*(line, key: string): string =
 
 proc linesOf*(r: ChildRun; prefix: string): seq[string] =
   r.trace.filterIt(it.startsWith(prefix))
+
+proc xferSize*(r: ChildRun): string =
+  ## The `size=` of the run's one xfer line, read as a field so the fields
+  ## later slices add never break a test; "" unless there is exactly one xfer
+  ## line and it is followed (somewhere) by exactly one `done` line.
+  let x = r.linesOf("xfer ")
+  if x.len != 1 or r.linesOf("done ").len != 1: return ""
+  field(x[0], "size")

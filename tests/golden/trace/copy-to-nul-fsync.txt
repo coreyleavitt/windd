@@ -1,6 +1,7 @@
 probe role=src kind=file devtype=0x07
 probe role=dst kind=null devtype=0x15
-open role=src endpoint=* kind=file unit=512 maxxfer=4294966784 mode=* attrs=* buffered=0 id=* place=*
-open role=dst endpoint=* kind=null unit=512 maxxfer=9223372036854775807 mode=* attrs=* buffered=0 id=*
-xfer size=1048576
+open role=src endpoint=* kind=file unit=512 maxxfer=4294966784 mode=* attrs=* buffered=0 id=* place=* bus=unknown
+open role=dst endpoint=* kind=null unit=512 maxxfer=9223372036854775807 mode=* attrs=* buffered=0 id=* bus=unknown
+xfer size=1048576 rdepth=1 wdepth=1 asked=none slots=1 exec=step prep=null
+done bytesIn=262144 bytesOut=262144 ns=* srcmode=none dstmode=none
 flush role=dst

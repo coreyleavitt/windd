@@ -34,8 +34,25 @@ func traceValue*(v: string): string =
 const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trace file
 
 type
-  TraceEventKind* = enum teProbe, teOpen, teXfer, teFlush, teFault, teSystem,
+  TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
                        teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders
+
+  Prep* = enum
+    ## The xfer line's `prep=`: what the target needs before the loop writes it
+    ## (RFC-0003 D-target-prep).
+    prExtend = "extend"     ## a new file, or an existing one that grows
+    prRewrite = "rewrite"   ## an existing file whose final length does not exceed its length
+    prDevice = "device"     ## a disk or volume
+    prNull = "null"         ## the null endpoint
+
+  ExecMode* = enum
+    ## The xfer line's `exec=`: how the loop runs (RFC-0003 D-completions).
+    emStep = "step"
+
+  CompletionMode* = enum
+    ## The done line's `srcmode=` and `dstmode=`: how a side's completions are
+    ## awaited. `none` until RFC-0003 s12.
+    cmNone = "none"
 
   TraceEvent* = object
     ## One event of the trace, as data. Each arm has its own field names, so a
@@ -48,6 +65,15 @@ type
       info*: OpenInfo
     of teXfer:
       size*: int
+      rdepth*, wdepth*: int    ## the I/Os in flight per side; 1 until RFC-0003 s20
+      asked*: Option[int]      ## `--queue-depth`, none when not given
+      slots*: int
+      exec*: ExecMode
+      prep*: Prep
+    of teDone:
+      doneIn*, doneOut*: int64   ## the copy loop's bytesIn and bytesOut
+      doneNs*: int64             ## the copy call's own nanoseconds
+      srcMode*, dstMode*: CompletionMode
     of teFlush:
       flushRole*: Role
     of teFault:
@@ -88,6 +114,20 @@ func devnumWord(p: Probed): string =
     $p.deviceNumber.get.deviceNumber
   else: "none"
 
+func todayXfer*(size: int; prep: Prep): TraceEvent =
+  ## The xfer event at today's values: depth 1 each side, none asked, one slot,
+  ## the step loop. Later RFC-0003 slices change these values only.
+  TraceEvent(kind: teXfer, size: size, rdepth: 1, wdepth: 1, asked: none(int), slots: 1,
+             exec: emStep, prep: prep)
+
+func prepFor*(kind: EndpointKind; created: bool; finalLen, curLen: int64): Prep =
+  ## `prep=` of a target: null and device by kind; a file by whether it is new
+  ## or grows past its current length (`extend`) or is written within it (`rewrite`).
+  case kind
+  of ekNull: prNull
+  of ekDisk, ekVolume, ekCdrom: prDevice
+  of ekFile: (if created or finalLen > curLen: prExtend else: prRewrite)
+
 func render*(ev: TraceEvent): string =
   ## The event's line. No `else`: a new arm without a line does not compile.
   case ev.kind
@@ -100,7 +140,9 @@ func render*(ev: TraceEvent): string =
     # `buffered` is 1 for a handle opened without FILE_FLAG_NO_BUFFERING (s19).
     # `id` names where the identity came from: fileid, index or none.
     # `place` (the source only) is where it lives: a volume device, disk:N, none
-    # or unread; it comes before `evidence`.
+    # or unread; it comes before `bus`.
+    # `bus` is the transport the device sits on; `unknown` until RFC-0003 s24.
+    # It comes before `evidence`.
     # `evidence` (device endpoints only) names the signal that decided the
     # device kind; it is the last key, absent on file and nul lines.
     "open role=" & $ev.info.role & " endpoint=" & traceValue(ev.info.spelling) &
@@ -110,8 +152,16 @@ func render*(ev: TraceEvent): string =
       " buffered=" & (if ev.info.buffered: "1" else: "0") &
       " id=" & sourceName(ev.info.identity) &
       (if ev.info.role == rSrc: " place=" & $ev.info.place else: "") &
+      " bus=unknown" &
       (if ev.info.evidence.isSome: " evidence=" & $ev.info.evidence.get else: "")
-  of teXfer: "xfer size=" & $ev.size
+  of teXfer:
+    "xfer size=" & $ev.size & " rdepth=" & $ev.rdepth & " wdepth=" & $ev.wdepth &
+      " asked=" & (if ev.asked.isSome: $ev.asked.get else: "none") &
+      " slots=" & $ev.slots & " exec=" & $ev.exec & " prep=" & $ev.prep
+  of teDone:
+    # The closing line: its first word is not `xfer`, which the host scripts count.
+    "done bytesIn=" & $ev.doneIn & " bytesOut=" & $ev.doneOut & " ns=" & $ev.doneNs &
+      " srcmode=" & $ev.srcMode & " dstmode=" & $ev.dstMode
   of teFlush: "flush role=" & $ev.flushRole
   of teFault:
     # A seam's announcement, which a test waits on instead of sleeping.

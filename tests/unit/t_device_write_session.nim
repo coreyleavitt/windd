@@ -9,7 +9,7 @@ import vendor/results
 import windd/[alignedbuf, cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, printable, lockplan,
               openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
-import ../support/[confirmed, memendpoint, scratch, teststop]
+import ../support/[confirmed, memendpoint, scratch, teststop, trace_parse]
 
 {.push raises: [].}  # the fakes only; the suites below may raise
 
@@ -272,6 +272,26 @@ const
   unlockLine = "unlock vol=" & volA
   ops = spelled("img.bin", "disk:3")
 
+proc rest(r: Run): seq[string] =
+  ## The trace after the open line, the loop's own lines read as fields (the
+  ## xfer line once, and the done line when the copy was entered) and taken
+  ## out, so the sequences below state the lock, flush and unlock lines exactly.
+  let lines = r.trace[1 .. ^1]
+  let at = lines.mapIt(it.split(' ')[0]).find("xfer")
+  doAssert at >= 0, $lines
+  let x = parseTraceLine(lines[at])
+  doAssert x.get("size") == "1024" and x.get("prep") == "device" and x.get("exec") == "step" and
+           x.get("rdepth") == "1" and x.get("asked") == "none", lines[at]
+  for i, l in lines:
+    if i == at: continue
+    if l.startsWith("done "):
+      # After the lock and dismount lines, before the flush.
+      let d = parseTraceLine(l)
+      doAssert i > at and d.get("bytesIn") == d.get("bytesOut") and d.get("ns").len > 0 and
+               d.get("srcmode") == "none" and d.get("dstmode") == "none", l
+      continue
+    result.add l
+
 proc refusalWords(r: Run): string =
   doAssert r.res.isErr and r.res.error.kind == sbRefused
   render(r.res.error, ops)
@@ -306,10 +326,9 @@ suite "the device write session":
     check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
                    "devnum", "volumes 3", noticed] & writes &
                  @["flush", "update", "unlock " & devA, "close"]
-    check r.trace.len == 7
+    check r.trace.len == 8
     check r.trace[0].startsWith("open role=dst ")
-    check r.trace[1 .. ^1] == @["xfer size=1024", lockLine, dismountLine, "flush role=dst",
-                                "update disk=3", unlockLine]
+    check r.rest == @[lockLine, dismountLine, "flush role=dst", "update disk=3", unlockLine]
 
   test "status=none prints no line; the rest is the same":
     let r = run(status = some(stNone))
@@ -450,7 +469,7 @@ suite "the device write session":
     let r = run()
     check failure(r).op == opLock
     check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "close"]
-    check r.trace[1 .. ^1] == @["xfer size=1024", lockLine]
+    check r.rest == @[lockLine]
 
   test "a stop answered by the lock call: exit 4, nothing held, the handle closed":
     sc.stopOnLock = true
@@ -523,7 +542,7 @@ suite "the device write session":
     check classOf(r.res.error) == ecUsage
     check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
                    "devnum", "volumes 3", "unlock " & devA, "close"]
-    check r.trace[1 .. ^1] == @["xfer size=1024", lockLine, dismountLine, unlockLine]
+    check r.rest == @[lockLine, dismountLine, unlockLine]
 
   test "the volumes are enumerated by the write handle's device number, not the confirmed one":
     sc.devNum = 5
@@ -652,9 +671,9 @@ suite "a volume target (RFC-0002 s13a)":
                    "dismount write handle", "devnum", "volumes 3", noticed] & writes &
                  @["flush", "unlock write handle", "close"]
     check log.filterIt(it.startsWith("vopen")).len == 0
-    check r.trace.len == 6
+    check r.trace.len == 7
     check r.trace[0].startsWith("open role=dst ")
-    check r.trace[1 .. ^1] == @["xfer size=1024", lockLineVol, dismountLine, "flush role=dst", unlockLine]
+    check r.rest == @[lockLineVol, dismountLine, "flush role=dst", unlockLine]
 
   test "the extent on the write handle is not the confirmed one: wTargetChanged before the disk's pin is read":
     sc.extentChanged = true

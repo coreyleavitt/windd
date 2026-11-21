@@ -227,6 +227,8 @@ method reap*(q: Win32Completions; into: var openArray[Io]): int =
       "a completion packet for an OVERLAPPED the record table does not hold"
     if result > 0 or woke: return
 
+method wakesOnStop*(q: Win32Completions): bool = true
+
 method close*(q: Win32Completions) =
   doAssert not q.closed, "closed twice"
   doAssert not q.armed, "closed while the stop's waker still names it"

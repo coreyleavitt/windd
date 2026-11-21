@@ -27,7 +27,7 @@
 
 include "warnings.inc"
 
-import alignedbuf, endpoint, errors, outcome, pipeline, plan, stop, stopwait, win32io
+import alignedbuf, endpoint, errors, outcome, pipeline, plan, stop, stopwait
 export outcome
 
 {.push raises: [].}
@@ -234,7 +234,7 @@ proc copyPipelined*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape
   ## (the caller closes it). `stop` is polled before every command; with a real
   ## port the signal must carry a region, because the cli arms the queue's waker
   ## on it (s12).
-  doAssert not (q of Win32Completions) or stop.hasRegion,
+  doAssert not q.wakesOnStop or stop.hasRegion,
            "a real queue needs a stop signal with a region for its waker"
   let sEnd = source.endpoint
   let dEnd = target.endpoint

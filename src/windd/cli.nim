@@ -332,7 +332,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   var ports = realPorts()
   ports.alloc = allocatorFor(a.dst)
   let job = WriteJob(spelling: a.dst, writeThrough: pol.writeThrough, plan: req,
-                     queueDepth: a.queueDepth,
+                     queueDepth: a.queueDepth, budget: memoryBudget,
                      status: a.status, src: srcEnd, obs: observer(addr r, a))
   let fin = writeSession(confirmed.get, job, stop, tr, phase, q, ports)
   emit(sErr, r.prog.finish())

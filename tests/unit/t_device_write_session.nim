@@ -47,6 +47,9 @@ type
     failWriteAt: Option[int64]
     stopAfterWrite: int       ## trigger the stop after this many writes (0: never)
     report: HoldersReport     ## what the holder walk answers (s14)
+    askDepth: Option[Depth]   ## --queue-depth
+    budget: int64             ## the buffer budget (0: memoryBudget)
+    srcBuffered, dstBuffered: bool  ## the endpoint opened buffered: its maxDepth is 1
     second: bool              ## the disk has a second volume, F.: a set of two
     busyOn: string            ## lockCode applies to this device only ("": every volume)
 
@@ -242,6 +245,10 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
       if writes == sc.stopAfterWrite: trigger(ts)
   result.src = pattern(srcBytes)
   let src = newMemEndpoint(result.src, unit, role = rSrc, caps = {cRead})
+  for (e, b) in [(Endpoint(src), sc.srcBuffered), (Endpoint(target), sc.dstBuffered)]:
+    var oi = e.facts
+    oi.buffered = b
+    e.init(oi)
   let tracePath = scratchPath("s8b", "trace.txt")
   removeFile(tracePath)
   let tr = newTracer(tracePath)
@@ -268,6 +275,7 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
           second.add "bytes=" & $o2.bytesOut & " ended=" & $(o2.ending.kind == ekEnded)
         second.add "table=" & $queue.tableSize
   let job = WriteJob(spelling: if sc.volumeTarget: "vol:E" else: "disk:3", plan: req, status: status,
+                     queueDepth: sc.askDepth, budget: (if sc.budget == 0: memoryBudget else: sc.budget),
                      src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
   let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
                         else: confirmedDisk(3, sc.second)
@@ -323,6 +331,11 @@ proc exitOf(r: Run): ExitClass =
   ## cli's classification of a finished session, as s9c will make it.
   copyClass(finished(r).outcome.ending, finished(r).flush)
 
+proc xferOf(r: Run): TraceRecord =
+  let at = r.trace.mapIt(it.split(' ')[0]).find("xfer")
+  doAssert at >= 0, $r.trace
+  parseTraceLine(r.trace[at])
+
 suite "the device write session":
   setup:
     reset()
@@ -344,6 +357,61 @@ suite "the device write session":
     check r.trace.len == 8
     check r.trace[0].startsWith("open role=dst ")
     check r.rest == @[lockLine, dismountLine, "flush role=dst", "update disk=3", unlockLine]
+
+  test "an endpoint that cannot run deep cuts the asked depth: the notice, the fitted shape reaches the copy":
+    sc.askDepth = some(Depth(4))
+    sc.srcBuffered = true
+    let r = run()
+    check r.res.isOk
+    check target.contents == r.src
+    let x = xferOf(r)
+    check x.get("rdepth") == "1" and x.get("wdepth") == "4" and x.get("slots") == "6" and x.get("asked") == "4"
+    check log.filterIt(it.startsWith("notice windd:")) ==
+      @["notice windd: queue depth reduced from 4 to 1 on the source: it cannot run more than 1 in flight"]
+    check log.find("notice windd: queue depth reduced from 4 to 1 on the source: it cannot run more than 1 in flight") <
+          log.find("lock " & devA)
+
+  test "a target that cannot run deep is cut on the target side":
+    sc.askDepth = some(Depth(4))
+    sc.dstBuffered = true
+    let r = run()
+    check r.res.isOk
+    let x = xferOf(r)
+    check x.get("rdepth") == "4" and x.get("wdepth") == "1"
+    check log.filterIt(it.startsWith("notice windd:")) ==
+      @["notice windd: queue depth reduced from 4 to 1 on the target: it cannot run more than 1 in flight"]
+
+  test "status=none silences the cut notices; the shape is still fitted":
+    sc.askDepth = some(Depth(4))
+    sc.srcBuffered = true
+    let r = run(status = some(stNone))
+    check r.res.isOk
+    check log.filterIt(it.startsWith("notice windd:")).len == 0
+    check xferOf(r).get("wdepth") == "4"
+
+  test "over the budget: the depth is reduced, then the ring, each noticed in order":
+    sc.askDepth = some(Depth(4))
+    sc.budget = 2500          # a window is 1024: (4, 4) needs 9, (1, 1) three, two fit
+    let r = run()
+    check r.res.isOk
+    check target.contents == r.src
+    let x = xferOf(r)
+    check x.get("rdepth") == "1" and x.get("wdepth") == "1" and x.get("slots") == "2" and x.get("asked") == "4"
+    check log.filterIt(it.startsWith("notice windd:")) == @[
+      "notice windd: queue depth reduced from 4 reads and 4 writes to 1 reads and 1 writes to fit the 256 MiB buffer budget",
+      "notice windd: buffer ring reduced from 3 windows to 2 to fit the 256 MiB buffer budget"]
+
+  test "one window over the budget: the allocation failure, a setback before any lock":
+    sc.budget = 1000
+    let r = run()
+    let e = failure(r)
+    check e.op == opAlloc
+    check classOf(r.res.error) == ecOpen
+    check ("1024 bytes requested: " & systemCause(errNotEnoughMemory).text) in e.cause.text
+    check e.hint == allocRemedy
+    check log == @[opened, "pin", "close"]
+    check log.filterIt(it.startsWith("vopen") or it.startsWith("lock") or it.startsWith("write")).len == 0
+    check r.trace.len == 1
 
   test "status=none prints no line; the rest is the same":
     let r = run(status = some(stNone))

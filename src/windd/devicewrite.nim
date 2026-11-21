@@ -177,6 +177,7 @@ type
     writeThrough*: bool
     plan*: PlanRequest
     queueDepth*: Option[Depth]   ## --queue-depth, for both sides; none: the default shape
+    budget*: int64               ## the bytes the buffers may take (cli: `memoryBudget`)
     status*: Option[Status]
     src*: Ended[rSrc]
     obs*: Observer
@@ -311,7 +312,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
   let planned = plan(job.plan, job.src.endpoint.info, s.dst.endpoint.info)
   if planned.isErr: return err(Setback(kind: sbRefused, refusal: planned.error))
   s.plan = planned.get
-  let fitted = fit(tuned, s.plan)
+  let fitted = fit(tuned, s.plan, job.budget)
   if not fitted.fits:
     return err(Setback(kind: sbFailed, err: allocFailure(int(fitted.need),
                                                          systemCause(errNotEnoughMemory))))

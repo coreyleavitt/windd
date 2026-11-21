@@ -37,6 +37,7 @@ type
   IoState* = enum
     ioIdle      ## made by newIo, never started
     ioPending   ## started; finish has not yet consumed the completion
+    ioCompleted ## a queue's reap released it: the kernel let go; finish settles it
     ioSettled   ## finish (or start, on an immediate outcome) holds the result
 
   Xfer* {.requiresInit.} = object
@@ -51,6 +52,13 @@ type
     len: int
     buf: ptr UncheckedArray[byte]
 
+  Completions* = ref object of RootObj
+    ## The port (Windows) or a fake (tests): where pended records complete.
+    ## `outstanding` is base state that only `pend` and `reap` move. A record made
+    ## by `newIo(e, q)` never waits in `finish`; one made by `newIo(e)` keeps the
+    ## waiting finish until s14 (RFC-0003 D-io-states).
+    outstanding: int
+
   Io* = ref object of RootObj
     ## One transfer record, re-armed by every start. The caller owns `buf` and
     ## must keep the record, its buffer and its endpoint alive until finish.
@@ -61,7 +69,9 @@ type
     buf: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
     kind: IoKind
     state: IoState
-    wake: Waitable                  # set by newIo; consulted only after stPending
+    q: Completions                  # nil for a legacy newIo(e) record
+    tag: int32                      # the shell's id, opaque here
+    wake: Waitable                 # set by newIo; consulted only after stPending
     res: Result[int, WinddError]    # valid once state == ioSettled
 
   Endpoint* = ref object of RootObj
@@ -118,6 +128,16 @@ proc state*(io: Io): IoState = io.state
 proc wake*(io: Io): Waitable = io.wake
 proc res*(io: Io): Result[int, WinddError] = io.res
 
+proc queue*(io: Io): Completions = io.q
+func tag*(io: Io): int32 = io.tag
+
+proc tagged*(io: Io; tag: int32): Io {.discardable.} =
+  ## The shell's id for the record (Rec's value); endpoint.nim never names it.
+  io.tag = tag
+  io
+
+func outstanding*(q: Completions): int = q.outstanding
+
 proc setWake*(io: Io; wake: Waitable) =
   ## What a `newIo` calls once for the event its transfers signal.
   io.wake = wake
@@ -137,11 +157,67 @@ proc settle*(io: Io; r: IoResult): IoResult {.raises: [], gcsafe, discardable.} 
   io.state = ioSettled
   r
 
+method enroll*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
+  ## A record joined the queue (`attach`). The Win32 queue's table and the
+  ## fakes' track it; the default keeps nothing.
+  discard
+
+method reap*(q: Completions; into: var openArray[Io]): int {.base, raises: [], gcsafe.} =
+  ## Blocks until a record completes or a wake; marks the batch completed
+  ## (`markCompleted`) and returns its size, 0 on a wake with nothing.
+  doAssert false, "this queue does not implement reap"
+  0
+
+method post*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
+  ## A pended record whose result is already set, released to the queue.
+  doAssert false, "this queue does not implement post"
+
+method retire*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
+  ## The copy's end: the record leaves the table.
+  discard
+
+method close*(q: Completions) {.base, raises: [], gcsafe.} =
+  ## Once, at the composition root, with nothing outstanding.
+  doAssert q.outstanding == 0, "closing a queue with records outstanding"
+
+proc attach*(io: Io; q: Completions): Io {.raises: [], gcsafe.} =
+  ## What every `newIo(e, q)` does with its record: it belongs to `q`.
+  io.q = q
+  q.enroll(io)
+  io
+
+proc pend*(io: Io): Started {.raises: [], gcsafe.} =
+  ## The one way any layer says stPending: the record is counted outstanding in
+  ## its queue until a `reap` releases it.
+  doAssert io.q != nil, "pend on a record made without a queue"
+  inc io.q.outstanding
+  stPending
+
+proc markCompleted*(q: Completions; io: Io) {.raises: [], gcsafe.} =
+  ## What a `reap` does to each record of its batch: the kernel let go of the
+  ## buffer, so the queue stops counting it. Only `finish` writes the result.
+  doAssert io.q == q, "a completion on a queue that does not own the record"
+  doAssert q.outstanding > 0, "a completion with nothing outstanding"
+  dec q.outstanding
+  io.state = ioCompleted
+
+proc drain*(q: Completions) {.raises: [], gcsafe.} =
+  ## Reap until nothing is outstanding; never reaps with none outstanding.
+  var batch: array[16, Io]
+  while q.outstanding > 0:
+    discard q.reap(batch)
+
 method newIo*(e: Endpoint): Result[Io, WinddError] {.base, raises: [], gcsafe.} =
   ## One reusable transfer record. Failing to make one (an event could not be
   ## created) is an allocation failure, reported before any I/O.
   if e.inner != nil: return e.inner.newIo()
   Result[Io, WinddError].ok(Io())
+
+method newIo*(e: Endpoint; q: Completions): Result[Io, WinddError] {.base, raises: [], gcsafe.} =
+  ## A record of `q`: its `finish` never waits. A decorator returns its inner's
+  ## (RFC-0001's rule), so Mem and Null, which never pend, need no override.
+  if e.inner != nil: return e.inner.newIo(q)
+  Result[Io, WinddError].ok(Io().attach(q))
 
 method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base, raises: [], gcsafe.} =
   if e.inner != nil: return e.inner.start(io, rq)

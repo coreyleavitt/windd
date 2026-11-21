@@ -42,22 +42,32 @@ proc note(e: ManualEndpoint; what: string; io: Io) =
   if io.buf != nil: discard io.buf[0]
   e.log.add what
 
+proc signal(io: Io) =
+  ## The record's transfer is over: a legacy record signals its event, a queue's
+  ## record is posted to its queue (the kernel's packet).
+  if io.queue != nil: io.queue.post(io)
+  else: discard setEvent(borrow(ManualIo(io).ev))
+
 proc complete*(io: Io; n: int) =
-  ## Settle a started record with `n` bytes and signal its event.
+  ## Settle a started record with `n` bytes and signal its event or queue.
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "complete: not pending"
   m.completed = true
   m.outcome = IoResult.ok(n)
-  discard setEvent(borrow(m.ev))
+  signal(io)
 
 proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
-  ## Settle a started record with a Win32 error and signal its event.
+  ## Settle a started record with a Win32 error and signal its event or queue.
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "completeErr: not pending"
   m.completed = true
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
                                       cause: win32Cause(Win32Code(code))))
-  discard setEvent(borrow(m.ev))
+  signal(io)
+
+method newIo*(e: ManualEndpoint; q: Completions): Result[Io, WinddError] =
+  ## A queue's record needs no event: its completion is a post.
+  Result[Io, WinddError].ok(Io(ManualIo().attach(q)))
 
 method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
   var made = adopt(createEventW(nil, 1, 0, nil))
@@ -72,10 +82,10 @@ method start*(e: ManualEndpoint; io: Io; rq: Xfer): Started =
   let m = ManualIo(io)
   io.arm(rq)
   m.completed = false
-  discard resetEvent(borrow(m.ev))
+  if io.queue == nil: discard resetEvent(borrow(m.ev))
   e.note("start", io)
+  result = if io.queue != nil: io.pend() else: stPending
   if e.onStart != nil: e.onStart(e, io)
-  stPending
 
 method poll*(e: ManualEndpoint; io: Io): bool =
   e.log.add "poll"
@@ -87,6 +97,8 @@ method poll*(e: ManualEndpoint; io: Io): bool =
 method finish*(e: ManualEndpoint; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res
   let m = ManualIo(io)
+  if io.queue != nil:
+    doAssert io.state == ioCompleted, "finish on a record the queue has not reaped"
   doAssert m.completed, "finish on a record the test has not completed"
   e.note("finish", io)
   io.settle(m.outcome)
@@ -98,9 +110,9 @@ method cancel*(e: ManualEndpoint; io: Io) =
   m.completed = true
   if e.cancelFails:                 # CancelIoEx failed: the transfer completes anyway
     m.outcome = IoResult.ok(io.len)
-    discard setEvent(borrow(m.ev))
+    signal(io)
     return
   let code = if e.cancelCode != 0: Win32Code(e.cancelCode) else: errOperationAborted
   m.outcome = IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
                                       cause: win32Cause(code)))
-  discard setEvent(borrow(m.ev))
+  signal(io)

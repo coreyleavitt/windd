@@ -229,7 +229,7 @@ body  = "Per Design: the pipeline, D-error-key, D-stop-kind and D-ring-floor's s
 [[slice]]
 id    = "s6"
 title = "The Completions contract beside the old methods: newIo(e, q), pend, finish per record mode, reap, post, drain, retire, close; three fakes; one conformance suite"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_completions.nim"
 body  = "Additive, per D-io-states: a record made by newIo(e) keeps the waiting finish until s14, one made by newIo(e, q) never waits. Io gains its queue, its tag and the completed state. tests/support/completions.nim holds InlineCompletions (reap is a Defect: for the Mem-only callers), ScriptedCompletions (releases pended records in a scripted order through post) and DeferredCompletions (issues a pended start only at the next reap, the ring-API rule). t_completions is one suite over every arm (s7 adds the port): an inline start is never reaped; a scripted release reaps in that order; a batch is settled whole; a wake returns 0 and is never outstanding; drain returns at outstanding 0 and never dequeues with none; a decorator-pended record is counted and drained after a Defect; finish forwards through a decorator; the table is empty after retire. Modules: endpoint.nim, tests/support/completions.nim (new), tests/support/manualendpoint.nim."
 

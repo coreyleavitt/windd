@@ -8,7 +8,7 @@
 import std/unittest
 import vendor/results
 import windd/[alignedbuf, endpoint, faults]
-import ../support/rawoff
+import ../support/[completions, rawoff]
 
 type
   Recorder = ref object of Endpoint
@@ -26,6 +26,10 @@ proc newRecorder(spelling: string): Recorder =
 method newIo(e: Recorder): Result[Io, WinddError] =
   e.log.add "newIo"
   Result[Io, WinddError].ok(Io())
+
+method newIo(e: Recorder; q: Completions): Result[Io, WinddError] =
+  e.log.add "newIoQ"
+  Result[Io, WinddError].ok(Io().attach(q))
 
 method start(e: Recorder; io: Io; rq: Xfer): Started =
   e.log.add "start"
@@ -54,6 +58,7 @@ method flush(e: Recorder): Result[void, WinddError] =
 
 proc callEvery(d: Endpoint) =
   ## Every method of the interface, once.
+  discard d.newIo(newScriptedCompletions()).get
   let io = d.newIo().get
   let buf = newAlignedBuf(512).get
   check d.rawStart(io, ioRead, 0, 512, buf.data) == stDone
@@ -63,7 +68,7 @@ proc callEvery(d: Endpoint) =
   check d.setEof(0).isOk
   check d.flush().isOk
 
-const everyMethod = ["newIo", "start", "poll", "finish", "cancel", "setEof", "flush"]
+const everyMethod = ["newIoQ", "newIo","start", "poll", "finish", "cancel", "setEof", "flush"]
   ## What `callEvery` calls. A base method added to endpoint.nim is added here
   ## with its call; the forwarding default beside the method is review.
 

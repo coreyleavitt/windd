@@ -7,13 +7,10 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import devdesc, diskpin, endpoint, errors, layout, stop, stopwait, units, win32, win32error, win32handle, win32own
-# Nothing here names win32io: it is imported for the `pending` and `wake` overloads
-# that stopwait's generic awaitOrStop resolves where it is instantiated, which the
-# compiler's unused-import check cannot see (t_devquery_fallbacks fails without it).
-{.push warning[UnusedImport]: off.}
+import devdesc, diskpin, endpoint, errors, layout, stop, stopwait, units, win32, win32error, win32handle
+# win32io gives the call its tagged OVERLAPPED (`foreignCall`), and the `pending` and
+# `wake` overloads that stopwait's generic awaitOrStop resolves where it is instantiated.
 import win32io
-{.pop.}
 
 {.push raises: [].}
 
@@ -49,6 +46,8 @@ proc ioctl(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
   ## DeviceIoControl: the bytes the driver returned, the stop, or why it failed.
   ## Private: the typed `call` and `callBytes` are the only ways in, so a code
   ## always arrives with its input and reply types.
+  ## The call carries a foreign OVERLAPPED (its own event, hEvent tagged), so on a
+  ## handle attached to a completion port it posts no packet (RFC-0003 s8).
   ## Works on a synchronous handle (windd list's) and on an overlapped one
   ## (the copy path's data handles): the call always carries an OVERLAPPED with
   ## its own event, which a synchronous handle ignores, and an overlapped
@@ -59,18 +58,18 @@ proc ioctl(h: WinFileHandle; code: uint32; inBuf: pointer; inSize: int;
   # Nothing is started after a stop: a device open runs a series of queries,
   # most of which complete at once and would never see the stop.
   if stop.stopped: return err(Stopped())
-  let ev = adopt(createEventW(nil, 1, 0, nil))
-  if ev.isErr: return ioctlFailure(stop, ev.error)
-  var ov = Overlapped(hEvent: borrow(ev.get))
+  var made = foreignCall()
+  if made.isErr: return ioctlFailure(stop, made.error)
+  var fc = move(made.get)
   var returned: DWORD
   var done = false
   var failure = Win32Code(0)
-  settling((h, addr ov), true, (block:
+  settling((h, fc.overlapped), true, (block:
       done = deviceIoControl(h, code, inBuf, DWORD(inSize), outBuf, DWORD(outSize),
-                             addr returned, addr ov) != 0
+                             addr returned, fc.overlapped) != 0
       if not done: failure = lastError()
       failure == errIoPending)):
-    return awaitOverlapped(h, addr ov, stop, addr returned)
+    return awaitOverlapped(h, fc.overlapped, stop, addr returned)
   if done: ok(Result[int, Cause].ok(int(returned)))
   else: ioctlFailure(stop, systemCause(failure))
 

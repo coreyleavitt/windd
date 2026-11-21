@@ -40,17 +40,63 @@ type
 
 proc ovp(w: Win32Io): ptr Overlapped {.inline.} = addr w.box.ov
 
-proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
-  ## A record with its event. The event failing to exist is an allocation
-  ## failure (exit 2), before any I/O.
+# Foreign calls (RFC-0003 s8). A call on a handle attached to a completion port
+# that is not pipeline I/O (a device query, the open probe, the pin re-reads)
+# must post no packet the reaper would meet. The kernel skips the packet when the
+# low bit of the OVERLAPPED's hEvent is set, so such a call carries its own event
+# with that bit set; the object manager ignores the bit, so waiting on the tagged
+# value waits on the event, and `wake` masks it off for the wait.
+
+const eventTag = 1'u
+
+func tagged*(e: EventHandle): EventHandle =
+  EventHandle(cast[pointer](cast[uint](e) or eventTag))
+
+func untagged*(e: EventHandle): EventHandle =
+  EventHandle(cast[pointer](cast[uint](e) and not eventTag))
+
+type
+  ForeignCall* = object
+    ## An OVERLAPPED whose hEvent is tagged, with the event it names. It owns the
+    ## event and closes it when it goes; the address of `ov` is stable while this
+    ## lives in one place (moved into its variable before `overlapped` is taken).
+    ov: Overlapped
+    ev: Owned[EventHandle]
+
+proc foreignCall*(): Result[ForeignCall, Cause] =
+  ## A fresh manual-reset event, tagged into a new OVERLAPPED.
+  var made = adopt(createEventW(nil, 1, 0, nil))
+  if made.isErr: return Result[ForeignCall, Cause].err(made.error)
+  var f = ForeignCall(ev: move(made.get))
+  f.ov.hEvent = tagged(borrow(f.ev))
+  Result[ForeignCall, Cause].ok(move(f))
+
+proc overlapped*(f: var ForeignCall): ptr Overlapped = addr f.ov
+  ## The OVERLAPPED to pass to the call.
+
+proc event*(f: ForeignCall): EventHandle = borrow(f.ev)
+  ## The event, unmasked, for a direct wait.
+
+proc makeWin32Io(role: Role; spelling: string; foreign: bool): Result[Io, WinddError] =
   var made = adopt(createEventW(nil, 1, 0, nil))
   if made.isErr:
     return Result[Io, WinddError].err(
       inContext(made.error, opAlloc, role, 0, spelling, "creating the transfer event"))
   let w = Win32Io(box: OvBox(), ev: move(made.get))
-  w.box.ov.hEvent = borrow(w.ev)
+  w.box.ov.hEvent = if foreign: tagged(borrow(w.ev)) else: borrow(w.ev)
   w.setWake(waitable(borrow(w.ev)))
   Result[Io, WinddError].ok(Io(w))
+
+proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
+  ## A record with its event. The event failing to exist is an allocation
+  ## failure (exit 2), before any I/O.
+  makeWin32Io(role, spelling, false)
+
+proc newForeignIo*(role: Role; spelling: string): Result[Io, WinddError] =
+  ## A record for a transfer that is not pipeline I/O (the open probe): its
+  ## OVERLAPPED's hEvent is tagged, so it posts no packet on an attached handle.
+  ## Never enrolled in a queue.
+  makeWin32Io(role, spelling, true)
 
 func readsToEnd*(kind: IoKind; code: Win32Code): bool =
   ## ERROR_HANDLE_EOF is a read past the end of the file: a 0-byte success. A
@@ -267,7 +313,7 @@ proc overlappedOp*(h: WinFileHandle; io: Io): (WinFileHandle, ptr Overlapped) =
 proc pending*(p: (WinFileHandle, ptr Overlapped)): bool =
   p[1].internal == uint(uint32(STATUS_PENDING))
 
-proc wake*(p: (WinFileHandle, ptr Overlapped)): Waitable = waitable(p[1].hEvent)
+proc wake*(p: (WinFileHandle, ptr Overlapped)): Waitable = waitable(untagged(p[1].hEvent))
 
 proc cancel*(p: (WinFileHandle, ptr Overlapped)) = discard cancelIoEx(p[0], p[1])
 

@@ -7,7 +7,7 @@
 import std/[os, options, unittest]
 import vendor/results
 import windd/[admit, alignedbuf, devquery, endpoint, errors, probe, probetypes, spelling, stop, wide, win32, win32device,
-              win32file]
+              win32file, win32io, win32port]
 import ../support/[hookcodes, rawoff, scratch]
 
 const
@@ -71,6 +71,34 @@ suite "file handles are overlapped":
     let src = openSourceFile(path, path, stop = noStop()).get
     let buf = newAlignedBuf(int(src.geo.unit)).get
     check roundTrip(src, buf, ioRead, 4096) == 0
+
+suite "synchronous calls on a handle attached to a completion port":
+  # SetEndOfFile (the final EOF) and FlushFileBuffers (conv=fsync) are not
+  # overlapped: after a pipeline write on an attached handle they must succeed and
+  # post nothing. A stray packet is a Defect at the next reap, so a reap that
+  # returns on a wake alone proves none came.
+  for want in [mrAuto, mrAlwaysDequeue]:
+    test "final EOF and flush after a pipeline write, mode " & $want:
+      let qr = newWin32Completions()
+      require qr.isOk
+      let q = qr.get
+      q.forceMode(want)
+      let dst = openDst(scratchFile("sync-" & $want & ".bin"), "sync.bin").get
+      let unit = int(dst.geo.unit)
+      let buf = newAlignedBuf(unit).get
+      let io = dst.newIo(q).get
+      if dst.rawStart(io, ioWrite, 0, unit, buf.data) == stPending:
+        var batch: array[4, Io]
+        check q.reap(batch) == 1
+      check dst.finish(io).get == unit
+      q.retire(io)
+      check dst.setEof(int64(unit)).isOk
+      check dst.flush().isOk
+      q.wake()
+      var batch: array[4, Io]
+      check q.reap(batch) == 0
+      check q.outstanding == 0
+      q.close()
 
 suite "queries on an overlapped handle":
   test "ioctl answers on an overlapped and on a synchronous handle":

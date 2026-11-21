@@ -299,7 +299,8 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
   ## The probe's one transfer, waited for on `stop`: a transfer the stop cancelled
   ## is the stop, and one that completed, before the stop or despite its cancel,
   ## is its result. A failure is the filesystem's refusal.
-  let iop = newWin32Io(role, spelling)
+  ## Its record is foreign (RFC-0003 s8): a tagged hEvent, so it posts no packet.
+  let iop = newForeignIo(role, spelling)
   if iop.isErr: return failed(fatal(iop.error))
   let io = iop.get
   # Decided before any I/O, so a refused write probe leaves nothing behind.

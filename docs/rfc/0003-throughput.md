@@ -243,7 +243,7 @@ body  = "Per Design: the Windows completion port and D-inline-status. newIo(e, q
 [[slice]]
 id    = "s8"
 title = "Foreign overlapped calls through one tagged helper: devquery, the open probe and the pin re-reads"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_ioctl_call.nim"
 body  = "devquery's ioctl and settle, win32file's open probe and devicewrite's pin re-reads build their OVERLAPPED through the helper (hEvent low bit set, an owned event to wait on) and leave the record events; the (WinFileHandle, ptr Overlapped) adapter's wake masks the tag bit. Gate, in the container: t_ioctl_call gains an attached-port case (the ioctl completes and the next reap sees no packet); t_overlapped_handle gains SetEndOfFile and FlushFileBuffers on an attached file handle after a pending write (finalEof and conv=fsync); t_stop_wait stays green. Modules: win32io.nim, devquery.nim, win32file.nim, devicewrite.nim."
 

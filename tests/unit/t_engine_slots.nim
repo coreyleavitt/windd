@@ -195,6 +195,7 @@ suite "a stop before the copy begins (R3a, F75)":
     check o.ending.kind != ekFailed
     check o.bytesOut == 0
     check dst.contents.len == 16384               # not truncated to the copy's end
+    check dst.writeStarts == 0                    # the stop was up from the start: no write issued
 
 suite "the single exit at depth (s17)":
   for depth in [2, 8]:

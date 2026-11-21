@@ -65,7 +65,13 @@ proc drawLength(src: var DataSource; u: int): int =
   of 1: drawI(src, 1, 12) * u
   else: drawI(src, 0, 12) * u + drawI(src, 1, u - 1)
 
-proc cases*(): Strategy[Case] =
+proc cases*(multiWindow = false): Strategy[Case] =
+  ## `multiWindow` is the depth fuzz's bias (RFC-0003 s17: without it a depth run is
+  ## vacuous, most cases having one window): seven cases in eight are reshaped,
+  ## after every ordinary draw, so the window is small against the length and a
+  ## plan has between 5 and 14 windows (a failure is rarer, so a run is not cut
+  ## short at the first window); the eighth stays as drawn, edge cases included.
+  ## Without it the draws are exactly the committed corpus's.
   newStrategy(proc (src: var DataSource): Case =
     const units = [512, 1024, 4096]
     result.su = units[drawI(src, 0, 2)]
@@ -90,7 +96,28 @@ proc cases*(): Strategy[Case] =
     if drawI(src, 0, 1) == 1: result.srcFail = some(drawI(src, 0, reach))
     if drawI(src, 0, 1) == 1: result.dstFail = some(drawI(src, 0, reach))
     result.stop = CaseStop(drawI(src, 0, ord(high(CaseStop))))
-    result.stopAt = drawI(src, 1, 12))
+    result.stopAt = drawI(src, 1, 12)
+    if multiWindow and drawI(src, 0, 7) != 0:
+      let ts = case drawI(src, 0, 2)
+        of 0: u
+        of 1: drawI(src, 1, 2) * u + drawI(src, 1, u - 1)
+        else: drawI(src, 1, u)
+      result.transferSize = ts
+      let span = ts * drawI(src, 5, 14)
+      result.srcLen = result.srcOff + span + (if drawI(src, 0, 1) == 1: drawI(src, 1, u - 1) else: 0)
+      result.count = if drawI(src, 0, 3) == 0: some(span) else: none(int)
+      # The planner refuses a cap below two units and a merge with no target read:
+      # keep most cases clear of both, so a depth run plans.
+      if result.maxXfer.isSome: result.maxXfer = some(max(result.maxXfer.get, 2 * u))
+      if drawI(src, 0, 3) != 0: result.dstReads = true
+      # A stop before the copy starts issues nothing; keep one such case in four.
+      if result.stop == skBefore and drawI(src, 0, 3) != 0: result.stop = skNone
+      # A device target cannot grow: most such cases get one that holds the copy.
+      if not result.resize and drawI(src, 0, 3) != 0:
+        result.oldLen = max(result.oldLen, result.dstOff + span + u)
+      let reach2 = max(result.srcLen + result.srcExtra, result.oldLen + result.dstExtra) + 2 * u
+      result.srcFail = if drawI(src, 0, 3) == 0: some(drawI(src, 0, reach2)) else: none(int)
+      result.dstFail = if drawI(src, 0, 3) == 0: some(drawI(src, 0, reach2)) else: none(int))
 
 proc pattern*(n: int; salt = 0): seq[byte] =
   ## Non-repeating bytes, never zero, so zeros in a result are always padding.

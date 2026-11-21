@@ -21,8 +21,11 @@ type
                                       # queue's release order is the order the data lands in; a pending write can be cancelled too
     peak*: int                        # the most transfers started and not yet finished, at once
     cancels*: int                     # cancels that settled a pending record
+    writeStarts*: int                 # writes started, in issue order
     reads: int
     flying: int
+    marked: bool
+    markedStarts: int
     aborted: seq[Io]                  # late records a cancel settled; finish returns that result
 
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = unlimited;
@@ -36,6 +39,17 @@ proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = unlimited;
     caps: caps, role: role))
 
 proc contents*(e: MemEndpoint): seq[byte] = e.data
+
+proc markStop*(e: MemEndpoint) =
+  ## The point a stop is raised, as the count of writes started so far; the first
+  ## call counts, later ones do not.
+  if not e.marked:
+    e.marked = true
+    e.markedStarts = e.writeStarts
+
+proc writesAfterStop*(e: MemEndpoint): int =
+  ## Writes started after the stop was raised (D-error-key: none). Zero when no stop was marked.
+  if e.marked: e.writeStarts - e.markedStarts else: 0
 
 proc ioOp(io: Io): IoOp = (if io.kind == ioRead: opRead else: opWrite)
 
@@ -94,6 +108,7 @@ method start*(e: MemEndpoint; io: Io; rq: Xfer): Started =
   ## Settles inside start (stDone) unless `pends` is set and the record has a queue:
   ## then the work is done now and the completion is posted, for the queue to release.
   io.arm(rq)
+  if io.kind == ioWrite: inc e.writeStarts
   inc e.flying
   e.peak = max(e.peak, e.flying)
   if e.pends and e.late and io.queue != nil:

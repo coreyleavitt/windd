@@ -184,6 +184,7 @@ proc stopOnFirstWrite(r: Rig; ts: TestStop; kind: StopKind): DeferredCompletions
     {.cast(gcsafe).}:
       if not fired and r.dst.inFlight > 0:
         fired = true
+        r.dst.markStop()
         ts.trigger(kind)
     0, 1)
 
@@ -196,6 +197,7 @@ suite "a stop at depth":
     q.finished
     check o.ending.kind == ekStopped
     check r.dst.cancels > 0
+    check r.dst.writesAfterStop == 0          # no write issued after the stop
     check r.src.cancels > 0 or r.src.peak > 0
     check o.bytesOut < int64(16 * unit)
     check r.dst.contents.len == int(o.bytesOut)
@@ -209,6 +211,7 @@ suite "a stop at depth":
     q.finished
     check o.ending.kind == ekStopped
     check r.dst.cancels == 0
+    check r.dst.writesAfterStop == 0
     check r.src.cancels > 0
     check o.bytesOut > 0
     check o.bytesOut < int64(16 * unit)
@@ -286,7 +289,7 @@ proc prefixTarget(c: Case; p: CopyPlan; done: int64): seq[byte] =
     for i in 0 ..< int(done): result[c.dstOff + i] = src[c.srcOff + i]
   if c.resize: result.setLen(int(int64(finalEof(p, done))))
 
-var executions, refusals, deep, failures, stops, serial = 0
+var executions, refusals, deep, failures, stops, serial, reached, peakWant = 0
 
 proc check1(c: Case; shape: Shape; order: int) =
   inc executions
@@ -309,17 +312,26 @@ proc check1(c: Case; shape: Shape; order: int) =
   flag.store(c.stop == CaseStop.skBefore)
   let at = c.stopAt
   let flagPtr = addr flag
+  # D-error-key: no write is issued after the stop is raised; each raise marks the
+  # count of writes started so far on the target.
   case c.stop
-  of CaseStop.skNone, CaseStop.skBefore: discard
+  of CaseStop.skNone: discard
+  of CaseStop.skBefore: dst.markStop()
   of CaseStop.skAfterWrite:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
-      if writes == at: flagPtr[].store(true)
+      if writes == at:
+        dst.markStop()
+        flagPtr[].store(true)
   of CaseStop.skInSrcRead:
     src.onRead = proc (e: MemEndpoint; reads: int) =
-      if reads == at: flagPtr[].store(true)
+      if reads == at:
+        dst.markStop()
+        flagPtr[].store(true)
   of CaseStop.skInDstRead:
     dst.onRead = proc (e: MemEndpoint; reads: int) =
-      if reads == at: flagPtr[].store(true)
+      if reads == at:
+        dst.markStop()
+        flagPtr[].store(true)
 
   let q = newDeferred(shuffled(seed + uint64(order)), order mod 3)
   let seen = Seen()
@@ -329,6 +341,8 @@ proc check1(c: Case; shape: Shape; order: int) =
   doAssert FakeCompletions(q).tableSize == 0, "records left in the queue's table" & where
   Completions(q).close()
   if src.peak > 1 or dst.peak > 1: inc deep
+  if src.peak >= peakWant: inc reached
+  doAssert dst.writesAfterStop == 0, "a write was issued after the stop: " & $dst.writesAfterStop & where
   if o.ending.kind == ekFailed: inc failures
   if o.ending.kind == ekStopped: inc stops
 
@@ -343,7 +357,7 @@ proc check1(c: Case; shape: Shape; order: int) =
     if sum == o.bytesOut and k < 0: k = windows.len
   doAssert k >= 0, "bytesOut " & $o.bytesOut & " is not a whole number of windows" & where
   doAssert o.bytesIn >= o.bytesOut, "bytesOut past bytesIn" & where
-  doAssert o.beyond < int(shape.slots), "more windows beyond than the ring holds" & where
+  doAssert o.beyond <= int(shape.slots), "more windows beyond than the ring holds" & where
 
   # D-error-key: a failure or a plain end is the serial model's; a stop is held to
   # the prefix properties (a failure under a stop is one the plan really has).
@@ -397,8 +411,10 @@ suite "the shell against the serial model at depth":
       failures = 0
       stops = 0
       serial = 0
+      reached = 0
+      peakWant = (if depth == 8: 4 elif depth == 2: 2 else: 1)
       var order = 0
-      let r = forAll(cases(), proc (c: Case) =
+      let r = forAll(cases(multiWindow = depth > 1), proc (c: Case) =
                        inc order
                        check1(c, ring(depth), order),
                      Settings(maxExamples: examples, seed: seed, printEvents: false))
@@ -407,4 +423,9 @@ suite "the shell against the serial model at depth":
         doAssert false, repro(r)
       echo "    depth ", depth, ": ", executions, " runs, ", refusals, " refused, ", deep,
            " with two in flight, ", failures, " failed, ", stops, " stopped, ", serial, " whole-target"
-      if depth > 1: check deep > examples div 16
+      echo "    depth ", depth, ": ", reached, " of ", executions - refusals,
+           " planned runs reach peak >= ", peakWant, " reads in flight"
+      # A coverage requirement of RFC-0003 s17's "not vacuous" clause: at least half
+      # the planned depth runs must hold peakWant reads in flight (it was about 8%
+      # before the multiWindow bias).
+      if depth > 1: check reached * 2 >= executions - refusals

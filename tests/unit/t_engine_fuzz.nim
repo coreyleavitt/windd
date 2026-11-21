@@ -183,6 +183,7 @@ proc signature(c: Case; p: CopyPlan; x: Expect) =
 # ---- the property -----------------------------------------------------------
 
 var executions, refusals = 0
+var depthRuns, reached, peakWant = 0   # runs that planned at depth, and those whose source peak reached peakWant
 
 # s17: the same property at depth. The shell runs `shapeNow` over a Deferred queue
 # whose pick is a seeded shuffle, on Mem endpoints that do their transfer when the
@@ -212,17 +213,26 @@ proc check1(c: Case) =
   flag.store(c.stop == skBefore)
   let at = c.stopAt
   let flagPtr = addr flag
+  # D-error-key: no write is issued after the stop is raised; each raise marks
+  # the count of writes started so far on the target.
   case c.stop
-  of skNone, skBefore: discard
+  of skNone: discard
+  of skBefore: dst.markStop()
   of skAfterWrite:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
-      if writes == at: flagPtr[].store(true)
+      if writes == at:
+        dst.markStop()
+        flagPtr[].store(true)
   of skInSrcRead:
     src.onRead = proc (e: MemEndpoint; reads: int) =
-      if reads == at: flagPtr[].store(true)
+      if reads == at:
+        dst.markStop()
+        flagPtr[].store(true)
   of skInDstRead:
     dst.onRead = proc (e: MemEndpoint; reads: int) =
-      if reads == at: flagPtr[].store(true)
+      if reads == at:
+        dst.markStop()
+        flagPtr[].store(true)
   var o: copyengine.Outcome
   if shapeNow == depthOne:
     o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, initStop(addr flag))
@@ -235,6 +245,11 @@ proc check1(c: Case) =
     q.batchMax = executions mod 3
     o = copyOver(q, p, src.asEnd(rSrc), dst.asEnd(rDst), shapeNow, Taps(), initStop(addr flag))
   let atDepth = shapeNow != depthOne
+  doAssert dst.writesAfterStop == 0,
+           "a write was issued after the stop: " & $dst.writesAfterStop & "\n  case: " & lit(c)
+  if atDepth:
+    inc depthRuns
+    if src.peak >= peakWant: inc reached
   var x = predict(c, p)
   signature(c, p, x)
   let where = "\n  case: " & lit(c)
@@ -371,13 +386,24 @@ else:
         shapeNow = ringOf(Depth(depth), Depth(depth))
         executions = 0
         refusals = 0
-        let r = forAll(cases(), check1,
+        depthRuns = 0
+        reached = 0
+        peakWant = (if depth == 2: 2 else: 4)
+        let r = forAll(cases(multiWindow = true), check1,
                        Settings(maxExamples: 2000, seed: seed + uint64(depth), printEvents: false))
         shapeNow = depthOne
         if r.outcome != otPassed:
           if r.counterexample.isSome: echo "seed case: ", lit(r.counterexample.get)
           doAssert false, repro(r)
         echo "    engine fuzz depth ", depth, ": ", executions, " runs, ", refusals, " refused by the planner"
+        echo "    engine fuzz depth ", depth, ": ", reached, " of ", depthRuns,
+             " planned runs reach peak >= ", peakWant, " reads in flight"
+        # A coverage requirement of RFC-0003 s17's "not vacuous" clause, not a
+        # property of the shell: at least half the planned depth runs must really
+        # hold peakWant reads in flight, or the depth fuzz proves nothing about depth.
+        # Before the multiWindow bias it was 12% at (2,2) and 8% at (8,8).
+        doAssert reached * 2 >= depthRuns,
+                 "depth fuzz is vacuous: " & $reached & " of " & $depthRuns & " runs reach peak " & $peakWant
 
   suite "engine fuzz (RFC-0002 s0b)":
     test "the corpus and a random budget: the target is exactly the confirmed prefix, and the exit class is the fault's":

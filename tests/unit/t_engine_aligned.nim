@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, stop]
+import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, shape, stop]
 from windd/pipeline import arenaBytes
 import ../support/[completions, window, memendpoint, rawoff, runcopy]
 
@@ -337,6 +337,22 @@ suite "engine allocation (F1)":
     check r.sizes[] == @[r.arena]
     check r.dst.writeLog.len == 0
     check r.dst.contents == pattern(128 * 1024)
+
+  test "at (8, 8) the slots and every stage are still the one allocation (s17)":
+    # 17 slots of one window each, and for a shifted source 8 stages: one
+    # VirtualAlloc of arenaBytes, every part carved at a sector offset inside it.
+    let shape = ringOf(Depth(8), Depth(8))
+    for srcOff in [0'i64, 512]:
+      let src = newMemEndpoint(pattern(256 * 1024), 4096, role = rSrc)
+      let dst = newMemEndpoint(pattern(512 * 1024), 4096, role = rDst)
+      let p = plan(PlanRequest(srcOff: Pos[rSrc](srcOff), transferSize: 32768), src.info, dst.info).get
+      var sizes: ref seq[int]
+      new sizes
+      let o = copyOver(newInlineCompletions(), p, src.asEnd(rSrc), dst.asEnd(rDst), shape, Taps(),
+                       noStop(), failing(0, Win32Code(0), sizes))
+      check o.ending.kind != ekFailed
+      check sizes[] == @[int(arenaBytes(p, shape))]
+      check o.bytesOut == p.len
 
   test "it renders as a normal windd error and exits 2":
     let r = attempt(1, Win32Code(8))

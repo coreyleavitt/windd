@@ -41,3 +41,12 @@ proc newAlignedBuf*(size: int): AllocResult =
 proc len*(b: AlignedBuf): int = b.n
 
 proc data*(b: AlignedBuf): ptr UncheckedArray[byte] = b.p
+
+proc carve*(b: AlignedBuf; at, len, unit: int): ptr UncheckedArray[byte] =
+  ## The part of the one allocation that starts `at` bytes in and is `len` long:
+  ## a slot or a stage. There is no further allocation; the offset must sit on
+  ## a multiple of `unit` (the sector size an unbuffered transfer needs) and the
+  ## part inside the allocation, or it is a Defect.
+  doAssert unit > 0 and at >= 0 and at mod unit == 0, "a carve off the sector grid"
+  doAssert len >= 0 and at + len <= b.n, "a carve past the end of the arena"
+  cast[ptr UncheckedArray[byte]](cast[int](b.p) + at)

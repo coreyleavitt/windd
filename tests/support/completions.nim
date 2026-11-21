@@ -30,6 +30,8 @@ type
   DeferredCompletions* = ref object of FakeCompletions
     held: seq[Io]           # posted; not issued until the next reap
     issued*: int            # records the reaps have issued so far
+    pick*: proc (n: int): int {.closure, raises: [], gcsafe.}   # which of the n held records a reap hands out next; nil is the oldest
+    batchMax*: int          # at most this many per reap; 0 is as many as fit
 
 proc newInlineCompletions*(): InlineCompletions = InlineCompletions()
 proc newScriptedCompletions*(batchMax = 1): ScriptedCompletions =
@@ -96,9 +98,12 @@ method post*(q: DeferredCompletions; io: Io) =
 method reap*(q: DeferredCompletions; into: var openArray[Io]): int =
   # The submission happens here: whatever was posted is issued now.
   q.issued += q.held.len
-  while result < into.len and q.held.len > 0:
-    into[result] = q.held[0]
-    q.held.delete 0
+  let limit = if q.batchMax > 0: min(q.batchMax, into.len) else: into.len
+  while result < limit and q.held.len > 0:
+    let k = if q.pick != nil: q.pick(q.held.len) else: 0
+    doAssert k in 0 ..< q.held.len, "the pick is outside the held records"
+    into[result] = q.held[k]
+    q.held.delete k
     inc result
   if result > 0:
     for i in 0 ..< result: q.markCompleted(into[i])

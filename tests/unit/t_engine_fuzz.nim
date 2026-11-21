@@ -37,10 +37,10 @@ import ../../vendor/nelli/nelli/[strategy, engine, datasource, db]
 # int128 is imported for its `<`: nelli's targeting phase compares Int128 inside a
 # generic, and Nim resolves that open symbol at the instantiating module.
 import ../../vendor/nelli/nelli/int128
-import windd/[endpoint, errors, plan, stop]
+import windd/[endpoint, errors, plan, shape, stop]
 # nelli's engine and windd's share a module name; the alias keeps them apart.
 import windd/engine as copyengine
-import ../support/[memendpoint, enginecase, runcopy]
+import ../support/[completions, memendpoint, enginecase, runcopy]
 
 const
   fuzzId = "engine-fuzz"          # nelli's test id: the corpus file is named from it
@@ -184,6 +184,17 @@ proc signature(c: Case; p: CopyPlan; x: Expect) =
 
 var executions, refusals = 0
 
+# s17: the same property at depth. The shell runs `shapeNow` over a Deferred queue
+# whose pick is a seeded shuffle, on Mem endpoints that do their transfer when the
+# record is reaped, so the completion order is random.
+var shapeNow = depthOne
+var pickState = 0x4445505448'u64
+
+proc shuffle(n: int): int {.gcsafe.} =
+  {.cast(gcsafe).}:
+    pickState = pickState * 6364136223846793005'u64 + 1442695040888963407'u64
+    int((pickState shr 33) mod uint64(n))
+
 proc check1(c: Case) =
   ## One run: plan, copy, then the two promises. A refusal by the planner is
   ## the other legal answer and touches no endpoint.
@@ -212,7 +223,18 @@ proc check1(c: Case) =
   of skInDstRead:
     dst.onRead = proc (e: MemEndpoint; reads: int) =
       if reads == at: flagPtr[].store(true)
-  let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, initStop(addr flag))
+  var o: copyengine.Outcome
+  if shapeNow == depthOne:
+    o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, initStop(addr flag))
+  else:
+    for e in [src, dst]:
+      e.pends = true
+      e.late = true
+    let q = newDeferredCompletions()
+    q.pick = shuffle
+    q.batchMax = executions mod 3
+    o = copyOver(q, p, src.asEnd(rSrc), dst.asEnd(rDst), shapeNow, Taps(), initStop(addr flag))
+  let atDepth = shapeNow != depthOne
   var x = predict(c, p)
   signature(c, p, x)
   let where = "\n  case: " & lit(c)
@@ -231,8 +253,12 @@ proc check1(c: Case) =
     doAssert o.ending.kind == x.kind, "ending " & actual & ", want " & $x.kind & where
     doAssert o.bytesOut == x.done, "confirmed " & $o.bytesOut & ", want " & $x.done & where
   else:
-    doAssert o.bytesOut <= serialDone, "confirmed " & $o.bytesOut & " past the serial " & $serialDone & where
-    doAssert o.ending.kind != ekFailed or x.kind == ekFailed, "a failure the serial walk does not have: " & actual & where
+    # At depth the stop is raised in completion order, so the pipeline may confirm
+    # more than the serial walk would before it, and a failure the walk never
+    # reached: only the prefix properties below hold.
+    if not atDepth:
+      doAssert o.bytesOut <= serialDone, "confirmed " & $o.bytesOut & " past the serial " & $serialDone & where
+      doAssert o.ending.kind != ekFailed or x.kind == ekFailed, "a failure the serial walk does not have: " & actual & where
     var sum = 0'i64
     var onBoundary = o.bytesOut == 0
     for t in transfers(p):
@@ -241,7 +267,7 @@ proc check1(c: Case) =
     doAssert onBoundary, "confirmed " & $o.bytesOut & " is not a whole number of windows" & where
     x.done = o.bytesOut
     x.kind = o.ending.kind
-  if x.kind == ekFailed:
+  if x.kind == ekFailed and (exact or not atDepth):
     let e = o.ending.error
     doAssert (e.op, e.role, e.at) == (x.op, x.role, x.at),
              "error at " & $e.op & "/" & $e.role & "/" & $e.at & ", want " &
@@ -262,10 +288,21 @@ proc check1(c: Case) =
   let expected = expectedTarget(c, p, x)
   let got = dst.contents
   doAssert got.len == expected.len, "target length " & $got.len & ", want " & $expected.len & where
-  if got != expected:
-    var i = 0
-    while got[i] == expected[i]: inc i
-    doAssert false, "target differs at byte " & $i & where
+  # At depth a write issued past the confirmed prefix may have landed (D-error-key):
+  # whole only at write depth 1 or on a truncating copy, which the final cut trims;
+  # else the same below the first unconfirmed window.
+  var limit = got.len
+  if atDepth and not (c.resize and p.eof == eofTruncate):
+    var offs: seq[int64]
+    var sum = 0'i64
+    var k = if o.bytesOut == 0: 0 else: -1
+    for t in transfers(p):
+      offs.add int64(t.dstOff)
+      sum += int64(t.payload)
+      if sum == o.bytesOut and k < 0: k = offs.len
+    if k >= 0 and k < offs.len: limit = int(min(int64(got.len), offs[k]))
+  for i in 0 ..< limit:
+    doAssert got[i] == expected[i], "target differs at byte " & $i & where
 
 # ---- the modes --------------------------------------------------------------
 
@@ -328,6 +365,20 @@ if longSeconds.len > 0:
     test "the target is exactly the confirmed prefix, and the exit class is the fault's":
       longRun(parseInt(longSeconds))
 else:
+  suite "engine fuzz at depth (RFC-0003 s17)":
+    for depth in [2, 8]:
+      test "shape (" & $depth & ", " & $depth & "): the same promises over random completion orders":
+        shapeNow = ringOf(Depth(depth), Depth(depth))
+        executions = 0
+        refusals = 0
+        let r = forAll(cases(), check1,
+                       Settings(maxExamples: 2000, seed: seed + uint64(depth), printEvents: false))
+        shapeNow = depthOne
+        if r.outcome != otPassed:
+          if r.counterexample.isSome: echo "seed case: ", lit(r.counterexample.get)
+          doAssert false, repro(r)
+        echo "    engine fuzz depth ", depth, ": ", executions, " runs, ", refusals, " refused by the planner"
+
   suite "engine fuzz (RFC-0002 s0b)":
     test "the corpus and a random budget: the target is exactly the confirmed prefix, and the exit class is the fault's":
       gate()

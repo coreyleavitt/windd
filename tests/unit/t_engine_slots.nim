@@ -1,7 +1,7 @@
 ## R1h3, ported to the shell (RFC-0003 s13): the engine's arena and its single exit, against ManualEndpoint (records
 ## the test holds pending), plus the observer's payload view over memory.
 
-import std/[options, unittest]
+import std/[options, sequtils, unittest]
 import vendor/results
 import windd/[endpoint, engine, errors, plan, shape, stop]
 import ../support/[completions, manualendpoint, memendpoint, runcopy, teststop, window]
@@ -195,3 +195,26 @@ suite "a stop before the copy begins (R3a, F75)":
     check o.ending.kind != ekFailed
     check o.bytesOut == 0
     check dst.contents.len == 16384               # not truncated to the copy's end
+
+suite "the single exit at depth (s17)":
+  for depth in [2, 8]:
+    test "at (" & $depth & ", " & $depth & ") every read is issued before the first completes; a stop cancels and finishes them all":
+      let src = newManualEndpoint(512, rSrc, some(16384'i64))
+      let dst = newManualEndpoint(512, rDst, some(16384'i64))
+      let p = plan(PlanRequest(count: some(16384'i64), eof: eofKeep, transferSize: TransferSize(512)),
+                   src.info, dst.info).get
+      let ts = newTestStop()
+      var started = 0
+      src.onStart = proc (e: ManualEndpoint; io: Io) =
+        inc started
+        if started == depth: {.cast(gcsafe).}: ts.trigger()      # the last read of the first ring
+      let o = copyOver(newScriptedCompletions(), p, src.asEnd(rSrc), dst.asEnd(rDst),
+                       ringOf(Depth(depth), Depth(depth)), Taps(), ts.sig)
+      check o.ending.kind == ekStopped
+      check o.bytesOut == 0
+      check started == depth
+      check src.log.len == 3 * depth
+      check src.log.count("start") == depth
+      check src.log.count("cancel") == depth
+      check src.log.count("finish") == depth
+      check dst.log.len == 0

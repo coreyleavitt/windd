@@ -17,7 +17,13 @@ type
     onWrite*: proc (e: MemEndpoint; writes: int) {.closure, raises: [], gcsafe.}  # after each completed write
     onRead*: proc (e: MemEndpoint; reads: int) {.closure, raises: [], gcsafe.}    # as each read is issued, before it returns data
     pends*: bool                      # with a queue, each start pends and is posted to it (the fakes release it); cancel aborts a pending read
+    late*: bool                       # with `pends`: the transfer is performed when its completion is reaped (finish), so the
+                                      # queue's release order is the order the data lands in; a pending write can be cancelled too
+    peak*: int                        # the most transfers started and not yet finished, at once
+    cancels*: int                     # cancels that settled a pending record
     reads: int
+    flying: int
+    aborted: seq[Io]                  # late records a cancel settled; finish returns that result
 
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = unlimited;
                      role: Role; length = none(int64);
@@ -88,6 +94,14 @@ method start*(e: MemEndpoint; io: Io; rq: Xfer): Started =
   ## Settles inside start (stDone) unless `pends` is set and the record has a queue:
   ## then the work is done now and the completion is posted, for the queue to release.
   io.arm(rq)
+  inc e.flying
+  e.peak = max(e.peak, e.flying)
+  if e.pends and e.late and io.queue != nil:
+    # Nothing is done yet: a read's buffer is undefined and a write has not landed
+    # until the record is reaped and finished.
+    result = io.pend()
+    io.queue.post(io)
+    return
   let r = transfer(e, io)
   if e.pends and io.queue != nil:
     io.settle(r)
@@ -98,10 +112,24 @@ method start*(e: MemEndpoint; io: Io; rq: Xfer): Started =
     io.settle(r)
     result = stDone
 
+method finish*(e: MemEndpoint; io: Io): Result[int, WinddError] {.raises: [], gcsafe.} =
+  ## A late record does its transfer here, at the point its completion is consumed.
+  dec e.flying
+  if e.late and io.state == ioCompleted:
+    let k = e.aborted.find io
+    if k >= 0:
+      e.aborted.delete k
+      return io.res
+    return io.settle(transfer(e, io))
+  io.res
+
 method cancel*(e: MemEndpoint; io: Io) =
-  ## Only a pended read can be cancelled: it settles aborted, and the queue still releases it.
-  if io.state == ioPending and io.kind == ioRead:
-    io.settle(IoResult.err(WinddError(op: opRead, role: e.role, at: io.off,
+  ## Only a pended read can be cancelled (a late endpoint's writes too, which land
+  ## nothing): it settles aborted, and the queue still releases it.
+  if io.state == ioPending and (io.kind == ioRead or e.late):
+    inc e.cancels
+    if e.late: e.aborted.add io
+    io.settle(IoResult.err(WinddError(op: ioOp(io), role: e.role, at: io.off,
                                       cause: win32Cause(errOperationAborted, "aborted"))))
 
 method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
@@ -110,3 +138,6 @@ method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
 
 method flush*(e: MemEndpoint): Result[void, WinddError] =
   ok()
+
+proc inFlight*(e: MemEndpoint): int = e.flying
+  ## Transfers started and not yet finished.

@@ -381,10 +381,10 @@ const
   xferDirects = [
     ("discard sEnd.start(io, int64(c.srcOff))", posText, posText, "has no type", false),
     ("discard sEnd.start(io, 4096)", posText, posText, "has no type", false),
-    ("discard sEnd.start(io, Xfer(kind: ioRead, off: int64(c.srcOff), len: c.buf.len, buf: arena.view(c.buf)))",
+    ("discard sEnd.start(io, Xfer(kind: ioRead, off: int64(c.srcOff), len: c.buf.len, buf: arena.view(c.buf, unit)))",
      "is not accessible", "is not accessible", "undeclared field", true),
     ("block: (var x: Xfer; discard sEnd.start(io, x))", "Xfer", "doesn't have a default value", "is initialized", true),
-    ("discard sEnd.start(io, xfer(ioRead, int64(c.srcOff), c.buf.len, arena.view(c.buf)))", "'xfer'",
+    ("discard sEnd.start(io, xfer(ioRead, int64(c.srcOff), c.buf.len, arena.view(c.buf, unit)))", "'xfer'",
      "undeclared", "has no type", true)]
   xferFieldsClosed = "    kind: IoKind\n    off: int64\n    len: int\n    buf: ptr UncheckedArray[byte]\n"
   xferFieldsOpen = "    kind*: IoKind\n    off*: int64\n    len*: int\n    buf*: ptr UncheckedArray[byte]\n"

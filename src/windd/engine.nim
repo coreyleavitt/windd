@@ -40,10 +40,6 @@ type
     ## written (`window[dstSkip ..< dstSkip + payload]`), valid only during the
     ## call. The single hook the engine offers; progress is its first consumer.
 
-func at(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
-  ## The buffer `i` bytes in, for a kernel-facing read that lands there.
-  cast[ptr UncheckedArray[byte]](cast[int](b) + i)
-
 type
   Taps* = object
     ## D-taps. `filled` fires in plan order once a window is read and composed,
@@ -60,8 +56,8 @@ proc feed(x: var Pipeline; e: Endpoint; io: Io) {.raises: [], gcsafe.} =
   ## pipeline here and nowhere else.
   x.done(Rec(io.tag), e.finish(io))
 
-proc view(arena: AlignedBuf; s: Span): ptr UncheckedArray[byte] =
-  arena.data.at(s.at)
+proc view(arena: AlignedBuf; s: Span; unit: int): ptr UncheckedArray[byte] =
+  arena.carve(s.at, s.len, unit)
 
 template tapView(arena: AlignedBuf; s: Span): untyped =
   toOpenArray(arena.data, s.at, s.at + s.len - 1)
@@ -75,6 +71,7 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
   ## on it (s12).
   doAssert not q.wakesOnStop or stop.hasRegion,
            "a real queue needs a stop signal with a region for its waker"
+  let unit = int(p.unit)
   let sEnd = source.endpoint
   let dEnd = target.endpoint
   let size = int(arenaBytes(p, shape))
@@ -125,23 +122,23 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
         case c.kind
         of CmdKind.cRead:
           let io = ios[int(c.rec)]
-          if source.issueRead(io, c.srcOff, c.buf.len, arena.view(c.buf)) == stDone:
+          if source.issueRead(io, c.srcOff, c.buf.len, arena.view(c.buf, unit)) == stDone:
             pipe.feed(sEnd, io)
         of CmdKind.cMergeRead:
           let io = ios[int(c.rec)]
-          if target.issueMergeRead(io, c.dstOff, c.buf.len, arena.view(c.buf)) == stDone:
+          if target.issueMergeRead(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)) == stDone:
             pipe.feed(dEnd, io)
         of CmdKind.cCompose:
           let t = pipe.transfer(c.rec)
-          let w = arena.view(c.buf)
+          let w = arena.view(c.buf, unit)
           if t.staging == sStaged:
             compose(t, w.toOpenArray(0, t.len - 1),
-                    arena.view(c.stage).toOpenArray(0, t.srcLen - 1))
+                    arena.view(c.stage, unit).toOpenArray(0, t.srcLen - 1))
           else:
             compose(t, w.toOpenArray(0, t.len - 1), w.toOpenArray(0, -1))
         of CmdKind.cWrite:
           let io = ios[int(c.rec)]
-          if target.issueWrite(io, c.dstOff, c.buf.len, arena.view(c.buf)) == stDone:
+          if target.issueWrite(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)) == stDone:
             pipe.feed(dEnd, io)
         of CmdKind.cCancel:
           (if pipe.side(c.rec) == rSrc: sEnd else: dEnd).cancel(ios[int(c.rec)])

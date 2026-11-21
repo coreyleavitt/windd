@@ -306,7 +306,7 @@ body  = "Pure, per D-tune, D-ring-floor and Design: memory and shape; the defaul
 [[slice]]
 id    = "s17"
 title = "Depth N in the shell: the carved arena, Mem in deferred mode so the fuzz reorders, close-cancelled writes"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_depth.nim"
 body  = "alignedbuf carves every slot and stage from one aligned allocation. memendpoint gains a deferred mode completing through DeferredCompletions in an order the fuzzer picks; without it t_engine_fuzz at depth is vacuous. Gate: two or more reads in flight before the first completes; reverse order byte-exact; a failure at window f writes every window below f; a close cancels writes and Ctrl+C does not; a notrunc file that grew is cut to max(old length, dstOff + bytesOut) by finalEof after the drain; a Defect leaves every record completed; t_engine_slots and t_engine_fuzz at (1,1), (2,2), (8,8) against s4's model. Modules: engine.nim, alignedbuf.nim, tests/support/memendpoint.nim."
 

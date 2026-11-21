@@ -114,7 +114,7 @@ proc fakePinOfDisk(disk: int; stop: StopSignal): Called[DiskPin] =
 
 var writeHandle: Owned[WinFileHandle]   # the fake write handle lent to the lock, kept open by the test
 
-proc fakeHandle(dst: Ended[rDst]): WinFileHandle =
+proc fakeHandle(dst: Ended[rDst]): DataHandle =
   log.add "handle"
   let w = toWide(scratchFile)
   var made = adopt(createFile(unsafeAddr w[0], GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
@@ -122,7 +122,7 @@ proc fakeHandle(dst: Ended[rDst]): WinFileHandle =
   doAssert made.isOk
   writeHandle = move(made.get)
   owner[pointer(borrow(writeHandle))] = "write handle"
-  borrow(writeHandle)
+  dataHandle(borrow(writeHandle))
 
 proc fakeDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
   log.add "devnum"

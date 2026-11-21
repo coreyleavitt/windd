@@ -54,7 +54,7 @@ type
     ## lent set is of one by construction.
     case lent: bool
     of false: discard
-    of true: handle: WinFileHandle
+    of true: handle: DataHandle
 
   Held* = object
     ## The locked, dismounted volumes of one disk. `=copy` is an error through
@@ -118,7 +118,7 @@ proc outcomeOf(c: Cause): LockOutcome =
 
 proc handleAt(on: LockOn; handles: seq[Owned[WinFileHandle]]; i: int): WinFileHandle =
   ## The handle member `i`'s lock is on: the lent one, or the one opened for it.
-  if on.lent: on.handle else: borrow(handles[i])
+  if on.lent: raw(on.handle) else: borrow(handles[i])
 
 proc unlockAll(handles: var seq[Owned[WinFileHandle]]; volumes: var seq[string];
                on: LockOn; port: LockPort; events: var seq[TraceEvent]) =
@@ -178,7 +178,7 @@ proc lockOn(s: VolumeSet; stop: StopSignal; port: LockPort; on: LockOn): LockRun
             continue
           outcome = outcomeOf(opened.error)
         else:
-          let h = if on.lent: on.handle else: borrow(opened.get)
+          let h = if on.lent: raw(on.handle) else: borrow(opened.get)
           let r = port.control(h, ctlLock, stop)
           if r.isErr:
             # Stopped: the handle just opened closes with `opened`.
@@ -233,7 +233,7 @@ proc lockSet*(s: VolumeSet; stop: StopSignal; port: LockPort = realPort): LockRu
   ## Lock and dismount every volume of a disk's set, each on a handle opened for it.
   lockOn(s, stop, port, LockOn(lent: false))
 
-proc lockLent*(disk: int; member: VolumeMember; handle: WinFileHandle; stop: StopSignal;
+proc lockLent*(disk: int; member: VolumeMember; handle: DataHandle; stop: StopSignal;
                port: LockPort = realPort): LockRun =
   ## Lock and dismount the one volume of a volume target on the very handle that
   ## writes (RFC-0002 s13a), so any other handle on the volume makes the lock

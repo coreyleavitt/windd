@@ -328,12 +328,25 @@ type
     ## An endpoint that is one overlapped Win32 handle: it owns the handle and
     ## implements the transfer methods once, over the procs above. Win32File
     ## and Win32Device inherit it and add only what they are.
-    fh*: Owned[WinFileHandle]
+    fh: Owned[WinFileHandle]     # private: outside this module the handle exists only as a DataHandle
     attached: Win32Completions   # the queue this handle is associated with: the kernel
                                  # refuses a second association, even to the same port, so
                                  # this (not a table of handle values, which the OS reuses)
                                  # is what makes newIo(e, q) idempotent
     mode: CompletionMode
+
+proc adoptHandle*(e: OverlappedEndpoint; owner: sink Owned[WinFileHandle]) =
+  ## Where a handle becomes the endpoint's: from here on it is seen only as a
+  ## `DataHandle` (`dataOf`), which no file-object wait accepts.
+  e.fh = owner
+
+proc dataOf*(e: OverlappedEndpoint): DataHandle =
+  ## The endpoint's data handle, borrowed; the invalid value once released.
+  dataHandle(borrow(e.fh))
+
+proc releaseHandle*(e: OverlappedEndpoint) =
+  ## Close the handle now: the owner is replaced by an empty one. The endpoint stays.
+  e.fh = Owned[WinFileHandle]()
 
 method newIo*(e: OverlappedEndpoint): Result[Io, WinddError] =
   newWin32Io(e.role, e.spelling)

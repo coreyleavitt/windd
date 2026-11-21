@@ -96,7 +96,7 @@ import std/[monotimes, options, times]
 import vendor/results
 import alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
        inventory, openplan, operands, output, plan, refusal, setback, spelling, stop, trace,
-       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
+       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock
 
 {.push raises: [].}
 
@@ -129,7 +129,7 @@ type
       ## The pin read on the write handle, built as the inventory builds it.
     extent*: proc (dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] {.nimcall, raises: [].}
       ## A volume target's one extent, read on the write handle (s13a).
-    handle*: proc (dst: Ended[rDst]): WinFileHandle {.nimcall, raises: [].}
+    handle*: proc (dst: Ended[rDst]): DataHandle {.nimcall, raises: [].}
       ## The write handle itself, lent to the lock of a volume target.
     deviceNumber*: proc (dst: Ended[rDst]; stop: StopSignal): Called[int] {.nimcall, raises: [].}
       ## IOCTL_STORAGE_GET_DEVICE_NUMBER of the write handle: the disk, for a
@@ -179,10 +179,10 @@ type
 
 # ---- the Win32 opener ---------------------------------------------------------
 
-proc handleOf(dst: Ended[rDst]): WinFileHandle =
+proc handleOf(dst: Ended[rDst]): DataHandle =
   ## The handle behind an endpoint `realOpen` made. Any other endpoint here is a
   ## caller's mistake (an object conversion Defect), never a silent wrong handle.
-  borrow(OverlappedEndpoint(dst.endpoint).fh)
+  OverlappedEndpoint(dst.endpoint).dataOf
 
 proc realOpen(wplan: DeviceWritePlan; spelling: string;
               stop: StopSignal): Result[Ended[rDst], Setback] =
@@ -206,7 +206,7 @@ proc realPin(dst: Ended[rDst]; stop: StopSignal): Called[DiskPin] =
 proc realExtent(dst: Ended[rDst]; stop: StopSignal): Called[VolumePin] =
   readVolumePin(handleOf(dst), stop)
 
-proc realHandle(dst: Ended[rDst]): WinFileHandle = handleOf(dst)
+proc realHandle(dst: Ended[rDst]): DataHandle = handleOf(dst)
 
 proc realDeviceNumber(dst: Ended[rDst]; stop: StopSignal): Called[int] =
   let q = ?call(handleOf(dst), ioctlDeviceNumber, stop)
@@ -230,7 +230,7 @@ proc realUpdate(dst: Ended[rDst]): Result[void, Cause] =
 proc realClose(dst: Ended[rDst]) =
   ## The one explicit close: the owner is replaced by an empty one, which
   ## releases the handle it held. The endpoint stays, with no handle.
-  OverlappedEndpoint(dst.endpoint).fh = Owned[WinFileHandle]()
+  OverlappedEndpoint(dst.endpoint).releaseHandle()
 
 proc sayErr(line: string) = say(sErr, line)
 

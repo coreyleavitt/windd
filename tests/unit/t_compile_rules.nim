@@ -197,6 +197,24 @@ const
   eventOwnerHooks = [("proc release*(h: EventHandle) =", "proc releaseEvent*(h: EventHandle) ="),
                      ("proc failure*(_: typedesc[EventHandle])", "proc failureEvent*(_: typedesc[EventHandle])")]
 
+  # RFC-0003 s9: an endpoint's data handle is a DataHandle, and a file-object wait cancels
+  # with CancelIoEx(h, nil), which would abort pipeline writes, so `settled` and the Nt
+  # queries take the raw file handle only. Lines 4 to 6 give a DataHandle to `settled`, to
+  # `ntQueryFile` and to `ntQueryInfo`; lines 7 and 8 are the controls (the raw handle, and
+  # a DataHandle through `raw`, the named way back). With DataHandle an alias of the file
+  # handle the same module compiles, so the refusal is that distinction.
+  dataHandleModule = "cfDataHandle.nim"
+  dataHandleSource = "import stop, wincodes, win32, win32handle\n" &
+                     "var cfIosb: IoStatusBlock\n" &
+                     "let cfData = DataHandle(WinFileHandle(nil))\n" &
+                     "discard settled(cfData, cfIosb, STATUS_PENDING, noStop())\n" &
+                     "discard ntQueryFile(cfData, cfIosb, nil, 0, FileModeInformationClass, noStop())\n" &
+                     "discard ntQueryInfo[FileModeInfo](cfData, noStop())\n" &
+                     "discard settled(WinFileHandle(nil), cfIosb, STATUS_PENDING, noStop())\n" &
+                     "discard settled(raw(cfData), cfIosb, STATUS_PENDING, noStop())\n"
+  dataHandleLines = [4, 5, 6]
+  dataHandleDistinction = "DataHandle* = distinct WinFileHandle"
+
   # RFC-0007 s13a: FILE_FLAG_WRITE_THROUGH is GENERIC_READ bit for bit, so CreateFileW's
   # five DWORDs would take one for the other. Line 3 gives the access where the flags
   # are wanted, line 4 the flag where the access is, line 5 the access where the share
@@ -2416,6 +2434,27 @@ suite "the rules hold on the real sources":
     writeFile(owner, ownerText)
     mustPass.incl jobs.len
     jobs.add checkJob("the same module compiles once the event is the file", aliased, ownedKindsModule, @[])
+
+  # The data handle (RFC-0003 s9): no file-object wait takes it.
+  block dataHandle:
+    let refused = copyTree("dataHandle")
+    writeFile(refused / "src" / "windd" / dataHandleModule, dataHandleSource)
+    var found: seq[Mutant]
+    for i, line in dataHandleLines:
+      found.add Mutant(id: "cfDataHandle" & $i, named: kindsText, expected: kindsText,
+                       followOn: "has no type",
+                       first: line, last: line)
+    expected[jobs.len] = (dataHandleModule, found)
+    jobs.add checkJob("a data handle refused by a file-object wait", refused, dataHandleModule, @[])
+    let aliased = copyTree("dataHandleAliased")
+    writeFile(aliased / "src" / "windd" / dataHandleModule, dataHandleSource)
+    let types = aliased / "src" / "windd" / kindsTypesModule
+    let typesText = readFile(types)
+    doAssert dataHandleDistinction in typesText
+    writeFile(types, typesText.replace(dataHandleDistinction, "DataHandle* = WinFileHandle"))
+    mustPass.incl jobs.len
+    jobs.add checkJob("the same module compiles once the data handle is the file handle", aliased,
+                      dataHandleModule, @[])
 
   # The open words (RFC-0007 s13a): each wrong-typed line is a type mismatch, and with
   # the types one DWORD the module compiles.

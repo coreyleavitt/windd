@@ -248,3 +248,20 @@ proc readVolumePin*(h: WinFileHandle; stop: StopSignal): Called[VolumePin] =
   case e.kind
   of peOne: answered(e.pin)
   of peSpanned: failed(ownCause(spannedWords(e.count)))
+
+# An established endpoint's data handle (RFC-0003 s9) asks the same questions through
+# its own type. These are foreign calls (a tagged OVERLAPPED of their own), which is
+# why they may take the data handle; the file-object waits of win32handle may not.
+
+proc call*[O: not ReplyBytes](h: DataHandle; c: Ioctl[void, O];
+                              stop: StopSignal): Answer[Result[O, Cause]] =
+  call(raw(h), c, stop)
+
+proc call*[O: not ReplyBytes](h: DataHandle; c: Ioctl[void, O]): Result[O, Cause] =
+  call(raw(h), c)
+
+proc readDiskPin*(h: DataHandle; stop: StopSignal): Called[DiskPin] =
+  readDiskPin(raw(h), stop)
+
+proc readVolumePin*(h: DataHandle; stop: StopSignal): Called[VolumePin] =
+  readVolumePin(raw(h), stop)

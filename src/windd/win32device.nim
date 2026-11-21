@@ -142,7 +142,8 @@ proc openSteps(path, spelling: string; spec: SpecKind; deviceType: uint32;
   if infoQuery.isErr: return failed(hintedOnDevice(infoQuery.error))
   let info = infoQuery.get
 
-  let dev = Win32Device(fh: move owned)
+  let dev = Win32Device()
+  dev.adoptHandle(move owned)
   dev.init(OpenInfo(
     role: plan.role, spelling: spelling,
     kind: case cls.kind

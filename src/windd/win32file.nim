@@ -397,7 +397,8 @@ proc established(owner: sink Owned[WinFileHandle]; spelling: string; plan: OpenP
   if not buffered and (size > 0 or role == rDst):
     let pr = ?probeUnbuffered(h, role, spelling, size, unit, hooks, stop)
     if pr.isErr: return failed(pr.error.carrying(opened))
-  let f = Win32File(fh: move owner)
+  let f = Win32File()
+  f.adoptHandle(move owner)
   f.init(OpenInfo(
     role: role, spelling: spelling, kind: ekFile,
     geo: Geometry(length: knownExtent(size), unit: unit,
@@ -492,12 +493,12 @@ proc openTargetFile*(path, spelling: string; pin: TargetPin; stop: StopSignal;
   openPlanned(path, spelling, plan.get, opts, hooks, stop)
 
 method setEof*(e: Win32File; n: int64): Result[void, WinddError] =
-  let r = setInfoEx(borrow(e.fh), FileEndOfFileInfo(endOfFile: n))
+  let r = setInfoEx(raw(e.dataOf), FileEndOfFileInfo(endOfFile: n))
   if r.isErr:
     return VoidResult.err(inContext(r.error, opSetEof, e.role, n, e.spelling))
   VoidResult.ok()
 
 method flush*(e: Win32File): Result[void, WinddError] =
-  if flushFileBuffers(borrow(e.fh)) == 0:
+  if flushFileBuffers(e.dataOf) == 0:
     return VoidResult.err(inContext(lastError(), opFlush, e.role, 0, e.spelling))
   VoidResult.ok()

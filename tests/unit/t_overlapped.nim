@@ -184,7 +184,8 @@ proc pipeEnd(message = false): (OverlappedEndpoint, Owned[WinFileHandle]) =
   require s.isOk
   var c = adopt(createFile(unsafeAddr name[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS))
   require c.isOk
-  let e = OverlappedEndpoint(fh: move(s.get))
+  let e = OverlappedEndpoint()
+  e.adoptHandle(move(s.get))
   e.init(info("pipe"))
   (e, move(c.get))
 
@@ -208,7 +209,8 @@ proc bufferedFile(): OverlappedEndpoint =
     check lastError() == errIoPending
   check getOverlappedResult(borrow(h.get), addr ov, addr n, 1) != 0
   discard closeHandle(ov.hEvent)
-  result = OverlappedEndpoint(fh: move(h.get))
+  result = OverlappedEndpoint()
+  result.adoptHandle(move(h.get))
   result.init(info("file"))
 
 proc go(e: Endpoint; io: Io; off: int64; len: int; buf: var array[512, byte]): Started =
@@ -402,7 +404,7 @@ suite "records of the Win32 completion queue":
     if r.isErr: check r.error.op == opOpen
     let (e2, c2) = pipeEnd()
     discard c2
-    check associate(other.portHandle, borrow(e2.fh), 9).isOk
+    check associate(other.portHandle, raw(e2.dataOf), 9).isOk
     let r2 = e2.newIo(q)
     check r2.isErr
     if r2.isErr: check r2.error.op == opOpen

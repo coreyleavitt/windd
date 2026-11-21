@@ -250,7 +250,7 @@ body  = "devquery's ioctl and settle, win32file's open probe and devicewrite's p
 [[slice]]
 id    = "s9"
 title = "DataHandle: an endpoint's data handle is its own type from open onward, so no file-object wait can take it"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_compile_rules.nim"
 body  = "Mechanical but wide, so its own slice. OverlappedEndpoint.fh goes private behind a distinct DataHandle; settled, the ntQuery calls, queryHandleInfo and reclassify keep the raw WinFileHandle, which every caller holds before established. Post-attach users take DataHandle: win32file (setInfoEx, flushFileBuffers), devicewrite (handleOf, realFlush, realUpdate, DeviceOpener.handle), win32lock (the unlock on the lent handle), devquery's entry points. Gate: a rules.list row and a t_compile_rules mutant that passes a DataHandle to settled and must fail to compile. Modules: win32io.nim, win32handle.nim, win32file.nim, win32device.nim, devquery.nim, devicewrite.nim, win32lock.nim, rules.list."
 

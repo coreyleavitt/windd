@@ -154,7 +154,7 @@ proc getCommandLineW*(): ptr UncheckedArray[uint16]
 
 proc localFree*(p: pointer): pointer {.importc: "LocalFree".}
 
-proc flushFileBuffers*(h: WinFileHandle): int32
+proc flushFileBuffers*(h: DataHandle): int32
   {.importc: "FlushFileBuffers".}
 
 proc getConsoleScreenBufferInfo*(h: StdHandle; info: ptr ConsoleScreenBufferInfo): int32

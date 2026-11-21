@@ -19,6 +19,12 @@ type
   TokenHandle* = distinct pointer   ## OpenProcessToken's out value; fails with NULL
   WinFileHandle* = distinct pointer
     ## CreateFileW's and CreateNamedPipeW's; fails with INVALID_HANDLE_VALUE
+  DataHandle* = distinct WinFileHandle
+    ## An endpoint's data handle from the moment it is established: the one pipeline
+    ## transfers run on. It is its own type so that no file-object wait (`settled`
+    ## and the Nt queries, which cancel with CancelIoEx(h, nil) and so would abort a
+    ## pipeline write) can take it; `raw` is the named way back for the Win32 calls
+    ## that legitimately need the file handle.
   LinkHandle* = distinct pointer
     ## NtOpenSymbolicLinkObject's out value; NULL unless the call succeeded
   ProcessHandle* = distinct pointer
@@ -250,6 +256,13 @@ func cls*(_: typedesc[FileFsAttributeInfo]): NtFsClass = FileFsAttributeInformat
 func `or`*(a, b: Access): Access {.borrow.}
 func `or`*(a, b: ShareMode): ShareMode {.borrow.}
 func `or`*(a, b: OpenFlags): OpenFlags {.borrow.}
+
+func raw*(d: DataHandle): WinFileHandle = WinFileHandle(d)
+  ## The file handle behind a data handle, for a Win32 call that takes one. Never
+  ## for a file-object wait (`settled`): see `DataHandle`.
+
+func dataHandle*(h: WinFileHandle): DataHandle = DataHandle(h)
+  ## The one conversion the other way, made where a handle becomes an endpoint's.
 
 const
   FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32

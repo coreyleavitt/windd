@@ -299,7 +299,7 @@ body  = "Per D-tune: 1 for the buffered fallback and a compressed or EFS file on
 [[slice]]
 id    = "s16"
 title = "shape.nim (tune, fit, Shape with slots, the 256 MiB budget and its floor) and the --queue-depth=N switch"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_shape.nim"
 body  = "Pure, per D-tune, D-ring-floor and Design: memory and shape; the default stays (1, 1) until s20. Gate: t_shape (tune keeps the user's choices and clamps to maxDepth with the reduction reported; fit reduces depth then slots 3 -> 2 -> 1 and reports each; a single slot that does not fit is the allocation failure; a staged plan counts readDepth stages) and both t_operands (range 1..64, zero refused, beside --transfer-size). allocRemedy and error-alloc-failure.txt name --queue-depth. Modules: shape.nim (new, pure; rows as plan.nim's; t_shape joins pureTests), operands.nim, help.nim, errors.nim."
 

@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import devdesc, errors, openinfo, probetypes, sysfacts
+import devdesc, errors, openinfo, probetypes, shape, sysfacts
 from win32types import DeviceNumber, CompletionMode
 export CompletionMode
 
@@ -61,7 +61,7 @@ type
       info*: OpenInfo
     of teXfer:
       size*: int
-      rdepth*, wdepth*: int    ## the I/Os in flight per side; 1 until RFC-0003 s20
+      rdepth*, wdepth*: int    ## the I/Os in flight per side; 1 unless asked, until RFC-0003 s20
       asked*: Option[int]      ## `--queue-depth`, none when not given
       slots*: int
       exec*: ExecMode
@@ -110,10 +110,13 @@ func devnumWord(p: Probed): string =
     $p.deviceNumber.get.deviceNumber
   else: "none"
 
-func pipelineXfer*(size: int; rdepth, wdepth, slots: int; prep: Prep): TraceEvent =
-  ## The xfer event of a copy run by the shell: the shape's depths and ring,
-  ## none asked (no operand sets a depth yet), exec=pipeline.
-  TraceEvent(kind: teXfer, size: size, rdepth: rdepth, wdepth: wdepth, asked: none(int),
+func pipelineXfer*(size: int; rdepth, wdepth, slots: int; prep: Prep;
+                   asked = none(Depth)): TraceEvent =
+  ## The xfer event of a copy run by the shell: the shape's depths and ring and,
+  ## in `asked`, the --queue-depth the user gave (none when not given), so a
+  ## reduction shows as asked above rdepth or wdepth; exec=pipeline.
+  TraceEvent(kind: teXfer, size: size, rdepth: rdepth, wdepth: wdepth,
+             asked: if asked.isSome: some(int(asked.get)) else: none(int),
              slots: slots, exec: emPipeline, prep: prep)
 
 func prepFor*(kind: EndpointKind; created: bool; finalLen, curLen: int64): Prep =

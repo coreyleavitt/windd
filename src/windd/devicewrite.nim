@@ -92,9 +92,10 @@
 
 include "warnings.inc"
 
-import std/[monotimes, options, times]
+import std/[monotimes, options, strutils, times]
 import vendor/results
-import alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
+from pipeline import arenaBytes
+import wide, wincodes, alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
        inventory, openplan, operands, output, plan, refusal, setback, shape, spelling, stop, trace,
        tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock
 
@@ -175,6 +176,7 @@ type
     spelling*: string
     writeThrough*: bool
     plan*: PlanRequest
+    queueDepth*: Option[Depth]   ## --queue-depth, for both sides; none: the default shape
     status*: Option[Status]
     src*: Ended[rSrc]
     obs*: Observer
@@ -256,6 +258,7 @@ type
     dst: Ended[rDst]
     spelling: string
     plan: CopyPlan
+    shape: Shape        ## what step 3 fitted: the depths and ring the copy runs at
     held: Held          ## nothing until the lock verdict was vHeld; `release` of nothing is nothing
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
@@ -301,12 +304,22 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
     of tkDisk: asked(s, stop, pinContext, ports.device.pin(s.dst, stop))
   if pinRead != c.clearance.pin: return err(refused(Why(kind: wTargetChanged)))
 
-  # 3. The plan, with the size refusal, before any lock.
+  # 3. The plan, with the size refusal, before any lock; then the shape the
+  # budget allows. One slot that does not fit is the allocation failure, which
+  # (as the allocator's refusal does) ends the session before any lock or write.
+  let tuned = tune(job.queueDepth, job.src.endpoint.maxDepth, s.dst.endpoint.maxDepth)
   let planned = plan(job.plan, job.src.endpoint.info, s.dst.endpoint.info)
   if planned.isErr: return err(Setback(kind: sbRefused, refusal: planned.error))
   s.plan = planned.get
-  tr.emit pipelineXfer(s.plan.transfer, int(depthOne.readDepth), int(depthOne.writeDepth),
-                       int(depthOne.slots), prDevice)
+  let fitted = fit(tuned, s.plan)
+  if not fitted.fits:
+    return err(Setback(kind: sbFailed, err: allocFailure(int(fitted.need),
+                                                         systemCause(errNotEnoughMemory))))
+  s.shape = fitted.shape
+  tr.emit pipelineXfer(s.plan.transfer, int(s.shape.readDepth), int(s.shape.writeDepth),
+                       int(s.shape.slots), prDevice, asked = job.queueDepth)
+  if job.status != some(stNone):
+    for cut in fitted.cuts: ports.notice(notice(cut).strip(leading = false))
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held. A set
@@ -353,7 +366,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
   phase = phDuringCopy
   s.copied = true
   let began = getMonoTime()
-  s.fin.outcome = copy(s.plan, job.src, s.dst, depthOne, q, onConfirmed(job.obs), stop,
+  s.fin.outcome = copy(s.plan, job.src, s.dst, s.shape, q, onConfirmed(job.obs), stop,
                        ports.alloc)
   tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
                      doneNs: (getMonoTime() - began).inNanoseconds,

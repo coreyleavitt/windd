@@ -7,7 +7,8 @@
 include "warnings.inc"
 
 import std/[monotimes, options, os, times]
-import elevation, errors, setback, wide, win32error
+from pipeline import arenaBytes
+import elevation, errors, setback, wide, win32error, wincodes
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
        win32inventory, win32io, win32system
@@ -202,7 +203,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   let src = srcEnd.endpoint
   let dst = dstEnd.endpoint
   let created = dst.facts.created
-  let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
+  let tuned = tune(a.queueDepth, src.maxDepth, dst.maxDepth)
+  var notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
 
   # Plan. The planner makes every refusal: identity, capability, geometry,
   # same file and overlap.
@@ -210,8 +212,14 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   if p.isErr:
     return usageFail(render(p.error, ops, created))
   let finalLen = int64(finalEof(p.get, p.get.len))
-  tr.emit pipelineXfer(p.get.transfer, int(depthOne.readDepth), int(depthOne.writeDepth), int(depthOne.slots),
-                       prepFor(dst.facts.kind, created, finalLen, int64(p.get.oldLen)))
+  # The ring and depth the budget allows. One slot that does not fit is the
+  # allocation failure, which ends the copy as the allocator's refusal does.
+  let fitted = fit(tuned, p.get)
+  let shape = fitted.shape       # a single slot at (1, 1) when nothing fits
+  notices.add cutNotices(fitted.cuts)
+  tr.emit pipelineXfer(p.get.transfer, int(shape.readDepth), int(shape.writeDepth), int(shape.slots),
+                       prepFor(dst.facts.kind, created, finalLen, int64(p.get.oldLen)),
+                       asked = a.queueDepth)
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
@@ -219,8 +227,12 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   # Copy.
   var r = startRunning()
   phase = phDuringCopy
-  let outcome = copy(p.get, srcEnd, dstEnd, depthOne, q, onConfirmed(observer(addr r, a)), stop,
-                    allocatorFor(a.dst))
+  let outcome =
+    if not fitted.fits:
+      Outcome(ending: failedEnd(allocFailure(int(fitted.need), systemCause(errNotEnoughMemory))))
+    else:
+      copy(p.get, srcEnd, dstEnd, shape, q, onConfirmed(observer(addr r, a)), stop,
+           allocatorFor(a.dst))
   tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,
                      doneNs: (getMonoTime() - r.started).inNanoseconds,
                      srcMode: src.mode, dstMode: dst.mode)
@@ -320,6 +332,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   var ports = realPorts()
   ports.alloc = allocatorFor(a.dst)
   let job = WriteJob(spelling: a.dst, writeThrough: pol.writeThrough, plan: req,
+                     queueDepth: a.queueDepth,
                      status: a.status, src: srcEnd, obs: observer(addr r, a))
   let fin = writeSession(confirmed.get, job, stop, tr, phase, q, ports)
   emit(sErr, r.prog.finish())

@@ -209,7 +209,8 @@ suite "exit table":
 
   test "the open class names the remedy the allocation error carries, as one text":
     check allocRemedy in exitDoc[ecOpen]
-    check allocRemedy == "use a smaller bs= or --transfer-size="
+    check allocRemedy == "use a smaller bs=, --transfer-size= or --queue-depth="
+    check "--queue-depth" in allocRemedy
 
   test "a line is the code, two spaces, and the class's own text":
     check exitTable([ecOpen]) == "  2  " & exitDoc[ecOpen] & "\n"

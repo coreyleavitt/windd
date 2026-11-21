@@ -40,15 +40,6 @@ type
     ## written (`window[dstSkip ..< dstSkip + payload]`), valid only during the
     ## call. The single hook the engine offers; progress is its first consumer.
 
-proc allocFailure(size: int; why: Cause): WinddError =
-  ## The window or stage could not be allocated: before any I/O, so an
-  ## open-class failure (exit 2), with the way out in the hint. The code stays
-  ## beside windd's words; the system's text is already in `why`.
-  let words = $size & " bytes requested" &
-              (if why.text.len > 0: ": " & why.text else: "")
-  WinddError(op: opAlloc, cause: why.withText(words),
-             hint: allocRemedy)
-
 func at(b: ptr UncheckedArray[byte]; i: int): ptr UncheckedArray[byte] =
   ## The buffer `i` bytes in, for a kernel-facing read that lands there.
   cast[ptr UncheckedArray[byte]](cast[int](b) + i)

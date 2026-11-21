@@ -121,7 +121,7 @@ const
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
                "t_guards.nim", "t_confirm.nim", "t_lockplan.nim", "t_target_join.nim",
                "t_holderwords.nim", "t_printable.nim", "t_writecheck.nim", "t_place_path.nim",
-               "t_listdisks.nim", "t_pipeline.nim"]
+               "t_listdisks.nim", "t_pipeline.nim", "t_shape.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
@@ -440,7 +440,7 @@ const
   # what closes that row's array and what replaces the closer, the line that opens the
   # table, the array type the compiler names once it is one row short, and for an enum
   # the parse takes a `case` over: the last line of that case, and the line that opens it.
-  # RFC-0007 s18b added Switch (--help, --version, --transfer-size) to the set.
+  # RFC-0007 s18b added Switch (--help, --version, --transfer-size) to the set; RFC-0003 s16 added --queue-depth.
   tableEnums: array[6, tuple[enumName, enumLast, member, rowLast, closer, rowValue, specDecl,
                              named, armAfter, caseHead: string]] = [
     ("IFlag", "    ifFullblock = \"fullblock\", ifNocache = \"nocache\"", "ifCfProbe",
@@ -460,9 +460,9 @@ const
      "const operandRows*: array[Operand, OperandRow] = [", "array[0..11, OperandRow]",
      "      for s in r.get: status = some(s)", "    case op"),
     ("Switch",
-     "    swTransferSize = \"--transfer-size\", swAllowFixed = \"--allow-fixed\", swYes = \"--yes\", swHelp = \"--help\", swVersion = \"--version\"",
+     "    swTransferSize = \"--transfer-size\", swQueueDepth = \"--queue-depth\", swAllowFixed = \"--allow-fixed\", swYes = \"--yes\", swHelp = \"--help\", swVersion = \"--version\"",
      "swCfProbe", "  swVersion: SwitchRow(", "]", ", swCfProbe: SwitchRow()]",
-     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..4, SwitchRow]",
+     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..5, SwitchRow]",
      "        transferSize = some(n.get)", "      case sw.get")]
 
 type

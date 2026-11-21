@@ -110,9 +110,20 @@ func exitCode*(c: ExitClass): int =
   of ecStopped: 4
   of ecInternal: 6
 
-const allocRemedy* = "use a smaller bs= or --transfer-size="
+const allocRemedy* = "use a smaller bs=, --transfer-size= or --queue-depth="
   ## What to do about buffers that could not be allocated: the hint on that error
   ## (engine) and the line help gives the open exit class.
+
+func allocFailure*(size: int; why: Cause): WinddError =
+  ## The window or stage could not be allocated: before any I/O, so an
+  ## open-class failure (exit 2), with the way out in the hint. The code stays
+  ## beside windd's words; the system's text is already in `why`. The engine
+  ## makes it when the allocator refuses, and the shape's fit when one slot
+  ## does not fit the budget.
+  let words = $size & " bytes requested" &
+              (if why.text.len > 0: ": " & why.text else: "")
+  WinddError(op: opAlloc, cause: why.withText(words),
+             hint: allocRemedy)
 
 # What help says of each exit code. A class without a line is a compile error, as
 # one without an `exitCode` arm is; a continuation line is indented to the text column.

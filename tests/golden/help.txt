@@ -1,6 +1,6 @@
 usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]
              [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]
-             [--transfer-size=N] [--allow-fixed] [--yes]
+             [--transfer-size=N] [--queue-depth=N] [--allow-fixed] [--yes]
        windd list
        windd --help | --version
 
@@ -32,6 +32,7 @@ Operands:
   status=noxfer        omit the final transfer line
   status=none          print nothing but errors
   --transfer-size=N    I/O transfer size in bytes (rounded up to the sector size)
+  --queue-depth=N      reads and writes in flight per side, 1 to 64
   --allow-fixed        device targets: allow a fixed (non-removable) disk
   --yes                device targets: write without asking for the typed confirmation
   --help               show this text
@@ -100,7 +101,7 @@ Exit codes:
      before the copy, a volume that could not be locked or dismounted
      (one in use is retried, then its holders are named; see Device
      targets),
-     or no memory for the transfer buffers (use a smaller bs= or --transfer-size=)
+     or no memory for the transfer buffers (use a smaller bs=, --transfer-size= or --queue-depth=)
   3  I/O failure mid-copy; the target is exactly the confirmed prefix
   4  interrupted; the target is exactly the confirmed prefix
   6  internal error (a bug in windd); the target may be partial

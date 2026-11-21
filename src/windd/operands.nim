@@ -15,7 +15,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import plan, probetypes, refusal
+import plan, probetypes, refusal, shape
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -53,7 +53,7 @@ type
   Switch* = enum
     ## Every option spelled with `--`. The parse takes a `case` over it and
     ## `switchRows` is indexed by it, so a new switch needs both.
-    swTransferSize = "--transfer-size", swAllowFixed = "--allow-fixed", swYes = "--yes", swHelp = "--help", swVersion = "--version"
+    swTransferSize = "--transfer-size", swQueueDepth = "--queue-depth", swAllowFixed = "--allow-fixed", swYes = "--yes", swHelp = "--help", swVersion = "--version"
 
   SupportKind* = enum supported, planned, outOfScope
   Support* = object
@@ -95,6 +95,7 @@ type
     count*: Option[int64]          # bytes; none: to the end of the source
     eof*: EofPolicy
     transferSize*: TransferSize    # --transfer-size, else max(ibs, obs, 1 MiB)
+    queueDepth*: Option[Depth]     # --queue-depth: both sides' depth; none: not given (the default shape)
     policy*: CopyPolicy
     status*: Option[Status]        # none: the operand was not given
     allowFixed*, yes*: bool        # --allow-fixed / --yes: read for a device target only (RFC-0002 s9c)
@@ -318,6 +319,9 @@ const switchRows*: array[Switch, SwitchRow] = [
   swTransferSize: SwitchRow(usage: "[--transfer-size=N]", name: "--transfer-size=N",
                             example: "--transfer-size=65536", valued: true,
                             text: "I/O transfer size in bytes (rounded up to the sector size)"),
+  swQueueDepth: SwitchRow(usage: "[--queue-depth=N]", name: "--queue-depth=N",
+                          example: "--queue-depth=4", valued: true,
+                          text: "reads and writes in flight per side, 1 to 64"),
   swAllowFixed: SwitchRow(usage: "[--allow-fixed]", name: "--allow-fixed", example: "--allow-fixed",
                           text: "device targets: allow a fixed (non-removable) disk"),
   swYes: SwitchRow(usage: "[--yes]", name: "--yes", example: "--yes",
@@ -462,6 +466,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
 
   var src, dst = ""
   var bs, ibs, obs, transferSize, count = none(int64)
+  var queueDepth = none(Depth)
   var haveSrc, haveDst = false
   var skipB, seekB, countB = false
   var skip, seek = 0'i64
@@ -492,6 +497,12 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       of swVersion: return ok(Operands(action: aVersion))
       of swAllowFixed: allowFixed = true
       of swYes: yes = true
+      of swQueueDepth:
+        let n = parseNumber(name, val, 1)
+        if n.isErr: return err(n.error)
+        if n.get > int64(high(Depth)):
+          return err(usageErr("invalid number: " & name & "=" & val & " (must be at most " & $high(Depth) & ")"))
+        queueDepth = some(Depth(n.get))
       of swTransferSize:
         let n = parseNumber(name, val, 1)
         if n.isErr: return err(n.error)
@@ -588,6 +599,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     src: src, dst: dst, ibs: inBlock, obs: outBlock, skipGiven: skip,
     srcOff: Pos[rSrc](so.get), dstOff: Pos[rDst](dof.get), count: bytes,
     eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: TransferSize(ts),
+    queueDepth: queueDepth,
     policy: pol, status: status, allowFixed: allowFixed, yes: yes)))
 
 func toPlanRequest*(c: CopyOperands): PlanRequest =

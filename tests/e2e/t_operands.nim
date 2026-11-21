@@ -292,6 +292,36 @@ suite "block sizes, counts, skips and seeks":
     removeFile(sp)
     removeFile(dp)
 
+  test "--queue-depth sets both depths and the ring, and the copy is byte-exact":
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.bin")
+    writeFile(sp, pattern(1 * M + 12 * K))
+    for (arg, depth, slots) in [("--queue-depth=4", "4", "9"), ("--queue-depth=1", "1", "3"),
+                                ("--queue-depth=64", "64", "129")]:
+      let r = run(@["if=" & sp, "of=" & dp, "--transfer-size=4096", arg])
+      check r.code == 0
+      check readFile(dp) == pattern(1 * M + 12 * K)
+      let x = r.linesOf("xfer ")
+      check x.len == 1
+      check field(x[0], "rdepth") == depth
+      check field(x[0], "wdepth") == depth
+      check field(x[0], "asked") == depth
+      check field(x[0], "slots") == slots
+    # Nothing asked: the default shape, and asked says so.
+    let d = run(@["if=" & sp, "of=" & dp])
+    check d.code == 0
+    let dx = d.linesOf("xfer ")
+    check field(dx[0], "rdepth") == "1" and field(dx[0], "wdepth") == "1"
+    check field(dx[0], "asked") == "none"
+    # A refused depth moves nothing.
+    removeFile(dp)
+    for bad in ["--queue-depth=0", "--queue-depth=65", "--queue-depth=x"]:
+      let r = run(@["if=" & sp, "of=" & dp, bad])
+      check r.code == 1
+      check not fileExists(dp)
+    removeFile(sp)
+    removeFile(dp)
+
 suite "status levels":
   test "default, noxfer, none and progress":
     let sp = scratch("src.bin")

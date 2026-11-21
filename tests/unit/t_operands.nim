@@ -3,7 +3,7 @@
 
 import std/[options, os, sets, strutils, unittest]
 import vendor/results
-import windd/[errors, help, operands, plan, probetypes, progress, refusal, trace]
+import windd/[errors, help, operands, plan, probetypes, progress, refusal, shape, trace]
 
 const
   KiB = 1024'i64
@@ -26,9 +26,9 @@ proc `==`(a, b: CopyPolicy): bool =
 
 proc `==`(a, b: CopyOperands): bool =
   (a.src, a.dst, a.ibs, a.obs, a.skipGiven, a.srcOff, a.dstOff, a.count, a.eof,
-   a.transferSize, a.status, a.allowFixed, a.yes) ==
+   a.transferSize, a.queueDepth, a.status, a.allowFixed, a.yes) ==
     (b.src, b.dst, b.ibs, b.obs, b.skipGiven, b.srcOff, b.dstOff, b.count, b.eof,
-     b.transferSize, b.status, b.allowFixed, b.yes) and a.policy == b.policy
+     b.transferSize, b.queueDepth, b.status, b.allowFixed, b.yes) and a.policy == b.policy
 
 proc okOf(extra: varargs[string]): CopyOperands =
   let r = parse(copyArgs(extra))
@@ -218,6 +218,17 @@ suite "accepted operands":
     check okOf("--transfer-size=64K").transferSize == int(64 * KiB)
     check okOf("--transfer-size=2M").transferSize == int(2 * MiB)
 
+  test "--queue-depth is a depth for both sides, none when not given":
+    check okOf().queueDepth == none(Depth)
+    check okOf("--queue-depth=1").queueDepth == some(Depth(1))
+    check okOf("--queue-depth=4").queueDepth == some(Depth(4))
+    check okOf("--queue-depth=64").queueDepth == some(Depth(64))
+  test "help documents --queue-depth beside --transfer-size":
+    check "--queue-depth=N" in helpText
+    check helpText.find("--transfer-size=N") < helpText.find("--queue-depth=N")
+    check helpText.find("--queue-depth=N") < helpText.find("--allow-fixed")
+    check "1 to 64" in switchRows[swQueueDepth].text
+
   test "--help and --version are actions":
     check parse(["--help"]).get.action == aHelp
     check parse(["--version"]).get.action == aVersion
@@ -240,6 +251,7 @@ suite "repetition":
     check r.src == "c"
     check r.dst == "d"
     check okOf("--transfer-size=1M", "--transfer-size=2M").transferSize == int(2 * MiB)
+    check okOf("--queue-depth=2", "--queue-depth=8").queueDepth == some(Depth(8))
 
   test "flags from repeated iflag, oflag and conv accumulate":
     let i = okOf("iflag=skip_bytes", "iflag=count_bytes", "skip=2", "count=3", "bs=1K")
@@ -461,6 +473,11 @@ suite "refusals and usage errors":
     check msgOf("ibs=0") == "invalid number: ibs=0 (must be at least 1)"
     check msgOf("obs=0x5") == "invalid number: obs=0x5 (must be at least 1)"
     check msgOf("--transfer-size=0") == "invalid number: --transfer-size=0 (must be at least 1)"
+    check msgOf("--queue-depth=0") == "invalid number: --queue-depth=0 (must be at least 1)"
+    check msgOf("--queue-depth=65") == "invalid number: --queue-depth=65 (must be at most 64)"
+    check msgOf("--queue-depth=junk") == "invalid number: --queue-depth=junk"
+    check msgOf("--queue-depth=") == "invalid number: --queue-depth="
+    check msgOf("--queue-depth") == "unrecognized option '--queue-depth'"
 
   test "empty values and missing endpoints":
     check msgOf("if=") == "if= needs a value"
@@ -629,20 +646,21 @@ suite "operand tables (RFC-0007 s18a)":
     check usageSynopsis ==
       "usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]\n" &
       "             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]\n" &
-      "             [--transfer-size=N] [--allow-fixed] [--yes]\n" &
+      "             [--transfer-size=N] [--queue-depth=N] [--allow-fixed] [--yes]\n" &
       "       windd list\n" &
       "       windd --help | --version"
 
-  test "every operand and switch has a row, and the help lines are the 31 the help lists":
+  test "every operand and switch has a row, and the help lines are the 32 the help lists":
     check ord(high(Operand)) + 1 == 12
-    check ord(high(Switch)) + 1 == 5
-    check acceptedOperands.len == 31
+    check ord(high(Switch)) + 1 == 6
+    check acceptedOperands.len == 32
     check acceptedOperands[0].name == "if=SOURCE"
     check acceptedOperands[8].name == "iflag=skip_bytes"
     check acceptedOperands[26].name == "--transfer-size=N"
-    check acceptedOperands[27].name == "--allow-fixed"
-    check acceptedOperands[28].name == "--yes"
-    check acceptedOperands[30].name == "--version"
+    check acceptedOperands[27].name == "--queue-depth=N"
+    check acceptedOperands[28].name == "--allow-fixed"
+    check acceptedOperands[29].name == "--yes"
+    check acceptedOperands[31].name == "--version"
 
   test "every operand the help lists is accepted by the parser":
     ## Was an e2e test (27 spawns, each asserting exit 0 for `if= of= <example>`).
@@ -657,7 +675,7 @@ suite "operand tables (RFC-0007 s18a)":
       if r.isErr:
         rejected.add d.example & ": " & r.error.msg
     check rejected == newSeq[string]()
-    check tried == 29
+    check tried == 30
     # Each row's own example is among those tried: a row dropped from the
     # iteration is seen here, not only in the count.
     var seen = initHashSet[string]()

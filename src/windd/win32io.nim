@@ -183,17 +183,17 @@ proc wake*(q: Win32Completions) =
   let r = win32port.post(borrow(q.port), keyWake, nil)
   doAssert r.isOk, "posting a wake to the completion port failed"
 
-method enroll*(q: Win32Completions; io: Io) =
+method enroll*(q: Win32Completions; io: Io) {.raises: [], gcsafe.} =
   q.table[keyOf(io)] = io
 
-method retire*(q: Win32Completions; io: Io) =
+method retire*(q: Win32Completions; io: Io) {.raises: [], gcsafe.} =
   q.table.del(keyOf(io))
 
-method post*(q: Win32Completions; io: Io) =
+method post*(q: Win32Completions; io: Io) {.raises: [], gcsafe.} =
   let r = win32port.post(borrow(q.port), keyPosted, cast[ptr Overlapped](keyOf(io)))
   doAssert r.isOk, "posting a record to the completion port failed"
 
-method reap*(q: Win32Completions; into: var openArray[Io]): int =
+method reap*(q: Win32Completions; into: var openArray[Io]): int {.raises: [], gcsafe.} =
   ## Blocks until a record is released or a wake arrives. A kernel packet is a
   ## tombstone's (discarded) or a record's (marked completed); a posted packet is
   ## a record whose result is set; a wake counts nowhere. A packet the table never
@@ -227,9 +227,9 @@ method reap*(q: Win32Completions; into: var openArray[Io]): int =
       "a completion packet for an OVERLAPPED the record table does not hold"
     if result > 0 or woke: return
 
-method wakesOnStop*(q: Win32Completions): bool = true
+method wakesOnStop*(q: Win32Completions): bool {.raises: [], gcsafe.} = true
 
-method close*(q: Win32Completions) =
+method close*(q: Win32Completions) {.raises: [], gcsafe.} =
   doAssert not q.closed, "closed twice"
   doAssert not q.armed, "closed while the stop's waker still names it"
   procCall close(Completions(q))

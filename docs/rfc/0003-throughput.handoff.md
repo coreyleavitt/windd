@@ -14,7 +14,7 @@
   D-error-ending, D-tune, D-close-event.
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
-- Slices: s1, s3-s10 done (gated; s9 at ee249ce, s10 pending its host cancel-latency measurement); s2 code landed (2bcdd3f), live run pending; s11-s25 remaining.
+- Slices: s1, s3-s10 done (gated, pushed; s10 at a74fb9d, its host cancel-latency measurement pending the bench session); s2 code landed (2bcdd3f), live run pending; s11-s25 remaining.
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
     per-bus table and target preparation.

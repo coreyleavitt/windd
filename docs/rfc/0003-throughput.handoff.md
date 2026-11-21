@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3 implementing (/tdd grind under /loop); state `in-progress`
-- **Resume:** `/tdd docs/rfc/0003-throughput.md s7`; s2 needs its live bench run (elevated, stick attached)
+- **Resume:** `/tdd docs/rfc/0003-throughput.md s8`; s2 needs its live bench run (elevated, stick attached)
 
 ## State
 
@@ -14,7 +14,7 @@
   D-error-ending, D-tune, D-close-event.
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
-- Slices: s1, s3-s6 done (gated, pushed; s6 at 16823fe); s2 code landed (2bcdd3f), live run pending; s7-s25 remaining.
+- Slices: s1, s3-s7 done (gated, pushed; s7 at 28bd20d); s2 code landed (2bcdd3f), live run pending; s8-s25 remaining.
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
     per-bus table and target preparation.

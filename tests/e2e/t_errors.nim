@@ -655,3 +655,22 @@ suite "trace values with whitespace are quoted (amends RFC-0001 Trace)":
       check field(opens[1], "id") != ""
     removeFile(sp)
     removeFile(dp)
+
+suite "exit 2: the session's completion port cannot be created (RFC-0003 s12)":
+  ## ".portfail." in the target spelling (seam build) makes the port's creation
+  ## fail as a handle or memory quota would. It is the first step of a copy
+  ## command, before any probe or open: exit 2, nothing created or touched.
+  let seamExe = getEnv("WINDD_SEAM_EXE")
+
+  test "is a windd error with exit 2 and the golden text, and writes nothing":
+    check seamExe.len > 0 and fileExists(seamExe)
+    let sp = scratch("src.bin")
+    let dp = scratch("dst.portfail.bin")
+    writeBytes(sp, pattern(256 * K))
+    removeFile(dp)
+    let r = runWindd(seamExe, @["if=" & sp, "of=" & dp])
+    let golden = currentSourcePath().parentDir.parentDir / "golden" / "error-port-failure.txt"
+    check r.code == 2
+    check r.err == readFile(golden)
+    check not fileExists(dp)
+    removeFile(sp)

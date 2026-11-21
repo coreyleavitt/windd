@@ -28,6 +28,7 @@ type
     fIoRef = ".ioref."          ## the open succeeds; the probe and every unbuffered transfer give 87 (s23)
     fFlushFail = ".flushfail."  ## a target's final flush fails with ERROR_IO_DEVICE (s27)
     fAllocFail = ".allocfail."  ## the transfer buffers fail as under a commit limit (8)
+    fPortFail = ".portfail."    ## the session's completion port cannot be created (as a handle or memory quota would refuse it)
     fUnitFail = ".unitfail."    ## the FileStorageInfo query is rejected (87)
     fUnitZero = ".unitzero."    ## FileStorageInfo reports a logical sector size of 0
     fStall = ".stall."        ## an open (either side's) waits (stallMs) first, announcing it: a pre-copy phase a test can interrupt, with no blocked call to cancel
@@ -164,6 +165,9 @@ method cancel*(e: FaultEndpoint; io: Io) =
     if io.queue != nil:
       if io.state == ioPending:
         # Nothing was issued, so the abort is the outcome the cancel releases.
+        # No finish follows on a queue (the backstop completes, never finishes), so
+        # the cancel is what says the drain reached this slot.
+        faultTrace "hang", "cancelled"
         io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
                                          e.spelling)))
         io.queue.post(io)
@@ -268,3 +272,11 @@ proc faultAlloc*(dst: string): BufAlloc =
   if fAllocFail in parseFaults(dst):
     return proc (size: int): AllocResult = AllocResult.err(systemCause(errNotEnoughMemory))
   newAlignedBuf
+
+proc faultQueue*(dst: string): Result[Win32Completions, WinddError] =
+  ## The session's completion port, failing as CreateIoCompletionPort does when
+  ## the target's spelling says so (RFC-0003 s12).
+  if fPortFail in parseFaults(dst):
+    return Result[Win32Completions, WinddError].err(
+      inContext(systemCause(errNotEnoughMemory), opAlloc, rSrc, 0, "", "creating the completion port"))
+  newWin32Completions()

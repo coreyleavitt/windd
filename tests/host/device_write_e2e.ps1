@@ -158,6 +158,20 @@ function Test-DstDiskOpen($run) {
   (Get-Field $o[0] 'kind') -eq 'disk' -and ($mode -band 8) -eq 8 -and (Get-Field $o[0] 'buffered') -eq '0'
 }
 
+# RFC-0003 s12: the shell ran on a session port and the attached device handle took its
+# flush, its set-end and (a disk) its partition-table re-read without a stray
+# packet. A stray packet or any Defect is exit 6, so exit 0 with the flush and the
+# done line traced says none; the done line names the mode the handle took.
+function Test-PipelinedDeviceCopy($run) {
+  $x = Get-TraceLine $run 'xfer '
+  $d = Get-TraceLine $run 'done '
+  if ($x.Count -ne 1 -or $d.Count -ne 1) { return $false }
+  $mode = Get-Field $d[0] 'dstmode'
+  $run.Code -eq 0 -and (Get-Field $x[0] 'exec') -eq 'pipeline' -and
+    $mode -in @('skip', 'dequeue') -and (Get-Field $d[0] 'bytesIn') -eq (Get-Field $d[0] 'bytesOut') -and
+    (Get-TraceLine $run 'flush role=dst').Count -eq 1
+}
+
 # `Type <token> to write volume V on disk N:` (s13a: V is a letter such as E:, or
 # the GUID path when the volume has no letter) from an output; $null when absent.
 function Get-VolumePromptToken([string] $text) {
@@ -291,6 +305,8 @@ try {
      (Get-TraceLine $r "update disk=$n").Count -eq 1 -and (Get-TraceLine $r 'lock ').Count -eq 0 -and (Get-TraceLine $r 'unlock ').Count -eq 0) `
     "trace=$($r.Trace -join ' | ')"
   Vector '--yes: the disk holds the image' ((Get-Hash (Read-PhysicalDisk $n $rawBytes)) -eq (Get-Hash $img1))
+  Vector '--yes: exec=pipeline, the device handle attached (dstmode skip or dequeue), flushed, no stray packet' `
+    (Test-PipelinedDeviceCopy $r) "trace=$($r.Trace -join ' | ')"
 
   # The right token, typed through ptyrun: the second image lands.
   Assert-VhdDisk -Path $rawVhd -DiskNumber $n -SizeBytes $rawBytes
@@ -300,6 +316,8 @@ try {
     ((Test-DstDiskOpen $r) -and (Get-TraceLine $r 'xfer ').Count -eq 1 -and (Get-TraceLine $r 'flush role=dst').Count -eq 1 -and
      (Get-TraceLine $r "update disk=$n").Count -eq 1 -and (Get-TraceLine $r 'lock ').Count -eq 0) "trace=$($r.Trace -join ' | ')"
   Vector 'right token: the disk holds the second image' ((Get-Hash (Read-PhysicalDisk $n $rawBytes)) -eq (Get-Hash $img2))
+  Vector 'right token: exec=pipeline, the device handle attached, flushed, no stray packet' `
+    (Test-PipelinedDeviceCopy $r) "trace=$($r.Trace -join ' | ')"
 
   # The raw fixture is done; s11 wants only its own disk attached.
   Dismount-TestVhd -Path $rawVhd
@@ -403,6 +421,8 @@ try {
 
   Vector 's11: exit 0' ($r.Code -eq 0) $detail
   Vector 's11: nothing on stdout' ($r.StdOut.Trim().Length -eq 0) "stdout=$($r.StdOut.Trim())"
+  Vector 's11: exec=pipeline, the disk handle attached after the volumes were locked, flushed, no stray packet' `
+    (Test-PipelinedDeviceCopy $r) $detail
   $lockedRe = if ($letter) { "locked and dismounted $([regex]::Escape($letter)) on disk $tn" }
               else { "locked and dismounted \S*$([regex]::Escape($oldGuid))\S* on disk $tn" }
   Vector "s11: the 'locked and dismounted' line is on stderr" ($r.StdErr -match $lockedRe) "want /$lockedRe/ stderr=$($r.StdErr.Trim())"
@@ -566,6 +586,7 @@ try {
   $r = Invoke-WinddPty 's13a right token' $vtok @("if=$volImagePath", "of=$volSpelling", '--allow-fixed') -AnswerOn 'to write volume'
   $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
   Vector 's13a: exit 0' ($r.Code -eq 0) $detail
+  Vector 's13a: exec=pipeline, the volume handle attached, flushed, no stray packet' (Test-PipelinedDeviceCopy $r) $detail
   Vector "s13a: the 'locked and dismounted $volName on disk $vn' line" ($r.Output -match "locked and dismounted $([regex]::Escape($volName)) on disk $vn") $detail
   $t = @($r.Trace)
   $iOpen = Get-TraceIndex $t 'open role=dst '

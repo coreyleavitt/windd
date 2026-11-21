@@ -19,12 +19,10 @@ import errors, win32, win32error, win32own, wincodes
 
 {.push raises: [].}
 
-type
-  CompletionMode* = enum
-    ## What a handle's inline successes do once it is associated.
-    cmSkip            ## FILE_SKIP_COMPLETION_PORT_ON_SUCCESS took: an inline success posts no packet
-    cmAlwaysDequeue   ## the flags are not set (or did not take): every completion posts a packet
+from win32types import CompletionMode
+export CompletionMode
 
+type
   ModeRequest* = enum
     mrAuto            ## ask for skip-on-success, and fall back to always-dequeue if it fails
     mrAlwaysDequeue   ## leave the flags unset (a test forces the fallback arm)

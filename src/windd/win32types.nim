@@ -53,6 +53,14 @@ type
     OPEN_EXISTING = 3
     OPEN_ALWAYS = 4
 
+  CompletionMode* = enum
+    ## How a side's completions reach the executor, and what an inline success
+    ## does once a handle is associated with a port. The strings are the done
+    ## trace line's `srcmode=` and `dstmode=`.
+    cmNone = "none"                ## no port handle behind the side (nul, or no copy yet)
+    cmSkip = "skip"                ## FILE_SKIP_COMPLETION_PORT_ON_SUCCESS took: an inline success posts no packet
+    cmAlwaysDequeue = "dequeue"    ## the flags are not set (or did not take): every completion posts a packet
+
   Waitable* = distinct pointer
     ## What a wait waits on, of whatever kind: an event, or the file object
     ## win32handle waits on beside the stop. Nil when a record settles inside start.

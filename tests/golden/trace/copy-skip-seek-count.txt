@@ -2,5 +2,5 @@ probe role=src kind=file devtype=0x07
 probe role=dst kind=file devtype=0x07
 open role=src endpoint=* kind=file unit=512 maxxfer=4294966784 mode=* attrs=* buffered=0 id=* place=* bus=unknown
 open role=dst endpoint=* kind=file unit=512 maxxfer=4294966784 mode=* attrs=* buffered=0 id=* bus=unknown
-xfer size=1048576 rdepth=1 wdepth=1 asked=none slots=1 exec=step prep=rewrite
-done bytesIn=2560 bytesOut=2560 ns=* srcmode=none dstmode=none
+xfer size=1048576 rdepth=1 wdepth=1 asked=none slots=3 exec=pipeline prep=rewrite
+done bytesIn=2560 bytesOut=2560 ns=* srcmode=skip dstmode=skip

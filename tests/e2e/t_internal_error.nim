@@ -60,12 +60,12 @@ suite "a Defect in the seam exe exits 6 and says where the run was":
     let r = run(seamExe, ["if=" & src, "of=" & dst, "bs=100", "count=1", "seek=100",
                           "oflag=seek_bytes", "conv=notrunc"])
     r.checkReported("during the copy", "index")
-    # Both slots finished: the Defect reached the shell through the drain, which
-    # cancelled and finished the other slot. Without the cancel, finish waits for
-    # ever and the run above goes past its bound; without the finish, the last
-    # line is missing.
+    # Both slots completed: the Defect reached the shell through its backstop,
+    # which cancelled the hung read and drained the queue. Without the cancel the
+    # drain waits for ever and the run above goes past its bound; without the
+    # trace line the cancel is unobserved.
     check r.linesOf("fault ") == @["fault hang pending", "fault indexdefect raising",
-                                   "fault hang finished"]
+                                   "fault hang cancelled"]
 
   test "after the copy returned: an overflow in the final flush":
     let (r, dst) = overflowCase(seamExe)

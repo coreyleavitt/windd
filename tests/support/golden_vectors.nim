@@ -20,6 +20,7 @@ import windd/[admit, endpoint, errors, help, identity, inventory, operands, prin
 import windd/cli {.all.}
 import windd/engine {.all.}
 import windd/nullendpoint
+import windd/faults
 import windd/win32file {.all.}
 import window, rawoff, scratch
 
@@ -248,6 +249,9 @@ proc codedVectors(): seq[Vector] =
   doAssert unit.isErr
   result.add ("error-open-unusable-sector-size", complained(unit.error, "out.bin"))
   result.add ("error-alloc-failure", complained(allocFailure(1048576, systemCause(errNotEnoughMemory)), ""))
+  let noPort = faultQueue("out.portfail.bin")
+  doAssert noPort.isErr
+  result.add ("error-port-failure", complained(noPort.error, "out.portfail.bin"))
   var bytes: array[1024, byte]
   let aligned = cast[ptr UncheckedArray[byte]](addr bytes[0])
   let unaligned = cast[ptr UncheckedArray[byte]](

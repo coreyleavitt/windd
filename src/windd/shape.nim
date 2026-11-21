@@ -16,3 +16,7 @@ type
     slots*: range[1 .. 129]
       ## The ring's window buffers: readDepth + writeDepth + 1 unless a budget
       ## reduced it. One slot is the serial shape: one window at a time.
+
+const depthOne* = Shape(readDepth: 1, writeDepth: 1, slots: 3)
+  ## D-depth-one: one read and one write in flight, and the ring that lets them
+  ## overlap (readDepth + writeDepth + 1). What windd.exe runs at until s19.

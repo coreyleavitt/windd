@@ -5,7 +5,7 @@
 
 include "warnings.inc"
 
-import alignedbuf, endpoint, stop, win32file
+import alignedbuf, endpoint, errors, stop, win32file, win32io
 
 {.push raises: [].}
 
@@ -15,7 +15,9 @@ when defined(winddNobufSeam):
   proc fileHooks*(stop: StopSignal): OpenHooks = faultHooks(stop)
   proc decorate*(ep: Endpoint): Endpoint = withFaults(ep)
   proc allocatorFor*(dst: string): BufAlloc = faultAlloc(dst)
+  proc newQueue*(dst: string): Result[Win32Completions, WinddError] = faultQueue(dst)
 else:
   proc fileHooks*(stop: StopSignal): OpenHooks = realHooks()
   proc decorate*(ep: Endpoint): Endpoint = ep
   proc allocatorFor*(dst: string): BufAlloc = newAlignedBuf
+  proc newQueue*(dst: string): Result[Win32Completions, WinddError] = newWin32Completions()

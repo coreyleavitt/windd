@@ -10,7 +10,8 @@ include "strict.inc"
 
 import std/[options, strutils]
 import devdesc, errors, openinfo, probetypes, sysfacts
-from win32types import DeviceNumber
+from win32types import DeviceNumber, CompletionMode
+export CompletionMode
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -48,11 +49,7 @@ type
   ExecMode* = enum
     ## The xfer line's `exec=`: how the loop runs (RFC-0003 D-completions).
     emStep = "step"
-
-  CompletionMode* = enum
-    ## The done line's `srcmode=` and `dstmode=`: how a side's completions are
-    ## awaited. `none` until RFC-0003 s12.
-    cmNone = "none"
+    emPipeline = "pipeline"   ## copyPipelined on a session port (RFC-0003 s12)
 
   TraceEvent* = object
     ## One event of the trace, as data. Each arm has its own field names, so a
@@ -119,6 +116,12 @@ func todayXfer*(size: int; prep: Prep): TraceEvent =
   ## the step loop. Later RFC-0003 slices change these values only.
   TraceEvent(kind: teXfer, size: size, rdepth: 1, wdepth: 1, asked: none(int), slots: 1,
              exec: emStep, prep: prep)
+
+func pipelineXfer*(size: int; rdepth, wdepth, slots: int; prep: Prep): TraceEvent =
+  ## The xfer event of a copy run by the shell: the shape's depths and ring,
+  ## none asked (no operand sets a depth yet), exec=pipeline.
+  TraceEvent(kind: teXfer, size: size, rdepth: rdepth, wdepth: wdepth, asked: none(int),
+             slots: slots, exec: emPipeline, prep: prep)
 
 func prepFor*(kind: EndpointKind; created: bool; finalLen, curLen: int64): Prep =
   ## `prep=` of a target: null and device by kind; a file by whether it is new

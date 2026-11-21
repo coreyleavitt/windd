@@ -6,10 +6,10 @@
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import vendor/results
-import windd/[alignedbuf, cli, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, printable, lockplan,
+import windd/[alignedbuf, cli, nullendpoint, shape, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, printable, lockplan,
               openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
-import ../support/[confirmed, memendpoint, scratch, teststop, trace_parse]
+import ../support/[confirmed, completions, memendpoint, scratch, teststop, trace_parse]
 
 {.push raises: [].}  # the fakes only; the suites below may raise
 
@@ -70,6 +70,8 @@ var
   owner: Table[pointer, string]     # volume handle to its device
   scratchFile: string
   ts: TestStop
+  queue: InlineCompletions         # the session's queue, a fresh one per run
+  second: seq[string]               # what the verify-seam hook's second copy saw
   walkSkipped: uint32               # the skipPid the last walk was given
   lastPhase: Phase                  # the caller's phase, as the session left it
 
@@ -229,6 +231,8 @@ type Run = object
 
 proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
   ## One session over a fresh disk of `diskBytes`, from a source of `srcBytes`.
+  queue = newInlineCompletions()
+  second = @[]
   ts = newTestStop()
   target = newMemEndpoint(pattern(diskBytes, 7), unit, role = rDst, caps = {cRead, cWrite})
   target.failAt = sc.failWriteAt
@@ -250,14 +254,24 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
   lastPhase = phBeforeCopy
   var hook: AfterFlush = nil
   if withHook:
-    hook = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) =
+    hook = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome; q: Completions) =
       {.cast(gcsafe).}:
         log.add "verify bytes=" & $outcome.bytesOut & " locked=" & $(log.count("unlock " & devA) == 0)
+        # RFC-0004's verify: a second copy, the written disk to nul, on the same queue and handle.
+        second.add "table=" & $queue.tableSize
+        let again = newMemEndpoint(MemEndpoint(dst.endpoint).contents, unit, role = rSrc, caps = {cRead})
+        let sink = newNullEndpoint(Unit(unit), "nul")
+        let p2 = plan(req, again.info, sink.info)
+        if p2.isOk:
+          let o2 = copyPipelined(p2.get, again.asEnd(rSrc), Endpoint(sink).asEnd(rDst), depthOne, q,
+                                 Taps(), ts.sig)
+          second.add "bytes=" & $o2.bytesOut & " ended=" & $(o2.ending.kind == ekEnded)
+        second.add "table=" & $queue.tableSize
   let job = WriteJob(spelling: if sc.volumeTarget: "vol:E" else: "disk:3", plan: req, status: status,
                      src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
   let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
                         else: confirmedDisk(3, sc.second)
-  result.res = writeSession(confirmedTarget, job, ts.sig, tr, lastPhase, fakePorts)
+  result.res = writeSession(confirmedTarget, job, ts.sig, tr, lastPhase, queue, fakePorts)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
@@ -280,8 +294,9 @@ proc rest(r: Run): seq[string] =
   let at = lines.mapIt(it.split(' ')[0]).find("xfer")
   doAssert at >= 0, $lines
   let x = parseTraceLine(lines[at])
-  doAssert x.get("size") == "1024" and x.get("prep") == "device" and x.get("exec") == "step" and
-           x.get("rdepth") == "1" and x.get("asked") == "none", lines[at]
+  doAssert x.get("size") == "1024" and x.get("prep") == "device" and x.get("exec") == "pipeline" and
+           x.get("rdepth") == "1" and x.get("wdepth") == "1" and x.get("slots") == "3" and
+           x.get("asked") == "none", lines[at]
   for i, l in lines:
     if i == at: continue
     if l.startsWith("done "):
@@ -609,6 +624,12 @@ suite "the device write session":
     check r.res.isOk
     check "verify bytes=1024 locked=true" in log
     check r.trace[^3 .. ^1] == @["verify", "update disk=3", unlockLine]
+
+  test "a second copy, the written disk to nul, runs on the same queue from an empty table":
+    let r = run(withHook = true)
+    check r.res.isOk
+    check second == @["table=0", "bytes=4096 ended=true", "table=0"]
+    check not queue.closed
 
   test "no hook, no verify line":
     let r = run()

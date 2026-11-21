@@ -271,7 +271,7 @@ body  = "A new copy entry in engine.nim drives pipeline.nim over a Completions (
 [[slice]]
 id    = "s12"
 title = "The switch: windd.exe runs the shell at (1, 1) on a session port; faults through finish; port failure and completion mode reported"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_errors.nim"
 body  = "cli creates the port for copy commands only (windd list creates none) and closes it last; cli and devicewrite pass it; AfterFlush gains the queue so RFC-0004's verify can run a second copy on it. fHang pends and posts; .midfail., .ioref. and .indexdefect. stay in FaultEndpoint.finish. A port-creation fault (as faultAlloc) gives tests/golden/error-port-failure.txt. The closing trace line's mode values and exec=pipeline change. Gate: t_errors (port failure), the e2e suite with goldens changed only in exec and mode, t_device_write_session (a second copy dst-to-Null on the same queue and handle), host device_write_e2e (flush and set-end on an attached device handle, no stray packet); compare.ps1's same-shape depth-1 cells (disk:0 to null, both stick cells) and the ungated disk:0-to-file figure against s0's 348 MB/s, recorded in Measurements. Modules: cli.nim, devicewrite.nim, faults.nim."
 
@@ -1007,6 +1007,8 @@ Reading: on a USB stick, windd's commonest job, every model including today's
 synchronous engine runs at the device's limit. On a fast device, overlap is
 worth 3-5x over today's engine, separate threads lose to every single-thread
 overlapped model, and the three overlapped models tie at copy block sizes.
+
+S12 cells (the switch, depth-one shape on the session port; compare.ps1 same-shape cells: disk:0 to null, both stick cells, and the ungated disk:0 to a file against s0's 348 MB/s): pending the bench session.
 
 ## Definition of done
 

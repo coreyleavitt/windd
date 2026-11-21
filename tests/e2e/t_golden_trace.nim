@@ -57,7 +57,7 @@ suite "trace goldens":
     check field(opens[0], "place").len > "\\Device\\".len
     check "place=" notin opens[1]
 
-  test "the xfer and done lines carry the depth-era fields at today's values, prep from the target":
+  test "the xfer and done lines carry the depth-era fields at the depth-one shape on the session port, prep from the target":
     # RFC-0003 s1: later slices change these values only. The done line closes
     # the loop: its first word is not `xfer`, its ns is the machine's.
     for (name, prep) in [("copy-aligned", "extend"), ("copy-to-nul", "null"),
@@ -70,14 +70,17 @@ suite "trace goldens":
         let d = r.linesOf("done ")
         check x.len == 1
         check d.len == 1
-        for (k, w) in [("rdepth", "1"), ("wdepth", "1"), ("asked", "none"), ("slots", "1"),
-                     ("exec", "step"), ("prep", prep)]:
+        for (k, w) in [("rdepth", "1"), ("wdepth", "1"), ("asked", "none"), ("slots", "3"),
+                     ("exec", "pipeline"), ("prep", prep)]:
           check field(x[0], k) == w
         check field(d[0], "bytesIn") == $v.srcSize
         check field(d[0], "bytesOut") == $v.srcSize
         check parseBiggestInt(field(d[0], "ns")) > 0
-        check field(d[0], "srcmode") == "none"
-        check field(d[0], "dstmode") == "none"
+        # A file side took a port mode (skip where the file system allows it);
+        # nul has no handle behind it.
+        check field(d[0], "srcmode") in ["skip", "dequeue"]
+        if prep == "null": check field(d[0], "dstmode") == "none"
+        else: check field(d[0], "dstmode") in ["skip", "dequeue"]
         check r.trace.find(x[0]) < r.trace.find(d[0])
         for o in r.linesOf("open role="): check field(o, "bus") == "unknown"
 

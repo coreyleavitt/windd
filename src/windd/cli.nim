@@ -9,8 +9,8 @@ include "warnings.inc"
 import std/[monotimes, options, os, times]
 import elevation, errors, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
-       listdisks, progress, seam, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file, win32inventory,
-       win32system
+       listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
+       win32inventory, win32io, win32system
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -195,7 +195,8 @@ proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
   code
 
 proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ended[rSrc];
-                dstEnd: Ended[rDst]; tr: Tracer; stop: StopSignal; phase: var Phase): int =
+                dstEnd: Ended[rDst]; q: Completions; tr: Tracer; stop: StopSignal;
+                phase: var Phase): int =
   ## A file or nul target: plan, copy, flush, report.
   let ops = spelled(a.src, a.dst)
   let src = srcEnd.endpoint
@@ -209,7 +210,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   if p.isErr:
     return usageFail(render(p.error, ops, created))
   let finalLen = int64(finalEof(p.get, p.get.len))
-  tr.emit todayXfer(p.get.transfer, prepFor(dst.facts.kind, created, finalLen, int64(p.get.oldLen)))
+  tr.emit pipelineXfer(p.get.transfer, int(depthOne.readDepth), int(depthOne.writeDepth), int(depthOne.slots),
+                       prepFor(dst.facts.kind, created, finalLen, int64(p.get.oldLen)))
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
@@ -217,9 +219,11 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   # Copy.
   var r = startRunning()
   phase = phDuringCopy
-  let outcome = copy(p.get, srcEnd, dstEnd, observer(addr r, a), stop, allocatorFor(a.dst))
+  let outcome = copyPipelined(p.get, srcEnd, dstEnd, depthOne, q, onConfirmed(observer(addr r, a)), stop,
+                              allocatorFor(a.dst))
   tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,
-                     doneNs: (getMonoTime() - r.started).inNanoseconds)
+                     doneNs: (getMonoTime() - r.started).inNanoseconds,
+                     srcMode: src.mode, dstMode: dst.mode)
   phase = phAfterCopy
   emit(sErr, r.prog.finish())
 
@@ -296,7 +300,7 @@ proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended
                  PromptIo(show: proc (text: string) = emit(sErr, text), read: readAnswer))
 
 proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc];
-                 req: PlanRequest; pol: CopyPolicy; tr: Tracer; stop: StopSignal;
+                 req: PlanRequest; pol: CopyPolicy; q: Completions; tr: Tracer; stop: StopSignal;
                  phase: var Phase): int =
   ## A disk or volume target: guard, confirm, then the write session
   ## (devicewrite.nim), which opens, pins, plans, locks, copies, flushes and
@@ -317,7 +321,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   ports.alloc = allocatorFor(a.dst)
   let job = WriteJob(spelling: a.dst, writeThrough: pol.writeThrough, plan: req,
                      status: a.status, src: srcEnd, obs: observer(addr r, a))
-  let fin = writeSession(confirmed.get, job, stop, tr, phase, ports)
+  let fin = writeSession(confirmed.get, job, stop, tr, phase, q, ports)
   emit(sErr, r.prog.finish())
   if fin.isErr:
     # A setback before the copy: nothing was written, and `phase` still says so.
@@ -348,6 +352,18 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   # call at a time (see blocking). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
   let stop = stopSignal()       # the run's one stop signal
+  # The session port of this copy: created here for a copy command only, armed so a
+  # stop wakes its reap, and closed last, after every flush and set-end.
+  let made = newQueue(a.dst)
+  if made.isErr:
+    complain(made.error, a.dst)
+    return exitCode(failureClass(made.error))
+  let q = made.get
+  doAssert stop.hasRegion, "the run's stop signal carries a region for the port's waker"
+  q.arm(stop)
+  defer:
+    q.disarm(stop)
+    q.close()
   let adm = admitOperands(a, ss.get, ds.get, tr, stop)
   if adm.isErr: return int(adm.error)
   let src = openSourceStep(a, adm.get, ss.get, pol, tr, stop)
@@ -355,12 +371,12 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   let route = adm.get.route
   case route.kind
   of dsDevice:
-    writeDevice(a, adm.get.probed, route.target, src.get, req, pol, tr, stop, phase)
+    writeDevice(a, adm.get.probed, route.target, src.get, req, pol, q, tr, stop, phase)
   of dsStream:
     let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
-    copyToFile(a, req, pol, src.get, dst.get, tr, stop, phase)
+    copyToFile(a, req, pol, src.get, dst.get, q, tr, stop, phase)
 
 proc runCli*(args: seq[string]; phase: var Phase;
              installStop: proc (): Result[void, Cause] = installInterrupt): int =

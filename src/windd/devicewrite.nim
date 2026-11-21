@@ -95,7 +95,7 @@ include "warnings.inc"
 import std/[monotimes, options, times]
 import vendor/results
 import alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
-       inventory, openplan, operands, output, plan, refusal, setback, spelling, stop, trace,
+       inventory, openplan, operands, output, plan, refusal, setback, shape, spelling, stop, trace,
        tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock
 
 {.push raises: [].}
@@ -103,10 +103,13 @@ import alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard
 export writecheck
 
 type
-  AfterFlush* = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome) {.closure, raises: [], gcsafe.}
+  AfterFlush* = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome;
+                      q: Completions) {.closure, raises: [], gcsafe.}
     ## RFC-0004's verify seam: called after the flush, while the volumes are
     ## locked and dismounted and the disk handle is open, whatever the flush
-    ## and the copy came to (the outcome says). Its result is RFC-0004's to carry.
+    ## and the copy came to (the outcome says). `q` is the session's queue, to
+    ## which the disk handle is attached: a second copy (the verify read) runs on
+    ## it. Its result is RFC-0004's to carry.
 
   Notice* = proc (line: string) {.nimcall, raises: [].}
     ## Where the one stderr line of the session goes.
@@ -280,7 +283,7 @@ template asked(s: Session; stop: StopSignal; context: string; call: untyped): un
 proc refused(why: Why): Setback =
   Setback(kind: sbRefused, refusal: aboutSide(why, rDst))
 
-proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
+proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: Completions;
            phase: var Phase; stop: StopSignal; tr: Tracer): Result[void, Setback] =
   ## Steps 2 to 7, each a return on its own way out; the finally in `writeSession`
   ## reads `s` to know what to give back.
@@ -302,7 +305,8 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   let planned = plan(job.plan, job.src.endpoint.info, s.dst.endpoint.info)
   if planned.isErr: return err(Setback(kind: sbRefused, refusal: planned.error))
   s.plan = planned.get
-  tr.emit todayXfer(s.plan.transfer, prDevice)
+  tr.emit pipelineXfer(s.plan.transfer, int(depthOne.readDepth), int(depthOne.writeDepth),
+                       int(depthOne.slots), prDevice)
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held. A set
@@ -349,14 +353,16 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts;
   phase = phDuringCopy
   s.copied = true
   let began = getMonoTime()
-  s.fin.outcome = copy(s.plan, job.src, s.dst, job.obs, stop, ports.alloc)
+  s.fin.outcome = copyPipelined(s.plan, job.src, s.dst, depthOne, q, onConfirmed(job.obs), stop,
+                                 ports.alloc)
   tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
-                     doneNs: (getMonoTime() - began).inNanoseconds)
+                     doneNs: (getMonoTime() - began).inNanoseconds,
+                     srcMode: job.src.endpoint.mode, dstMode: s.dst.endpoint.mode)
   phase = phAfterDeviceCopy
   ok()
 
 proc cleanup(s: var Session; ct: ClearanceTarget; stop: StopSignal; tr: Tracer;
-             afterFlush: AfterFlush; dev: DeviceOpener) =
+             afterFlush: AfterFlush; dev: DeviceOpener; q: Completions) =
   ## Steps 8 to 12, as far as the steps got (the table in the module doc). `ct`
   ## is the confirmed clearance's target: a volume target is locked on the
   ## write handle and re-reads no partition table. Under
@@ -371,7 +377,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; stop: StopSignal; tr: Tracer;
         tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
-        afterFlush(s.dst, s.plan, s.fin.outcome)
+        afterFlush(s.dst, s.plan, s.fin.outcome, q)
       if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)
@@ -382,7 +388,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; stop: StopSignal; tr: Tracer;
     dev.close(s.dst)
 
 proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; phase: var Phase;
-                   ports: SessionPorts = realPorts()): Result[Finished, Setback] =
+                   q: Completions; ports: SessionPorts = realPorts()): Result[Finished, Setback] =
   ## The session (the module doc has the steps and the table): the confirmed
   ## target, what this run asks (`job`) and the ports it is done through. An
   ## err is a setback before the copy: nothing was written. An ok is a copy that was entered,
@@ -404,11 +410,11 @@ proc writeSession*(c: Confirmed; job: WriteJob; stop: StopSignal; tr: Tracer; ph
   tr.emit TraceEvent(kind: teOpen, info: s.dst.endpoint.facts)
   var early: Result[void, Setback]
   try:
-    early = steps(s, c, job, ports, phase, stop, tr)
+    early = steps(s, c, job, ports, q, phase, stop, tr)
   finally:
     # A Defect propagating through here is a bug: no ioctl is made on a disk in an
     # unknown state, and process exit closes the handles, which unlocks the volumes.
     if getCurrentException() == nil:
-      cleanup(s, c.clearance.target, stop, tr, job.afterFlush, ports.device)
+      cleanup(s, c.clearance.target, stop, tr, job.afterFlush, ports.device, q)
   if early.isErr: return err(early.error)
   ok(s.fin)

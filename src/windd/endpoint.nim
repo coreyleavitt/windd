@@ -255,6 +255,12 @@ method flush*(e: Endpoint): Result[void, WinddError] {.base, raises: [], gcsafe.
   VoidResult.err(WinddError(op: opFlush, role: e.role,
                             cause: ownCause("flushing: " & notImplemented)))
 
+method mode*(e: Endpoint): CompletionMode {.base, raises: [], gcsafe.} =
+  ## The completion mode the endpoint's handle took on a session port, for the
+  ## trace's done line: a decorator forwards, an endpoint with no port handle is none.
+  if e.inner != nil: return e.inner.mode()
+  cmNone
+
 # The one place a position meets the method calls: the source is read at a source
 # position, the target at a target position, and the engine issues through these.
 # They live here, beside the type, because `Xfer` has no constructor outside this

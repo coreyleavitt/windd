@@ -413,5 +413,6 @@ method finish*(e: OverlappedEndpoint; io: Io): Result[int, WinddError] =
 method cancel*(e: OverlappedEndpoint; io: Io) =
   cancelWin32Io(borrow(e.fh), io)
 
-func mode*(e: OverlappedEndpoint): CompletionMode = e.mode
-  ## The completion mode its handle took (meaningful once a record of a queue exists).
+method mode*(e: OverlappedEndpoint): CompletionMode =
+  ## The completion mode its handle took (cmNone until a record of a queue exists).
+  e.mode

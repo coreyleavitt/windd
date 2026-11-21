@@ -292,7 +292,7 @@ body  = "Nothing reaches them after s13; deleting them is the gate, the compiler
 [[slice]]
 id    = "s15"
 title = "maxDepth: a pure function of the opened endpoint's facts"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_open_plan.nim"
 body  = "Per D-tune: 1 for the buffered fallback and a compressed or EFS file on either side, derived from OpenInfo (kind, buffered, attrs); unbounded otherwise; Null and Mem unbounded. Pipes are RFC-0006 s1's. Modules: openinfo.nim, nullendpoint.nim."
 

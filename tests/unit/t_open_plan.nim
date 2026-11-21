@@ -4,8 +4,9 @@
 
 import std/[options, unittest]
 import vendor/results
-import windd/[endpoint, errors, guard, identity, openplan, probetypes, refusal, win32types]
-import ../support/confirmed
+import windd/[endpoint, errors, guard, identity, nullendpoint, openplan, probetypes, refusal,
+              shape, win32types]
+import ../support/[confirmed, memendpoint]
 
 const target = "out.bin"   # the spelling a refusal names
 
@@ -453,3 +454,26 @@ suite "the file that holds a named stream (F87)":
     check streamBase("\\\\?\\C:\\d\\f:s:$DATA") == some("\\\\?\\C:\\d\\f")
     check streamBase("\\\\?\\C:\\d\\f.bin").isNone
     check streamBase("\\\\?\\C:\\a:b\\f").isNone      # not in the last component
+
+suite "the depth an opened endpoint allows (RFC-0003 s15)":
+  func opened(kind = ekFile; buffered = false; attrs = 0x20'u32): OpenInfo =
+    OpenInfo(role: rSrc, kind: kind, buffered: buffered, attrs: attrs)
+
+  test "a plain unbuffered file, a device and nul have no bound":
+    check opened().maxDepth.isNone
+    check opened(ekDisk, attrs = 0).maxDepth.isNone
+    check opened(ekVolume, attrs = 0).maxDepth.isNone
+    check opened(ekCdrom, attrs = 0).maxDepth.isNone
+    check opened(ekNull, attrs = 0).maxDepth.isNone
+
+  test "the buffered fallback is one deep":
+    check opened(buffered = true).maxDepth == some(Depth(1))
+
+  test "a compressed or encrypted file is one deep, with other attributes beside":
+    check opened(attrs = FILE_ATTRIBUTE_COMPRESSED).maxDepth == some(Depth(1))
+    check opened(attrs = FILE_ATTRIBUTE_ENCRYPTED).maxDepth == some(Depth(1))
+    check opened(attrs = 0x20'u32 or FILE_ATTRIBUTE_COMPRESSED or 0x1'u32).maxDepth == some(Depth(1))
+
+  test "an endpoint exposes it: nul and mem have no bound":
+    check newNullEndpoint().maxDepth.isNone
+    check newMemEndpoint(@[byte 0], 512, role = rSrc).maxDepth.isNone

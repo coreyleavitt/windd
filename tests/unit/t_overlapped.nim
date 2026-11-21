@@ -7,9 +7,9 @@
 ## which is its own business. The records belong to a Win32 completion queue:
 ## the packets say when each is released.
 
-import std/[os, unittest]
+import std/[options, os, osproc, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, stop, win32, win32file, win32io, wincodes]
+import windd/[alignedbuf, endpoint, shape, stop, win32, win32file, win32io, wincodes]
 import ../support/[rawoff, scratch]
 
 const
@@ -140,6 +140,21 @@ suite "N overlapped records on one handle":
 
 # The scratch directory does not outlive the run.
 removeTree(getTempDir() / "windd-r1h2")
+
+suite "the depth a real open allows (RFC-0003 s15)":
+  test "a file made compressed is one deep; the same file plain is unbounded":
+    let path = scratchFile("s15-compressed.bin")
+    writeFile(path, newString(65536))
+    let plain = openSourceFile(path, path, stop = noStop())
+    check plain.isOk
+    if plain.isOk: check plain.get.maxDepth.isNone
+    let (_, rc) = execCmdEx("compact /c \"" & path & "\"")
+    if rc != 0:
+      skip()
+    else:
+      let comp = openSourceFile(path, path, stop = noStop())
+      check comp.isOk
+      if comp.isOk: check comp.get.maxDepth == some(Depth(1))
 
 suite "the end-of-file code and the transfer length (L12, L13)":
   test "ERROR_HANDLE_EOF ends a read and fails a write":

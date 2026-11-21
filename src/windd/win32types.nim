@@ -274,6 +274,8 @@ func dataHandle*(h: WinFileHandle): DataHandle = DataHandle(h)
 
 const
   FILE_ATTRIBUTE_REPARSE_POINT* = 0x400'u32
+  FILE_ATTRIBUTE_COMPRESSED* = 0x800'u32
+  FILE_ATTRIBUTE_ENCRYPTED* = 0x4000'u32
 
   MEM_COMMIT* = 0x1000'u32
   MEM_RESERVE* = 0x2000'u32

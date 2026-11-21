@@ -7,7 +7,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/options
-import errors, identity, units
+import errors, identity, shape, units, win32types
 export errors, identity, units
 
 {.push raises: [], tags: [], noSideEffect.}
@@ -93,6 +93,16 @@ type
     evidence*: Option[Evidence]   # devices only
     created*: bool           # a file target this open made (CREATE_NEW succeeded, in either of its two opens)
     place*: Place            # where the source lives (rSrc only); unread until the adapter reads it
+
+func maxDepth*(i: OpenInfo): Option[Depth] =
+  ## The most operations in flight on this endpoint (RFC-0003 D-tune), from the
+  ## facts its open decided: one for the buffered fallback and for a compressed
+  ## or encrypted (EFS) file, whose filesystem does not run overlapped I/O to
+  ## depth. None is no bound: a plain unbuffered file, a device, nul.
+  if i.buffered or (i.attrs and (FILE_ATTRIBUTE_COMPRESSED or FILE_ATTRIBUTE_ENCRYPTED)) != 0:
+    some(Depth(1))
+  else:
+    none(Depth)
 
 func knownExtent*(n: int64): Extent = Extent(kind: bkBytes, bytes: n)
 const unboundedExtent* = Extent(kind: bkOpen)

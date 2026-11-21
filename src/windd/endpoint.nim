@@ -22,8 +22,9 @@
 
 include "warnings.inc"
 
+import std/options
 import vendor/results
-import errors, identity, ioresult, openinfo, win32types
+import errors, identity, ioresult, openinfo, shape, win32types
 
 {.push raises: [].}
 export results, errors, identity, ioresult, openinfo
@@ -244,6 +245,12 @@ method mode*(e: Endpoint): CompletionMode {.base, raises: [], gcsafe.} =
   ## trace's done line: a decorator forwards, an endpoint with no port handle is none.
   if e.inner != nil: return e.inner.mode()
   cmNone
+
+method maxDepth*(e: Endpoint): Option[Depth] {.base, raises: [], gcsafe.} =
+  ## The most operations the endpoint takes in flight (RFC-0003 D-tune): a
+  ## decorator forwards, and an adapter answers from the facts its open made.
+  if e.inner != nil: return e.inner.maxDepth()
+  e.facts.maxDepth
 
 # The one place a position meets the method calls: the source is read at a source
 # position, the target at a target position, and the engine issues through these.

@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3 implementing (/tdd grind under /loop); state `in-progress`
-- **Resume:** `/tdd docs/rfc/0003-throughput.md s6`; s2 needs its live bench run (elevated, stick attached)
+- **Resume:** `/tdd docs/rfc/0003-throughput.md s7`; s2 needs its live bench run (elevated, stick attached)
 
 ## State
 
@@ -14,7 +14,7 @@
   D-error-ending, D-tune, D-close-event.
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
-- Slices: s1, s3, s4, s5 done (gated, pushed) (s5 at c35ad14); s2 code landed (2bcdd3f), live run pending; s6-s25 remaining.
+- Slices: s1, s3-s6 done (gated, pushed; s6 at 16823fe); s2 code landed (2bcdd3f), live run pending; s7-s25 remaining.
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
     per-bus table and target preparation.
@@ -108,3 +108,4 @@ must run its blocking pipe read inside the cancellable region.
 - s3: win32port.nim has newPort, associate(port, h, key, want) -> CompletionMode, reap, post. The kernel refuses re-association even to the same port (error 87), so s7's record table owns the already-attached check. A message-mode pipe read into a short buffer returns FALSE with ERROR_IO_PENDING, a warning already in Internal, and posts a packet in both modes: the ordinary pend path. No FALSE-with-warning inline return was found, so D-inline-status's tombstone branch is a safeguard that may be unreachable. Inline EOF posts no packet and leaves Internal at STATUS_PENDING, as the RFC says.
 - s5: pipeline.nim (Rec, Span, Cmd, initPipeline, next, done, halt, inFlight, outcome, arenaBytes), shape.nim (Depth, Shape), stopkind.nim (StopKind), ioresult.nim (IoResult, VoidResult, aborted). D-error-key amended: a short merge read keys as that merge read; beyond is bounded by slots - 1 and reported exactly (no throttle); full target equality only at write depth 1 or on a truncating copy. The exe-root strict job skips modules windd.nim does not reach and names them. cRead/cWrite exist in both Cap and CmdKind: qualify in untyped contexts.
 - s11 trap: the shell checks the stop after reap and before feeding the batch, or a read the handler aborted in the same batch is latched as a failure.
+- s6: endpoint.nim has Completions (outstanding private; pend and reap move it), IoState, newIo(e, q), pend, reap, post, retire, close, drain, outstanding, tagged/tag, queue(io), plus enroll(q, io) (hook at newIo time; s7's table and already-attached check use it), attach(io, q), markCompleted(q, io). The base newIo(e, q) makes a plain Io, so OverlappedEndpoint must override it in s7 (a plain Io on a Win32 endpoint breaks the Win32Io cast). Fakes in tests/support/completions.nim: Inline, Scripted (script(ios), post, batchMax), Deferred (issues held records at the next reap); each has wake(q), tableSize, closed. faults.nim's hang record pends through pend and cancel posts it.

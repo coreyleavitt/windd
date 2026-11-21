@@ -94,3 +94,15 @@ Noted for RFC-0008's own review, not edited there: its s2 wait facade and
 Async I/O row should be revised against D-completions and D-io-states; 0003's
 s3-s14 land before 0008's s2; 0008 s6c inherits s22's bus enum. RFC-0006 s1
 must run its blocking pipe read inside the cancellable region.
+
+## Grind method
+
+- One slice at a time: a sonnet agent in the live checkout, which commits on main and does not push. Fable only for research or very hard slices.
+- After each commit the control loop runs `dev.ps1 test tests` from a worktree at that sha, then pushes and runs `quipu warm --push`.
+- Host measurements (s2's grid and red baseline, s10's cancel latency, s12/s19/s20's compare cells) need an elevated shell (UAC) and the USB stick, on a quiet host with no container build running; they are batched into a bench session with Corey present. s2 stays pending until its live run is recorded.
+
+## Facts for later slices
+
+- s1: trace lines are `xfer size= rdepth= wdepth= asked= slots= exec= prep=`, open lines carry `bus=`, and the closing line is `done bytesIn= bytesOut= ns= srcmode= dstmode=` (written after copy returns, before flush). `prepFor` is in trace.nim; `ns` is a masked key. Tests read fields, not whole lines.
+- s2: `bench\compare.ps1 -Regrid -Cell disk:0`, `-Regrid -Cell disk:N -Flat` (stick), `-Default -Cell disk:0` (needs the grid cached), `-Shape -Cell disk:0 -Transfer 1M [-QueueDepth N]`; exit 0 pass, 1 fail, 2 task. `Select-DefaultShape` orders by bytes in flight, then transfer.
+- s3: win32port.nim has newPort, associate(port, h, key, want) -> CompletionMode, reap, post. The kernel refuses re-association even to the same port (error 87), so s7's record table owns the already-attached check. A message-mode pipe read into a short buffer returns FALSE with ERROR_IO_PENDING, a warning already in Internal, and posts a packet in both modes: the ordinary pend path. No FALSE-with-warning inline return was found, so D-inline-status's tombstone branch is a safeguard that may be unreachable. Inline EOF posts no packet and leaves Internal at STATUS_PENDING, as the RFC says.

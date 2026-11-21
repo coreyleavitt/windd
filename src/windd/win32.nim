@@ -49,7 +49,7 @@ proc createFile*(name: pointer; access: Access; share: ShareMode;
 
 proc closeKernelObject(h: pointer): int32 {.importc: "CloseHandle".}
 
-proc closeHandle*[K: EventHandle | ThreadHandle | TokenHandle | WinFileHandle | LinkHandle |
+proc closeHandle*[K: EventHandle | ThreadHandle | PortHandle | TokenHandle | WinFileHandle | LinkHandle |
                      OpenedProcess](h: K): int32 =
   ## CloseHandle, for the kinds it closes: the owners' `release`, and a test's raw
   ## handle. A standard or pseudo handle is nobody's to close, and a find handle or
@@ -80,6 +80,24 @@ proc getOverlappedResult*(h: WinFileHandle; ov: ptr Overlapped; transferred: ptr
 
 proc cancelIoEx*(h: WinFileHandle; ov: ptr Overlapped): int32
   {.importc: "CancelIoEx".}
+
+proc createIoCompletionPort*(file: pointer; existing: PortHandle; key: uint;
+                             threads: DWORD): PortHandle
+  {.importc: "CreateIoCompletionPort".}
+  ## `file` is INVALID_HANDLE_VALUE to create a port, or a handle to associate with
+  ## `existing`. Either way it returns the port, or NULL.
+
+proc getQueuedCompletionStatusEx*(port: PortHandle; entries: ptr OverlappedEntry;
+                                  count: uint32; removed: ptr uint32; ms: DWORD;
+                                  alertable: int32): int32
+  {.importc: "GetQueuedCompletionStatusEx".}
+
+proc postQueuedCompletionStatus*(port: PortHandle; transferred: DWORD; key: uint;
+                                 ov: ptr Overlapped): int32
+  {.importc: "PostQueuedCompletionStatus".}
+
+proc setFileCompletionNotificationModes*(h: WinFileHandle; flags: uint8): int32
+  {.importc: "SetFileCompletionNotificationModes".}
 
 proc getFullPathNameW*(name: pointer; bufLen: DWORD; buf: pointer;
                        filePart: pointer): DWORD

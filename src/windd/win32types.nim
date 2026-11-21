@@ -13,6 +13,7 @@ type
 
   EventHandle* = distinct pointer   ## fails with NULL
   ThreadHandle* = distinct pointer  ## fails with NULL
+  PortHandle* = distinct pointer    ## CreateIoCompletionPort's; fails with NULL
   FindHandle* = distinct pointer    ## FindFirstVolume's; fails with INVALID_HANDLE_VALUE
   DevInfo* = distinct pointer       ## SetupDiGetClassDevs's; fails with INVALID_HANDLE_VALUE
   TokenHandle* = distinct pointer   ## OpenProcessToken's out value; fails with NULL
@@ -54,6 +55,13 @@ type
     internal*, internalHigh*: uint
     offset*, offsetHigh*: uint32
     hEvent*: EventHandle
+
+  OverlappedEntry* {.pure.} = object
+    ## OVERLAPPED_ENTRY: one dequeued completion packet
+    key*: uint                      # lpCompletionKey
+    ov*: ptr Overlapped             # lpOverlapped
+    internal*: uint                 # Internal
+    transferred*: uint32            # dwNumberOfBytesTransferred
 
   IoStatusBlock* = object
     status*: pointer
@@ -150,6 +158,7 @@ template sdkLayout*(T: typedesc; f: untyped; off, size: int) =
 static:
   doAssert sizeof(Overlapped) == 32            # OVERLAPPED
   doAssert sizeof(IoStatusBlock) == 16         # IO_STATUS_BLOCK
+  doAssert sizeof(OverlappedEntry) == 32       # OVERLAPPED_ENTRY
   doAssert sizeof(FileStorageInfo) == 28       # FILE_STORAGE_INFO
   doAssert sizeof(FileBasicInfo) == 40         # FILE_BASIC_INFO
   doAssert sizeof(FileEndOfFileInfo) == 8      # FILE_END_OF_FILE_INFO
@@ -180,6 +189,10 @@ sdkLayout(Overlapped, internalHigh, 8, 8)         # InternalHigh
 sdkLayout(Overlapped, offset, 16, 4)              # Offset
 sdkLayout(Overlapped, offsetHigh, 20, 4)          # OffsetHigh
 sdkLayout(Overlapped, hEvent, 24, 8)
+sdkLayout(OverlappedEntry, key, 0, 8)             # lpCompletionKey
+sdkLayout(OverlappedEntry, ov, 8, 8)              # lpOverlapped
+sdkLayout(OverlappedEntry, internal, 16, 8)       # Internal
+sdkLayout(OverlappedEntry, transferred, 24, 4)    # dwNumberOfBytesTransferred
 sdkLayout(IoStatusBlock, status, 0, 8)            # Status/Pointer union
 sdkLayout(IoStatusBlock, information, 8, 8)       # Information
 sdkLayout(FileStorageInfo, logicalBytesPerSector, 0, 4)   # LogicalBytesPerSector
@@ -286,6 +299,10 @@ const
   PIPE_ACCESS_OUTBOUND* = 0x00000002'u32
   PIPE_TYPE_BYTE* = 0'u32
   PIPE_WAIT* = 0'u32
+  PIPE_TYPE_MESSAGE* = 4'u32
+  PIPE_READMODE_MESSAGE* = 2'u32
+  FILE_SKIP_COMPLETION_PORT_ON_SUCCESS* = 1'u8   # SetFileCompletionNotificationModes
+  FILE_SKIP_SET_EVENT_ON_HANDLE* = 2'u8
 
 type
   # Only the arms a control code here uses; the numbers are the SDK's.

@@ -27,6 +27,9 @@ proc release*(h: EventHandle) =
 proc release*(h: ThreadHandle) =
   discard closeHandle(h)
 
+proc release*(h: PortHandle) =
+  discard closeHandle(h)
+
 proc release*(h: FindHandle) =
   discard findVolumeClose(h)
 
@@ -48,6 +51,8 @@ proc release*(h: OpenedProcess) =
 proc failure*(_: typedesc[EventHandle]): EventHandle = EventHandle(nil)
 
 proc failure*(_: typedesc[ThreadHandle]): ThreadHandle = ThreadHandle(nil)
+
+proc failure*(_: typedesc[PortHandle]): PortHandle = PortHandle(nil)
 
 proc failure*(_: typedesc[TokenHandle]): TokenHandle = TokenHandle(nil)
 

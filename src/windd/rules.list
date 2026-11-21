@@ -86,6 +86,7 @@ raises | win32inventory.nim | - | push | raise | can raise an unlisted exception
 raises | win32system.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32io.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32own.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | win32port.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32lock.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | devicewrite.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | listdisks.nim | - | push | raise | can raise an unlisted exception: ref IOError

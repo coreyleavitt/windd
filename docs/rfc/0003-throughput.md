@@ -208,7 +208,7 @@ body  = "bench/Compare.psm1 holds the verdict logic (interval test, rerun cap, g
 [[slice]]
 id    = "s3"
 title = "Completion-port bindings and owner, with a characterization of inline statuses in both modes"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_port.nim"
 body  = "OVERLAPPED_ENTRY with an sdkLayout assert; a port handle kind in win32own; win32port.nim creates a port, associates a handle and sets the skip flags (returning which mode took, with a forced-mode parameter for tests), reaps a batch, posts under a key. Gate, in the container (overlapped named pipes already run there, t_cancel_real): an inline success on an attached buffered file posts no packet in skip mode and one in always-dequeue mode; a named-pipe read forced pending posts one; a call whose hEvent carries the low bit posts none; a second association to another port is refused; and, as characterization for D-inline-status, the packets posted for an inline ERROR_HANDLE_EOF and for a message-mode pipe read returning ERROR_MORE_DATA (a warning) in each mode are recorded, whatever they are. Modules: win32.nim, win32types.nim, win32own.nim, win32port.nim (new; rules.list rows including raises)."
 

@@ -48,6 +48,18 @@ method flush(e: Recorder): Result[void, WinddError] =
   e.log.add "flush"
   VoidResult.ok()
 
+type
+  Pender = ref object of Endpoint
+    ## An endpoint whose transfers pend on a queue and finish whole once reaped.
+
+method start(e: Pender; io: Io; rq: Xfer): Started =
+  io.arm(rq)
+  io.settle(IoResult.ok(rq.len))
+  io.pend()
+
+method finish(e: Pender; io: Io): Result[int, WinddError] =
+  io.res
+
 proc callEvery(d: Endpoint) =
   ## Every method of the interface, once.
   let io = d.newIo(newInlineCompletions()).get
@@ -113,3 +125,23 @@ suite "a decorator forwards by construction (F81, F98)":
     check d.setEof(0).isOk
     check d.flush().isOk
     check inner.log == @["setEof", "flush"]
+
+  test "an injected fault lands on a record the queue reaped, not only on an inline one":
+    let inner = Pender()
+    inner.init(OpenInfo(role: rDst, spelling: "m.midfail.bin",
+                        geo: Geometry(unit: Unit(512), maxTransfer: unlimited),
+                        caps: {cRead, cWrite}))
+    let d = withFaults(inner)
+    check d != Endpoint(inner)
+    let q = newScriptedCompletions()
+    let buf = newAlignedBuf(512).get
+    var batch: array[1, Io]
+    for off in [0'i64, 512]:
+      let io = d.newIo(q).get
+      check d.rawStart(io, ioWrite, off, 512, buf.data) == stPending
+      q.post(io)
+      check q.reap(batch) == 1
+      check io.state == ioCompleted
+      let r = d.finish(io)
+      if off == 0: check r.isOk           # midfail spares offset 0
+      else: check r.isErr                 # and takes the reaped record past it

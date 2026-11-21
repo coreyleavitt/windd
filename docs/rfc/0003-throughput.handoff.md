@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
-- **Stage:** 2 architect done (rounds 1-3); state `ready`; stage 3 next
-- **Resume:** `/tdd docs/rfc/0003-throughput.md s1`
+- **Stage:** 3 implementing (/tdd grind under /loop); state `in-progress`
+- **Resume:** finish s5 from its agent handoff, then `/tdd docs/rfc/0003-throughput.md s6`; s2 needs its live bench run (elevated, stick attached)
 
 ## State
 
@@ -14,7 +14,7 @@
   D-error-ending, D-tune, D-close-event.
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
-- Slices: s1-s25, none started.
+- Slices: s1, s3, s4 done (gated, pushed); s2 code landed (2bcdd3f), live run pending; s5 in progress; s6-s25 remaining.
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
     per-bus table and target preparation.

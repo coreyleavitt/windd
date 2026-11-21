@@ -12,8 +12,8 @@
 
 import std/[atomics, os, unittest]
 import vendor/results
-import windd/[devquery, endpoint, errors, stop, stopwait, wide, win32, win32error, win32handle, win32io, wincodes]
-import ../support/[manualendpoint, rawoff, teststop]
+import windd/[devquery, errors, stop, stopwait, wide, win32, win32error, win32handle, win32io, wincodes]
+import ../support/teststop
 
 const
   cancelled = errOperationAborted
@@ -338,22 +338,6 @@ suite "awaitOrStop guarantee 2: nothing left pending, and a refused wait stays s
     check r.isErr
     check s.log == @["cancel", "settle"]
     check not s.isPending
-
-  test "the same through an endpoint's record, whose wake the OS refuses":
-    let e = newManualEndpoint()
-    let io = e.newIo().get
-    discard e.rawStart(io, ioRead, 0, 512, nil)
-    io.setWake(Waitable(nil))
-    var ts = newTestStop()
-    var presser: Thread[ptr Presser]
-    var pr = Presser(stop: addr ts, looked: awaiting(mkLook))
-    createThread(presser, pressInRefusedWait, addr pr)
-    let r = awaitOrStop((Endpoint(e), io), ts.sig)
-    joinThread(presser)
-    check pr.looked.seen.load() == 1
-    check r.isErr
-    check e.log[^2 .. ^1] == @["cancel", "finish"]
-    check io.state == ioSettled
 
   test "a signal with no wake settles plainly, even with its flag up":
     for ts in [newTestStop(withWake = false), nil]:

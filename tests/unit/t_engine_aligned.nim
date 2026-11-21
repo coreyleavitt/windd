@@ -4,7 +4,9 @@ import std/[options, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, stop]
 from windd/pipeline import arenaBytes
-import ../support/[window, memendpoint, rawoff, runcopy]
+import ../support/[completions, window, memendpoint, rawoff, runcopy]
+
+let inline = newInlineCompletions()   # Mem and Bare endpoints never pend
 
 proc pattern(n: int): seq[byte] =
   ## Non-repeating bytes: each index hashed, so a shifted copy cannot match.
@@ -13,7 +15,7 @@ proc pattern(n: int): seq[byte] =
     result[i] = byte(((uint64(i) + 1) * 2654435761'u64 shr 7) and 0xFF)
 
 proc readAt(e: Endpoint; buf: AlignedBuf; off: int64; len: int): Result[int, WinddError] =
-  let io = e.newIo().get
+  let io = e.newIo(inline).get
   discard e.rawStart(io, ioRead, off, len, buf.data)
   e.finish(io)
 
@@ -32,7 +34,7 @@ suite "MemEndpoint enforces unbuffered rules":
     let b = newAlignedBuf(8192).get
     check readAt(e, b, 512, 4096).error.cause.code == errInvalidParameter
     check readAt(e, b, 0, 512).error.cause.code == errInvalidParameter
-    let io = e.newIo().get
+    let io = e.newIo(inline).get
     discard e.rawStart(io, ioRead, 0, 4096,
                     cast[ptr UncheckedArray[byte]](cast[int](b.data) + 512))
     check e.finish(io).error.cause.code == errInvalidParameter
@@ -54,11 +56,11 @@ suite "MemEndpoint enforces unbuffered rules":
     let e = newMemEndpoint(src, 4096, role = rSrc)
     let b1 = newAlignedBuf(4096).get
     let b2 = newAlignedBuf(8192).get
-    let io1 = e.newIo().get
-    let io2 = e.newIo().get
+    let io1 = e.newIo(inline).get
+    let io2 = e.newIo(inline).get
     check e.rawStart(io1, ioRead, 4096, 4096, b1.data) == stDone
     check e.rawStart(io2, ioRead, 8192, 8192, b2.data) == stDone
-    check e.poll(io1) and e.poll(io2)
+    check io1.state == ioSettled and io2.state == ioSettled
     check e.finish(io2).get == 8192
     check e.finish(io1).get == 4096
     check @(toOpenArray(b1.data, 0, 4095)) == src[4096 ..< 8192]
@@ -361,7 +363,7 @@ suite "endpoint interface is total (F14)":
     let f = e.flush()
     check f.isErr
     check f.error.op == opFlush
-    let io = e.newIo().get
+    let io = e.newIo(inline).get
     check e.rawStart(io, ioWrite, 0, 512, nil) == stDone
     let r = e.finish(io)
     check r.isErr

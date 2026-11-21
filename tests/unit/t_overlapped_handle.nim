@@ -25,11 +25,20 @@ proc openDst(path, spelling: string): Result[Win32File, WinddError] =
                          stop = noStop())
   if r.isOk: ok(r.get) else: err(r.error.err)
 
-proc roundTrip(f: Endpoint; buf: AlignedBuf; kind: IoKind; off: int64): int =
-  ## One transfer through the Io interface: -1 on failure.
-  let io = f.newIo().get
-  discard f.rawStart(io, kind, off, int(f.geo.unit), buf.data)
+proc newQ(): Win32Completions =
+  let q = newWin32Completions()
+  doAssert q.isOk
+  q.get
+
+proc roundTrip(f: Endpoint; q: Win32Completions; buf: AlignedBuf; kind: IoKind;
+               off: int64): int =
+  ## One transfer through the Io interface, on the endpoint's queue: -1 on failure.
+  let io = f.newIo(q).get
+  if f.rawStart(io, kind, off, int(f.geo.unit), buf.data) == stPending:
+    var batch: array[1, Io]
+    doAssert q.reap(batch) == 1
   let r = f.finish(io)
+  q.retire(io)
   if r.isOk: r.get else: -1
 
 suite "file handles are overlapped":
@@ -54,23 +63,27 @@ suite "file handles are overlapped":
     check (f.facts.mode and fileNoIntermediateBuffering) == 0
 
   test "transfer, setEof and flush work on an overlapped target":
+    let q = newQ()
     let dst = openDst(scratchFile("d.bin"), "d.bin").get
     let unit = int(dst.geo.unit)
     let buf = newAlignedBuf(unit).get
     for i in 0 ..< unit: buf.data[i] = byte(i and 0xFF)
-    check roundTrip(dst, buf, ioWrite, 0) == unit
+    check roundTrip(dst, q, buf, ioWrite, 0) == unit
     check dst.setEof(int64(unit)).isOk
     check dst.flush().isOk
     zeroMem(buf.data, unit)
-    check roundTrip(dst, buf, ioRead, 0) == unit
+    check roundTrip(dst, q, buf, ioRead, 0) == unit
     check buf.data[5] == 5
+    q.close()
 
   test "a read at the end settles ok(0)":
     let path = scratchFile("e.bin")
     writeFile(path, newString(4096))
     let src = openSourceFile(path, path, stop = noStop()).get
     let buf = newAlignedBuf(int(src.geo.unit)).get
-    check roundTrip(src, buf, ioRead, 4096) == 0
+    let q = newQ()
+    check roundTrip(src, q, buf, ioRead, 4096) == 0
+    q.close()
 
 suite "synchronous calls on a handle attached to a completion port":
   # SetEndOfFile (the final EOF) and FlushFileBuffers (conv=fsync) are not

@@ -170,8 +170,7 @@ suite "a queue that pends":
       q.close()
 
   test "pend on a record made without a queue is a Defect":
-    let e = newManualEndpoint()
-    let io = e.newIo().get
+    let io = Io()
     expect AssertionDefect:
       discard io.pend()
 

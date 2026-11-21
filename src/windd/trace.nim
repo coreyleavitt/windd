@@ -48,7 +48,6 @@ type
 
   ExecMode* = enum
     ## The xfer line's `exec=`: how the loop runs (RFC-0003 D-completions).
-    emStep = "step"
     emPipeline = "pipeline"   ## copy on a session port (RFC-0003 s12)
 
   TraceEvent* = object
@@ -110,12 +109,6 @@ func devnumWord(p: Probed): string =
   if p.deviceNumber.isSome and isDiskType(p.deviceNumber.get.deviceType):
     $p.deviceNumber.get.deviceNumber
   else: "none"
-
-func todayXfer*(size: int; prep: Prep): TraceEvent =
-  ## The xfer event at today's values: depth 1 each side, none asked, one slot,
-  ## the removed step loop. Later RFC-0003 slices change these values only.
-  TraceEvent(kind: teXfer, size: size, rdepth: 1, wdepth: 1, asked: none(int), slots: 1,
-             exec: emStep, prep: prep)
 
 func pipelineXfer*(size: int; rdepth, wdepth, slots: int; prep: Prep): TraceEvent =
   ## The xfer event of a copy run by the shell: the shape's depths and ring,

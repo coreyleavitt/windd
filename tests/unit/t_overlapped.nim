@@ -3,12 +3,13 @@
 ## once, started together, and settled in any order, and are then re-armed.
 ##
 ## The reverse-order finish asserts record independence (each record carries
-## its own OVERLAPPED, event and byte count), not the order the kernel
-## completes in, which is its own business.
+## its own OVERLAPPED and byte count), not the order the kernel completes in,
+## which is its own business. The records belong to a Win32 completion queue:
+## the packets say when each is released.
 
 import std/[os, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, stop, stopwait, win32, win32file, win32io, wincodes]
+import windd/[alignedbuf, endpoint, stop, win32, win32file, win32io, wincodes]
 import ../support/[rawoff, scratch]
 
 const
@@ -38,71 +39,70 @@ proc makePattern(path: string) =
   writeFile(path, s)
 
 type Rig = object
+  q: Win32Completions
   src: Win32File
   ios: seq[Io]
   bufs: seq[AlignedBuf]
 
 proc rig(path: string): Rig =
+  let q = newWin32Completions()
+  doAssert q.isOk
+  result.q = q.get
   result.src = openSourceFile(path, path, stop = noStop()).get
   for i in 0 ..< nRec:
-    result.ios.add result.src.newIo().get
+    result.ios.add result.src.newIo(result.q).get.tagged(int32(i))
     result.bufs.add newAlignedBuf(MiB).get
 
+proc reapAll(r: Rig): seq[Io] =
+  ## Every record still outstanding, in the order the port released them.
+  var batch: array[nRec, Io]
+  while r.q.outstanding > 0:
+    let n = r.q.reap(batch)
+    for k in 0 ..< n: result.add batch[k]
+
 proc drainBy(r: Rig; base: int64): bool =
-  ## Settle every record, whichever completes first, until none is left; each
-  ## must hold its own slice of the pattern. Reuses the records already
-  ## started by the caller.
-  var live: seq[int]
-  for i in 0 ..< nRec: live.add i
-  while live.len > 0:
-    var pick = -1
-    for k, i in live:                       # a record that is already done
-      if r.src.poll(r.ios[i]):
-        pick = k
-        break
-    if pick < 0:
-      var wakes: seq[Waitable]
-      for i in live: wakes.add r.ios[i].wake
-      pick = waitAny(wakes, 10_000)
-      if pick < 0: return false
-      if not r.src.poll(r.ios[live[pick]]): return false
-    let i = live[pick]
+  ## Settle every record, in the order the port releases them; each must hold
+  ## its own slice of the pattern. Reuses the records already started by the
+  ## caller (a record that settled at issue is finished too).
+  for io in r.reapAll():
+    doAssert io.state == ioCompleted
+  for i in 0 ..< nRec:
     let got = r.src.finish(r.ios[i])
     if got.isErr or got.get != MiB: return false
     if not r.bufs[i].matches(base + int64(i) * MiB, MiB): return false
-    live.delete pick
   true
 
 suite "N overlapped records on one handle":
   let path = scratchFile("pattern16.bin")
   makePattern(path)
 
-  test "eight records, distinct wakes, finished in reverse order":
+  test "eight records, each its own table entry, finished in reverse order":
     let r = rig(path)
     check not r.src.facts.buffered
-    for i in 0 ..< nRec:
-      check pointer(r.ios[i].wake) != nil
-      for j in 0 ..< i:
-        check pointer(r.ios[i].wake) != pointer(r.ios[j].wake)
+    check r.q.tableSize == nRec
     for i in 0 ..< nRec:
       discard r.src.rawStart(r.ios[i], ioRead, (int64(i) * MiB), MiB, r.bufs[i].data)
+    discard r.reapAll()
     for i in countdown(nRec - 1, 0):
       let got = r.src.finish(r.ios[i])
       check got.isOk
       if got.isOk:
         check got.get == MiB
         check r.bufs[i].matches(int64(i) * MiB, MiB)
+    r.q.close()
 
   test "finish is idempotent once settled":
     let r = rig(path)
     discard r.src.rawStart(r.ios[0], ioRead, 0, MiB, r.bufs[0].data)
+    discard r.reapAll()
     let a = r.src.finish(r.ios[0])
     let b = r.src.finish(r.ios[0])
     check a.isOk and b.isOk
     check a.get == MiB and b.get == MiB
     check r.ios[0].state == ioSettled
+    r.q.close()
 
-  test "records are reused through waitAny, poll and finish":
+  test "records are reused through reap and finish":
     let r = rig(path)
     for i in 0 ..< nRec:
       discard r.src.rawStart(r.ios[i], ioRead, (int64(i) * MiB), MiB, r.bufs[i].data)
@@ -110,28 +110,33 @@ suite "N overlapped records on one handle":
     for i in 0 ..< nRec:                   # the same records, re-armed
       discard r.src.rawStart(r.ios[i], ioRead, (int64(nRec + i) * MiB), MiB, r.bufs[i].data)
     check r.drainBy(int64(nRec) * MiB)
+    r.q.close()
 
-  test "cancel, finish (ok or cancelled), then reuse":
+  test "cancel, reap, finish (ok or cancelled), then reuse":
     let r = rig(path)
     discard r.src.rawStart(r.ios[0], ioRead, 0, MiB, r.bufs[0].data)
     r.src.cancel(r.ios[0])
+    discard r.reapAll()
     let c = r.src.finish(r.ios[0])
     check c.isOk or c.error.cause.code == cancelled
     discard r.src.rawStart(r.ios[0], ioRead, (3 * int64(MiB)), MiB, r.bufs[0].data)
+    discard r.reapAll()
     let again = r.src.finish(r.ios[0])
     check again.isOk
     if again.isOk:
       check again.get == MiB
       check r.bufs[0].matches(3 * int64(MiB), MiB)
+    r.q.close()
 
   test "a read at the end settles inside start: stDone, ok(0)":
     let r = rig(path)
     let st = r.src.rawStart(r.ios[0], ioRead, (int64(fileMiB) * MiB), MiB, r.bufs[0].data)
     check st == stDone
-    check r.src.poll(r.ios[0])
+    check r.ios[0].state == ioSettled
     let got = r.src.finish(r.ios[0])
     check got.isOk
     if got.isOk: check got.get == 0
+    r.q.close()
 
 # The scratch directory does not outlive the run.
 removeTree(getTempDir() / "windd-r1h2")
@@ -249,7 +254,7 @@ suite "records of the Win32 completion queue":
     let got = q.reapOne()
     check got.len == 1 and got[0] == io
     check q.outstanding == 0
-    check io.state == ioCompleted
+    doAssert io.state == ioCompleted
     check e.finish(io).get == 512
     q.wake()
     check q.reapOne().len == 0                 # no second packet for the same transfer
@@ -343,7 +348,7 @@ suite "records of the Win32 completion queue":
     check q.tombstones == 1
     check q.tableSize == 1                                   # re-enrolled under the fresh OVERLAPPED
     check (addr Win32Io(io).box.ov) != old
-    check pointer(Win32Io(io).box.ov.hEvent) == pointer(borrow(Win32Io(io).ev))    # the same event
+    check pointer(Win32Io(io).box.ov.hEvent) == nil          # a data record has no event
     check q.outstanding == 0
     check win32port.post(q.portHandle, keyKernel, old).isOk   # the packet arrives late
     q.wake()
@@ -370,7 +375,7 @@ suite "records of the Win32 completion queue":
     expect AssertionDefect:
       q.drain()
     check q.outstanding == 0
-    check io.state == ioCompleted
+    doAssert io.state == ioCompleted
 
   test "drain reaps every pending read":
     let q = newQ()

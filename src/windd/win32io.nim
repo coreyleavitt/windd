@@ -1,14 +1,13 @@
 ## Positional I/O on an overlapped Win32 handle, shared by the file and device
 ## endpoints.
 ##
-## Every data handle is opened FILE_FLAG_OVERLAPPED. Each transfer record owns
-## a manual-reset event, set in its OVERLAPPED's hEvent: the event outlives the
-## transfer so the record can be re-armed, it is manual-reset so a multi-wait
-## cannot consume it ahead of GetOverlappedResult, and the record closes it when
-## it goes. `start` re-arms the record and never blocks on the handle; `poll`
-## reads the kernel's status without blocking; `finish` waits for the
-## completion and reads the byte count from GetOverlappedResult; `cancel` is
-## CancelIoEx. The wait is stopwait's, over the records' wakes.
+## Every data handle is opened FILE_FLAG_OVERLAPPED and associated with a
+## session's completion port. A data record has no event: its OVERLAPPED's hEvent
+## is nil, and the port's packet is its completion. `start` re-arms the record
+## and never blocks on the handle; `finish` reads the byte count from
+## GetOverlappedResult without waiting; `cancel` is CancelIoEx. A foreign record
+## (the open's probe, before the handle is attached) carries its own tagged event
+## and is waited on by stopwait.
 ##
 ## A record must not be destroyed while its transfer is pending: the kernel
 ## holds pointers into it and into the caller's buffer until the completion.
@@ -17,8 +16,7 @@
 ## D-port-lifetime, D-records, D-inline-status): its handle is associated with
 ## the queue's port, `start` decides settled-at-issue or pending from the call's
 ## own return, `reap` marks it completed from a dequeued packet, and `finish`
-## reads the result with GetOverlappedResult(bWait=FALSE) and never waits. The
-## record keeps its event until s14, which removes the waiting finish.
+## reads the result with GetOverlappedResult(bWait=FALSE) and never waits.
 
 include "warnings.inc"
 
@@ -35,7 +33,7 @@ type
 
   Win32Io* = ref object of Io
     box: OvBox
-    ev: Owned[EventHandle]   # the record's own manual-reset event; its OVERLAPPED's hEvent aliases it
+    ev: Owned[EventHandle]   # a foreign record's own manual-reset event (its hEvent aliases it); empty for a data record
     mode: CompletionMode     # its handle's mode (a queue's record only)
 
 proc ovp(w: Win32Io): ptr Overlapped {.inline.} = addr w.box.ov
@@ -77,26 +75,22 @@ proc overlapped*(f: var ForeignCall): ptr Overlapped = addr f.ov
 proc event*(f: ForeignCall): EventHandle = borrow(f.ev)
   ## The event, unmasked, for a direct wait.
 
-proc makeWin32Io(role: Role; spelling: string; foreign: bool): Result[Io, WinddError] =
+proc newWin32Io*(): Io =
+  ## A data record: no event, a nil hEvent. `newIo(e, q)` attaches it to its queue.
+  Io(Win32Io(box: OvBox()))
+
+proc newForeignIo*(role: Role; spelling: string): Result[Io, WinddError] =
+  ## A record for a transfer that is not pipeline I/O (the open probe): its
+  ## OVERLAPPED's hEvent is its own event, tagged, so it posts no packet on an
+  ## attached handle. Never enrolled in a queue. The event failing to exist is an
+  ## allocation failure (exit 2), before any I/O.
   var made = adopt(createEventW(nil, 1, 0, nil))
   if made.isErr:
     return Result[Io, WinddError].err(
       inContext(made.error, opAlloc, role, 0, spelling, "creating the transfer event"))
   let w = Win32Io(box: OvBox(), ev: move(made.get))
-  w.box.ov.hEvent = if foreign: tagged(borrow(w.ev)) else: borrow(w.ev)
-  w.setWake(waitable(borrow(w.ev)))
+  w.box.ov.hEvent = tagged(borrow(w.ev))
   Result[Io, WinddError].ok(Io(w))
-
-proc newWin32Io*(role: Role; spelling: string): Result[Io, WinddError] =
-  ## A record with its event. The event failing to exist is an allocation
-  ## failure (exit 2), before any I/O.
-  makeWin32Io(role, spelling, false)
-
-proc newForeignIo*(role: Role; spelling: string): Result[Io, WinddError] =
-  ## A record for a transfer that is not pipeline I/O (the open probe): its
-  ## OVERLAPPED's hEvent is tagged, so it posts no packet on an attached handle.
-  ## Never enrolled in a queue.
-  makeWin32Io(role, spelling, true)
 
 func readsToEnd*(kind: IoKind; code: Win32Code): bool =
   ## ERROR_HANDLE_EOF is a read past the end of the file: a 0-byte success. A
@@ -247,7 +241,6 @@ proc tombstone(q: Win32Completions; w: Win32Io) =
   q.table.del(keyOf(w))
   q.tombs[keyOf(w)] = w.box
   w.box = OvBox()
-  w.box.ov.hEvent = borrow(w.ev)
   q.enroll(w)
 
 # Issue, settle, cancel.
@@ -293,18 +286,15 @@ proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io;
     return (if io.queue != nil: io.pend() else: stPending)
   settleRefused(role, spelling, io, code, w.box.ov.internal)
 
-proc pollWin32Io*(io: Io): bool =
-  ## The kernel marks the status word before it signals the event.
-  io.state != ioPending or Win32Io(io).box.ov.internal != uint(uint32(STATUS_PENDING))
-
 proc finishWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res
   let w = Win32Io(io)
   var n: DWORD
   var code = Win32Code(0)
-  # A queue's record never waits: it is finished only after its reap, or after
-  # an inline completion, so the transfer is over and the call returns at once.
-  if getOverlappedResult(h, ovp(w), addr n, (if io.queue != nil: 0 else: 1)) == 0:
+  # No record waits: it is finished only after its reap, after an inline
+  # completion, or (a foreign record) after the wait that settled it, so the
+  # transfer is over and the call returns at once.
+  if getOverlappedResult(h, ovp(w), addr n, 0) == 0:
     code = lastError()
     doAssert code != errIoIncomplete, "finish on a record whose transfer is still pending"
   if readsToEnd(io.kind, code):
@@ -318,8 +308,8 @@ proc cancelWin32Io*(h: WinFileHandle; io: Io) =
   ## (which then reports ERROR_OPERATION_ABORTED, unless it had already
   ## completed). Total: it never raises. A CancelIoEx failure (ERROR_NOT_FOUND
   ## because the transfer completed first, or anything else) needs no record of
-  ## its own: the transfer is simply not aborted, and `finish` waits for it and
-  ## settles it as it would for any pending record. (A bad handle makes
+  ## its own: the transfer is simply not aborted, and its reap releases it and
+  ## `finish` settles it as it would for any pending record. (A bad handle makes
   ## GetOverlappedResult fail at once, which finish reports.)
   if io.state != ioPending: return
   let w = Win32Io(io)
@@ -372,9 +362,6 @@ proc releaseHandle*(e: OverlappedEndpoint) =
   ## Close the handle now: the owner is replaced by an empty one. The endpoint stays.
   e.fh = Owned[WinFileHandle]()
 
-method newIo*(e: OverlappedEndpoint): Result[Io, WinddError] =
-  newWin32Io(e.role, e.spelling)
-
 proc attachTo(e: OverlappedEndpoint; q: Win32Completions): Result[CompletionMode, WinddError] =
   ## The first call on a handle associates it with `q`'s port and records the mode
   ## that took; the same queue again is that mode; a handle on another queue (or
@@ -395,17 +382,12 @@ method newIo*(e: OverlappedEndpoint; q: Completions): Result[Io, WinddError] =
   let wq = Win32Completions(q)
   let mode = e.attachTo(wq)
   if mode.isErr: return Result[Io, WinddError].err(mode.error)
-  let made = newWin32Io(e.role, e.spelling)
-  if made.isErr: return made
-  let io = made.get
+  let io = newWin32Io()
   Win32Io(io).mode = mode.get
   Result[Io, WinddError].ok(io.attach(q))
 
 method start*(e: OverlappedEndpoint; io: Io; rq: Xfer): Started =
   startWin32Io(borrow(e.fh), e.role, e.spelling, io, rq)
-
-method poll*(e: OverlappedEndpoint; io: Io): bool =
-  pollWin32Io(io)
 
 method finish*(e: OverlappedEndpoint; io: Io): Result[int, WinddError] =
   finishWin32Io(borrow(e.fh), e.role, e.spelling, io)

@@ -285,7 +285,7 @@ body  = "t_engine_slots, t_engine_aligned (the allocation sequence is now the ar
 [[slice]]
 id    = "s14"
 title = "Contract cleanup: Io.wake, setWake, poll, the waiting finish, newIo(e), the record events and stopwait's (Endpoint, Io) adapter leave"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_faultmethods.nim"
 body  = "Nothing reaches them after s13; deleting them is the gate, the compiler holds it. t_manual_wait is deleted, and t_engine_slots' 'no usable wake' case; t_nobuf, t_faultmethods, t_cancel_real, t_overlapped, t_overlapped_handle, t_issue_end, t_stop_wait (its setWake and newIo(e) uses) and golden_vectors move to the contract. awaitOrStop and the (WinFileHandle, ptr Overlapped) adapter stay for probes. Modules: endpoint.nim, win32io.nim, stopwait.nim, faults.nim."
 

@@ -7,7 +7,7 @@
 import std/[options, os, unittest]
 import vendor/results
 import windd/[admit, endpoint, errors, nullendpoint, probe, probetypes, seam, spelling, stop, units, win32file]
-import ../support/[manualendpoint, scratch]
+import ../support/[completions, manualendpoint, scratch]
 
 suite "an endpoint is minted as its own end":
   test "an issuer of the endpoint's own end starts the transfer":
@@ -15,8 +15,10 @@ suite "an endpoint is minted as its own end":
     let buf = cast[ptr UncheckedArray[byte]](addr raw[0])
     let src = newManualEndpoint(512, rSrc, some(4096'i64)).asEnd(rSrc)
     let dst = newManualEndpoint(512, rDst, some(4096'i64)).asEnd(rDst)
-    check src.issueRead(src.endpoint.newIo().get, Pos[rSrc](0), 512, buf) == stPending
-    check dst.issueWrite(dst.endpoint.newIo().get, Pos[rDst](0), 512, buf) == stPending
+    let q = newScriptedCompletions()
+    check src.issueRead(src.endpoint.newIo(q).get, Pos[rSrc](0), 512, buf) == stPending
+    check dst.issueWrite(dst.endpoint.newIo(q).get, Pos[rDst](0), 512, buf) == stPending
+    check q.outstanding == 2
 
   test "the minted end hands back the same endpoint":
     let e = newManualEndpoint(512, rDst, some(4096'i64))

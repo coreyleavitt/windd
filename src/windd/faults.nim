@@ -133,15 +133,6 @@ proc withFaults*(ep: Endpoint): Endpoint =
   result = FaultEndpoint(faults: fs)
   result.decorate(ep)
 
-method newIo*(e: FaultEndpoint): Result[Io, WinddError] =
-  ## A ".hang." source's record is an ordinary transfer record whose event
-  ## (`wake`) no transfer is ever issued against: a read that never completes
-  ## by itself. Only cancel signals the event, and finish then reports the
-  ## abort the way CancelIoEx does.
-  if fHang notin e.faults:
-    return e.inner.newIo()         # a decorator never subclasses Io
-  newWin32Io(e.role, e.spelling)
-
 method newIo*(e: FaultEndpoint; q: Completions): Result[Io, WinddError] =
   ## A ".hang." source's record of a queue is a plain record: `pend` counts its
   ## never-issued read, and only cancel releases it (`post`).
@@ -153,32 +144,25 @@ method start*(e: FaultEndpoint; io: Io; rq: Xfer): Started =
   if fHang in e.faults:
     io.arm(rq)
     faultTrace "hang", "pending"
-    return (if io.queue != nil: io.pend() else: stPending)
+    return io.pend()
   e.inner.start(io, rq)
-
-method poll*(e: FaultEndpoint; io: Io): bool =
-  if fHang in e.faults: return io.state != ioPending
-  e.inner.poll(io)
 
 method cancel*(e: FaultEndpoint; io: Io) =
   if fHang in e.faults:
-    if io.queue != nil:
-      if io.state == ioPending:
-        # Nothing was issued, so the abort is the outcome the cancel releases.
-        # No finish follows on a queue (the backstop completes, never finishes), so
-        # the cancel is what says the drain reached this slot.
-        faultTrace "hang", "cancelled"
-        io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
-                                         e.spelling)))
-        io.queue.post(io)
-    elif io.state == ioPending: discard setEvent(EventHandle(io.wake))
+    if io.state == ioPending:
+      # Nothing was issued, so the abort is the outcome the cancel releases.
+      # No finish follows on a queue (the backstop completes, never finishes), so
+      # the cancel is what says the drain reached this slot.
+      faultTrace "hang", "cancelled"
+      io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
+                                       e.spelling)))
+      io.queue.post(io)
     return
   e.inner.cancel(io)
 
 method finish*(e: FaultEndpoint; io: Io): Result[int, WinddError] =
   if fHang in e.faults:
     if io.state == ioSettled: return io.res
-    if io.queue == nil: discard waitForSingleObject(io.wake, INFINITE)
     # What says the drain reached this slot: nothing else watches a record whose
     # transfer never existed.
     faultTrace "hang", "finished"

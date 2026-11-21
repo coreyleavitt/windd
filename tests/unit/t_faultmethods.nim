@@ -23,10 +23,6 @@ proc newRecorder(spelling: string): Recorder =
                        geo: Geometry(unit: Unit(512), maxTransfer: unlimited),
                        caps: {cRead, cWrite, cResize}))
 
-method newIo(e: Recorder): Result[Io, WinddError] =
-  e.log.add "newIo"
-  Result[Io, WinddError].ok(Io())
-
 method newIo(e: Recorder; q: Completions): Result[Io, WinddError] =
   e.log.add "newIoQ"
   Result[Io, WinddError].ok(Io().attach(q))
@@ -36,10 +32,6 @@ method start(e: Recorder; io: Io; rq: Xfer): Started =
   io.arm(rq)
   io.settle(IoResult.ok(rq.len))
   stDone
-
-method poll(e: Recorder; io: Io): bool =
-  e.log.add "poll"
-  true
 
 method finish(e: Recorder; io: Io): Result[int, WinddError] =
   e.log.add "finish"
@@ -58,17 +50,15 @@ method flush(e: Recorder): Result[void, WinddError] =
 
 proc callEvery(d: Endpoint) =
   ## Every method of the interface, once.
-  discard d.newIo(newScriptedCompletions()).get
-  let io = d.newIo().get
+  let io = d.newIo(newInlineCompletions()).get
   let buf = newAlignedBuf(512).get
   check d.rawStart(io, ioRead, 0, 512, buf.data) == stDone
-  discard d.poll(io)
   discard d.finish(io)
   d.cancel(io)
   check d.setEof(0).isOk
   check d.flush().isOk
 
-const everyMethod = ["newIoQ", "newIo","start", "poll", "finish", "cancel", "setEof", "flush"]
+const everyMethod = ["newIoQ", "start", "finish", "cancel", "setEof", "flush"]
   ## What `callEvery` calls. A base method added to endpoint.nim is added here
   ## with its call; the forwarding default beside the method is review.
 
@@ -108,13 +98,18 @@ suite "a decorator forwards by construction (F81, F98)":
     let inner = newRecorder("m.hang.bin")
     let d = withFaults(inner)
     check d != Endpoint(inner)
-    let io = d.newIo().get
+    let q = newScriptedCompletions()
+    let io = d.newIo(q).get
     let buf = newAlignedBuf(512).get
     check d.rawStart(io, ioRead, 0, 512, buf.data) == stPending
-    check not d.poll(io)
-    d.cancel(io)
+    check io.state == ioPending
+    check q.outstanding == 1
+    d.cancel(io)                     # the abort is the outcome the cancel releases
+    var batch: array[1, Io]
+    check q.reap(batch) == 1
+    check q.outstanding == 0
     check d.finish(io).isErr
-    check d.poll(io)
+    check io.state == ioSettled
     check d.setEof(0).isOk
     check d.flush().isOk
     check inner.log == @["setEof", "flush"]

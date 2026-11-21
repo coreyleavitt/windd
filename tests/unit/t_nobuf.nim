@@ -2,7 +2,7 @@
 
 import std/[os, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, faults, nobuf, stop, win32file]
+import windd/[alignedbuf, endpoint, errors, faults, nobuf, stop, win32file, win32io]
 import ../support/[hookcodes, rawoff, scratch]
 
 suite "fallback rule":
@@ -70,9 +70,14 @@ suite "an injected transfer error settles the record (F61)":
     let d = withFaults(f)
     check d != Endpoint(f)
     let unit = int(f.geo.unit)
-    let io = d.newIo().get
+    let qr = newWin32Completions()
+    require qr.isOk
+    let q = qr.get
+    let io = d.newIo(q).get
     let buf = newAlignedBuf(unit).get
-    check d.rawStart(io, ioRead, (int64(unit)), unit, buf.data) in {stDone, stPending}
+    if d.rawStart(io, ioRead, (int64(unit)), unit, buf.data) == stPending:
+      var batch: array[1, Io]
+      check q.reap(batch) == 1
     let first = d.finish(io)
     check first.isErr
     check first.error.cause.code == errInvalidParameter
@@ -81,6 +86,7 @@ suite "an injected transfer error settles the record (F61)":
     let second = d.finish(io)
     check second.isErr
     check second.error.cause.code == errInvalidParameter
+    q.close()
 
 suite "a decorator shares the endpoint's one facts value (F61, F81)":
   test "the wrapper's facts are the wrapped endpoint's, whatever they hold":

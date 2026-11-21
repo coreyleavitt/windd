@@ -134,15 +134,15 @@ suite "values with whitespace are quoted (amends RFC-0001 Trace)":
 
 suite "the other events":
   test "xfer, flush and fault lines":
-    let x = parseTraceLine(render(todayXfer(65536, prExtend)))
+    let x = parseTraceLine(render(pipelineXfer(65536, 1, 1, 3, prExtend)))
     check x.event == "xfer"
     check x.keys == @["size", "rdepth", "wdepth", "asked", "slots", "exec", "prep"]
     check x.get("size") == "65536"
     check x.get("rdepth") == "1"
     check x.get("wdepth") == "1"
     check x.get("asked") == "none"
-    check x.get("slots") == "1"
-    check x.get("exec") == "step"
+    check x.get("slots") == "3"
+    check x.get("exec") == "pipeline"
     check x.get("prep") == "extend"
     check render(TraceEvent(kind: teFlush, flushRole: rDst)) == "flush role=dst"
     check render(TraceEvent(kind: teFault, fault: "hang", state: "pending")) ==
@@ -152,8 +152,8 @@ suite "the other events":
   test "prep has four words and asked renders a number when the user gave one":
     for (p, w) in [(prExtend, "extend"), (prRewrite, "rewrite"), (prDevice, "device"),
                    (prNull, "null")]:
-      check parseTraceLine(render(todayXfer(1, p))).get("prep") == w
-    var ev = todayXfer(1, prNull)
+      check parseTraceLine(render(pipelineXfer(1, 1, 1, 3, p))).get("prep") == w
+    var ev = pipelineXfer(1, 1, 1, 3, prNull)
     ev.asked = some(4)
     check parseTraceLine(render(ev)).get("asked") == "4"
   test "prep follows the target and the planned final length":

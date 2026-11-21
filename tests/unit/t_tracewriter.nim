@@ -8,12 +8,12 @@ import ../support/trace_parse
 
 suite "tracer":
   test "no path is silent; a path is opened once and appended to":
-    emit(newTracer(""), todayXfer(1, prNull))
+    emit(newTracer(""), pipelineXfer(1, 1, 1, 3, prNull))
     let p = getTempDir() / ("windd_trace_unit_" & $getCurrentProcessId() & ".txt")
     removeFile(p)
     let t = newTracer(p)
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
-    t.emit todayXfer(512, prNull)
+    t.emit pipelineXfer(512, 1, 1, 3, prNull)
     t.close()
     let lines = readFile(p).splitLines
     check lines.len == 3 and lines[2] == ""
@@ -67,7 +67,7 @@ suite "tracer":
     let before = toSeq(walkDir(getCurrentDir())).len
     let t = newTracer("NUL")
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
-    t.emit todayXfer(1, prNull)
+    t.emit pipelineXfer(1, 1, 1, 3, prNull)
     t.close()
     check toSeq(walkDir(getCurrentDir())).len == before
 
@@ -93,7 +93,7 @@ suite "tracer":
     let t = newTracer(p)
     t.emit TraceEvent(kind: teFlush, flushRole: rDst)
     createDir(d)
-    t.emit todayXfer(1, prNull)
+    t.emit pipelineXfer(1, 1, 1, 3, prNull)
     t.close()
     check not fileExists(p)
     removeDir(d)
@@ -116,7 +116,7 @@ proc collect(line: string) {.raises: [], gcsafe.} = sunk.add line
 suite "sink":
   test "emit renders the event for any sink":
     sunk = @[]
-    emit(collect, todayXfer(7, prNull))
+    emit(collect, pipelineXfer(7, 1, 1, 3, prNull))
     check sunk.len == 1
     check parseTraceLine(sunk[0]).event == "xfer"
     check parseTraceLine(sunk[0]).get("size") == "7"
@@ -127,7 +127,7 @@ suite "the tracer's place (RFC-0002 s3b)":
     let p = getTempDir() / ("windd_trace_place_" & $getCurrentProcessId() & ".txt")
     removeFile(p)
     let t = newTracer(p)
-    t.emit todayXfer(1, prNull)
+    t.emit pipelineXfer(1, 1, 1, 3, prNull)
     check t.place.kind == spFile
     check t.place.device.startsWith("\\Device\\")
     check t.place == placeOfPath(getTempDir())

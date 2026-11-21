@@ -1,9 +1,9 @@
 ## An endpoint whose transfers stay pending until the test says otherwise: a
-## test fixture, never linked into the exe. `start` returns stPending with a
-## real manual-reset event as the record's wake; `complete(io, n)` settles the
-## record and signals the event, so a test chooses the completion order and
-## drives stopwait's waitAny and the record's poll / finish against it. `cancel` completes
-## a pending record the way CancelIoEx does, with errOperationAborted.
+## test fixture, never linked into the exe. `start` returns stPending, counted in
+## the record's queue; `complete(io, n)` posts the record to its queue, so a test
+## chooses the completion order (a Scripted queue) and drives reap / finish against
+## it. `cancel` completes a pending record the way CancelIoEx does, with
+## errOperationAborted.
 ##
 ## Two observation seams for executor tests: `onStart` runs at the end of every
 ## start (a test completes, fails or abandons the record there, or raises a
@@ -12,11 +12,10 @@
 ## early faults instead of passing silently.
 
 import std/options
-import windd/[endpoint, win32, win32own, wincodes]
+import windd/[endpoint, wincodes]
 
 type
   ManualIo* = ref object of Io
-    ev: Owned[EventHandle]
     completed: bool
     outcome: Result[int, WinddError]
 
@@ -24,8 +23,7 @@ type
     onStart*: proc (e: ManualEndpoint; io: Io) {.closure, raises: [], gcsafe.}
     cancelFails*: bool      # cancel is refused: the record completes with its data
     cancelCode*: uint32     # the error a cancel settles the record with; 0 is errOperationAborted
-    blindPoll*: bool        # the next poll reports false even if the record has completed; one shot
-    log*: seq[string]       # "start", "poll", "cancel", "finish", in call order
+    log*: seq[string]       # "start", "cancel", "finish", in call order
 
 proc newManualEndpoint*(unit = 512; role = rSrc;
                         length = none(int64);
@@ -43,13 +41,11 @@ proc note(e: ManualEndpoint; what: string; io: Io) =
   e.log.add what
 
 proc signal(io: Io) =
-  ## The record's transfer is over: a legacy record signals its event, a queue's
-  ## record is posted to its queue (the kernel's packet).
-  if io.queue != nil: io.queue.post(io)
-  else: discard setEvent(borrow(ManualIo(io).ev))
+  ## The record's transfer is over: it is posted to its queue (the kernel's packet).
+  io.queue.post(io)
 
 proc complete*(io: Io; n: int) =
-  ## Settle a started record with `n` bytes and signal its event or queue.
+  ## Settle a started record with `n` bytes and post it to its queue.
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "complete: not pending"
   m.completed = true
@@ -57,7 +53,7 @@ proc complete*(io: Io; n: int) =
   signal(io)
 
 proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
-  ## Settle a started record with a Win32 error and signal its event or queue.
+  ## Settle a started record with a Win32 error and post it to its queue.
   let m = ManualIo(io)
   doAssert io.state == ioPending and not m.completed, "completeErr: not pending"
   m.completed = true
@@ -66,39 +62,21 @@ proc completeErr*(e: ManualEndpoint; io: Io; code: uint32) =
   signal(io)
 
 method newIo*(e: ManualEndpoint; q: Completions): Result[Io, WinddError] =
-  ## A queue's record needs no event: its completion is a post.
+  ## A record needs no event: its completion is a post.
   Result[Io, WinddError].ok(Io(ManualIo().attach(q)))
-
-method newIo*(e: ManualEndpoint): Result[Io, WinddError] =
-  var made = adopt(createEventW(nil, 1, 0, nil))
-  if made.isErr:
-    return Result[Io, WinddError].err(WinddError(op: opAlloc, role: e.role,
-                                                 cause: made.error))
-  let m = ManualIo(ev: move(made.get))
-  m.setWake(waitable(borrow(m.ev)))
-  Result[Io, WinddError].ok(Io(m))
 
 method start*(e: ManualEndpoint; io: Io; rq: Xfer): Started =
   let m = ManualIo(io)
   io.arm(rq)
   m.completed = false
-  if io.queue == nil: discard resetEvent(borrow(m.ev))
   e.note("start", io)
-  result = if io.queue != nil: io.pend() else: stPending
+  result = io.pend()
   if e.onStart != nil: e.onStart(e, io)
-
-method poll*(e: ManualEndpoint; io: Io): bool =
-  e.log.add "poll"
-  if e.blindPoll:
-    e.blindPoll = false
-    return false
-  io.state == ioSettled or ManualIo(io).completed
 
 method finish*(e: ManualEndpoint; io: Io): Result[int, WinddError] =
   if io.state == ioSettled: return io.res
   let m = ManualIo(io)
-  if io.queue != nil:
-    doAssert io.state == ioCompleted, "finish on a record the queue has not reaped"
+  doAssert io.state == ioCompleted, "finish on a record the queue has not reaped"
   doAssert m.completed, "finish on a record the test has not completed"
   e.note("finish", io)
   io.settle(m.outcome)

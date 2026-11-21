@@ -1,19 +1,20 @@
 ## The one interface every endpoint implements.
 ##
 ## Transfers are split-phase so an executor can keep several in flight on one
-## handle. An endpoint makes a transfer record once (`newIo`), and the executor
-## re-arms it for every transfer: `start` issues (and never blocks on an
-## overlapped handle), `poll` asks without blocking, `finish` waits and settles,
-## `cancel` asks the kernel to abandon it. A cancelled record still needs its
-## `finish`, which is the point at which the kernel has let go of the buffer.
+## handle. An endpoint makes a transfer record of a queue once (`newIo(e, q)`),
+## and the executor re-arms it for every transfer: `start` issues (and never
+## blocks on an overlapped handle), the queue's `reap` releases it when it
+## completes, `finish` settles it (never waiting), `cancel` asks the kernel to
+## abandon it. A cancelled record still needs its reap and its `finish`, which
+## is the point at which the kernel has let go of the buffer.
 ##
 ## Rules of the interface:
-##  - `wake` is consulted only when `start` returned stPending. A transfer that
-##    settled inside `start` (Mem, Null, an error at issue, end of file) returns
-##    stDone, and its `wake` is not meaningful.
+##  - A transfer that settled inside `start` (Mem, Null, an error at issue, end
+##    of file) returns stDone; one that pended returns stPending, through `pend`,
+##    and its queue releases it.
 ##  - `finish` is idempotent once the record is settled: it returns the same
 ##    result until the record is started again.
-##  - A decorator never subclasses Io. It returns `inner.newIo()` and keeps any
+##  - A decorator never subclasses Io. It returns `inner.newIo(q)` and keeps any
 ##    per-record state of its own beside it (faults.nim), so the record's
 ##    kernel-visible fields stay in one place.
 ##  - Every base method is `raises: []` and `gcsafe`: no override raises, so
@@ -25,14 +26,14 @@ import vendor/results
 import errors, identity, ioresult, openinfo, win32types
 
 {.push raises: [].}
-export results, errors, identity, ioresult, openinfo, win32types.Waitable
+export results, errors, identity, ioresult, openinfo
 
 type
   IoKind* = enum ioRead, ioWrite
 
   Started* = enum
-    stDone      ## settled inside start: poll is true, finish returns at once
-    stPending   ## issued; `wake` signals when it completes
+    stDone      ## settled inside start: finish returns at once
+    stPending   ## issued; the record's queue releases it when it completes
 
   IoState* = enum
     ioIdle      ## made by newIo, never started
@@ -55,23 +56,21 @@ type
   Completions* = ref object of RootObj
     ## The port (Windows) or a fake (tests): where pended records complete.
     ## `outstanding` is base state that only `pend` and `reap` move. A record made
-    ## by `newIo(e, q)` never waits in `finish`; one made by `newIo(e)` keeps the
-    ## waiting finish until s14 (RFC-0003 D-io-states).
+    ## by `newIo(e, q)` belongs to it, and no `finish` waits (RFC-0003 D-io-states).
     outstanding: int
 
   Io* = ref object of RootObj
     ## One transfer record, re-armed by every start. The caller owns `buf` and
     ## must keep the record, its buffer and its endpoint alive until finish.
-    ## The fields are read through the accessors below; only `arm`, `settle`
-    ## and `setWake` write them, so no endpoint can leave a record half-armed.
+    ## The fields are read through the accessors below; only `arm` and `settle`
+    ## write them, so no endpoint can leave a record half-armed.
     off: int64
     len: int
     buf: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
     kind: IoKind
     state: IoState
-    q: Completions                  # nil for a legacy newIo(e) record
+    q: Completions                  # nil only for a foreign record (the open's probe)
     tag: int32                      # the shell's id, opaque here
-    wake: Waitable                 # set by newIo; consulted only after stPending
     res: Result[int, WinddError]    # valid once state == ioSettled
 
   Endpoint* = ref object of RootObj
@@ -125,7 +124,6 @@ proc len*(io: Io): int = io.len
 proc buf*(io: Io): ptr UncheckedArray[byte] = io.buf
 proc kind*(io: Io): IoKind = io.kind
 proc state*(io: Io): IoState = io.state
-proc wake*(io: Io): Waitable = io.wake
 proc res*(io: Io): Result[int, WinddError] = io.res
 
 proc queue*(io: Io): Completions = io.q
@@ -137,10 +135,6 @@ proc tagged*(io: Io; tag: int32): Io {.discardable.} =
   io
 
 func outstanding*(q: Completions): int = q.outstanding
-
-proc setWake*(io: Io; wake: Waitable) =
-  ## What a `newIo` calls once for the event its transfers signal.
-  io.wake = wake
 
 proc arm*(io: Io; rq: Xfer) {.raises: [], gcsafe.} =
   ## What every start does first: the record describes the new transfer and is
@@ -212,14 +206,10 @@ proc drain*(q: Completions) {.raises: [], gcsafe.} =
   while q.outstanding > 0:
     discard q.reap(batch)
 
-method newIo*(e: Endpoint): Result[Io, WinddError] {.base, raises: [], gcsafe.} =
-  ## One reusable transfer record. Failing to make one (an event could not be
-  ## created) is an allocation failure, reported before any I/O.
-  if e.inner != nil: return e.inner.newIo()
-  Result[Io, WinddError].ok(Io())
-
 method newIo*(e: Endpoint; q: Completions): Result[Io, WinddError] {.base, raises: [], gcsafe.} =
-  ## A record of `q`: its `finish` never waits. A decorator returns its inner's
+  ## One reusable transfer record of `q`: its `finish` never waits. Failing to
+  ## make one (attaching to the port) is an open-class failure, reported before
+  ## any I/O. A decorator returns its inner's
   ## (RFC-0001's rule), so Mem and Null, which never pend, need no override.
   if e.inner != nil: return e.inner.newIo(q)
   Result[Io, WinddError].ok(Io().attach(q))
@@ -231,12 +221,6 @@ method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base, raises: [], gcsafe
                                     role: e.role, at: rq.off,
                                     cause: ownCause("transfers: " & notImplemented))))
   stDone
-
-method poll*(e: Endpoint; io: Io): bool {.base, raises: [], gcsafe.} =
-  ## Has the transfer completed? Never blocks; true for a record that is
-  ## settled or was never started.
-  if e.inner != nil: return e.inner.poll(io)
-  true
 
 method finish*(e: Endpoint; io: Io): Result[int, WinddError] {.base, raises: [], gcsafe.} =
   if e.inner != nil: return e.inner.finish(io)

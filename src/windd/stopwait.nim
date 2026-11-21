@@ -1,6 +1,6 @@
 ## The one stop-aware wait, for every caller that holds one in-flight operation
-## and a stop signal: the engine's reads, the device queries, the open's read
-## probe and the Nt queries. An operation is whatever its adapter says it is;
+## and a stop signal and no queue: the device queries, the open's read probe and
+## the Nt queries. An operation is whatever its adapter says it is;
 ## each adapter supplies four ops, resolved by mixin and monomorphised, so the
 ## wait costs no closure and no allocation:
 ##
@@ -9,8 +9,8 @@
 ##   cancel(p)            ask the kernel to abandon it
 ##   settle(p): Settled   wait for it, however long that takes, and classify it
 ##
-## Each adapter lives where its record does: (Endpoint, Io) here, (WinFileHandle, ptr
-## Overlapped) in win32io, the file object in win32handle.
+## Each adapter lives where its record does: (WinFileHandle, ptr Overlapped) in
+## win32io, the file object in win32handle.
 ##
 ## The guarantees, each with its vector:
 ##  1. It never waits on an operation that already polls complete: a finished
@@ -34,7 +34,7 @@
 
 include "warnings.inc"
 
-import endpoint, stop, win32
+import stop, win32
 
 when defined(winddUnitHooks):
   import std/atomics
@@ -148,17 +148,3 @@ template settling*(p: untyped; cancels: bool; issue, wait: untyped) =
   finally:
     if inFlight: leaveSettled(p, cancels)
 
-# The endpoint adapter, for the engine's records. `settle` knows only the code;
-# whether a stop asked for that cancel is the wait's to say.
-
-proc pending*(p: (Endpoint, Io)): bool = not p[0].poll(p[1])
-
-proc wake*(p: (Endpoint, Io)): Waitable = p[1].wake
-
-proc cancel*(p: (Endpoint, Io)) = p[0].cancel(p[1])
-
-proc settle*(p: (Endpoint, Io)): Settled =
-  let r = p[0].finish(p[1])
-  if r.isOk: sdOk
-  elif aborted(r.error.cause): sdCancelled
-  else: sdFailed

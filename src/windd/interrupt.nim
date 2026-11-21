@@ -40,6 +40,7 @@ import counter, errors, stop, win32, win32error, win32own
 
 type Interrupt = object
   flag: Atomic[bool]
+  kind: Atomic[StopKind]   # stored before the flag; a close escalates an interrupt
   handling: Atomic[bool]   # a press is being handled; the next one is the override
   rounds: Atomic[int]      # passes the handler has made through {check region, cancel}
   stopEvent: Owned[EventHandle]    # manual-reset, set by the handler beside the flag
@@ -71,7 +72,8 @@ proc stopSignal*(): StopSignal =
   ## once `initInterrupt` has run (`installInterrupt` does). Before it, the
   ## signal could never wake a wait, which is a caller's bug, not a value.
   doAssert held(state.stopEvent), "stopSignal: initInterrupt has not made the stop event"
-  initStop(addr state.flag, waitable(borrow(state.stopEvent)), addr state.region)
+  initStop(addr state.flag, waitable(borrow(state.stopEvent)), addr state.region,
+           addr state.kind)
 
 when defined(winddUnitHooks):
   proc cancelRounds*(): int =
@@ -92,8 +94,15 @@ proc handleCtrl*(ctrlType: DWORD): bool =
     of CTRL_C_EVENT, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT:
       # The override: a press while an earlier one is still being handled is
       # the operator insisting. Not handled here, so the default handler runs
-      # and ends the process.
-      if state.handling.exchange(true): return false
+      # and ends the process. The exception is a console close arriving during
+      # a Ctrl+C (D-stop-kind): that is the system closing the window, not an
+      # operator insisting, so it escalates the stop to a close and waits like
+      # one (a second close, or a Ctrl+C after a close, is still the override).
+      let kind = if ctrlType == CTRL_CLOSE_EVENT: skClose else: skInterrupt
+      if state.handling.exchange(true):
+        if kind != skClose or state.kind.load() == skClose: return false
+      # The kind first, then the flag: whoever sees the flag sees the kind.
+      escalate(state.kind, kind)
       state.flag.store(true)
       if held(state.stopEvent): discard setEvent(borrow(state.stopEvent))
       # A blocked synchronous call (an open, probe, flush or set-end) does not
@@ -115,6 +124,9 @@ proc handleCtrl*(ctrlType: DWORD): bool =
         locked(state.region):
           if state.region.mayCancel and held(state.mainThread):
             discard cancelSynchronousIo(borrow(state.mainThread))
+          # A wait the event cannot end (a completion port's reap) is woken here,
+          # every round: the waker posts at most one packet until it is reaped.
+          wake(state.region)
         # One handler thread at a time bumps this (`handling` gates a second
         # press out above), so fetchAdd's vcc fault never bit here; counter.nim
         # is used all the same, so no counter in src depends on it.
@@ -148,6 +160,7 @@ proc initInterrupt*(target: ThreadHandle): Result[void, Cause] {.discardable.} =
   ## the first that could not be made: without both events the stop cannot wake
   ## a wait, which is a failure to install.
   state.flag.store(false)
+  state.kind.store(skNone)
   state.handling.store(false)
   state.rounds.store(0)
   result = Result[void, Cause].ok()

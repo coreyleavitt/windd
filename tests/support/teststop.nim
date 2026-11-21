@@ -16,6 +16,7 @@ const fsctlRequestOplock* = Ioctl[array[12, byte], ReplyBytes](FSCTL_REQUEST_OPL
 type
   TestStop* = ref object
     flag: Atomic[bool]      # a ref: the signal holds this field's address
+    kind: Atomic[StopKind]  # likewise
     ev: Owned[EventHandle]
     region: Region          # likewise
     sig*: StopSignal
@@ -24,14 +25,26 @@ proc newTestStop*(withWake = true): TestStop =
   ## `withWake = false` is a signal whose flag is polled but which wakes no wait.
   result = TestStop()
   result.flag.store(false)
+  result.kind.store(skNone)
   initRegion(result.region)
   if withWake:
     var made = adopt(createEventW(nil, 1, 0, nil))
     result.ev = move(made.get)
-    result.sig = initStop(addr result.flag, waitable(borrow(result.ev)), addr result.region)
+    result.sig = initStop(addr result.flag, waitable(borrow(result.ev)), addr result.region,
+                          addr result.kind)
   else:
-    result.sig = initStop(addr result.flag, region = addr result.region)
+    result.sig = initStop(addr result.flag, region = addr result.region,
+                          kind = addr result.kind)
 
-proc trigger*(t: TestStop) =
+proc trigger*(t: TestStop; kind = skInterrupt) =
+  ## The handler's order: the kind, the flag, the event, then the waker under
+  ## the region's lock.
+  escalate(t.kind, kind)
   t.flag.store(true)
   if held(t.ev): discard setEvent(borrow(t.ev))
+  locked(t.region): wake(t.region)
+
+proc staleWake*(t: TestStop) =
+  ## A wake with no stop behind it: what a packet left over from an earlier copy
+  ## is, when the next reap finds it.
+  locked(t.region): wake(t.region)

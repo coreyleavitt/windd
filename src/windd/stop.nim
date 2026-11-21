@@ -19,12 +19,18 @@ include "warnings.inc"
 
 import std/atomics
 import vendor/results
-import errors, ioresult, win32
+import errors, ioresult, stopkind, win32
+export stopkind
 export ioresult.aborted
 
 {.push raises: [].}
 
 type
+  Waker* = proc(env: int) {.nimcall, raises: [], gcsafe.}
+    ## Ends a wait the stop's event cannot reach (a completion port's reap). Run
+    ## by the handler inside the region's lock, so it takes no lock and blocks
+    ## on nothing.
+
   Region* {.byref.} = object
     ## What the handler reads to decide whether it may cancel. By reference: the
     ## lock has one address, and a copy would read the fields outside it.
@@ -32,11 +38,15 @@ type
                      # main thread to change either field below
     inside: bool     # the main thread is inside the cancellable region
     shields: int     # shielded scopes the main thread is inside
+    waker: Waker     # nil, or what `wake` calls: the one queue's way to end a wait
+    wakerEnv: int    # its argument: a raw handle's value, never a ref (the handler
+                     # runs on a thread the system made, with no ORC refcount)
 
   StopSignal* = object
     flag: ptr Atomic[bool]   # nil: no stop can ever be requested
     wake: Waitable           # a manual-reset event set after the flag, or nil
     region: ptr Region       # nil: no handler cancels anything for this signal
+    kindOf: ptr Atomic[StopKind]   # nil: the only stop is an interrupt
 
   Stopped* = object
     ## A stop is not an error: it carries nothing, because the code that asked
@@ -77,14 +87,30 @@ proc noStop*(): StopSignal = StopSignal()
   ## No interrupt: `stopped` is always false and nothing wakes a wait.
 
 proc initStop*(flag: ptr Atomic[bool]; wake: Waitable = Waitable(nil);
-               region: ptr Region = nil): StopSignal =
-  ## The flag and the region must outlive the signal. The wake, when given, is
-  ## set only after the flag is, so a wait that ends on it finds `stopped` true.
+               region: ptr Region = nil;
+               kind: ptr Atomic[StopKind] = nil): StopSignal =
+  ## The flag, the region and the kind must outlive the signal. The wake, when
+  ## given, is set only after the flag is, so a wait that ends on it finds
+  ## `stopped` true. The kind is stored before the flag (`escalate`).
   doAssert flag != nil, "initStop: a stop signal needs its flag"
-  StopSignal(flag: flag, wake: wake, region: region)
+  StopSignal(flag: flag, wake: wake, region: region, kindOf: kind)
 
 proc stopped*(s: StopSignal): bool =
   s.flag != nil and s.flag[].load()
+
+proc escalate*(cell: var Atomic[StopKind]; k: StopKind) =
+  ## For whoever sets the flag: raise the stored kind to `k`, never lower it, and
+  ## do it before `flag.store(true)` so a reader that sees the flag sees a kind.
+  var cur = cell.load()
+  while cur < k:
+    if cell.compareExchange(cur, k): break
+
+proc kind*(s: StopSignal): StopKind =
+  ## What stopped: skNone while `stopped` is false (a quiet signal never has a
+  ## stop), else the stored kind (skInterrupt when the signal keeps none).
+  if not s.stopped: skNone
+  elif s.kindOf == nil: skInterrupt
+  else: max(s.kindOf[].load(), skInterrupt)
 
 proc waitable*(s: StopSignal): Waitable = s.wake
   ## What a multi-wait adds to wake on a stop; nil when nothing can wake it.
@@ -109,6 +135,8 @@ proc initRegion*(r: var Region) =
   initializeSRWLock(addr r.lock)
   r.inside = false
   r.shields = 0
+  r.waker = nil
+  r.wakerEnv = 0
 
 template locked*(r: var Region; body: untyped) =
   ## For interrupt.nim: `body` holds the region's lock, so what it reads of the
@@ -116,6 +144,34 @@ template locked*(r: var Region; body: untyped) =
   takeLock(r)
   try: body
   finally: dropLock(r)
+
+proc setWaker*(r: var Region; env: int; fn: Waker) =
+  ## Register the queue's waker; the slot is empty (one queue per session).
+  doAssert fn != nil, "setWaker: no proc"
+  locked(r):
+    doAssert r.waker == nil, "setWaker: the region already has a waker"
+    r.waker = fn
+    r.wakerEnv = env
+
+proc clearWaker*(r: var Region) =
+  ## Under the lock, so it returns only after a `wake` that was running has
+  ## finished: call it before what `env` names is closed.
+  locked(r):
+    r.waker = nil
+    r.wakerEnv = 0
+
+proc wake*(r: var Region) =
+  ## For whoever sets the flag, inside `locked`: call the waker, if one is set.
+  if r.waker != nil: r.waker(r.wakerEnv)
+
+proc setWaker*(s: StopSignal; env: int; fn: Waker) =
+  ## The signal's region takes the waker. `noStop()` has none: a caller with a
+  ## real queue holds a real signal.
+  doAssert s.region != nil, "setWaker: this signal has no region"
+  setWaker(s.region[], env, fn)
+
+proc clearWaker*(s: StopSignal) =
+  if s.region != nil: clearWaker(s.region[])
 
 proc mayCancel*(r: Region): bool =
   ## For interrupt.nim, inside `locked`: the main thread is in the region and

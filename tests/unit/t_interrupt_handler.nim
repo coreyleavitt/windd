@@ -329,3 +329,118 @@ suite "the handler's wait for the main thread (L4, F45)":
     joinThread(p.thread)
     discard closeHandle(p.done)
     check p.result.load() == 1
+
+# RFC-0003 s10 (D-stop-kind, D-waker): the stop's kind and the one waker.
+
+var wakes: Atomic[int]
+
+proc countWake(env: int) {.nimcall, raises: [], gcsafe.} =
+  discard wakes.fetchAdd(env)
+
+type Spy = object
+  seen: Atomic[int]       # the kind a thread read the moment it saw the flag, +1; 0 not yet
+  thread: Thread[ptr Spy]
+
+proc spyMain(s: ptr Spy) {.thread.} =
+  let sig = stopSignal()
+  while not sig.stopped: discard
+  s.seen.store(int(sig.kind) + 1)
+
+suite "the stop's kind and waker (RFC-0003 D-stop-kind, D-waker)":
+  test "a press stores its kind, and the kind is there when the flag is seen":
+    for kind in [CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_BREAK_EVENT]:
+      for round in 1 .. 50:
+        initInterrupt(ownThreadHandle())
+        check stopSignal().kind == skNone
+        var spy: Spy
+        createThread(spy.thread, spyMain, addr spy)
+        var p: Press
+        pressAsync(addr p, kind)
+        joinThread(spy.thread)
+        let want = if kind == CTRL_CLOSE_EVENT: skClose else: skInterrupt
+        check spy.seen.load() == int(want) + 1
+        check stopSignal().kind == want
+        release(addr p)
+
+  test "each round of a held press calls the waker once, inside the cancel loop":
+    initInterrupt(ownThreadHandle())
+    wakes.store(0)
+    setWaker(stopSignal(), 1, countWake)
+    var p: Press
+    pressAsync(addr p, CTRL_C_EVENT)
+    let t0 = getTickCount64()
+    while cancelRounds() < 4 and getTickCount64() - t0 < uint64(boundMs): sleep(5)
+    let rounds = cancelRounds()
+    check rounds >= 4
+    # The waker runs before the round is counted, so it is at most one ahead.
+    check wakes.load() >= rounds
+    check wakes.load() <= rounds + 1
+    release(addr p)
+    clearWaker(stopSignal())
+
+  test "a signal with no waker, or a cleared one, wakes nothing":
+    initInterrupt(ownThreadHandle())
+    wakes.store(0)
+    setWaker(stopSignal(), 1, countWake)
+    clearWaker(stopSignal())
+    var p: Press
+    pressAsync(addr p, CTRL_C_EVENT)
+    while cancelRounds() < 2: sleep(5)
+    check wakes.load() == 0
+    release(addr p)
+
+  test "a second waker is refused until the first is cleared":
+    var r: Region
+    initRegion(r)
+    setWaker(r, 1, countWake)
+    expect AssertionDefect:
+      setWaker(r, 2, countWake)
+    clearWaker(r)
+    setWaker(r, 2, countWake)
+    clearWaker(r)
+
+  test "a close during a Ctrl+C escalates the kind and waits closeWaitMs, not terminating":
+    initInterrupt(ownThreadHandle())
+    var first, close: Press
+    pressAsync(addr first, CTRL_C_EVENT)
+    check waitAny([stopSignal().waitable], boundMs) == 0
+    check stopSignal().kind == skInterrupt
+    let t0 = getTickCount64()
+    pressAsync(addr close, CTRL_CLOSE_EVENT)
+    check waitForSingleObject(waitable(close.done), 8000) == WAIT_OBJECT_0
+    let took = getTickCount64() - t0
+    check took >= 4000 and took < 8000            # waited as a close does
+    check close.result.load() == 1                # handled, not terminated
+    check stopSignal().kind == skClose
+    check waitForSingleObject(waitable(first.done), 0) == WAIT_TIMEOUT   # the Ctrl+C is still held
+    interruptDone()
+    joinThread(first.thread)
+    joinThread(close.thread)
+    discard closeHandle(first.done)
+    discard closeHandle(close.done)
+
+  test "a second close, or a Ctrl+C after a close, is still the override":
+    initInterrupt(ownThreadHandle())
+    var first, again, c: Press
+    pressAsync(addr first, CTRL_CLOSE_EVENT)
+    check waitAny([stopSignal().waitable], boundMs) == 0
+    pressAsync(addr again, CTRL_CLOSE_EVENT)
+    check waitForSingleObject(waitable(again.done), boundMs) == WAIT_OBJECT_0
+    check again.result.load() == 0
+    pressAsync(addr c, CTRL_C_EVENT)
+    check waitForSingleObject(waitable(c.done), boundMs) == WAIT_OBJECT_0
+    check c.result.load() == 0
+    interruptDone()
+    joinThread(first.thread)
+    joinThread(again.thread)
+    joinThread(c.thread)
+    for pr in [addr first, addr again, addr c]: discard closeHandle(pr.done)
+
+  test "a Ctrl+C after a Ctrl+C never lowers or changes the kind":
+    initInterrupt(ownThreadHandle())
+    var first: Press
+    pressAsync(addr first, CTRL_BREAK_EVENT)
+    check waitAny([stopSignal().waitable], boundMs) == 0
+    check not handleCtrl(CTRL_C_EVENT)
+    check stopSignal().kind == skInterrupt
+    release(addr first)

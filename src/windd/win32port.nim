@@ -13,6 +13,7 @@
 
 include "warnings.inc"
 
+import std/atomics
 import vendor/results
 import errors, win32, win32error, win32own, wincodes
 
@@ -70,3 +71,37 @@ proc post*(port: PortHandle; key: uint; ov: ptr Overlapped): Result[void, Cause]
   if postQueuedCompletionStatus(port, 0, key, ov) == 0:
     return Result[void, Cause].err(lastCause())
   Result[void, Cause].ok()
+
+# The wake (RFC-0003 D-waker). The stop's handler runs on a thread the system
+# made, so what it is handed is no ref: `env` is the address of a cell allocated
+# outside the heap the collector counts, freed only after the region's waker is
+# cleared (clearWaker takes the lock the handler holds while it calls).
+
+const keyWake* = 3'u
+  ## A wake: lpOverlapped is nil, and no record is behind it.
+
+type WakeCell* = object
+  port: PortHandle         # borrowed: the port outlives the cell's registration
+  posted: Atomic[bool]     # a wake packet is queued and not yet reaped
+
+proc newWakeCell*(port: PortHandle): ptr WakeCell =
+  result = cast[ptr WakeCell](allocShared0(sizeof(WakeCell)))
+  result.port = port
+
+proc freeWakeCell*(c: ptr WakeCell) =
+  if c != nil: deallocShared(c)
+
+proc wakeEnv*(c: ptr WakeCell): int = cast[int](c)
+
+proc wakeReaped*(c: ptr WakeCell) =
+  ## `reap` dequeued the wake: the next wake posts again.
+  c.posted.store(false)
+
+proc wakePost*(env: int) {.nimcall, raises: [], gcsafe.} =
+  ## The Waker for a port. At most one wake packet is queued: the handler's
+  ## 50 ms re-posts find the flag set until `reap` clears it. A failed post
+  ## clears the flag, so the next round retries.
+  let c = cast[ptr WakeCell](env)
+  if not c.posted.exchange(true):
+    if postQueuedCompletionStatus(c.port, 0, keyWake, nil) == 0:
+      c.posted.store(false)

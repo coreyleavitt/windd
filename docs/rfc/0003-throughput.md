@@ -257,7 +257,7 @@ body  = "Mechanical but wide, so its own slice. OverlappedEndpoint.fh goes priva
 [[slice]]
 id    = "s10"
 title = "Stop kind and waker: StopKind in a pure leaf, one waker slot in Region, a close escalating an interrupt"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_interrupt_handler.nim"
 body  = "Per D-stop-kind and D-waker; needs s7's wake key. Gate: t_interrupt_handler (each round of a held press wakes once until reaped; the kind is stored before the flag; a close during a Ctrl+C escalates and waits closeWaitMs instead of terminating) and t_port (a thread blocked in reap on a real port wakes on TestStop.trigger; a wake under shielded(stop, quiet) and a stale wake are discarded). On the host, the CancelIoEx latency of an in-flight 16 MiB write on the stick is measured and recorded in Measurements. Modules: stopkind.nim (new, pure), stop.nim, interrupt.nim, win32port.nim; tests/support/teststop.nim."
 

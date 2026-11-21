@@ -23,7 +23,7 @@
 include "warnings.inc"
 
 import std/tables
-import endpoint, stopwait, win32, win32error, win32own, win32port, wincodes
+import endpoint, stop, stopwait, win32, win32error, win32own, win32port, wincodes
 
 {.push raises: [].}
 
@@ -119,9 +119,10 @@ proc dwordLen*(len: int): DWORD =
 const
   keyKernel* = 1'u    ## a packet the kernel posted for an associated handle's transfer
   keyPosted* = 2'u    ## a packet `post` made for a record whose result is already set
-  keyWake* = 3'u      ## a wake: lpOverlapped is nil, and no record is behind it
 
   reapBatch = 16
+
+export keyWake
 
 type
   Win32Completions* = ref object of Completions
@@ -135,6 +136,8 @@ type
     want: ModeRequest           # mrAlwaysDequeue forces the fallback mode (tests)
     stray: bool                 # a packet the table never held: a Defect once nothing is outstanding
     closed: bool
+    cell: ptr WakeCell          # the waker's env: the posted flag, outside the ORC heap
+    armed: bool                 # a region holds the waker: clear it before close
 
 proc newWin32Completions*(): Result[Win32Completions, WinddError] =
   ## The session's port. Failing to create one is an open-class failure (exit 2).
@@ -142,7 +145,22 @@ proc newWin32Completions*(): Result[Win32Completions, WinddError] =
   if p.isErr:
     return Result[Win32Completions, WinddError].err(
       inContext(p.error, opAlloc, rSrc, 0, "", "creating the completion port"))
-  Result[Win32Completions, WinddError].ok(Win32Completions(port: move(p.get)))
+  let q = Win32Completions(port: move(p.get))
+  q.cell = newWakeCell(borrow(q.port))
+  Result[Win32Completions, WinddError].ok(q)
+
+proc arm*(q: Win32Completions; stop: StopSignal) =
+  ## The stop's handler wakes this queue's `reap` (D-waker). Once per queue; the
+  ## caller `disarm`s before `close`.
+  doAssert not q.armed and not q.closed, "arm: already armed, or closed"
+  stop.setWaker(wakeEnv(q.cell), wakePost)
+  q.armed = true
+
+proc disarm*(q: Win32Completions; stop: StopSignal) =
+  ## Under the region's lock, so no wake is running when it returns.
+  if q.armed:
+    stop.clearWaker()
+    q.armed = false
 
 proc forceMode*(q: Win32Completions; want: ModeRequest) =
   ## Test seam: the next handle attached to `q` is associated under `want`
@@ -192,6 +210,7 @@ method reap*(q: Win32Completions; into: var openArray[Io]): int =
       case es[i].key
       of keyWake:
         woke = true
+        wakeReaped(q.cell)
       of keyKernel, keyPosted:
         if es[i].key == keyKernel and q.tombs.hasKey(k):
           q.tombs.del(k)
@@ -210,10 +229,13 @@ method reap*(q: Win32Completions; into: var openArray[Io]): int =
 
 method close*(q: Win32Completions) =
   doAssert not q.closed, "closed twice"
+  doAssert not q.armed, "closed while the stop's waker still names it"
   procCall close(Completions(q))
   q.tombs.clear()
   q.table.clear()
   q.port = Owned[PortHandle]()     # closes the port
+  freeWakeCell(q.cell)
+  q.cell = nil
   q.closed = true
 
 proc tombstone(q: Win32Completions; w: Win32Io) =

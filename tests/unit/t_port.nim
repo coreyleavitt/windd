@@ -202,3 +202,113 @@ suite "characterization of inline statuses (D-inline-status)":
       check o.code == errIoPending
       check o.internal == uint(uint32(STATUS_BUFFER_OVERFLOW))
       check o.packets == 1
+
+# RFC-0003 s10 (D-waker): the stop wakes a real port's reap, and a wake is never
+# mistaken for a stop.
+
+import std/atomics
+import windd/[endpoint, stop, win32io]
+import ../support/teststop
+
+proc newQueue(): Win32Completions =
+  let q = newWin32Completions()
+  require q.isOk
+  q.get
+
+type Reaper = object
+  q: pointer
+  done: EventHandle
+  got: Atomic[int]        # the count reap returned, +1; 0 while it blocks
+  thread: Thread[ptr Reaper]
+
+proc reaperMain(r: ptr Reaper) {.thread.} =
+  let q = cast[Win32Completions](r.q)
+  GC_ref(q)               # the scope's release below balances this
+  var into: array[4, Io]
+  r.got.store(q.reap(into) + 1)
+  discard setEvent(r.done)
+
+proc startReaper(q: Win32Completions; r: var Reaper) =
+  r.q = cast[pointer](q)
+  r.done = createEventW(nil, 1, 0, nil)
+  createThread(r.thread, reaperMain, addr r)
+
+proc finish(q: Win32Completions; r: var Reaper; ms = 5000'u32): bool =
+  ## Whether the reaper came out within `ms`. A stuck one is unblocked by hand so
+  ## it can be joined.
+  result = waitForSingleObject(waitable(r.done), ms) == WAIT_OBJECT_0
+  if not result: q.wake()
+  joinThread(r.thread)
+  discard closeHandle(r.done)
+
+suite "the stop's waker on a real port (D-waker)":
+  test "a thread blocked in reap wakes on TestStop.trigger and reap returns 0":
+    let q = newQueue()
+    let ts = newTestStop()
+    q.arm(ts.sig)
+    var r: Reaper
+    startReaper(q, r)
+    sleep(100)
+    check r.got.load() == 0                       # blocked
+    ts.trigger()
+    check finish(q, r)
+    check r.got.load() == 1                       # reap returned 0
+    check ts.sig.stopped
+    q.disarm(ts.sig)
+    q.close()
+
+  test "a wake under shielded(stop, quiet) is discarded: the quiet signal sees no stop":
+    let q = newQueue()
+    let ts = newTestStop()
+    q.arm(ts.sig)
+    ts.sig.shielded(quiet):
+      var r: Reaper
+      startReaper(q, r)
+      sleep(100)
+      ts.trigger()
+      check finish(q, r)
+      check r.got.load() == 1
+      check not quiet.stopped
+      check quiet.kind == skNone
+    q.disarm(ts.sig)
+    q.close()
+
+  test "a stale wake (no stop set) makes reap return 0 and nothing else":
+    let q = newQueue()
+    let ts = newTestStop()
+    q.arm(ts.sig)
+    ts.staleWake()
+    var r: Reaper
+    startReaper(q, r)
+    check finish(q, r)
+    check r.got.load() == 1
+    check not ts.sig.stopped
+    check ts.sig.kind == skNone
+    q.disarm(ts.sig)
+    q.close()
+
+  test "repeated wakes keep one packet queued until it is reaped":
+    var p = newPort()
+    require p.isOk
+    let port = borrow(p.get)
+    let cell = newWakeCell(port)
+    for i in 1 .. 5: wakePost(wakeEnv(cell))
+    var es: array[8, OverlappedEntry]
+    check reap(port, es, 0).get == 1
+    check es[0].key == keyWake
+    check reap(port, es, 0).get == 0              # nothing else was queued
+    for i in 1 .. 3: wakePost(wakeEnv(cell))
+    check reap(port, es, 0).get == 0              # not reaped as a wake yet: still flagged
+    wakeReaped(cell)
+    for i in 1 .. 3: wakePost(wakeEnv(cell))
+    check reap(port, es, 0).get == 1
+    freeWakeCell(cell)
+
+  test "a close while armed is a Defect; disarming first closes cleanly":
+    let q = newQueue()
+    let ts = newTestStop()
+    q.arm(ts.sig)
+    expect AssertionDefect:
+      q.close()
+    q.disarm(ts.sig)
+    q.close()

@@ -95,6 +95,10 @@ proc initStop*(flag: ptr Atomic[bool]; wake: Waitable = Waitable(nil);
   doAssert flag != nil, "initStop: a stop signal needs its flag"
   StopSignal(flag: flag, wake: wake, region: region, kindOf: kind)
 
+proc hasRegion*(s: StopSignal): bool =
+  ## Whether a handler can cancel for this signal: what a real queue's waker needs.
+  s.region != nil
+
 proc stopped*(s: StopSignal): bool =
   s.flag != nil and s.flag[].load()
 

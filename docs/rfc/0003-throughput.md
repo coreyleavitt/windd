@@ -264,7 +264,7 @@ body  = "Per D-stop-kind and D-waker; needs s7's wake key. Gate: t_interrupt_han
 [[slice]]
 id    = "s11"
 title = "The executor shell beside the step loop"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_shell.nim"
 body  = "A new copy entry in engine.nim drives pipeline.nim over a Completions (the arena, records per side, the stop check, one arm per command, the single feed line, the backstop), while the step loop still serves every caller. Gate: t_engine_shell over Inline, Scripted and Deferred fakes and Mem: byte-exact against s4's model at shapes (1,1,3) and (1,1,1); a Defect leaves every record completed; the filled tap fires in source order. Modules: engine.nim."
 

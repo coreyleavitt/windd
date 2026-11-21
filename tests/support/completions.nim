@@ -25,6 +25,7 @@ type
     order: seq[Io]          # the scripted release order, consumed from the front
     ready: seq[Io]          # posted, not yet reaped
     batchMax*: int
+    beforeReap*: proc () {.closure, raises: [], gcsafe.}   # runs once, at the top of the next reap: a press while the shell is blocked
 
   DeferredCompletions* = ref object of FakeCompletions
     held: seq[Io]           # posted; not issued until the next reap
@@ -70,6 +71,10 @@ method post*(q: ScriptedCompletions; io: Io) =
   q.ready.add io
 
 method reap*(q: ScriptedCompletions; into: var openArray[Io]): int =
+  if q.beforeReap != nil:
+    let hook = q.beforeReap
+    q.beforeReap = nil
+    hook()
   while true:
     # Past the script (or with none), posted records come out in post order.
     while result < min(q.batchMax, into.len) and

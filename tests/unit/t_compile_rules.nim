@@ -356,6 +356,7 @@ const
   # and change only the types (the issuers' tags, the conversion that erases one), and
   # compile: the tag alone is what refuses them.
   posEngine = "engine.nim"
+  shellMarker = "# ---- The executor shell (RFC-0003 s11) ---------------------------------------"
   posPlan = "plan.nim"
   posEdits = [("discard srcEnd.issueRead(srcIo, t.srcOff,", "discard srcEnd.issueRead(srcIo, t.dstOff,"),
               ("discard dstEnd.issueMergeRead(dstIo, t.dstOff + r.at,",
@@ -1346,6 +1347,19 @@ proc whySpanTree(name: string; inSpan: bool): tuple[tree: string; assertLine: in
   doAssert result.assertLine > 0
   writeFile(path, lines.join("\n"))
 
+proc engineLines(path: string; erased: bool): seq[string] =
+  ## The engine's lines. A tree whose issuers take swapped tags drops the pipelined
+  ## shell (the part from `shellMarker` on), which nothing else in the tree uses: its
+  ## issue lines join these rows when the step loop goes (RFC-0003 s13).
+  result = readFile(path).splitLines
+  if erased:
+    let at = result.find(shellMarker)
+    doAssert at >= 0, shellMarker
+    result.setLen(at)
+    for l in result.mitems:   # and the imports only the shell uses
+      if l.startsWith("import alignedbuf,"):
+        l = l.replace(", pipeline", "").replace(", win32io", "")
+
 proc posEngineTree(name: string; erased: bool):
     tuple[tree: string; lines: seq[int]] =
   ## A copy of the tree whose engine swaps the spaces at every issuer's call; with
@@ -1359,7 +1373,7 @@ proc posEngineTree(name: string; erased: bool):
       text = text.replace(old, tag)
     writeFile(issuers, text)
   let path = result.tree / "src" / "windd" / posEngine
-  var lines = readFile(path).splitLines
+  var lines = engineLines(path, erased)
   var swaps = 0
   for at in 0 ..< lines.len:
     for (old, swapped) in posEdits:
@@ -1385,7 +1399,7 @@ proc endEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[i
       text = text.replace(old, tag)
     writeFile(issuers, text)
   let path = result.tree / "src" / "windd" / posEngine
-  let source = readFile(path).splitLines
+  let source = engineLines(path, erased)
   var lines: seq[string]
   for l in source:
     var swapped = false

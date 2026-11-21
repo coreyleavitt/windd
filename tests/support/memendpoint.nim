@@ -16,6 +16,7 @@ type
     writeLog*: seq[WriteRecord]       # every write, whole windows included
     onWrite*: proc (e: MemEndpoint; writes: int) {.closure, raises: [], gcsafe.}  # after each completed write
     onRead*: proc (e: MemEndpoint; reads: int) {.closure, raises: [], gcsafe.}    # as each read is issued, before it returns data
+    pends*: bool                      # with a queue, each start pends and is posted to it (the fakes release it); cancel aborts a pending read
     reads: int
 
 proc newMemEndpoint*(data: seq[byte]; unit: int; maxTransfer = unlimited;
@@ -84,10 +85,24 @@ proc transfer(e: MemEndpoint; io: Io): IoResult =
       e.onWrite(e, e.writeLog.len)
 
 method start*(e: MemEndpoint; io: Io; rq: Xfer): Started =
-  ## Settles inside start: no wake, poll true, cancel a no-op (the base's).
+  ## Settles inside start (stDone) unless `pends` is set and the record has a queue:
+  ## then the work is done now and the completion is posted, for the queue to release.
   io.arm(rq)
-  io.settle(transfer(e, io))
-  stDone
+  let r = transfer(e, io)
+  if e.pends and io.queue != nil:
+    io.settle(r)
+    io.arm(rq)                      # the settled result stays; the record is pending until a reap releases it
+    result = io.pend()
+    io.queue.post(io)
+  else:
+    io.settle(r)
+    result = stDone
+
+method cancel*(e: MemEndpoint; io: Io) =
+  ## Only a pended read can be cancelled: it settles aborted, and the queue still releases it.
+  if io.state == ioPending and io.kind == ioRead:
+    io.settle(IoResult.err(WinddError(op: opRead, role: e.role, at: io.off,
+                                      cause: win32Cause(errOperationAborted, "aborted"))))
 
 method setEof*(e: MemEndpoint; n: int64): Result[void, WinddError] =
   e.data.setLen(int(n))

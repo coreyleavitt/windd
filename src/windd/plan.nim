@@ -140,14 +140,25 @@ func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
              srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
              tailMerge: tail, payload: payload)
 
+func first*(p: CopyPlan): Option[Transfer] =
+  ## The plan's first transfer; none for an empty plan.
+  if p.len <= 0: return none(Transfer)
+  some(windowAt(p, floorTo(p.dstOff, p.unit)))
+
+func after*(p: CopyPlan; t: Transfer): Option[Transfer] =
+  ## The transfer that follows `t` in the schedule; none after the last. The
+  ## cursor is stateless: a transfer carries its own position.
+  let wd = t.dstOff + t.len
+  if wd >= ceilTo(p.dstOff + p.len, p.unit): return none(Transfer)
+  some(windowAt(p, wd))
+
 iterator transfers*(p: CopyPlan): Transfer =
-  if p.len > 0:
-    let b = ceilTo(p.dstOff + p.len, p.unit)
-    var wd = floorTo(p.dstOff, p.unit)
-    while wd < b:
-      let t = windowAt(p, wd)
-      yield t
-      wd = wd + t.len
+  ## The schedule, walked by the cursor: one source of truth.
+  var cur = first(p)
+  while cur.isSome:
+    let t = cur.get
+    yield t
+    cur = after(p, t)
 
 func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   ## Whether any transfer reads existing target sectors, and whether any

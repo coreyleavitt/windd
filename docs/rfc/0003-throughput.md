@@ -215,7 +215,7 @@ body  = "OVERLAPPED_ENTRY with an sdkLayout assert; a port handle kind in win32o
 [[slice]]
 id    = "s4"
 title = "The serial reference model and the plan cursor, proven equal to today's engine while it still exists"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_serial_model.nim"
 body  = "plan.nim exports first(p) and after(p, t), the schedule unchanged. tests/support/serialmodel.nim computes, for a plan and a fault script, the outcome and target bytes RFC-0001's step loop produces. The gate is a differential against engine.copy over t_engine_fuzz's generators, so the oracle every later slice trusts is anchored to the code it replaces. Modules: plan.nim, tests/support/serialmodel.nim (tests only, no rules rows)."
 

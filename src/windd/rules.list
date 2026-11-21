@@ -26,7 +26,15 @@ raises | diskpin.nim | - | push | raise | can raise an unlisted exception: ref I
 tags | identity.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 tags | diskpin.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | outcome.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | pipeline.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | shape.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | stopkind.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | ioresult.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | outcome.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | pipeline.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | shape.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | stopkind.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | ioresult.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | summary.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | summary.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | progress.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -109,6 +117,10 @@ effect | errors.nim | - | push | effect | can have side effects
 effect | identity.nim | - | push | effect | can have side effects
 effect | diskpin.nim | - | push | effect | can have side effects
 effect | outcome.nim | - | push | effect | can have side effects
+effect | pipeline.nim | - | push | effect | can have side effects
+effect | shape.nim | - | push | effect | can have side effects
+effect | stopkind.nim | - | push | effect | can have side effects
+effect | ioresult.nim | - | push | effect | can have side effects
 effect | summary.nim | - | push | effect | can have side effects
 effect | progress.nim | - | push | effect | can have side effects
 effect | help.nim | - | push | effect | can have side effects
@@ -145,6 +157,10 @@ poison | errors.nim | winddPure | pure | import | impure import in a pure module
 poison | identity.nim | winddPure | pure | import | impure import in a pure module
 poison | diskpin.nim | winddPure | pure | import | impure import in a pure module
 poison | outcome.nim | winddPure | pure | import | impure import in a pure module
+poison | pipeline.nim | winddPure | pure | import | impure import in a pure module
+poison | shape.nim | winddPure | pure | import | impure import in a pure module
+poison | stopkind.nim | winddPure | pure | import | impure import in a pure module
+poison | ioresult.nim | winddPure | pure | import | impure import in a pure module
 poison | summary.nim | winddPure | pure | import | impure import in a pure module
 poison | progress.nim | winddPure | pure | import | impure import in a pure module
 poison | help.nim | winddPure | pure | import | impure import in a pure module
@@ -222,8 +238,20 @@ strict | diskpin.nim | - | strict:strictCaseObjects | strict | field access outs
 strict | identity.nim | - | strict:strictFuncs | strict | can have side effects
 strict | diskpin.nim | - | strict:strictFuncs | strict | can have side effects
 strict | outcome.nim | - | strict:strictDefs | strict | [Uninit]
+strict | pipeline.nim | - | strict:strictDefs | strict | [Uninit]
+strict | shape.nim | - | strict:strictDefs | strict | [Uninit]
+strict | stopkind.nim | - | strict:strictDefs | strict | [Uninit]
+strict | ioresult.nim | - | strict:strictDefs | strict | [Uninit]
 strict | outcome.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | pipeline.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | shape.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | stopkind.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | ioresult.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | outcome.nim | - | strict:strictFuncs | strict | can have side effects
+strict | pipeline.nim | - | strict:strictFuncs | strict | can have side effects
+strict | shape.nim | - | strict:strictFuncs | strict | can have side effects
+strict | stopkind.nim | - | strict:strictFuncs | strict | can have side effects
+strict | ioresult.nim | - | strict:strictFuncs | strict | can have side effects
 strict | summary.nim | - | strict:strictDefs | strict | [Uninit]
 strict | summary.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | summary.nim | - | strict:strictFuncs | strict | can have side effects

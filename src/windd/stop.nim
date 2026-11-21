@@ -19,7 +19,8 @@ include "warnings.inc"
 
 import std/atomics
 import vendor/results
-import errors, win32
+import errors, ioresult, win32
+export ioresult.aborted
 
 {.push raises: [].}
 
@@ -90,14 +91,6 @@ proc waitable*(s: StopSignal): Waitable = s.wake
 
 proc hasWake*(s: StopSignal): bool = pointer(s.wake) != nil
   ## Whether a wait can be woken by a stop (false for `noStop`, or a flag alone).
-
-proc aborted*(c: Cause): bool =
-  ## What a cancelled call comes back with, by its cause alone: 995, or the
-  ## STATUS_CANCELLED of an Nt query. For a wait that already knows who asked.
-  case c.origin
-  of oOwn: false
-  of oWin32: c.code == errOperationAborted
-  of oNt: c.status == STATUS_CANCELLED
 
 proc aborted*(s: StopSignal; c: Cause): bool =
   ## A call came back cancelled while the stop is set: the stop's own cancel

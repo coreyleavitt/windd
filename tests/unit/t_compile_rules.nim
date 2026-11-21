@@ -121,7 +121,7 @@ const
                "t_disk_pin.nim", "t_spelling.nim", "t_summary_render.nim", "t_units.nim", "t_volume_map.nim", "t_volumeset.nim",
                "t_guards.nim", "t_confirm.nim", "t_lockplan.nim", "t_target_join.nim",
                "t_holderwords.nim", "t_printable.nim", "t_writecheck.nim", "t_place_path.nim",
-               "t_listdisks.nim"]
+               "t_listdisks.nim", "t_pipeline.nim"]
   # A test that is impure on purpose: it imports wide, which the poison must refuse.
   poisonedTest = "t_wide.nim"
 
@@ -1240,6 +1240,29 @@ proc copyTree(name: string): string =
   writeFile(result / "src" / "windd" / (stubModule & ".nim"), "const cfWarnStubValue* = 1\n")
   writeFile(result / "src" / "vendor" / (vendorStub & ".nim"), "const cfWarnVendorValue* = 1\n")
 
+proc exeReached(tree: string): HashSet[string] =
+  ## The src/windd modules the compiler processes when it checks windd.nim in `tree`,
+  ## read from its own [Processing] hints (no parsing of Nim source here). The exe
+  ## build job below proves a strict row only for a module in it: a module windd.nim
+  ## does not import yet cannot reach the compiler through that root, so its mutants
+  ## would be accepted. The unit root proves such a row either way.
+  let run = spawn(nim, @["check", "--errorMax:0", "--nimcache:" & tree / "nimcache"] & buildFlags &
+                  @["--hints:on", "--hint:Processing:on", "--processing:filenames", "--listFullPaths", tree / "src" / "windd.nim"],
+                  merge = true).finishOk(checkTimeoutMs)
+  for line in run.outp.splitLines:
+    let at = line.find(" [Processing]")
+    if at < 0: continue
+    # "Hint: <module>: import: <path> [Processing]": the path follows the last marker.
+    var path = line[0 ..< at]
+    for marker in ["import: ", "include: "]:
+      let m = path.find(marker)
+      if m >= 0: path = path[m + marker.len .. ^1]
+    path = path.replace("\\", "/")
+    if "/src/windd/" in path: result.incl path.extractFilename
+  # A reading that found nothing would skip every module silently: refuse it.
+  doAssert "errors.nim" in result and "engine.nim" in result,
+           "the Processing hints named no windd module; the exe's reach cannot be read: " & run.outp
+
 proc exitClassTree(name: string; arm, row: bool): tuple[tree: string; caseLine, docLine: int] =
   ## A copy of the tree whose ExitClass has one more member, with an `exitCode` arm
   ## for it when `arm`, and an `exitDoc` row when `row`. The lines are where the
@@ -2203,8 +2226,11 @@ suite "the rules hold on the real sources":
   var expected = initOrderedTable[int, tuple[file: string; mutants: seq[Mutant]]]()
   var mustPass = initHashSet[int]()
   var unitRoots: seq[int]
+  var unitRootModules: seq[string]
 
   let pristine = copyTree("pristine")
+  let reached = exeReached(pristine)
+  var skippedExe: seq[string]
   var controls = initHashSet[string]()
   for r in rows:
     let key = r.module & " " & r.defines.join(" ")
@@ -2236,6 +2262,9 @@ suite "the rules hold on the real sources":
     let strictRows = group.filterIt(it.rule in ["warning", "strict"])
     if strictRows.len > 0:
       for root in ["exe", "unit"]:
+        if root == "exe" and module notin reached:
+          skippedExe.add module
+          continue
         let tree = copyTree(root)
         var mutants: seq[Mutant]
         writeFile(tree / "src" / "windd" / module, mutate(source, strictRows, mutants))
@@ -2249,6 +2278,7 @@ suite "the rules hold on the real sources":
           writeFile(tree / "cfUnitRoot.nim", "import windd/" & module.changeFileExt("") & "\n")
           job.args[^1] = tree / "cfUnitRoot.nim"
           unitRoots.add jobs.len
+          unitRootModules.add module
         expected[jobs.len] = (module, mutants)
         jobs.add job
     for r in group:
@@ -2678,6 +2708,11 @@ suite "the rules hold on the real sources":
     jobs.add exeRoot("the shipped mutants compile once errors.nim's pushes are stripped",
                      shippedTree("shippedRemoved", true))
 
+  # Said where it is seen: a module the exe root skipped is proven by the unit root alone
+  # until windd.nim imports it (RFC-0003 s11), and then the exe job covers it by itself.
+  echo "exe strict job skipped (windd.nim does not reach): ",
+       (if skippedExe.len == 0: "none" else: skippedExe.join(", "))
+
   let runs = runAll(jobs)
 
   test "every unmutated module and fact fixture passes, and every mutant passes once its rule is gone":
@@ -2707,11 +2742,17 @@ suite "the rules hold on the real sources":
     check "Error: " in runs[unguardedAt].outp
 
   test "a warning outside src/windd is still a warning (vendor and a test-like root)":
+    if runs[scopeAt].code != 0: echo "scope job output:\n", runs[scopeAt].outp
     check runs[scopeAt].code == 0
     check not runs[scopeAt].timedOut
     for (file, stub) in [("results.nim", vendorStub), ("cfScopeRoot.nim", stubModule)]:
       check runs[scopeAt].outp.splitLines.anyIt(it.contains(file) and it.contains("Warning:") and
                                                 "'" & stub & "'" in it and "[UnusedImport]" in it)
+
+  test "a module the exe root skipped is still proven through a unit root":
+    for m in skippedExe:
+      check m notin reached
+      check unitRootModules.anyIt(it == m)
 
   test "a unit root is checked with the unit flags, and the exe's with the release flags":
     check unitFlags.len > 0

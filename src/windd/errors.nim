@@ -234,6 +234,8 @@ func writeFailureHint*(e: WinddError; deviceTarget, elevated, nothingWritten: bo
   none(string)
 
 const sourceShorterMsg* = "source shorter than planned (changed during the copy?)"
+const targetShorterMsg* = "target shorter than planned (changed during the copy?)"
+const shortWriteMsg* = "short write"
 
 func tidyMessage*(raw: string): string =
   ## System message text as one line without the CRLF FormatMessage appends

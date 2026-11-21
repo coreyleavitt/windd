@@ -138,7 +138,7 @@ body  = "Architecture round 3, 2026-11-18. Supersedes round 2's 'decide from the
 id    = "D-error-key"
 title = "The reported error is the minimum (window, phase) key; bytesIn is the payload of whole joins below it; serial equivalence holds for failures, prefix consistency for stops"
 state = "accepted"
-body  = "Architecture round 3, 2026-11-18. Makes D-error-ending exact against engine.nim's serial order. The error key is (window, phase) with phases ordered head merge, tail merge, source, short read or target shorter, write; the pipeline latches the minimum key seen, and a late failure with a lower key lowers the latch and cancels the windows between. bytesIn is the payload of the windows below the key whose whole join (source read and merge reads) succeeded, so a write failure at j counts j's read and a read failure at f does not count f, exactly as serially. A stop cancels every pending read; the ending is failed only if a key was latched from an operation completed before the stop, otherwise stopped. Equivalence with the serial model is three properties, not one: on a failure, the error, bytesIn and bytesOut are equal, and the target is equal on the confirmed prefix and outside every issued window (fully equal at write depth 1 and on a resizable target after the cut); on a stop, bytesOut is a confirmed prefix, the target equals the source on it, bytesIn >= bytesOut and no write issues after the stop; a console close is its own row (D-stop-kind)."
+body  = "Architecture round 3, 2026-11-18. Makes D-error-ending exact against engine.nim's serial order. The error key is (window, phase) with phases ordered head merge (including its short read, target shorter), tail merge (including its short read), source, short source read, write; the pipeline latches the minimum key seen, and a late failure with a lower key lowers the latch and cancels the windows between. bytesIn is the payload of the windows below the key whose whole join (source read and merge reads) succeeded, so a write failure at j counts j's read and a read failure at f does not count f, exactly as serially. A stop cancels every pending read; the ending is failed only if a key was latched from an operation completed before the stop, otherwise stopped. Equivalence with the serial model is three properties, not one: on a failure, the error, bytesIn and bytesOut are equal, and the target is equal on the confirmed prefix and outside every issued window (fully equal at write depth 1 or on a truncating copy; a notrunc file keeps its beyond-windows below its old length); on a stop, bytesOut is a confirmed prefix, the target equals the source on it, bytesIn >= bytesOut and no write issues after the stop; a console close is its own row (D-stop-kind). The windows written past bytesOut are bounded by slots - 1, not writeDepth - 1, since a slow write holds the confirmed prefix while later writes land; Outcome.beyond reports the exact count (writes issued minus confirmed) and nothing throttles it. At write depth 1 beyond is at most 1 (the failed window), which RFC-0005 relies on. Amended in s5, 2026-11-21: a short merge read keys as that merge read, so the order is head merge (with its short read) < tail merge (with its short read) < source < short source read < write; beyond is bounded by slots - 1 and reported exactly; target equality after a failure holds fully only at write depth 1 or on a truncating copy."
 
 [[decision]]
 id    = "D-stop-kind"
@@ -222,9 +222,9 @@ body  = "plan.nim exports first(p) and after(p, t), the schedule unchanged. test
 [[slice]]
 id    = "s5"
 title = "pipeline.nim: the sans-I/O state machine; Outcome's depth fields; IoResult moves to a pure module"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_pipeline.nim"
-body  = "Per Design: the pipeline, D-error-key, D-stop-kind and D-ring-floor's stages. IoResult, VoidResult and aborted(Cause) move to errors.nim (re-exported by endpoint.nim) so pipeline.nim stays pure. Outcome gains beyond and later. Gate, over enumerated and randomised completion orders, inline and deferred: writes issue in plan order and write k only after the joins 0..k; in flight per side and merge reads within the shape; filled and confirmed in plan order; D-error-key's three properties against s4's model (failures, stops, close); a cancel-requested ABORTED on a read or a close-cancelled write is abandoned and the ending is stopped; liveness (next yields or inFlight > 0); inFlight 0 at the end; a same-file notrunc copy with the target behind the source matches a Mem oracle. Modules: pipeline.nim (new; plan.nim's row set: raises, tags, effect, poison, strict), outcome.nim, errors.nim; t_pipeline joins t_compile_rules' pureTests."
+body  = "Per Design: the pipeline, D-error-key, D-stop-kind and D-ring-floor's stages. IoResult, VoidResult and aborted(Cause) move to ioresult.nim, a pure module of their own (re-exported by endpoint.nim, and by stop.nim for aborted), so pipeline.nim stays pure and errors.nim stays free of vendor/results. Outcome gains beyond and later. Gate, over enumerated and randomised completion orders, inline and deferred: writes issue in plan order and write k only after the joins 0..k; in flight per side and merge reads within the shape; filled and confirmed in plan order; D-error-key's three properties against s4's model (failures, stops, close); a cancel-requested ABORTED on a read or a close-cancelled write is abandoned and the ending is stopped; liveness (next yields or inFlight > 0); inFlight 0 at the end; a same-file notrunc copy with the target behind the source matches a Mem oracle. Modules: pipeline.nim, shape.nim, stopkind.nim and ioresult.nim (new; plan.nim's row set: raises, tags, effect, poison, strict), outcome.nim, errors.nim, endpoint.nim, stop.nim; t_pipeline joins t_compile_rules' pureTests."
 
 [[slice]]
 id    = "s6"
@@ -674,7 +674,8 @@ pipeline.
   shell never reaps with nothing outstanding.
 - D-error-key's three properties against the serial model: failures (error,
   `bytesIn`, `bytesOut` equal; target equal on the confirmed prefix and
-  outside every issued window), stops (prefix consistency; no write after
+  outside every issued window; fully equal only at write depth 1 or on a
+  truncating copy), stops (prefix consistency; no write after
   the stop), a close (writes cancelled, ending stopped).
 - Every pended record is reaped before `drain` returns.
 
@@ -758,11 +759,18 @@ default shape, at most `writeDepth` windows on a user-chosen shape.
   applied after the drain, so no zero-filled gap a failed write left can
   survive. A same-file copy never grows the file, so the cut never touches
   source bytes.
-- A device or `notrunc` target may hold up to `writeDepth - 1` written
-  windows beyond `bytesOut` (`Outcome.beyond`), and the failed window itself
-  is indeterminate; never a hole below `bytesOut`. A notice says so (s18).
-  RFC-0005, which needs "the target is exactly the confirmed prefix", runs
-  at write depth 1.
+- A device or `notrunc` target may hold up to `slots - 1` written windows
+  beyond `bytesOut` (`Outcome.beyond`): a slow write holds the confirmed
+  prefix while later writes land, so the bound is the ring, not
+  `writeDepth - 1`. `beyond` is the exact count, writes issued minus
+  confirmed, and nothing throttles it. The failed window itself is
+  indeterminate; never a hole below `bytesOut`. A notice says so (s18). At
+  write depth 1 `beyond` is at most 1, the failed window, which RFC-0005,
+  which needs "the target is exactly the confirmed prefix", relies on.
+- Target equality with the serial model after a failure holds fully only at
+  write depth 1 or on a truncating copy: a `notrunc` file keeps its
+  beyond-windows below its old length, which the cut to `finalEof` does not
+  remove.
 - On a stop, filled but unwritten buffers are dropped, so `bytesIn >
   bytesOut` is expected.
 
@@ -854,8 +862,8 @@ does not tick while every write is stalled, as today.
 
 - **RFC-0001:** its line that RFC-0003 "waits with `waitAny` on their `wake`
   handles" is superseded by D-completions. Its fuzz property "the target is
-  exactly the confirmed prefix" holds as stated for resizable targets and at
-  write depth 1. Its rule that a decorator returns `inner.newIo()` becomes
+  exactly the confirmed prefix" holds as stated for a truncating copy and at
+  write depth 1 (a `notrunc` file keeps its beyond-windows). Its rule that a decorator returns `inner.newIo()` becomes
   `inner.newIo(q)`.
 - **RFC-0004:** chooses *filled* or *confirmed* for its hash (D-taps); the
   Observer it cites becomes the confirmed tap of `Taps`. Its verify pass

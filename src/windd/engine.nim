@@ -40,9 +40,6 @@ type
     ## written (`window[dstSkip ..< dstSkip + payload]`), valid only during the
     ## call. The single hook the engine offers; progress is its first consumer.
 
-const
-  targetShorterMsg = "target shorter than planned (changed during the copy?)"
-
 proc allocFailure(size: int; why: Cause): WinddError =
   ## The window or stage could not be allocated: before any I/O, so an
   ## open-class failure (exit 2), with the way out in the hint. The code stays
@@ -121,7 +118,7 @@ proc step(t: Transfer; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]; srcIo, dstIo: I
   if put.isErr: return failedEnd(put.error)
   if put.get != t.len:
     return failedEnd(WinddError(op: opWrite, role: rDst, at: int64(t.dstOff),
-                                cause: ownCause("short write")))
+                                cause: ownCause(shortWriteMsg)))
   moved.bytesOut += t.payload
   if obs != nil:
     obs(t.dstOff, toOpenArray(w, t.dstSkip, t.dstSkip + t.payload - 1))

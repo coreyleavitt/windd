@@ -13,7 +13,7 @@ import windd/[endpoint, plan]
 import memendpoint
 
 type
-  StopKind* = enum
+  CaseStop* = enum
     skNone        ## no stop
     skBefore      ## the flag is already up when the copy starts
     skAfterWrite  ## the flag goes up as write number `stopAt` completes
@@ -34,7 +34,7 @@ type
     maxXfer*: Option[int]     # both endpoints' cap when some
     notrunc*: bool
     srcFail*, dstFail*: Option[int]  # any I/O touching this offset fails with code 33
-    stop*: StopKind
+    stop*: CaseStop
     stopAt*: int              # the write or read number that raises the flag
 
 proc lit*(c: Case): string =
@@ -89,7 +89,7 @@ proc cases*(): Strategy[Case] =
     let reach = max(result.srcLen + result.srcExtra, result.oldLen + result.dstExtra) + 2 * u
     if drawI(src, 0, 1) == 1: result.srcFail = some(drawI(src, 0, reach))
     if drawI(src, 0, 1) == 1: result.dstFail = some(drawI(src, 0, reach))
-    result.stop = StopKind(drawI(src, 0, ord(high(StopKind))))
+    result.stop = CaseStop(drawI(src, 0, ord(high(CaseStop))))
     result.stopAt = drawI(src, 1, 12))
 
 proc pattern*(n: int; salt = 0): seq[byte] =

@@ -22,15 +22,12 @@
 include "warnings.inc"
 
 import vendor/results
-import errors, identity, openinfo, win32types
+import errors, identity, ioresult, openinfo, win32types
 
 {.push raises: [].}
-export results, errors, identity, openinfo, win32types.Waitable
+export results, errors, identity, ioresult, openinfo, win32types.Waitable
 
 type
-  IoResult* = Result[int, WinddError]
-  VoidResult* = Result[void, WinddError]
-
   IoKind* = enum ioRead, ioWrite
 
   Started* = enum

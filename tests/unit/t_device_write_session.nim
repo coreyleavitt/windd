@@ -263,7 +263,7 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
         let sink = newNullEndpoint(Unit(unit), "nul")
         let p2 = plan(req, again.info, sink.info)
         if p2.isOk:
-          let o2 = copyPipelined(p2.get, again.asEnd(rSrc), Endpoint(sink).asEnd(rDst), depthOne, q,
+          let o2 = copy(p2.get, again.asEnd(rSrc), Endpoint(sink).asEnd(rDst), depthOne, q,
                                  Taps(), ts.sig)
           second.add "bytes=" & $o2.bytesOut & " ended=" & $(o2.ending.kind == ekEnded)
         second.add "table=" & $queue.tableSize

@@ -3,7 +3,8 @@
 import std/[options, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, stop]
-import ../support/[window, memendpoint, rawoff]
+from windd/pipeline import arenaBytes
+import ../support/[window, memendpoint, rawoff, runcopy]
 
 proc pattern(n: int): seq[byte] =
   ## Non-repeating bytes: each index hashed, so a shifted copy cannot match.
@@ -128,7 +129,7 @@ proc runCopy(srcData: seq[byte]; srcUnit: int; dstData: seq[byte]; dstUnit: int;
   let src = newMemEndpoint(srcData, srcUnit, srcMax, rSrc)
   let dst = newMemEndpoint(dstData, dstUnit, dstMax, rDst)
   let p = plan(req, src.info, dst.info).get
-  (copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop()), src, dst)
+  (copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop()), src, dst)
 
 suite "engine":
   test "a 4 KiB-unit source copies byte for byte":
@@ -187,7 +188,7 @@ suite "engine":
     let src = newMemEndpoint(data, 4096, role = rSrc, length = some(int64(128 * 1024)))
     let dst = newMemEndpoint(pattern(256 * 1024), 4096, role = rDst)
     let p = plan(PlanRequest(dstOff: Pos[rDst](8192), transferSize: 32768), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opRead
     check o.ending.error.role == rSrc
@@ -204,7 +205,7 @@ suite "engine":
     let src = newMemEndpoint(data, 512, role = rSrc)
     let dst = newNullEndpoint()
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == data.len
     check o.bytesIn == data.len
@@ -230,7 +231,7 @@ suite "engine write count":
     let dst = ShortWriter()
     dst.init(base.facts)
     let p = plan(PlanRequest(dstOff: Pos[rDst](4096), transferSize: 8192), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opWrite
     check o.ending.error.role == rDst
@@ -275,7 +276,7 @@ suite "planner capability refusals (F7)":
     let src = newMemEndpoint(pattern(4096), 512, role = rSrc)
     let dst = newNullEndpoint(Unit(512))
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == 4096
 
@@ -292,45 +293,53 @@ suite "engine allocation (F1)":
       if calls == onCall: AllocResult.err(win32Cause(code)) else: newAlignedBuf(size)
 
   proc attempt(onCall: int; code: Win32Code; srcOff = 0'i64):
-      tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int]] =
+      tuple[o: Outcome, dst: MemEndpoint, sizes: ref seq[int], arena: int] =
     let src = newMemEndpoint(pattern(64 * 1024), 4096, role = rSrc)
     let dst = newMemEndpoint(pattern(128 * 1024), 4096, role = rDst)
     let p = plan(PlanRequest(srcOff: Pos[rSrc](srcOff), transferSize: 32768), src.info, dst.info).get
     var sizes: ref seq[int]
     new sizes
-    (copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop(), alloc = failing(onCall, code, sizes)), dst, sizes)
+    (copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop(), alloc = failing(onCall, code, sizes)),
+     dst, sizes, int(arenaBytes(p, depthOne)))
 
-  test "a window that cannot be allocated is an opAlloc error, nothing written":
+  test "an arena that cannot be allocated is an opAlloc error, nothing written":
     let r = attempt(1, Win32Code(8))
     check r.o.ending.kind == ekFailed
     check r.o.ending.error.op == opAlloc
     check r.o.ending.error.cause.code == errNotEnoughMemory
-    check r.o.ending.error.cause.text.startsWith("32768 bytes requested")
+    check r.o.ending.error.cause.text.startsWith($r.arena & " bytes requested")
     check r.o.ending.error.hint.len > 0
     check r.o.bytesIn == 0
     check r.o.bytesOut == 0
     check r.dst.writeLog.len == 0
     check r.dst.contents == pattern(128 * 1024)      # not even truncated
 
-  test "an aligned copy that keeps nothing allocates the window alone (F63)":
+  test "an aligned copy that keeps nothing allocates the arena alone (F63)":
+    # The allocation sequence is the arena's: one allocation, of arenaBytes,
+    # before the first transfer (D-one-executor).
     let r = attempt(0, Win32Code(0))          # no allocation fails
     check r.o.ending.kind != ekFailed
-    check r.sizes[] == @[32768]
+    check r.sizes[] == @[r.arena]
+    check r.arena == 3 * 32768
 
-  test "a stage buffer that cannot be allocated is the same error, with its size":
-    let r = attempt(2, Win32Code(1455), srcOff = 512)    # a shifted source stages
+  test "a staged plan's stages are in the same single allocation, and its failure names the whole size":
+    let ok = attempt(0, Win32Code(0), srcOff = 512)      # a shifted source stages
+    check ok.o.ending.kind != ekFailed
+    check ok.sizes[] == @[ok.arena]
+    check ok.arena == 3 * 32768 + 36864
+    let r = attempt(1, Win32Code(1455), srcOff = 512)
     check r.o.ending.kind == ekFailed
     check r.o.ending.error.op == opAlloc
     check r.o.ending.error.cause.code == Win32Code(1455)
-    check r.o.ending.error.cause.text.startsWith("36864 bytes requested")
-    check r.sizes[] == @[32768, 36864]
+    check r.o.ending.error.cause.text.startsWith($r.arena & " bytes requested")
+    check r.sizes[] == @[r.arena]
     check r.dst.writeLog.len == 0
     check r.dst.contents == pattern(128 * 1024)
 
   test "it renders as a normal windd error and exits 2":
     let r = attempt(1, Win32Code(8))
     let text = $r.o.ending.error
-    check text.startsWith("allocating the transfer buffers: 32768 bytes requested")
+    check text.startsWith("allocating the transfer buffers: " & $r.arena & " bytes requested")
     check "(error 8)" in text
     check allocRemedy in text
     check exitCode(copyClass(r.o.ending, none(WinddError))) == 2
@@ -364,14 +373,14 @@ suite "endpoint interface is total (F14)":
     # Resizable: the engine's first call, truncate, reports it.
     let resizable = newBareDst(OpenInfo(role: rDst, caps: {cWrite, cResize}, geo: geo))
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, resizable.info).get
-    let o = copy(p, src.asEnd(rSrc), resizable.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), resizable.asEnd(rDst), nil, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.op == opTruncate
     check o.ending.error.role == rDst
     check o.bytesOut == 0
     # Not resizable: the first write reports it.
     let fixed = newBareDst(OpenInfo(role: rDst, caps: {cWrite}, geo: geo))
-    let o2 = copy(p, src.asEnd(rSrc), fixed.asEnd(rDst), nil, noStop())
+    let o2 = copyInline(p, src.asEnd(rSrc), fixed.asEnd(rDst), nil, noStop())
     check o2.ending.kind == ekFailed
     check o2.ending.error.op == opWrite
     check o2.bytesOut == 0
@@ -396,7 +405,7 @@ suite "a failed set-end is classified by whether a byte had moved":
     let dst = EofFailer(failOn: failOn)
     dst.decorate(mem)
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
-    (copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop()), mem)
+    (copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop()), mem)
 
   test "the truncate before the first transfer is exit 2: nothing has moved":
     let r = run(1)

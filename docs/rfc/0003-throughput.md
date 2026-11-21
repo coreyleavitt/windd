@@ -278,7 +278,7 @@ body  = "cli creates the port for copy commands only (windd list creates none) a
 [[slice]]
 id    = "s13"
 title = "The step loop deleted; its tests and the compile-rule anchors ported to the shell"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_engine_slots.nim"
 body  = "t_engine_slots, t_engine_aligned (the allocation sequence is now the arena's), t_plan_engine (F26's 'a stop mid-transfer still writes it' becomes D-error-key's stop property), t_engine_fuzz, t_device_write_session and golden_vectors move to the shell; t_compile_rules' engine anchors (posEdits, xferAnchor, endEdits) move to the shell and pipeline.nim, and the rules sweep's time is re-measured. Modules: engine.nim, tests/unit/t_compile_rules.nim."
 

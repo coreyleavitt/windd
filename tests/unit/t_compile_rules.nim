@@ -356,12 +356,11 @@ const
   # and change only the types (the issuers' tags, the conversion that erases one), and
   # compile: the tag alone is what refuses them.
   posEngine = "engine.nim"
-  shellMarker = "# ---- The executor shell (RFC-0003 s11) ---------------------------------------"
   posPlan = "plan.nim"
-  posEdits = [("discard srcEnd.issueRead(srcIo, t.srcOff,", "discard srcEnd.issueRead(srcIo, t.dstOff,"),
-              ("discard dstEnd.issueMergeRead(dstIo, t.dstOff + r.at,",
-               "discard dstEnd.issueMergeRead(dstIo, t.srcOff + r.at,"),
-              ("discard dstEnd.issueWrite(dstIo, t.dstOff,", "discard dstEnd.issueWrite(dstIo, t.srcOff,")]
+  posEdits = [("if source.issueRead(io, c.srcOff,", "if source.issueRead(io, c.dstOff,"),
+              ("if target.issueMergeRead(io, c.dstOff,",
+               "if target.issueMergeRead(io, c.srcOff,"),
+              ("if target.issueWrite(io, c.dstOff,", "if target.issueWrite(io, c.srcOff,")]
   posText = "type mismatch"
   posIssuers = "endpoint.nim"
   posIssuerTags = [("proc issueRead*(src: Ended[rSrc]; io: Io; off: Pos[rSrc];",
@@ -378,14 +377,14 @@ const
   # constructor the issuers use. The control opens the type (exported fields, no
   # requiresInit, the constructor exported) and the lines that name it compile:
   # the closed type alone is what refuses them.
-  xferAnchor = "discard srcEnd.issueRead(srcIo, t.srcOff,"
+  xferAnchor = "if source.issueRead(io, c.srcOff,"
   xferDirects = [
-    ("discard src.start(srcIo, int64(t.dstOff))", posText, posText, "has no type", false),
-    ("discard src.start(srcIo, 4096)", posText, posText, "has no type", false),
-    ("discard src.start(srcIo, Xfer(kind: ioRead, off: int64(t.dstOff), len: t.srcLen, buf: into))",
+    ("discard sEnd.start(io, int64(c.srcOff))", posText, posText, "has no type", false),
+    ("discard sEnd.start(io, 4096)", posText, posText, "has no type", false),
+    ("discard sEnd.start(io, Xfer(kind: ioRead, off: int64(c.srcOff), len: c.buf.len, buf: arena.view(c.buf)))",
      "is not accessible", "is not accessible", "undeclared field", true),
-    ("block: (var x: Xfer; discard src.start(srcIo, x))", "Xfer", "doesn't have a default value", "is initialized", true),
-    ("discard src.start(srcIo, xfer(ioRead, int64(t.dstOff), t.srcLen, into))", "'xfer'",
+    ("block: (var x: Xfer; discard sEnd.start(io, x))", "Xfer", "doesn't have a default value", "is initialized", true),
+    ("discard sEnd.start(io, xfer(ioRead, int64(c.srcOff), c.buf.len, arena.view(c.buf)))", "'xfer'",
      "undeclared", "has no type", true)]
   xferFieldsClosed = "    kind: IoKind\n    off: int64\n    len: int\n    buf: ptr UncheckedArray[byte]\n"
   xferFieldsOpen = "    kind*: IoKind\n    off*: int64\n    len*: int\n    buf*: ptr UncheckedArray[byte]\n"
@@ -395,12 +394,12 @@ const
   # engine.nim issues each transfer to the other end's endpoint, one line per issue, and
   # each is refused on its own line. The control keeps the same swaps and moves the end
   # in the issuers' own types, and compiles: the `Ended` tag alone is what refuses them.
-  endEdits = [("srcEnd.issueRead(", "dstEnd.issueRead("),
-              ("dstEnd.issueMergeRead(", "srcEnd.issueMergeRead("),
-              ("dstEnd.issueWrite(", "srcEnd.issueWrite(")]
-  endEofLets = [("let r = dstEnd.issueEof(", "srcEnd.issueEof("),
-                ("let r = dstEnd.issueTruncate(", "srcEnd.issueTruncate(")]
-  endSwapLines = 6   # the source read is issued at two places, the end set at two (the let r lines), the others at one
+  endEdits = [("source.issueRead(", "target.issueRead("),
+              ("target.issueMergeRead(", "source.issueMergeRead("),
+              ("target.issueWrite(", "source.issueWrite(")]
+  endEofLets = [("let r = target.issueEof(", "source.issueEof("),
+                ("let r = target.issueTruncate(", "source.issueTruncate(")]
+  endSwapLines = 5   # the end set at two places (the let r lines), the others at one
   endIssuerTags = [("proc issueRead*(src: Ended[rSrc];", "proc issueRead*(src: Ended[rDst];"),
                    ("proc issueMergeRead*(dst: Ended[rDst];", "proc issueMergeRead*(dst: Ended[rSrc];"),
                    ("proc issueWrite*(dst: Ended[rDst];", "proc issueWrite*(dst: Ended[rSrc];"),
@@ -1347,19 +1346,6 @@ proc whySpanTree(name: string; inSpan: bool): tuple[tree: string; assertLine: in
   doAssert result.assertLine > 0
   writeFile(path, lines.join("\n"))
 
-proc engineLines(path: string; erased: bool): seq[string] =
-  ## The engine's lines. A tree whose issuers take swapped tags drops the pipelined
-  ## shell (the part from `shellMarker` on), which nothing else in the tree uses: its
-  ## issue lines join these rows when the step loop goes (RFC-0003 s13).
-  result = readFile(path).splitLines
-  if erased:
-    let at = result.find(shellMarker)
-    doAssert at >= 0, shellMarker
-    result.setLen(at)
-    for l in result.mitems:   # and the imports only the shell uses
-      if l.startsWith("import alignedbuf,"):
-        l = l.replace(", pipeline", "").replace(", win32io", "")
-
 proc posEngineTree(name: string; erased: bool):
     tuple[tree: string; lines: seq[int]] =
   ## A copy of the tree whose engine swaps the spaces at every issuer's call; with
@@ -1373,7 +1359,7 @@ proc posEngineTree(name: string; erased: bool):
       text = text.replace(old, tag)
     writeFile(issuers, text)
   let path = result.tree / "src" / "windd" / posEngine
-  var lines = engineLines(path, erased)
+  var lines = readFile(path).splitLines
   var swaps = 0
   for at in 0 ..< lines.len:
     for (old, swapped) in posEdits:
@@ -1381,7 +1367,7 @@ proc posEngineTree(name: string; erased: bool):
         lines[at] = lines[at].replace(old, swapped)
         result.lines.add at + 1
         inc swaps
-  doAssert swaps == posEdits.len + 1, "the source's read is issued at two places, the others at one"
+  doAssert swaps == posEdits.len, "each issuer is called at exactly one place in the shell"
   writeFile(path, lines.join("\n"))
 
 proc endEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[int]] =
@@ -1399,7 +1385,7 @@ proc endEngineTree(name: string; erased: bool): tuple[tree: string; lines: seq[i
       text = text.replace(old, tag)
     writeFile(issuers, text)
   let path = result.tree / "src" / "windd" / posEngine
-  let source = engineLines(path, erased)
+  let source = readFile(path).splitLines
   var lines: seq[string]
   for l in source:
     var swapped = false
@@ -1447,8 +1433,9 @@ proc xferTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[l
         break
     found
   doAssert at >= 0, xferAnchor
+  doAssert lines.countIt(xferAnchor in it) == 1, xferAnchor & " must occur exactly once"
   let indent = lines[at].len - lines[at].strip(trailing = false).len
-  var n = at
+  var n = at - 1   # the lines go before the anchor: it heads an `if`, so nothing can follow it at its indent
   for which, d in xferDirects:
     if open and not d[4]: continue
     inc n
@@ -1476,7 +1463,7 @@ proc mintTree(name: string; open: bool): tuple[tree: string; direct: seq[tuple[l
       at = i
       break
   doAssert at >= 0, mintAnchor
-  var n = at
+  var n = at - 1   # the lines go before the anchor: it heads an `if`, so nothing can follow it at its indent
   for which, d in mintDirects:
     if open and not d[4]: continue
     lines.insert("    " & d[0], n)

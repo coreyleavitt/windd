@@ -1,4 +1,4 @@
-## RFC-0003 s11: the executor shell (`copyPipelined`) beside the step loop. Over
+## RFC-0003 s11, s13: the executor shell (`copy`). Over
 ## t_engine_fuzz's cases it must agree with the serial model (s4) byte for byte:
 ## outcome, bytesIn, bytesOut and the target, at shapes (1,1,3) and (1,1,1), on
 ## every arm of the Completions contract: Inline (Mem completes inside start),
@@ -111,7 +111,7 @@ proc check1(c: Case; arm: Arm; slots: int) =
 
   let q = newQueue(arm)
   let seen = Seen()
-  let o = copyPipelined(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(slots), q, seenTaps(seen),
+  let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(slots), q, seenTaps(seen),
                         initStop(addr flag))
   doAssert q.outstanding == 0, "records left outstanding" & where
   doAssert FakeCompletions(q).tableSize == 0, "records left in the queue's table" & where
@@ -213,7 +213,7 @@ suite "a Defect leaves every record completed":
         let b = Box(pending: -1)
         let taps = defectTaps(q, b, confirmed)
         expect AssertionDefect:
-          discard copyPipelined(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, taps, noStop())
+          discard copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, taps, noStop())
         # A queue that releases in post order has the next read pended at a confirmed tap.
         if arm == aScripted1 and confirmed: check b.pending > 0
         check q.outstanding == 0
@@ -226,7 +226,7 @@ suite "a Defect leaves every record completed":
       let b = Box(pending: -1)
       defectOnRead(src, q, b)
       expect AssertionDefect:
-        discard copyPipelined(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(), noStop())
+        discard copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(), noStop())
       check b.pending > 0
       check q.outstanding == 0
       q.close()
@@ -248,7 +248,7 @@ suite "the stop that lands in reap":
     # The read is pended, and the handler's cancel has aborted it before the shell
     # looks: the packet is queued, the stop comes up inside reap.
     src.onStart = proc (e: ManualEndpoint; io: Io) = e.completeErr(io, 995)
-    let o = copyPipelined(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(), ts.sig)
+    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(), ts.sig)
     check o.ending.kind == ekStopped
     check o.bytesOut == 0
     check q.outstanding == 0

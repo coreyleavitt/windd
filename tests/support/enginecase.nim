@@ -2,8 +2,8 @@
 ## from, the nelli strategy that draws them, and the in-memory endpoints and
 ## plan request each case becomes. Shared by t_engine_fuzz (the engine against
 ## its predictions) and t_serial_model (the serial model against the engine).
-##
-## Only in-memory endpoints, by construction: `Case` holds integers and no
+## plan request each case becomes. Shared by t_engine_fuzz (the executor against
+## its predictions), t_engine_shell (against the serial model) and t_serial_model (the plan cursor).
 ## string, the endpoint factory takes bytes and integers, and this module
 ## imports no module that opens a path, so no run can reach a device or a file.
 

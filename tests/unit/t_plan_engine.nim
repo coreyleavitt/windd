@@ -5,7 +5,7 @@
 import std/[atomics, options, unittest]
 import vendor/results
 import windd/[endpoint, errors, nullendpoint, plan, engine, stop]
-import ../support/[window, memendpoint]
+import ../support/[window, memendpoint, runcopy]
 
 proc pattern(n: int; seed = 0): seq[byte] =
   ## Non-repeating bytes, never zero, so zeros in a result are always padding.
@@ -44,7 +44,7 @@ proc runCase(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
   if stopAfter > 0:
     dst.onWrite = proc (e: MemEndpoint; writes: int) =
       if writes == stopAfter: stop[].store(true)
-  Run(outcome: copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, (if stop != nil: initStop(stop) else: noStop())),
+  Run(outcome: copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, (if stop != nil: initStop(stop) else: noStop())),
       src: src, dst: dst, p: p)
 
 proc caseOk(su, du: int; srcData, old: seq[byte]; s, d, l: int; t: int;
@@ -299,13 +299,17 @@ suite "failure and stop":
     check r.dst.writeLog.len == 0
     check r.dst.contents == old
 
-suite "interrupt at an unaligned edge (F26)":
+suite "interrupt at an unaligned edge (D-error-key's stop property)":
   ## The stop flag goes up while a transfer that keeps existing target bytes is
   ## under way, between its first read and its write, which is where a Ctrl+C
-  ## lands in practice. The engine starts nothing more, but the transfer in
-  ## flight, merge included, is written and confirmed. Deterministic because
-  ## MemEndpoint raises the flag from inside the chosen read; the e2e interrupt
-  ## test cannot choose an edge (ConPTY delivery is nondeterministic).
+  ## lands in practice. The serial loop wrote and confirmed the transfer in hand
+  ## (F26: a stop mid-transfer still writes it). The pipeline starts nothing more
+  ## and drops a window that is read and not yet written when the stop lands, so
+  ## the property is D-error-key's: the copy is a stop, the target holds exactly
+  ## the confirmed prefix (a whole number of windows), and bytesOut is at most
+  ## what the serial loop confirmed. Deterministic because MemEndpoint raises the
+  ## flag from inside the chosen read; the e2e interrupt test cannot choose an
+  ## edge (ConPTY delivery is nondeterministic).
   proc edgeRun(su, du: int; nt: bool; raiseOn: Role; readNo: int): tuple[r: Run, ts: seq[Transfer], old, src: seq[byte]] =
     let u = max(su, du)
     result.src = pattern(30 * u)
@@ -321,37 +325,43 @@ suite "interrupt at an unaligned edge (F26)":
       if reads == readNo: flag.store(true)
     (if raiseOn == rSrc: srcEp else: dstEp).onRead = trip
     result.ts = all(p)
-    result.r = Run(outcome: copy(p, srcEp.asEnd(rSrc), dstEp.asEnd(rDst), nil, initStop(addr flag)), src: srcEp, dst: dstEp, p: p)
+    result.r = Run(outcome: copyInline(p, srcEp.asEnd(rSrc), dstEp.asEnd(rDst), nil, initStop(addr flag)),
+                   src: srcEp, dst: dstEp, p: p)
 
-  test "a stop during the head merge read: the head transfer is written whole, then the copy stops":
+  proc prefixHolds(r: Run; ts: seq[Transfer]; old, src: seq[byte]; u: int; nt: bool;
+                   serialWindows: int): bool =
+    ## A stop, over a whole-window confirmed prefix no longer than the serial
+    ## loop's, with the target exactly that prefix. A bool, as `caseOk`.
+    let done = r.outcome.bytesOut
+    var windows = -1
+    for k in 0 .. ts.len:
+      if prefix(ts, k) == done:
+        windows = k
+        break
+    result = r.outcome.ending.kind == ekStopped and windows >= 0 and windows <= serialWindows and
+             r.dst.writeLog.len == windows and
+             int64(r.dst.contents.len) == int64(finalEof(r.p, done)) and
+             r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
+    if not result:
+      echo "    prefix failed: ending ", r.outcome.ending.kind, " bytesOut ", done, " windows ", windows,
+           " (serial ", serialWindows, ") writes ", r.dst.writeLog.len
+
+  test "a stop during the head merge read: the head window is dropped or confirmed whole, then the copy stops":
     for (su, du) in combos:
       for nt in [false, true]:
         let (r, ts, old, src) = edgeRun(su, du, nt, rDst, 1)
-        let u = max(su, du)
         check ts.len >= 4
         check ts[0].headMerge > 0                 # the first dst read is the head merge
-        let done = prefix(ts, 1)
-        check r.outcome.ending.kind == ekStopped
-        check r.outcome.ending.kind != ekFailed
-        check r.dst.writeLog.len == 1
-        check r.outcome.bytesOut == done
-        check int64(r.dst.contents.len) == int64(finalEof(r.p, done))
-        check r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
+        check prefixHolds(r, ts, old, src, max(su, du), nt, 1)
 
-  test "a stop during a middle transfer's source read: that transfer completes, none later starts":
+  test "a stop during a middle transfer's source read: at most the serial prefix is confirmed, none later starts":
     for (su, du) in combos:
       for nt in [false, true]:
         let (r, ts, old, src) = edgeRun(su, du, nt, rSrc, 2)
-        let u = max(su, du)
-        let done = prefix(ts, 2)
-        check r.outcome.ending.kind == ekStopped
-        check r.dst.writeLog.len == 2
-        check r.outcome.bytesOut == done
-        check r.dst.contents == oracle(old, src, 17, u + 5, done, nt)
+        check prefixHolds(r, ts, old, src, max(su, du), nt, 2)
 
-  test "a stop during the tail merge read: the tail transfer completes and keeps the target bytes past the end":
+  test "a stop during the tail merge read: the tail window is dropped, the target keeps the bytes past the confirmed prefix":
     for (su, du) in combos:
-      let u = max(su, du)
       let probe = edgeRun(su, du, true, rDst, 0)      # no read is number 0: the plan alone
       let ts = probe.ts
       check ts[^1].tailMerge > 0
@@ -359,10 +369,9 @@ suite "interrupt at an unaligned edge (F26)":
       for t in ts:
         if t.staging == sStaged: targetReads += t.targetReads.len
       let (r, _, old, src) = edgeRun(su, du, true, rDst, targetReads)   # the last dst read
-      check r.outcome.ending.kind != ekFailed
-      check r.outcome.bytesOut == prefix(ts, ts.len)
-      check r.dst.writeLog.len == ts.len
-      check r.dst.contents == oracle(old, src, 17, u + 5, 9 * u + 33, true)
+      check r.outcome.ending.kind == ekStopped
+      check r.outcome.bytesOut < prefix(ts, ts.len)
+      check prefixHolds(r, ts, old, src, max(su, du), true, ts.len - 1)
 
 suite "short reads at the edges":
   test "a source shorter than planned at an unaligned tail is the source-shorter error":
@@ -377,7 +386,7 @@ suite "short reads at the edges":
       while int(ts[k].srcOff) + ts[k].srcSkip + ts[k].payload <= src.len: inc k
       let short = newMemEndpoint(src, su, role = rSrc)
       let dst = newMemEndpoint(@[], du, role = rDst)
-      let o = copy(probe.p, short.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+      let o = copyInline(probe.p, short.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
       check o.ending.kind == ekFailed
       let e = o.ending.error
       check (e.op, e.role, e.cause.origin, e.cause.text) == (opRead, rSrc, oOwn, sourceShorterMsg)
@@ -392,7 +401,7 @@ suite "short reads at the edges":
       let p = plan(PlanRequest(dstOff: Pos[rDst](int64(2 * u + 5)), count: some(100'i64),
                                eof: eofKeep, transferSize: anyTransfer), src.info, dst.info).get
       check dst.setEof(int64(u + 3)).isOk
-      let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+      let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
       check o.ending.kind == ekFailed
       let e = o.ending.error
       check (e.op, e.role, e.at) == (opRead, rDst, int64(2 * u))
@@ -407,7 +416,7 @@ suite "short reads at the edges":
       let p = plan(PlanRequest(dstOff: Pos[rDst](5), count: some(100'i64), eof: eofKeep, transferSize: anyTransfer),
                    src.info, dst.info).get
       check dst.setEof(50).isOk
-      let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+      let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
       check o.ending.kind == ekFailed
       check (o.ending.error.op, o.ending.error.role) == (opRead, rDst)
       check o.ending.error.cause.text == "target shorter than planned (changed during the copy?)"
@@ -454,7 +463,7 @@ suite "the source read stays inside the source":
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: none(int64), transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == int64(n)
     check dst.contents == srcData
@@ -465,7 +474,7 @@ suite "the source read stays inside the source":
     src.strictReads = true
     let dst = newMemEndpoint(@[], 4096, role = rDst)
     let p = plan(PlanRequest(count: some(int64(n)), transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check dst.contents.len == n
 
@@ -479,7 +488,7 @@ suite "a target that cannot grow keeps its tail (RFC-0002 s4)":
     let dst = newMemEndpoint(old, 4096, role = rDst, caps = {cRead, cWrite})
     let p = plan(PlanRequest(transferSize: anyTransfer), src.info, dst.info).get
     check p.eof == eofKeep
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     check o.bytesOut == 4097
     var want = old
@@ -494,7 +503,7 @@ suite "a target that cannot grow keeps its tail (RFC-0002 s4)":
     let src = newMemEndpoint(image, 512, role = rSrc)
     let dst = newMemEndpoint(old, 4096, role = rDst, caps = {cRead, cWrite})
     let p = plan(PlanRequest(dstOff: Pos[rDst](100), transferSize: anyTransfer), src.info, dst.info).get
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
     check o.ending.kind != ekFailed
     var want = old
     for i in 0 ..< image.len: want[100 + i] = image[i]

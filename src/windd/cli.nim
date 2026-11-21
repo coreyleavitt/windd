@@ -219,8 +219,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   # Copy.
   var r = startRunning()
   phase = phDuringCopy
-  let outcome = copyPipelined(p.get, srcEnd, dstEnd, depthOne, q, onConfirmed(observer(addr r, a)), stop,
-                              allocatorFor(a.dst))
+  let outcome = copy(p.get, srcEnd, dstEnd, depthOne, q, onConfirmed(observer(addr r, a)), stop,
+                    allocatorFor(a.dst))
   tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,
                      doneNs: (getMonoTime() - r.started).inNanoseconds,
                      srcMode: src.mode, dstMode: dst.mode)

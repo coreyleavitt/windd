@@ -18,7 +18,7 @@
 ## the queue's port, `start` decides settled-at-issue or pending from the call's
 ## own return, `reap` marks it completed from a dequeued packet, and `finish`
 ## reads the result with GetOverlappedResult(bWait=FALSE) and never waits. The
-## record keeps its event until s14, so the step loop's poll still works.
+## record keeps its event until s14, which removes the waiting finish.
 
 include "warnings.inc"
 

@@ -40,7 +40,7 @@ import ../../vendor/nelli/nelli/int128
 import windd/[endpoint, errors, plan, stop]
 # nelli's engine and windd's share a module name; the alias keeps them apart.
 import windd/engine as copyengine
-import ../support/[memendpoint, enginecase]
+import ../support/[memendpoint, enginecase, runcopy]
 
 const
   fuzzId = "engine-fuzz"          # nelli's test id: the corpus file is named from it
@@ -75,7 +75,7 @@ func failed(x: var Expect; op: IoOp; role: Role; at: int64; why: Why): Expect =
 
 proc predict(c: Case; p: CopyPlan): Expect =
   ## The ending the engine must reach, by walking the plan in the engine's
-  ## order (engine.nim, `step`): the stop flag is read at the top of each
+  ## order (the serial loop RFC-0001 ran, kept as tests/support/serialmodel.nim): the stop flag is read at the top of each
   ## transfer; a staged transfer issues its source read first (a read the
   ## endpoint refuses at issue fires no read hook), then finishes the target
   ## reads, each failing on an error or on fewer bytes than it needs; then the
@@ -212,16 +212,35 @@ proc check1(c: Case) =
   of skInDstRead:
     dst.onRead = proc (e: MemEndpoint; reads: int) =
       if reads == at: flagPtr[].store(true)
-  let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, initStop(addr flag))
-  let x = predict(c, p)
+  let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, initStop(addr flag))
+  var x = predict(c, p)
   signature(c, p, x)
   let where = "\n  case: " & lit(c)
   let actual = if o.ending.kind != ekFailed: $o.ending.kind else:
     let e = o.ending.error
     "ekFailed " & $e.op & "/" & $e.role & "/" & $e.at & " (" & e.cause.text & ")"
-  # The ending, exactly.
-  doAssert o.ending.kind == x.kind, "ending " & actual & ", want " & $x.kind & where
-  doAssert o.bytesOut == x.done, "confirmed " & $o.bytesOut & ", want " & $x.done & where
+  # A stop is held to D-error-key's property, not to the serial loop's count (the
+  # pipeline drops a window that is read and not yet written when the stop lands):
+  # the confirmed prefix is a whole number of windows no longer than the serial
+  # loop's, the target is exactly it, and a failure is reported only where the
+  # serial walk has it. Without a stop (or with one before the copy) the ending
+  # is exact.
+  let exact = c.stop in {CaseStop.skNone, CaseStop.skBefore}
+  let serialDone = x.done
+  if exact:
+    doAssert o.ending.kind == x.kind, "ending " & actual & ", want " & $x.kind & where
+    doAssert o.bytesOut == x.done, "confirmed " & $o.bytesOut & ", want " & $x.done & where
+  else:
+    doAssert o.bytesOut <= serialDone, "confirmed " & $o.bytesOut & " past the serial " & $serialDone & where
+    doAssert o.ending.kind != ekFailed or x.kind == ekFailed, "a failure the serial walk does not have: " & actual & where
+    var sum = 0'i64
+    var onBoundary = o.bytesOut == 0
+    for t in transfers(p):
+      sum += int64(t.payload)
+      if sum == o.bytesOut: onBoundary = true
+    doAssert onBoundary, "confirmed " & $o.bytesOut & " is not a whole number of windows" & where
+    x.done = o.bytesOut
+    x.kind = o.ending.kind
   if x.kind == ekFailed:
     let e = o.ending.error
     doAssert (e.op, e.role, e.at) == (x.op, x.role, x.at),

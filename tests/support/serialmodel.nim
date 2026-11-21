@@ -1,4 +1,4 @@
-## The serial reference model: what RFC-0001's step loop (engine.nim, `step`)
+## The serial reference model: what RFC-0001's step loop (deleted in RFC-0003 s13; it was engine.nim's `step`)
 ## produces for a plan and a fault script, computed as a pure function over
 ## byte sequences. It calls no engine and no endpoint. Later slices compare a
 ## pipeline run, in any completion order, against `serialModel`: the error key,

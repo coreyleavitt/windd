@@ -353,8 +353,8 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
   phase = phDuringCopy
   s.copied = true
   let began = getMonoTime()
-  s.fin.outcome = copyPipelined(s.plan, job.src, s.dst, depthOne, q, onConfirmed(job.obs), stop,
-                                 ports.alloc)
+  s.fin.outcome = copy(s.plan, job.src, s.dst, depthOne, q, onConfirmed(job.obs), stop,
+                       ports.alloc)
   tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
                      doneNs: (getMonoTime() - began).inNanoseconds,
                      srcMode: job.src.endpoint.mode, dstMode: s.dst.endpoint.mode)

@@ -1,10 +1,10 @@
-## R1h3: the engine's slots and its single exit, against ManualEndpoint (records
+## R1h3, ported to the shell (RFC-0003 s13): the engine's arena and its single exit, against ManualEndpoint (records
 ## the test holds pending), plus the observer's payload view over memory.
 
 import std/[options, unittest]
 import vendor/results
-import windd/[endpoint, engine, errors, plan, stop]
-import ../support/[window, manualendpoint, memendpoint, teststop]
+import windd/[endpoint, engine, errors, plan, shape, stop]
+import ../support/[completions, manualendpoint, memendpoint, runcopy, teststop, window]
 
 const
   cancelled = 995'u32
@@ -13,6 +13,11 @@ const
 type Rig = object
   src, dst: ManualEndpoint
   p: CopyPlan
+
+proc run(p: CopyPlan; src, dst: Endpoint; stop: StopSignal; q = newScriptedCompletions()): Outcome =
+  ## The shell at depth one over a queue the test completes records through
+  ## (a ManualEndpoint posts to it); every record is reaped or the shell asserts.
+  copyOver(q, p, src.asEnd(rSrc), dst.asEnd(rDst), depthOne, Taps(), stop)
 
 proc rig(dstResizes = true): Rig =
   ## One staged transfer with a head merge: the engine issues the source read,
@@ -34,23 +39,25 @@ suite "the engine's single exit":
     let r = rig()
     r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead: e.completeErr(io, lockViolation)
-    let o = copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, noStop())
+    let o = run(r.p, r.src, r.dst, noStop())
     check o.ending.kind == ekFailed
     check o.ending.error.cause.code == Win32Code(lockViolation)
     check r.src.log == @["start", "cancel", "finish"]
     check r.dst.log == @["start", "finish"]
 
-  test "a Defect inside copy leaves every record finished":
+  test "a Defect inside copy leaves every record completed":
     let r = rig()
+    let q = newScriptedCompletions()
     r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
     var raised = false
     try:
-      discard copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, noStop())
+      discard run(r.p, r.src, r.dst, noStop(), q)
     except AssertionDefect:
       raised = true
     check raised
-    check r.src.log == @["start", "cancel", "finish"]
+    check Completions(q).outstanding == 0       # the backstop reaped every pended record
+    check r.src.log == @["start", "cancel"]       # reaped (completed), not finished: D-drain promises no more
 
   test "stop during a pending read cancels it; 995 is a stop, not an error":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
@@ -60,11 +67,11 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()                 # the operator presses Ctrl+C mid-read
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
+    let o = run(p, src, dst, ts.sig)
     check o.ending.kind != ekFailed
     check o.ending.kind == ekStopped
     check o.bytesOut == 0
-    check src.log == @["start", "poll", "cancel", "finish"]
+    check src.log == @["start", "cancel", "finish"]
     check dst.log.len == 0
 
   test "a 995 read with no stop is an ordinary error, not a stop (F76)":
@@ -75,14 +82,16 @@ suite "the engine's single exit":
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       e.completeErr(io, cancelled)                    # an independent abort of the read
     let ts = newTestStop()                            # a stop exists, never set
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
+    let o = run(p, src, dst, ts.sig)
     check o.ending.kind == ekFailed
     check o.ending.error.cause.code == Win32Code(cancelled)
     check o.ending.kind != ekStopped
 
-  test "a real error from the cancelled read is reported, not hidden by the stop (R3c)":
-    # The stop wins the wait, the engine cancels, and the read settles with a
-    # genuine failure (the device died first): that error is the outcome.
+  test "an error from a read the stop cancelled is kept in later, the ending stays a stop (R3c, D-error-key)":
+    # The serial loop reported it (R3c): its wait raced the stop, so the failure was
+    # the outcome. The pipeline latches a key only from an operation that completed
+    # before the stop; what a cancel settles with after it is drained and kept in
+    # `Outcome.later`, never reported.
     for onSource in [true, false]:
       let r = rig(dstResizes = false)         # no final setEof to add its own error
       let ts = newTestStop()
@@ -93,26 +102,29 @@ suite "the engine's single exit":
       if onSource:
         r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
           if io.kind == ioRead: complete(io, io.len)
-      let o = copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, ts.sig)
-      check o.ending.kind == ekFailed
-      if o.ending.kind == ekFailed:
-        check o.ending.error.cause.code == Win32Code(lockViolation)
-      check o.ending.kind != ekStopped
+      let o = run(r.p, r.src, r.dst, ts.sig)
+      check o.ending.kind == ekStopped
+      check o.bytesOut == 0
+      check o.later.len == 1
+      if o.later.len == 1:
+        check o.later[0].cause.code == Win32Code(lockViolation)
 
-  test "a cancel that fails still leaves both records finished (F51)":
+  test "a cancel that fails still leaves both records completed (F51)":
     let r = rig()
+    let q = newScriptedCompletions()
     r.src.cancelFails = true
     r.dst.cancelFails = true
     r.dst.onStart = proc (e: ManualEndpoint; io: Io) =
       if io.kind == ioRead: raise newException(AssertionDefect, "test defect")
     var raised = false
     try:
-      discard copy(r.p, r.src.asEnd(rSrc), r.dst.asEnd(rDst), nil, noStop())
+      discard run(r.p, r.src, r.dst, noStop(), q)
     except AssertionDefect:
       raised = true
     check raised
-    check r.src.log == @["start", "cancel", "finish"]
-    check r.dst.log == @["start", "cancel", "finish"]
+    check Completions(q).outstanding == 0       # the backstop reaped every pended record
+    check r.src.log == @["start", "cancel"]
+    check r.dst.log == @["start", "cancel"]
 
   test "a stop whose cancel fails settles the record and is still a stop (F51)":
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
@@ -123,34 +135,16 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       {.cast(gcsafe).}: ts.trigger()
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
+    let o = run(p, src, dst, ts.sig)
     check o.ending.kind != ekFailed
     check o.ending.kind == ekStopped
-    check src.log == @["start", "poll", "cancel", "finish"]
+    check src.log == @["start", "cancel", "finish"]
 
-  test "a wait the OS refuses becomes a poll: the read completes, no stop (F88)":
-    # The source's record has no usable wake (a nil handle), so waitAny reports
-    # waitFailed. A stop exists and is never set: the failed wait must not be
-    # taken for the stop's index, and the read must still be finished.
-    let src = newManualEndpoint(512, rSrc, some(4096'i64))
-    let dst = newManualEndpoint(512, rDst, some(4096'i64))
-    src.blindPoll = true                    # the first poll says pending, so the engine waits
-    let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
-                 src.info, dst.info).get
-    src.onStart = proc (e: ManualEndpoint; io: Io) =
-      if io.kind == ioRead:
-        io.setWake(Waitable(nil))
-        complete(io, io.len)
-    dst.onStart = proc (e: ManualEndpoint; io: Io) =
-      if io.kind == ioWrite: complete(io, io.len)
-    let ts = newTestStop()
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
-    check o.ending.kind != ekFailed
-    check o.ending.kind != ekStopped
-    check o.bytesOut == 1024
-    check "cancel" notin src.log
-
-  test "a read already complete is finished without entering the wait (F55)":
+  test "a read already complete when the stop lands is dropped, never written (D-error-key)":
+    # The serial loop finished the transfer in hand (F55: the finished read still
+    # counted). The pipeline's stop property is prefix consistency: a window read
+    # and not yet written when the stop lands is dropped, so the target holds
+    # exactly the confirmed prefix, here nothing, and the copy is a stop.
     let src = newManualEndpoint(512, rSrc, some(4096'i64))
     let dst = newManualEndpoint(512, rDst, some(4096'i64))
     let p = plan(PlanRequest(count: some(1024'i64), eof: eofKeep, transferSize: anyTransfer),
@@ -158,14 +152,14 @@ suite "the engine's single exit":
     let ts = newTestStop()
     src.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
-      {.cast(gcsafe).}: ts.trigger()                 # a stop is pending too: the finished read still counts
+      {.cast(gcsafe).}: ts.trigger()                 # a stop is pending too
     dst.onStart = proc (e: ManualEndpoint; io: Io) =
       complete(io, io.len)
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
-    check o.ending.kind != ekFailed
-    check o.ending.kind != ekStopped
-    check o.bytesOut == 1024
-    check src.log == @["start", "poll", "finish"]
+    let o = run(p, src, dst, ts.sig)
+    check o.ending.kind == ekStopped
+    check o.bytesOut == 0
+    check dst.log.len == 0
+    check src.log == @["start", "finish"]
 
 suite "the observer's payload view":
   test "the payload is the bytes written, and the offset is the window's":
@@ -182,7 +176,7 @@ suite "the observer's payload view":
       {.cast(gcsafe).}:      # test-level vars are globals; the test is single-threaded
         offs.add int64(dstOff)
         for b in payload: seen.add b
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), obs, noStop())
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), obs, noStop())
     check o.ending.kind != ekFailed
     check seen == data[100 ..< 8100]
     check offs[0] == 512
@@ -196,7 +190,7 @@ suite "a stop before the copy begins (R3a, F75)":
     check p.eof == eofTruncate                    # without the stop this copy truncates
     let ts = newTestStop()
     ts.trigger()
-    let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
+    let o = copyInline(p, src.asEnd(rSrc), dst.asEnd(rDst), nil, ts.sig)
     check o.ending.kind == ekStopped
     check o.ending.kind != ekFailed
     check o.bytesOut == 0

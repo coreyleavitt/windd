@@ -1011,7 +1011,7 @@ overlapped model, and the three overlapped models tie at copy block sizes.
 
 S12 cells (the switch, depth-one shape on the session port; compare.ps1 same-shape cells: disk:0 to null, both stick cells, and the ungated disk:0 to a file against s0's 348 MB/s): pending the bench session.
 
-S19 cells (`benchmpare.ps1 -Shape -Cell disk:0 -Transfer 1M -QueueDepth N` at N = 2 and 8, disk:0 to null; the script passes `--queue-depth=N` through and refuses a run whose trace does not show rdepth N): pending the bench session.
+S19 cells (`bench\compare.ps1 -Shape -Cell disk:0 -Transfer 1M -QueueDepth N` at N = 2 and 8, disk:0 to null; the script passes `--queue-depth=N` through and refuses a run whose trace does not show rdepth N): pending the bench session.
 
 ## Definition of done
 

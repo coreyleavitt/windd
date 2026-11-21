@@ -139,8 +139,11 @@ proc interrupt(event: uint32; extra: string; sp, dp: string): Interrupted =
       result.why = r.why
     result.text = r.raw.replace(osc, "").replace(csi, "")
     var m: array[3, string]
-    if result.text.find(summaryRe, m) >= 0 and m[0] == m[1]:
-      result.n = parseInt(m[0]) * xfer
+    # A stop keeps bytesIn >= bytesOut (D-error-key): a window read when the
+    # press lands is dropped unwritten, so records in may exceed records out.
+    # N is the confirmed prefix, records out; in < out is never valid.
+    if result.text.find(summaryRe, m) >= 0 and parseInt(m[0]) >= parseInt(m[1]):
+      result.n = parseInt(m[1]) * xfer
 
 suite "interrupt":
   let sp = scratch("src.bin")

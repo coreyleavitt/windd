@@ -241,10 +241,13 @@ suite "the end of a grown notrunc file":
 # ---- a Defect -----------------------------------------------------------------
 
 suite "a Defect at depth leaves every record completed":
+  # A drain that stops one short leaves a record only when its reaps end on it, so
+  # the case runs at every reap batch size: at 1 the last record is always left.
   for confirmed in [false, true]:
-    test "from the " & (if confirmed: "confirmed" else: "filled") & " tap":
+   for batch in [1, 2, 3]:
+    test "from the " & (if confirmed: "confirmed" else: "filled") & " tap, reaping " & $batch & " a time":
       let r = rig(16)
-      let q = newDeferred(nil, 2)             # oldest first, two a reap
+      let q = newDeferred(nil, batch)         # oldest first
       var n = 0
       var pending = -1
       let tap = proc (off: Pos[rDst]; payload: openArray[byte]) =

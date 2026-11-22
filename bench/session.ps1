@@ -19,7 +19,7 @@
 #               and its number and size confirmed by you before anything writes to it;
 #               the quiesce record (Windows Search, Defender, mains power).
 #   s2          compare.ps1 -Regrid disk:0; -Regrid disk:1 -Flat; -Default disk:0
-#               (the red baseline: a fail is its expected outcome, not an error)
+#               (the baseline; at queue depth 1 it was red, since s20 it is the default's cell)
 #   s12         -Shape: disk:0 to null; file to the stick (a write; the stick is
 #               wiped first, diskspd cannot write into a mounted volume); the
 #               stick to a file; and the ungated disk:0 to a file figure
@@ -156,26 +156,40 @@ Add-Content -LiteralPath $transcript -Value "confirmed disk $stickNo ($($stick.F
 
 # ---- the quiesce record ----
 
-$search = (Get-Service WSearch -ErrorAction SilentlyContinue).Status
-$mp = $null; try { $mp = Get-MpComputerStatus -ErrorAction Stop } catch { }
-$defRt = if ($mp) { [bool]$mp.RealTimeProtectionEnabled } else { $null }
-$defScan = if ($mp) { [bool](Get-Process MpCmdRun -ErrorAction SilentlyContinue) } else { $null }
-$battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
-$onAc = if (-not $battery) { $true } else { @($battery)[0].BatteryStatus -ne 1 }
-$quiesce = @(
-  "WSearch: $(if ($null -eq $search) { 'not installed' } else { $search })",
-  "Defender real-time: $(if ($null -eq $defRt) { 'unknown' } else { $defRt })",
-  "Defender scan running: $(if ($null -eq $defScan) { 'unknown' } else { $defScan })",
-  "AC power: $onAc")
-$quiesceWarnings = @(Get-QuiesceWarning -SearchStatus $search -DefenderRealTime $defRt -DefenderScanning $defScan -OnAc $onAc)
-$quiesce | ForEach-Object { Write-Log "quiesce: $_" }
-$quiesceWarnings | ForEach-Object { Write-Log "WARNING host not quiet: $_" }
-if ($quiesceWarnings.Count -gt 0) {
-  Write-Log 'To quiet the host for a rerun (this session never changes either itself):'
+function Get-Quiesce {
+  $search = (Get-Service WSearch -ErrorAction SilentlyContinue).Status
+  $mp = $null; try { $mp = Get-MpComputerStatus -ErrorAction Stop } catch { }
+  $defRt = if ($mp) { [bool]$mp.RealTimeProtectionEnabled } else { $null }
+  $defScan = if ($mp) { [bool](Get-Process MpCmdRun -ErrorAction SilentlyContinue) } else { $null }
+  $battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
+  $onAc = if (-not $battery) { $true } else { @($battery)[0].BatteryStatus -ne 1 }
+  [pscustomobject]@{
+    Record = @(
+      "WSearch: $(if ($null -eq $search) { 'not installed' } else { $search })",
+      "Defender real-time: $(if ($null -eq $defRt) { 'unknown' } else { $defRt })",
+      "Defender scan running: $(if ($null -eq $defScan) { 'unknown' } else { $defScan })",
+      "AC power: $onAc")
+    Warnings = @(Get-QuiesceWarning -SearchStatus $search -DefenderRealTime $defRt -DefenderScanning $defScan -OnAc $onAc)
+  }
+}
+$q = Get-Quiesce
+# disk0 exists to measure disk:0 on a quiet host, so a noisy host stops the
+# session here until it is quiet or Corey says to run anyway
+while ($q.Warnings.Count -gt 0) {
+  $q.Warnings | ForEach-Object { Write-Log "WARNING host not quiet: $_" }
+  Write-Log 'To quiet the host (this session never changes the host itself):'
   Write-Log '  Windows Search: from an elevated shell, run   Stop-Service WSearch'
   Write-Log '  Defender: turn Real-time protection off in Windows Security (Virus & threat protection > Manage settings).'
   Write-Log '    It cannot be scripted while Tamper Protection is on. Turn it back on afterwards.'
+  Write-Log '  Power: plug the charger in.'
+  if ($Only -notcontains 'disk0') { break }
+  $answer = Read-Host "disk0 measures a quiet host: fix the above and press Enter to recheck, or type noisy to run anyway"
+  if ($answer.Trim() -eq 'noisy') { Add-Content -LiteralPath $transcript -Value "ran noisy by choice at $(Get-Date -Format s)"; break }
+  $q = Get-Quiesce
 }
+$quiesce = $q.Record
+$quiesceWarnings = $q.Warnings
+$quiesce | ForEach-Object { Write-Log "quiesce: $_" }
 
 # ---- the steps ----
 
@@ -195,10 +209,11 @@ function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArg
 if ($Only -contains 's2') {
 Invoke-Compare 's2 grid disk:0'        'exit 0' @('-Regrid', '-Cell', 'disk:0')
 Invoke-Compare 's2 grid disk:1 (flat)' 'exit 0' @('-Regrid', '-Cell', 'disk:1', '-Flat')
-Invoke-Compare 's2 red baseline: disk:0 default' 'fail expected (about 0.41)' @('-Default', '-Cell', 'disk:0')
+# the red baseline was the default at queue depth 1; since s20 the default is depth 8, so this cell is s20's
+Invoke-Compare 's2 baseline: disk:0 default (depth 8 since s20)' 'pass' @('-Default', '-Cell', 'disk:0')
 }
 if ($Only -contains 's12') {
-Invoke-Compare 's12 disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0')
+Invoke-Compare 's12 disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '1')
 Invoke-Compare "s12 file to stick (disk:$stickNo write)" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
 Invoke-Compare "s12 stick (disk:$stickNo) to file" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-ToFile')
 Invoke-Compare 's12 disk:0 to file (ungated, vs 348)' 'figure only' @('-Shape', '-Cell', 'disk:0', '-ToFile', '-Figure')
@@ -226,7 +241,7 @@ Invoke-Compare "s20 default: stick (disk:$stickNo) to file" 'pass' @('-Default',
 }
 if ($Only -contains 'disk0') {
 # a quiesced rerun of disk:0 to null: s12's depth 1 cell and s19's depth 2 and 8 cells
-Invoke-Compare 'disk0 rerun: disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0')
+Invoke-Compare 'disk0 rerun: disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '1')
 Invoke-Compare 'disk0 rerun: disk:0 1M depth 2' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '2')
 Invoke-Compare 'disk0 rerun: disk:0 1M depth 8' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '8')
 }
@@ -306,7 +321,7 @@ foreach ($s in $steps) {
   $sum.Add("| $($s.Name) | $($s.Expect) | **$($r.Result)** | $(($r.Note) -replace '\|', '/') |")
 }
 $sum.Add('')
-$sum.Add('A fail on the red baseline is its expected outcome, not a session error; the s20 -Default cells are the same cell after the default flip and are expected to pass. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
+$sum.Add('The s2 baseline and the s20 -Default cells run the default, queue depth 8 since s20, and are expected to pass. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
 $sum.Add('')
 $sum.Add('## Cancel latency (s10)')
 $sum.Add('')

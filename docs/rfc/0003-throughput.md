@@ -191,6 +191,13 @@ owner = "corey"
 state = "open"
 body  = "s0 measured writes and file target states (extend, eof, vdl, rewrite) only on the system NVMe, where background I/O made them vary 2-4x; they rank nothing yet. Its figures decide item target-prep, fill s24's SATA rows, and give compare.ps1 its write and copy cells. A USB enclosure must be UASP (Device Manager: USB Attached SCSI), not BOT. Run: format NTFS, then bench/spike.ps1 -Disks N elevated."
 
+[[task]]
+id    = "t-s12-disk0-null"
+title = "Decide s12's disk:0 to null depth-1 compare cell with a quiesced rerun"
+owner = "corey"
+state = "open"
+body  = "The 2026-11-21 bench session (windd 0.0.0-749-g48696a2) left s12's disk:0-to-null same-shape cell inconclusive after 3 reruns per D-protocol: windd min / diskspd max 0.921, windd max / diskspd min 1.001 (medians 1,312.9 against 1,386.6 MB/s). Windows Search and Defender real-time protection were on. A quiesced rerun (Windows Search stopped, Defender real-time off) decides it."
+
 [[slice]]
 id    = "s1"
 title = "Trace: every depth-era field declared now at today's values, a closing 'done' line with the loop's time and bytes, and exact-line asserts made field reads"
@@ -201,7 +208,7 @@ body  = "First, because the protocol reads windd's shape and rate from the trace
 [[slice]]
 id    = "s2"
 title = "compare.ps1: same-shape and default-target verdicts per D-protocol; the red baseline and the read grid recorded"
-state = "pending"
+state = "done"
 gate  = "tests/host/compare_selftest.ps1"
 body  = "bench/Compare.psm1 holds the verdict logic (interval test, rerun cap, grid nomination, same extent, quiesce record, windd --version with -dirty refused); bench/compare.ps1 drives it; tests/host/compare_selftest.ps1 feeds canned rows: pass, fail, inconclusive by straddle, a rerun-capped cell, a copy's min-of-two reference, a nominated default-target cell. It lives in tests/host because host.yml enumerates that directory exactly; host.yml gains its marker and its step and job limits grow for a seventeenth script, as the file's own comment prescribes. The first live run, recorded in Measurements: the full read grid on disk:0 and the stick (it fixes s20's default), and the red baseline, default-target on disk:0 to null, which today's depth-1 exe fails at about 0.41. Modules: bench/Compare.psm1, bench/compare.ps1, tests/host/compare_selftest.ps1, .github/workflows/host.yml."
 
@@ -1009,9 +1016,37 @@ synchronous engine runs at the device's limit. On a fast device, overlap is
 worth 3-5x over today's engine, separate threads lose to every single-thread
 overlapped model, and the three overlapped models tie at copy block sizes.
 
-S12 cells (the switch, depth-one shape on the session port; compare.ps1 same-shape cells: disk:0 to null, both stick cells, and the ungated disk:0 to a file against s0's 348 MB/s): pending the bench session.
+Bench session, 2026-11-21, i7-13800H, Windows 11 (26200), diskspd 2.3.0, two runs of `bench\session.ps1`: run 1 (bench/results/session-20261121-170053) at windd 0.0.0-748-g47084dd, run 2 (bench/results/session-20261121-193642) at 0.0.0-749-g48696a2. Windows Search and Defender real-time protection were on in both runs (recorded as warnings, not stopped). Run 1's s12 compare cells, s19 cells and s10 probe errored on two bench-script bugs fixed in 48696a2; run 2 redid them. The device's maximum transfer clamps windd's 1 MiB default: 512 KiB on the NVMe, 64 KiB on the BOT stick. Every "1M" cell below therefore ran at the clamped size, and diskspd ran at windd's traced shape (D-cost-target).
 
-S19 cells (`bench\compare.ps1 -Shape -Cell disk:0 -Transfer 1M -QueueDepth N` at N = 2 and 8, disk:0 to null; the script passes `--queue-depth=N` through and refuses a run whose trace does not show rdepth N): pending the bench session.
+S2, the read grid on disk:0 (median MB/s, run 1; transfer x depth, with the share of the best cell in parentheses where it matters below):
+
+| transfer | depth 1 | depth 2 | depth 4 | depth 8 | depth 16 |
+|---|---|---|---|---|---|
+| 64K | 496.2 | 906.0 | 1,549.8 | 2,546.1 | 4,010.0 |
+| 128K | 710.6 | 1,319.6 | 2,253.0 | 3,573.1 | 4,863.9 |
+| 256K | 999.2 | 1,884.3 | 3,224.6 | 4,722.4 | 4,988.3 (98.1%) |
+| 512K | 1,445.0 | 2,675.2 | 4,275.9 | 5,020.7 (98.8%) | 5,077.8 |
+| 1M | 2,149.7 | 3,878.5 | 4,991.6 (98.2%) | 5,057.7 | 5,063.6 |
+| 2M | 2,810.0 | 4,734.7 | 5,053.7 | 5,074.2 | 5,068.3 |
+| 4M | 3,405.7 | 5,006.4 | 5,049.9 | 5,083.5 (best) | 5,078.4 |
+| 8M | 3,872.2 | 5,078.4 | 5,076.7 | 5,081.8 | 5,071.8 |
+| 16M | 4,147.3 | 5,066.7 | 5,063.3 | 5,060.0 | 5,073.3 |
+
+The best cell is 4M x 8 at 5,083.5 MB/s. s20's rule (the smallest cell within 2% of the best, by bytes in flight) picks 256K x 16 at 4,988.3 MB/s; 512K x 8 (98.8%) and 1M x 4 (98.2%) sit at the same 4 MiB in flight. The stick is flat: 20.3 MB/s at 1M for depth 1, 2 and 4.
+
+S2, the red baseline (default-target, disk:0 to null, windd 0.0.0-748-g47084dd): windd's default shape is 512K x 1 (the NVMe adapter's maximum transfer is 512 KiB, so plan.nim clamps the 1 MiB default to it). windd's median is 1,285.6 MB/s against diskspd's nominated 4M x 8 cell at 5,300.1; the ratios are 0.235 (windd min over diskspd max) and 0.252 (windd max over diskspd min): FAIL, as predicted in kind. The RFC predicted about 0.41; the clamp to 512 KiB at depth 1 is why it is lower.
+
+S12 cells (run 2, depth-one shape on the session port, windd 0.0.0-749-g48696a2):
+
+- disk:0 to null, depth 1: inconclusive after 3 reruns (0.921 and 1.001; medians 1,312.9 against 1,386.6 MB/s). A task for Corey per D-protocol (t-s12-disk0-null).
+- file to the stick: PASS (0.959 and 1.012; 9.7 against 9.7 MB/s).
+- the stick to a file: PASS (0.964 and 0.971; 19.4 against 20.0 MB/s).
+- disk:0 to a file (ungated): 841.0 MB/s median (835.5-848.5 over 5 runs) against s0's 348, 2.42x.
+- host device_write_e2e (run 1): PASS.
+
+S19 cells (`bench\compare.ps1 -Shape -Cell disk:0 -Transfer 1M -QueueDepth N`, disk:0 to null, run 2; the transfer clamps to 512 KiB): at depth 2, FAIL (0.862 and 0.946; 2,502.9 against 2,777.2 MB/s); at depth 8, PASS (1.013 and 1.046; 5,238.9 against 5,159.6 MB/s). At depths 1 and 2 windd spends about 20 us more per I/O than diskspd (512 KiB at 1,312.9 against 1,386.6 MB/s is 399 against 378 us at depth 1; at depth 2, 2,502.9 against 2,777.2 is 209 against 189 us per I/O), and at depth 8 the device is the limit. The s19 gate is red at depth 2 and is being fixed.
+
+S10, CancelIoEx latency (bench\cancelprobe.exe, 16 MiB write to the stick, cancel at 200 ms, 7 repeats, run 2): the cancel never aborted the write. All 7 repeats completed all 16,777,216 bytes, with the completion reaped 1.41-1.64 s after the cancel (median 1.42 s), which is the rest of the write at the stick's roughly 10 MB/s. (The probe's summary line prints median_us=0 because it takes the median over aborted repeats only; the figures above are from the repeat lines.) Reading, not a decision: on this stick a close cannot shorten an in-flight write, so the time a close waits is bounded by the bytes in flight, writeDepth times the transfer. windd's stick transfer is clamped to 64 KiB, so at depth 16 that is 1 MiB, about 0.1 s, well inside closeWaitMs (4.5 s).
 
 ## Definition of done
 

@@ -4,6 +4,7 @@
 # or recorded for those slices comes from one run on one sha.
 #
 #   pwsh -NoProfile -File bench\session.ps1          (from an ELEVATED shell)
+#   pwsh -NoProfile -File bench\session.ps1 -Only s12,s19,s10   (a rerun of some groups)
 #
 # What it does, in order:
 #   preflight   elevation; a clean tree; one `dev.ps1 test bench/build_cancelprobe.nim`
@@ -31,7 +32,12 @@
 [CmdletBinding()]
 param(
   [int] $Repeats = 7,
-  [int] $CancelAfterMs = 200
+  [int] $CancelAfterMs = 200,
+  # The step groups to run, for a rerun of what an earlier session lost:
+  # s2 (grids, red baseline), s12 (same-shape cells), s19, gate
+  # (device_write_e2e), s10 (cancel latency).
+  [ValidateSet('s2', 's12', 's19', 'gate', 's10')]
+  [string[]] $Only = @('s2', 's12', 's19', 'gate', 's10')
 )
 $ErrorActionPreference = 'Stop'
 
@@ -166,20 +172,25 @@ function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArg
   }
 }
 
-# s2
+if ($Only -contains 's2') {
 Invoke-Compare 's2 grid disk:0'        'exit 0' @('-Regrid', '-Cell', 'disk:0')
 Invoke-Compare 's2 grid disk:1 (flat)' 'exit 0' @('-Regrid', '-Cell', 'disk:1', '-Flat')
 Invoke-Compare 's2 red baseline: disk:0 default' 'fail expected (about 0.41)' @('-Default', '-Cell', 'disk:0')
-# s12
+}
+if ($Only -contains 's12') {
 Invoke-Compare 's12 disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0')
 Invoke-Compare "s12 file to stick (disk:$stickNo write)" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
 Invoke-Compare "s12 stick (disk:$stickNo) to file" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-ToFile')
 Invoke-Compare 's12 disk:0 to file (ungated, vs 348)' 'figure only' @('-Shape', '-Cell', 'disk:0', '-ToFile', '-Figure')
-# s19
+}
+if ($Only -contains 's19') {
 Invoke-Compare 's19 disk:0 1M depth 2' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '2')
 Invoke-Compare 's19 disk:0 1M depth 8' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '8')
-# s12 host gate
+}
+if ($Only -contains 'gate') {
 $null = Invoke-Step 's12 gate: device_write_e2e' 'DEVICE-WRITE-E2E: PASS' @('pwsh', '-NoProfile', '-File', (Join-Path $repo 'tests\host\device_write_e2e.ps1'))
+}
+if ($Only -contains 's10') {
 
 # s10: give the stick a volume to lock (the compare steps left it blank), then probe.
 $probeVolumes = @()
@@ -199,9 +210,11 @@ try {
 } catch { $restage = "re-staging the stick failed: $($_.Exception.Message); the probe runs on whatever the disk holds" }
 Write-Log ''
 Write-Log "s10 stage: $restage"
-$probeCmd = @($probe, '--disk', "$stickNo", '--repeats', "$Repeats", '--cancel-after-ms', "$CancelAfterMs")
-foreach ($v in $probeVolumes) { $probeCmd += '--volume'; $probeCmd += $v }
+# parseopt takes a long option's value after = or :, never as the next word
+$probeCmd = @($probe, "--disk=$stickNo", "--repeats=$Repeats", "--cancel-after-ms=$CancelAfterMs")
+foreach ($v in $probeVolumes) { $probeCmd += "--volume=$v" }
 $cancel = Invoke-Step 's10 CancelIoEx latency, 16 MiB write on the stick' 'recorded' $probeCmd
+}
 
 # ---- the summary ----
 
@@ -254,7 +267,7 @@ $sum.Add('A fail on the red baseline is its expected outcome, not a session erro
 $sum.Add('')
 $sum.Add('## Cancel latency (s10)')
 $sum.Add('')
-foreach ($l in $cancel.Lines) { if ($l -match '^(repeat|summary) ') { $sum.Add("    $l") } }
+if ($Only -contains 's10') { foreach ($l in $cancel.Lines) { if ($l -match '^(repeat|summary) ') { $sum.Add("    $l") } } }
 foreach ($s in $steps) {
   if ($s.PSObject.Properties['Md'] -and (Test-Path -LiteralPath $s.Md)) {
     $sum.Add('')

@@ -295,7 +295,16 @@ $probeBs = if ($Default) { 512 } else { $size }
 $probeBlocks = if ($Default) { 64MB / 512 } else { 64 }
 if ($FromFile) { New-ScratchFile $scratchSrc ($probeBlocks * $probeBs) }   # the probe writes 64 blocks to the device
 $probe =Invoke-Windd $probeBlocks $probeBs ([bool]$Shape)
-if ($Shape -and $probe.Size -ne $size) { throw "windd traced transfer size $($probe.Size), not the $size asked for" }
+# plan.nim clamps the transfer to the smaller endpoint maxTransfer (the
+# adapter's MaximumTransferLength: 512 KiB on the bench NVMe), so a smaller
+# traced size is the clamp, and diskspd runs at the shape windd traced
+# (D-cost-target). A larger one, or no clamp to explain it, is an error.
+$clampNote = ''
+if ($Shape -and $probe.Size -gt $size) { throw "windd traced transfer size $($probe.Size), larger than the $size asked for" }
+if ($Shape -and $probe.Size -lt $size) {
+  $clampNote = "- windd clamped --transfer-size=$size to $($probe.Size) (the device's maximum transfer); diskspd runs at the traced shape"
+  Write-Warning $clampNote.Substring(2)
+}
 if ($Shape -and $QueueDepth -gt 0 -and $probe.RDepth -ne $QueueDepth) {
   throw "windd traced rdepth $($probe.RDepth), not the --queue-depth $QueueDepth asked for"
 }
@@ -400,6 +409,7 @@ while ($action -eq 'rerun') {
 
 $kind = if ($Figure) { 'figure' } else { $mode }
 $shapeLine = "- windd shape: size $($probe.Size), rdepth $($probe.RDepth), wdepth $($probe.WDepth)"
+if ($clampNote) { $shapeLine += "`n$clampNote" }
 $extentLine = "- extent: $extent bytes from offset 0 ($winddBlocks blocks of $winddBs for windd)"
 if ($Figure) {
   $fig = Get-FigureSummary -Windd $w.ToArray() -Baseline $FigureBaseline

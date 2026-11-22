@@ -168,7 +168,7 @@ body  = "Architecture round 3, 2026-11-18. Replaces round 1's 5%-spread band, wh
 id    = "D-provisional-default"
 title = "The provisional default is taken from s2's measured disk:0 read grid, not from phase D's copy cell"
 state = "accepted"
-body  = "Architecture round 3, 2026-11-18. Phase B has no 1M QD 2 read row and diskspd reads 1M at 2,122 (QD 1), 5,001 (QD 4), 5,190 (QD 16) on disk:0, so 1 MiB x depth 2, from the copy cell on the system disk's unusable writes, very likely fails default-target where it is first judged. s2's baseline run records the full read grid on disk:0 and the stick; s20 sets the default to the smallest (transfer, depth) whose diskspd median is within 2% of the best, which is likely 1 MiB at depth 4 (4 MiB in flight per side; about 0.4 s of stop latency on the stick). The per-bus table later replaces it only where a measured bus disagrees."
+body  = "Architecture round 3, 2026-11-18. Phase B has no 1M QD 2 read row and diskspd reads 1M at 2,122 (QD 1), 5,001 (QD 4), 5,190 (QD 16) on disk:0, so 1 MiB x depth 2, from the copy cell on the system disk's unusable writes, very likely fails default-target where it is first judged. s2's baseline run records the full read grid on disk:0 and the stick; s20 sets the default to the smallest (transfer, depth) whose diskspd median is within 2% of the best, which is likely 1 MiB at depth 4 (4 MiB in flight per side; about 0.4 s of stop latency on the stick). The per-bus table later replaces it only where a measured bus disagrees. Amended in s20, 2026-11-21: s20 changes the depth only (its module list is shape.nim); the transfer default is unchanged (max(ibs, obs, 1 MiB), clamped by plan.nim to the endpoints' maxTransfer). On the bench NVMe the 1 MiB default is clamped to the adapter's 512 KiB, so the default runs at 512 KiB, and at 512 KiB the smallest depth within 2% of the grid's best (5,083.5 MB/s) is 8 (5,020.7, 98.8%; depth 4 is 84.1%). The default depth is therefore 8; 'likely 1 MiB at depth 4' assumed no clamp, and the rule over free (transfer, depth) pairs ranks cells s20 cannot set. compare.ps1 applies the rule at the transfer windd traced in its -Default probe. A depth the user did not ask for is clamped to an endpoint's maxDepth and reduced to the budget without a notice (D-tune names reductions of a depth the user asked for); ring cuts are noticed whether or not depth was asked."
 
 [[decision]]
 id    = "D-bus-scope"
@@ -813,8 +813,10 @@ func arenaBytes*(p: CopyPlan; s: Shape): int64
   and a trace field. Only a single slot that does not fit is the allocation
   failure it is today (exit 2, before any I/O); its remedy names
   `--queue-depth`.
-- **Default:** chosen in s20 from s2's measured disk:0 read grid, likely
-  transfer 1 MiB at depth 4; the per-bus table (s24) replaces it only where a
+- **Default:** depth 8, chosen in s20 from s2's measured disk:0 read grid
+  at the transfer a default copy runs at there (512 KiB after the clamp); the
+  default transfer is unchanged. An unasked default is clamped to maxDepth and
+  reduced to the budget without a notice; the per-bus table (s24) replaces it only where a
   measured bus disagrees. Null and Mem carry no bus constraint, so tune keys
   on the other side.
 
@@ -1034,6 +1036,8 @@ S2, the read grid on disk:0 (median MB/s, run 1; transfer x depth, with the shar
 
 The best cell is 4M x 8 at 5,083.5 MB/s. s20's rule (the smallest cell within 2% of the best, by bytes in flight) picks 256K x 16 at 4,988.3 MB/s; 512K x 8 (98.8%) and 1M x 4 (98.2%) sit at the same 4 MiB in flight. The stick is flat: 20.3 MB/s at 1M for depth 1, 2 and 4.
 
+Amended in s20, 2026-11-21: that pick ranks free (transfer, depth) pairs, and s20 sets the depth only. The default transfer on this NVMe is 512 KiB (the clamp), and the smallest depth within 2% of the best at 512 KiB is 8 (5,020.7 MB/s, 98.8%): depths 1, 2, 4, 8 and 16 are 28.4, 52.6, 84.1, 98.8 and 99.9% of the best. The default depth is 8.
+
 S2, the red baseline (default-target, disk:0 to null, windd 0.0.0-748-g47084dd): windd's default shape is 512K x 1 (the NVMe adapter's maximum transfer is 512 KiB, so plan.nim clamps the 1 MiB default to it). windd's median is 1,285.6 MB/s against diskspd's nominated 4M x 8 cell at 5,300.1; the ratios are 0.235 (windd min over diskspd max) and 0.252 (windd max over diskspd min): FAIL, as predicted in kind. The RFC predicted about 0.41; the clamp to 512 KiB at depth 1 is why it is lower.
 
 S12 cells (run 2, depth-one shape on the session port, windd 0.0.0-749-g48696a2):
@@ -1065,7 +1069,7 @@ D-protocol.
   (one command at a time), so they guard against regression only.
 - `tools/certify.ps1`, `tests/host/device_e2e.ps1` and
   `tests/host/device_write_e2e.ps1` are green at the same sha.
-- Every mutation row below whose gate is in s1-s19 is measured red (s21); "default depth 1" is measured with s20.
+- Every mutation row below whose gate is in s1-s19 is measured red (s21); "default depth 1" is measured red in s20 (container gate; its host half runs with the bench session).
 
 **Done on t-fast-drive** (slices s22-s25; a fast non-system drive):
 
@@ -1086,12 +1090,12 @@ named gate run from a `git worktree` at the mutant's sha (`dev.ps1 test
 those deleted local branches, recorded as RFC-0002 recorded run ids. No row
 needed `mutation.yml`: every gate is a unit or e2e test file. A gate that stayed
 green against its mutant is recorded as survived beside the one that went red.
-"default depth 1" is measured in s20 (its gate waits on the bench session) and
+"default depth 1" is measured in s20 (its container gate; the host half waits on the bench session) and
 the three t-fast-drive rows in s25.
 
 | Mutation | Gate that fails | Slice | Measured |
 |---|---|---|---|
-| default depth 1 | t_copy_depth (trace at default operands); compare.ps1 default-target | s20 | measured in s20 |
+| default depth 1 | t_copy_depth (trace at default operands); compare.ps1 default-target | s20 | RED at e08ef0d: shape.nim `defaultDepth` is 1. t_copy_depth "the default depth" (all ten vectors): :85 rdepth == "8", :86 wdepth == "8", :88 slots == "17". The compare.ps1 half is the host cell, run with the bench session. |
 | writes issued in completion order | t_pipeline | s5 | RED at d6cf71b: pipeline.nim step 5 writes any composed window, lowest first, not window `written`. t_pipeline: pipesim.nim:250 "writes out of plan order" (7 tests). |
 | write *k* issued before join *k* completes | t_pipeline (same-file oracle) | s5 | RED at 2a7c533: pipeline.nim step 3 composes a window without the `joined` test. t_pipeline: pipesim.nim:233 "a compose before its join is whole"; "notrunc onto itself matches the Mem oracle" also fails (7 tests). |
 | every pending read cancelled on a failure | t_pipeline (serial model), t_engine_depth | s5 | RED at 4b2d8e9: pipeline.nim `wantsCancel` cancels every pending read once `hasKey`. t_pipeline: t_pipeline.nim:108 "bytesIn 0, model 512" (5 tests); t_engine_depth: :423 over (1,1), (2,2), (8,8). |

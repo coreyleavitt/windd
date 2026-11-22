@@ -22,9 +22,17 @@
 #             (D-default-target). Run -Regrid first. The default depth s20 sets
 #             (the smallest depth within 2% of the best at the transfer windd
 #             runs at by default, after its clamp) is printed from the probe.
+#             With -ToFile or -FromFile (the copy cells) the device's cached grid
+#             must be a -Regrid -Flat grid (its `flat` field; a cache without the
+#             field counts as not flat and is refused with the regrid command; a
+#             non-flat grid is refused, a copy's default-target there needs a
+#             write grid, t-fast-drive). On a flat device every cell is the best
+#             within noise, so the reference is the copy reference of -Shape
+#             (per repeat the slower of diskspd reading the source and writing
+#             the target) at windd's traced default shape; the .md states it.
 #
 # Cells: disk:N to null (windd if=\\.\PhysicalDriveN of=nul, diskspd #N -w0).
-# -Shape also takes the copy cells (D-cost-target: a copy's reference is, per
+# -Shape and -Default also take the copy cells (D-cost-target: a copy's reference is, per
 # repeat, the slower of diskspd reading the source and writing the target at
 # windd's traced read and write depths over the same extent):
 #   -ToFile    disk:N to a file under bench\results\scratch-<pid> (on the repo's
@@ -57,6 +65,8 @@
 #   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:1 -FromFile -ClearTarget   # file to the stick
 #   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:1 -ToFile        # the stick to a file
 #   pwsh -NoProfile -File bench\compare.ps1 -Shape -Cell disk:0 -ToFile -Figure   # ungated, against 348
+#   pwsh -NoProfile -File bench\compare.ps1 -Default -Cell disk:1 -FromFile -ClearTarget   # default-target, file to a flat stick
+#   pwsh -NoProfile -File bench\compare.ps1 -Default -Cell disk:1 -ToFile      # default-target, a flat stick to a file
 [CmdletBinding()]
 param(
   [switch] $Regrid,
@@ -90,7 +100,7 @@ if ($Cell -notmatch '^disk:(?<n>\d+)$') { throw "-Cell '$Cell' is not supported:
 $disk = [int]$Matches['n']
 if ($ToFile -and $FromFile) { throw 'name at most one of -ToFile and -FromFile' }
 $copy = [bool]($ToFile -or $FromFile)
-if ($copy -and -not $Shape) { throw '-ToFile and -FromFile are -Shape cells' }
+if ($copy -and -not ($Shape -or $Default)) { throw '-ToFile and -FromFile are -Shape or -Default cells' }
 if ($Figure -and -not $ToFile) { throw '-Figure is for -ToFile (the ungated disk to file figure)' }
 if ($ClearTarget -and -not $FromFile) { throw '-ClearTarget is for -FromFile' }
 if ($Repeats -lt 5) { throw '-Repeats below 5 cannot give a verdict' }
@@ -282,8 +292,16 @@ if ($Default) {
   if (-not (Test-Path -LiteralPath $cache)) { throw "no cached grid for $Cell; run: pwsh -NoProfile -File bench\compare.ps1 -Regrid -Cell $Cell" }
   $g = Get-Content -Raw -LiteralPath $cache | ConvertFrom-Json
   Write-Host "grid cached $($g.date) with $($g.diskspd)"
-  $ref = Select-GridCell -Grid $g.grid
-  Write-Host "nominated: $($ref.Transfer) x $($ref.Depth) at $($ref.Mbps) MB/s"
+  $gridFlat = if ($g.PSObject.Properties['flat']) { $g.flat } else { $null }
+  if ($copy) {
+    # A flat device has no best cell to beat: the reference is the copy
+    # reference at windd's traced default shape (see Test-DefaultCopyGrid).
+    $fl = Test-DefaultCopyGrid -Cell $Cell -Flat $gridFlat
+    if (-not $fl.Ok) { throw $fl.Reason }
+  } else {
+    $ref = Select-GridCell -Grid $g.grid
+    Write-Host "nominated: $($ref.Transfer) x $($ref.Depth) at $($ref.Mbps) MB/s"
+  }
 }
 
 $exitCode = 0
@@ -309,7 +327,7 @@ if ($Shape -and $QueueDepth -gt 0 -and $probe.RDepth -ne $QueueDepth) {
   throw "windd traced rdepth $($probe.RDepth), not the --queue-depth $QueueDepth asked for"
 }
 Write-Host "windd shape: size $($probe.Size) rdepth $($probe.RDepth) wdepth $($probe.WDepth)"
-if ($Default) {
+if ($Default -and -not $copy) {
   # s20's rule at the transfer windd actually ran at by default (the traced,
   # clamped size), not over free (transfer, depth) pairs s20 cannot set.
   $pick = Select-DefaultShape -Grid $g.grid -Transfer $probe.Size
@@ -318,8 +336,8 @@ if ($Default) {
     if ([int]$pick.Depth -ne $probe.RDepth) { Write-Warning "windd's default depth $($probe.RDepth) is not s20's pick $($pick.Depth) at $($probe.Size)" }
   } else { Write-Host "the cached grid has no row at $($probe.Size): s20's rule has nothing to pick from" }
 }
-$refSize = if ($Default) { [int64]$ref.Transfer } else { $probe.Size }
-$refDepth = if ($Default) { [int]$ref.Depth } else { $probe.RDepth }
+$refSize = if ($Default -and -not $copy) { [int64]$ref.Transfer } else { $probe.Size }
+$refDepth = if ($Default -and -not $copy) { [int]$ref.Depth } else { $probe.RDepth }
 
 # The extent: the bytes diskspd covers from offset 0 in one timed run at the
 # reference shape; windd's count is sized to it. A 10% pad keeps windd's run
@@ -437,9 +455,14 @@ if ($Figure) {
   } else {
     "- reference: diskspd -b$refSize -o$refDepth -s -Su -t1 -w0 over the first $extent bytes"
   }
+  $ruleLine = if ($Default -and $copy) {
+    "- reference rule: the cached grid (disk $disk, $($g.date)) is flat, so every cell is the best within noise and the reference is the copy reference at windd's traced default shape, not a nominated cell"
+  } elseif ($Default) {
+    "- reference rule: the best-median cell of the cached grid ($($g.date)), $($ref.Transfer) x $($ref.Depth)"
+  } else { $null }
   $md = $header + @('## Verdict', '',
     "- cell: $cellName, $kind",
-    $shapeLine, $refLine, $extentLine,
+    $shapeLine, $refLine) + @($ruleLine | Where-Object { $_ }) + @($extentLine,
     "- batches: $batch ($reruns reruns), the verdict is the last batch's",
     "- windd median: $([math]::Round($final.WinddMedian, 1)) MB/s; diskspd median: $([math]::Round($final.DiskspdMedian, 1)) MB/s",
     "- windd min / diskspd max: $([math]::Round($final.MinRatio, 3)) (pass at 0.95 or more)",

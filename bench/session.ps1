@@ -4,7 +4,12 @@
 # or recorded for those slices comes from one run on one sha.
 #
 #   pwsh -NoProfile -File bench\session.ps1          (from an ELEVATED shell)
-#   pwsh -NoProfile -File bench\session.ps1 -Only s12,s19,s10   (a rerun of some groups)
+#   pwsh -NoProfile -Command "& .\bench\session.ps1 -Only s20,disk0"   (a rerun of some groups)
+#
+# -Only takes a list, and -File passes a comma list as one string, which fails
+# the parameter's validation: name more than one group with the -Command form.
+# A rerun that needs a quiet host: the session prints how (Stop-Service WSearch,
+# Defender real-time protection off in Windows Security); it changes neither.
 #
 # What it does, in order:
 #   preflight   elevation; a clean tree; one `dev.ps1 test bench/build_cancelprobe.nim`
@@ -21,9 +26,12 @@
 #   s19         -Shape -Transfer 1M -QueueDepth 2 and 8, disk:0 to null
 #   s20         -Default (windd at default operands, queue depth 8, against the
 #               cached grid's nominated cell) on disk:0 to null and on the stick
-#               to null; a missing grid cache is made first (-Regrid, the stick -Flat).
-#               The stick's two copy cells at default operands are not run:
-#               compare.ps1 -Default has no copy cells (see the RFC's s20 note)
+#               to null; a missing grid cache is made first (-Regrid, the stick -Flat);
+#               then the stick's two copy cells at default operands (file to the
+#               stick, wiping it; the stick to a file), whose reference on the
+#               flat stick grid is the copy reference at windd's default shape
+#   disk0       not in the default set: s12's disk:0 to null at depth 1 and s19's
+#               depth 2 and 8 cells again, for a rerun on a quiesced host
 #   s12 gate    tests\host\device_write_e2e.ps1 (VHD fixtures; the stick is untouched)
 #   s10         the stick is re-formatted (FAT32) so there is a volume to lock,
 #               then bin\bench\cancelprobe.exe: lock and dismount, an in-flight
@@ -40,8 +48,9 @@ param(
   [int] $CancelAfterMs = 200,
   # The step groups to run, for a rerun of what an earlier session lost:
   # s2 (grids, red baseline), s12 (same-shape cells), s19, s20 (default-target),
-  # gate (device_write_e2e), s10 (cancel latency).
-  [ValidateSet('s2', 's12', 's19', 's20', 'gate', 's10')]
+  # disk0 (s12's disk:0 to null and s19's depth 2 and 8 cells, for a quiesced
+  # rerun; not in the default set), gate (device_write_e2e), s10 (cancel latency).
+  [ValidateSet('s2', 's12', 's19', 's20', 'disk0', 'gate', 's10')]
   [string[]] $Only = @('s2', 's12', 's19', 's20', 'gate', 's10')
 )
 $ErrorActionPreference = 'Stop'
@@ -161,6 +170,12 @@ $quiesce = @(
 $quiesceWarnings = @(Get-QuiesceWarning -SearchStatus $search -DefenderRealTime $defRt -DefenderScanning $defScan -OnAc $onAc)
 $quiesce | ForEach-Object { Write-Log "quiesce: $_" }
 $quiesceWarnings | ForEach-Object { Write-Log "WARNING host not quiet: $_" }
+if ($quiesceWarnings.Count -gt 0) {
+  Write-Log 'To quiet the host for a rerun (this session never changes either itself):'
+  Write-Log '  Windows Search: from an elevated shell, run   Stop-Service WSearch'
+  Write-Log '  Defender: turn Real-time protection off in Windows Security (Virus & threat protection > Manage settings).'
+  Write-Log '    It cannot be scripted while Tamper Protection is on. Turn it back on afterwards.'
+}
 
 # ---- the steps ----
 
@@ -205,6 +220,15 @@ foreach ($cell in @(@{ No = 0; Flat = $false }, @{ No = $stickNo; Flat = $true }
 }
 Invoke-Compare 's20 default: disk:0 to null' 'pass' @('-Default', '-Cell', 'disk:0')
 Invoke-Compare "s20 default: stick (disk:$stickNo) to null" 'pass' @('-Default', '-Cell', "disk:$stickNo")
+# the two copy cells at default operands, on the stick's flat grid (a write, as in s12)
+Invoke-Compare "s20 default: file to stick (disk:$stickNo write)" 'pass' @('-Default', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
+Invoke-Compare "s20 default: stick (disk:$stickNo) to file" 'pass' @('-Default', '-Cell', "disk:$stickNo", '-ToFile')
+}
+if ($Only -contains 'disk0') {
+# a quiesced rerun of disk:0 to null: s12's depth 1 cell and s19's depth 2 and 8 cells
+Invoke-Compare 'disk0 rerun: disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0')
+Invoke-Compare 'disk0 rerun: disk:0 1M depth 2' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '2')
+Invoke-Compare 'disk0 rerun: disk:0 1M depth 8' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '8')
 }
 if ($Only -contains 'gate') {
 $null = Invoke-Step 's12 gate: device_write_e2e' 'DEVICE-WRITE-E2E: PASS' @('pwsh', '-NoProfile', '-File', (Join-Path $repo 'tests\host\device_write_e2e.ps1'))

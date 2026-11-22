@@ -176,5 +176,14 @@ Check 'figure: ratio to the baseline' (Rnd $f.Ratio) (Rnd (345 / 348))
 Check 'figure: no runs is refused' (Outcome { Get-FigureSummary -Windd @() -Baseline 348 }) threw
 Check 'figure: a zero baseline is refused' (Outcome { Get-FigureSummary -Windd 1 -Baseline 0 }) threw
 
+# ---- a copy cell's default-target needs a flat grid ----
+Check 'default copy: a flat grid is accepted' (Test-DefaultCopyGrid -Cell disk:2 -Flat $true).Ok True
+$nf = Test-DefaultCopyGrid -Cell disk:2 -Flat $false
+Check 'default copy: a non-flat grid is refused' $nf.Ok False
+Check 'default copy: the refusal names the write grid' ($nf.Reason -like '*needs a write grid (t-fast-drive)*') True
+$old = Test-DefaultCopyGrid -Cell disk:2 -Flat $null
+Check 'default copy: a cache without the field is refused' $old.Ok False
+Check 'default copy: the refusal gives the regrid command' ($old.Reason -like '*bench\compare.ps1 -Regrid -Cell disk:2 -Flat*') True
+
 if ($failures -gt 0) { Write-Host "COMPARE-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'COMPARE-SELFTEST: PASS'

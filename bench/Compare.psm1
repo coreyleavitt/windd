@@ -20,6 +20,7 @@
 #   Test-WriteTargetDisk  a copy cell may write only a USB disk that is not system or boot
 #   Test-ScratchSpace     free space for a copy cell's scratch file plus headroom
 #   Get-FigureSummary     an ungated cell: median, range and ratio to a recorded baseline
+#   Test-DefaultCopyGrid  a copy cell's default-target is allowed only on a cached -Flat grid
 
 Set-StrictMode -Version Latest
 
@@ -222,7 +223,25 @@ function Get-QuiesceWarning {
   elseif (-not $OnAc) { 'on battery power' }
 }
 
+function Test-DefaultCopyGrid {
+  # A copy cell's default-target compares windd at defaults against the best
+  # cell. On a flat device (the -Regrid -Flat grid: every cell within its own
+  # spread) every cell is the best within noise, so the reference is the copy
+  # reference at windd's traced default shape. That is sound only when the
+  # cached grid was a -Flat grid; $Flat is the cache's flat field, $null when
+  # an older cache has none (treated as not flat).
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Cell, $Flat)
+  $reason = ''
+  if ($null -eq $Flat) {
+    $reason = "the cached grid for $Cell predates the flat field, so it is treated as not flat; regrid it: pwsh -NoProfile -File bench\compare.ps1 -Regrid -Cell $Cell -Flat"
+  } elseif ($Flat -isnot [bool] -or -not $Flat) {
+    $reason = "the cached grid for $Cell is not flat: a copy's default-target on a non-flat device needs a write grid (t-fast-drive)"
+  }
+  [pscustomobject]@{ Ok = (-not $reason); Reason = $reason }
+}
+
 Export-ModuleMember -Function Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
   Get-GridCells, Select-GridCell, Select-DefaultShape, Get-Extent, ConvertFrom-WinddTrace,
   ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
-  Test-ScratchSpace, Get-FigureSummary
+  Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid

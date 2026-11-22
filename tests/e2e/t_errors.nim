@@ -452,10 +452,17 @@ suite "a source shorter than planned":
     let code = fin.code
 
     check code == 3
-    # Lines after the progress ones: the message, then the three summary lines.
+    # Lines after the progress ones: the message, the ending notices of a copy
+    # at depth (RFC-0003 s18: reads still in flight when the source shrank may
+    # fail too, and are drained and counted), then the three summary lines.
     let l = rest.errLines
-    let at = l.len - 4
-    check at >= 0 and l[at].startsWith("windd: reading source ")
+    var at = -1
+    for i, s in l:
+      if s.startsWith("windd: reading source "): at = i
+    check at >= 0 and at + 4 <= l.len
+    for i in at + 1 ..< l.len - 3:
+      check l[i].startsWith("windd: ") and " after the copy's ending was decided; the first: " in l[i]
+    let sum = l.len - 3          # records in, records out, bytes
     let prefix = "windd: reading source " & sp & " at offset "
     if at >= 0 and l[at].startsWith(prefix):
       check l[at].endsWith(": source shorter than planned (changed during the copy?)")
@@ -465,8 +472,13 @@ suite "a source shorter than planned":
       check offset mod T == 0
       check offset >= T
       check offset <= total
-      check l[at + 3].startsWith($offset & " bytes (")
-      check l[at + 1] == $(offset div 512) & "+0 records in"
+      check l[sum + 2].startsWith($offset & " bytes (")
+      # D-error-key: bytesIn >= bytesOut, since windows read past the failed
+      # one are dropped unwritten; the records out are the confirmed prefix.
+      check l[sum + 1] == $(offset div 512) & "+0 records out"
+      check l[sum].endsWith("+0 records in")
+      if l[sum].endsWith("+0 records in"):
+        check parseInt(l[sum].split('+')[0]) >= offset div 512
       check getFileSize(dp) == offset
       # Byte-equal to the source's prefix, which the pattern defines.
       let f = open(dp, fmRead)

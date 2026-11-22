@@ -11,7 +11,7 @@
 #                         reading the source and writing the target
 #   Get-GridCells         the grid's (transfer, depth) cells; -Flat stops at 1M, depth 1..4
 #   Select-GridCell       the best-median cell: the grid only nominates it
-#   Select-DefaultShape   the smallest cell within a tolerance (2%) of the best
+#   Select-DefaultShape   the smallest depth at windd's default transfer within a tolerance (2%) of the best
 #   Get-Extent            windd's count, sized to the bytes diskspd covered from offset 0
 #   ConvertFrom-WinddTrace  size, depths, bytes and the loop's rate from the trace
 #   ConvertFrom-DiskSpdXml  bytes and rate from diskspd -Rxml
@@ -95,14 +95,17 @@ function Select-GridCell {
 }
 
 function Select-DefaultShape {
-  # The smallest cell within Tolerance of the best, smallest by bytes in
-  # flight (transfer x depth), then by transfer.
+  # s20 sets the default depth only, at the transfer windd actually runs at by
+  # default (Transfer: the default after plan.nim's clamp to the endpoints'
+  # maximum, read from the -Default probe's trace). The smallest depth at that
+  # transfer within Tolerance of the best cell of the whole grid; $null when the
+  # grid has no row at that transfer.
   [CmdletBinding()]
-  param([Parameter(Mandatory)][object[]] $Grid, [double] $Tolerance = 0.02)
+  param([Parameter(Mandatory)][object[]] $Grid, [Parameter(Mandatory)][int64] $Transfer,
+        [double] $Tolerance = 0.02)
   $best = (Select-GridCell -Grid $Grid).Mbps
-  $Grid | Where-Object { [double]$_.Mbps -ge $best * (1 - $Tolerance) } |
-    Sort-Object { [int64]$_.Transfer * [int64]$_.Depth }, { [int64]$_.Transfer } |
-    Select-Object -First 1
+  $Grid | Where-Object { [int64]$_.Transfer -eq $Transfer -and [double]$_.Mbps -ge $best * (1 - $Tolerance) } |
+    Sort-Object { [int]$_.Depth } | Select-Object -First 1
 }
 
 function Get-Extent {

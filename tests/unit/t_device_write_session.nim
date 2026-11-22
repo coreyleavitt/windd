@@ -303,7 +303,7 @@ proc rest(r: Run): seq[string] =
   doAssert at >= 0, $lines
   let x = parseTraceLine(lines[at])
   doAssert x.get("size") == "1024" and x.get("prep") == "device" and x.get("exec") == "pipeline" and
-           x.get("rdepth") == "1" and x.get("wdepth") == "1" and x.get("slots") == "3" and
+           x.get("rdepth") == "8" and x.get("wdepth") == "8" and x.get("slots") == "17" and
            x.get("asked") == "none", lines[at]
   for i, l in lines:
     if i == at: continue

@@ -79,12 +79,28 @@ $best = Select-GridCell -Grid $grid
 Check 'nominated cell: transfer' $best.Transfer 1MB
 Check 'nominated cell: depth' $best.Depth 16
 Check 'nominated cell: rate' $best.Mbps 5190
-# 5100 is 98.3% of 5190, inside 2%; 4M x 4 is also inside but larger in flight
-$d = Select-DefaultShape -Grid $grid
+# 5100 is 98.3% of 5190, inside 2%; 4M x 4 is also inside but is another transfer
+$d = Select-DefaultShape -Grid $grid -Transfer 1MB
 Check 'default shape within 2% of best: transfer' $d.Transfer 1MB
 Check 'default shape within 2% of best: depth' $d.Depth 4
-$d = Select-DefaultShape -Grid $grid -Tolerance 0.01
-Check 'a tighter band picks the best cell: depth' $d.Depth 16
+$d = Select-DefaultShape -Grid $grid -Transfer 1MB -Tolerance 0.01
+Check 'a tighter band picks the best depth at the transfer: depth' $d.Depth 16
+Check 'a transfer the grid has no row for selects nothing' (Select-DefaultShape -Grid $grid -Transfer 512KB) $null
+# s2's disk:0 read grid at 512K (the transfer the NVMe clamps the default to):
+# depths 1,2,4,8,16 at 28.4/52.6/84.1/98.8/99.9% of the best (4M x 8, 5083.5)
+$nvme = @(
+  [pscustomobject]@{ Transfer = 512KB; Depth = 1; Mbps = 1445.0 }
+  [pscustomobject]@{ Transfer = 512KB; Depth = 2; Mbps = 2675.2 }
+  [pscustomobject]@{ Transfer = 512KB; Depth = 4; Mbps = 4275.9 }
+  [pscustomobject]@{ Transfer = 512KB; Depth = 8; Mbps = 5020.7 }
+  [pscustomobject]@{ Transfer = 512KB; Depth = 16; Mbps = 5077.8 }
+  [pscustomobject]@{ Transfer = 4MB; Depth = 8; Mbps = 5083.5 }
+  [pscustomobject]@{ Transfer = 256KB; Depth = 16; Mbps = 4988.3 }
+)
+$d = Select-DefaultShape -Grid $nvme -Transfer 512KB
+Check 'default shape at the clamped 512K: depth' $d.Depth 8
+Check 'default shape at the clamped 512K: transfer' $d.Transfer 512KB
+Check 'default shape at 256K is not the free-pair pick for another transfer' (Select-DefaultShape -Grid $nvme -Transfer 256KB).Depth 16
 Check 'an empty grid is refused' (Outcome { Select-GridCell -Grid @() }) threw
 
 # a per-cell median over the grid's repeats

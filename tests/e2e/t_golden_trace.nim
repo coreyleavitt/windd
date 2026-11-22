@@ -70,7 +70,7 @@ suite "trace goldens":
         let d = r.linesOf("done ")
         check x.len == 1
         check d.len == 1
-        for (k, w) in [("rdepth", "1"), ("wdepth", "1"), ("asked", "none"), ("slots", "3"),
+        for (k, w) in [("rdepth", "8"), ("wdepth", "8"), ("asked", "none"), ("slots", "17"),
                      ("exec", "pipeline"), ("prep", prep)]:
           check field(x[0], k) == w
         check field(d[0], "bytesIn") == $v.srcSize

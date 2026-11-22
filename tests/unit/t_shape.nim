@@ -24,10 +24,15 @@ func d(n: int): Depth = Depth(n)
 func shapeOf(r, w: int): Shape = Shape(readDepth: d(r), writeDepth: d(w), slots: r + w + 1)
 
 suite "tune":
-  test "nothing asked is the default (1, 1) with three slots":
+  test "nothing asked is the default (8, 8) with seventeen slots":
     let t = tune(none(Depth), none(Depth), none(Depth))
-    check t.shape == depthOne
+    check t.shape == defaultShape
+    check t.shape == Shape(readDepth: d(8), writeDepth: d(8), slots: 17)
     check t.cuts.len == 0
+    check not t.asked
+
+  test "an ask is marked asked":
+    check tune(some(d(1)), none(Depth), none(Depth)).asked
 
   test "an ask sets both depths and the ring that lets them overlap":
     let t = tune(some(d(4)), none(Depth), none(Depth))
@@ -50,8 +55,13 @@ suite "tune":
     check t.shape == shapeOf(4, 4)
     check t.cuts.len == 0
 
-  test "a bound is not an ask: nothing asked stays (1, 1) whatever the endpoints allow":
-    check tune(none(Depth), some(d(8)), some(d(8))).shape == depthOne
+  test "a bound is not an ask: nothing asked is (8, 8) where the endpoints allow it":
+    check tune(none(Depth), some(d(8)), some(d(64))).shape == defaultShape
+
+  test "a bound below the default clamps the default silently":
+    let t = tune(none(Depth), some(d(1)), some(d(4)))
+    check t.shape == shapeOf(1, 4)
+    check t.cuts.len == 0
 
 suite "fit":
   test "a shape within the budget is unchanged and reports nothing":
@@ -127,6 +137,30 @@ suite "fit":
     check f.shape != s
     check arenaBytes(p, f.shape) <= budget
     check f.cuts[0].kind == rkBudgetDepth
+
+suite "the default and the budget":
+  test "a budget that cannot hold the default depth reduces it without a notice":
+    # 1 MiB windows against 16 MiB: (8, 8) is 17 slots, (7, 8) is 16.
+    let p = filePlan(int(MiB))
+    let f = fit(tune(none(Depth), none(Depth), none(Depth)), p, 16 * MiB)
+    check f.fits
+    check f.shape == shapeOf(7, 8)
+    check f.cuts.len == 0
+
+  test "an asked depth the budget reduces is still noticed":
+    let p = filePlan(int(MiB))
+    let f = fit(tune(some(d(8)), none(Depth), none(Depth)), p, 16 * MiB)
+    check f.shape == shapeOf(7, 8)
+    check f.cuts.len == 1 and f.cuts[0].kind == rkBudgetDepth
+
+  test "a ring cut is noticed whether or not depth was asked":
+    # 4 MiB windows against 5 MiB: the default goes to (1, 1), then 3 -> 2 -> 1 slots.
+    let p = filePlan(int(4 * MiB))
+    let f = fit(tune(none(Depth), none(Depth), none(Depth)), p, 5 * MiB)
+    check f.fits
+    check f.shape.slots == 1
+    check f.cuts.len == 2
+    check f.cuts[0].kind == rkBudgetSlots and f.cuts[1].kind == rkBudgetSlots
 
 suite "the notices":
   test "an endpoint cut names the side and both depths":

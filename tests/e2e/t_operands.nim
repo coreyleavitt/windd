@@ -311,7 +311,7 @@ suite "block sizes, counts, skips and seeks":
     let d = run(@["if=" & sp, "of=" & dp])
     check d.code == 0
     let dx = d.linesOf("xfer ")
-    check field(dx[0], "rdepth") == "1" and field(dx[0], "wdepth") == "1"
+    check field(dx[0], "rdepth") == "8" and field(dx[0], "wdepth") == "8"
     check field(dx[0], "asked") == "none"
     # A refused depth moves nothing.
     removeFile(dp)

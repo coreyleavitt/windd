@@ -19,8 +19,9 @@
 #             inconclusive rerun up to 3 times then a task for Corey.
 #   -Default  windd at default operands (no --transfer-size, no --queue-depth)
 #             against the cached grid's best cell, rerun interleaved with it
-#             (D-default-target). Run -Regrid first. The default shape s20
-#             would pick (the smallest cell within 2% of the best) is printed.
+#             (D-default-target). Run -Regrid first. The default depth s20 sets
+#             (the smallest depth within 2% of the best at the transfer windd
+#             runs at by default, after its clamp) is printed from the probe.
 #
 # Cells: disk:N to null (windd if=\\.\PhysicalDriveN of=nul, diskspd #N -w0).
 # -Shape also takes the copy cells (D-cost-target: a copy's reference is, per
@@ -253,7 +254,7 @@ if ($Regrid) {
     [pscustomobject]@{ Transfer = $c.Transfer; Depth = $c.Depth; Mbps = [math]::Round((Get-Median $runs["$($c.Transfer)x$($c.Depth)"].ToArray()), 1) }
   }
   $best = Select-GridCell -Grid $grid
-  $pick = Select-DefaultShape -Grid $grid
+  $pick = Select-DefaultShape -Grid $grid -Transfer 1MB
   $cache = Join-Path $resultsDir "grid-disk$disk.json"
   [ordered]@{
     cell = $Cell; date = (Get-Date -Format 'yyyy-MM-dd'); diskspd = $diskspdVersion
@@ -262,12 +263,12 @@ if ($Regrid) {
   $md = $header + @('## Read grid, median MB/s', '', '| transfer | depth | MB/s | of best |', '|---|---|---|---|') +
     ($grid | ForEach-Object { "| $($_.Transfer) | $($_.Depth) | $($_.Mbps) | $([math]::Round(100 * $_.Mbps / $best.Mbps, 1))% |" }) +
     @('', "Best: $($best.Transfer) x $($best.Depth) at $($best.Mbps) MB/s.",
-      "Smallest cell within 2% of the best (s20's rule, by bytes in flight): $($pick.Transfer) x $($pick.Depth) at $($pick.Mbps) MB/s.")
+      "Smallest depth within 2% of the best at 1 MiB, the default transfer before the device's clamp (s20's rule; -Default applies it at the clamped transfer): $(if ($pick) { "$($pick.Transfer) x $($pick.Depth) at $($pick.Mbps) MB/s" } else { 'no row at 1 MiB' }).")
   $csv = Join-Path $resultsDir "compare-$stamp-regrid-disk$disk.csv"
   $mdPath = [IO.Path]::ChangeExtension($csv, '.md')
   $rows | Export-Csv -LiteralPath $csv -NoTypeInformation
   $md | Set-Content -LiteralPath $mdPath -Encoding utf8
-  Write-Host "best $($best.Transfer) x $($best.Depth) at $($best.Mbps) MB/s; default shape $($pick.Transfer) x $($pick.Depth)"
+  Write-Host "best $($best.Transfer) x $($best.Depth) at $($best.Mbps) MB/s; default depth at 1M: $(if ($pick) { $pick.Depth } else { 'no row' })"
   Write-Host "cache $cache"
   Write-Host "wrote $csv and $mdPath"
   return
@@ -282,8 +283,7 @@ if ($Default) {
   $g = Get-Content -Raw -LiteralPath $cache | ConvertFrom-Json
   Write-Host "grid cached $($g.date) with $($g.diskspd)"
   $ref = Select-GridCell -Grid $g.grid
-  $pick = Select-DefaultShape -Grid $g.grid
-  Write-Host "nominated: $($ref.Transfer) x $($ref.Depth) at $($ref.Mbps) MB/s (default shape by s20's rule: $($pick.Transfer) x $($pick.Depth))"
+  Write-Host "nominated: $($ref.Transfer) x $($ref.Depth) at $($ref.Mbps) MB/s"
 }
 
 $exitCode = 0
@@ -309,6 +309,15 @@ if ($Shape -and $QueueDepth -gt 0 -and $probe.RDepth -ne $QueueDepth) {
   throw "windd traced rdepth $($probe.RDepth), not the --queue-depth $QueueDepth asked for"
 }
 Write-Host "windd shape: size $($probe.Size) rdepth $($probe.RDepth) wdepth $($probe.WDepth)"
+if ($Default) {
+  # s20's rule at the transfer windd actually ran at by default (the traced,
+  # clamped size), not over free (transfer, depth) pairs s20 cannot set.
+  $pick = Select-DefaultShape -Grid $g.grid -Transfer $probe.Size
+  if ($pick) {
+    Write-Host "default depth by s20's rule at $($probe.Size): $($pick.Depth) ($($pick.Mbps) MB/s); windd traced rdepth $($probe.RDepth)"
+    if ([int]$pick.Depth -ne $probe.RDepth) { Write-Warning "windd's default depth $($probe.RDepth) is not s20's pick $($pick.Depth) at $($probe.Size)" }
+  } else { Write-Host "the cached grid has no row at $($probe.Size): s20's rule has nothing to pick from" }
+}
 $refSize = if ($Default) { [int64]$ref.Transfer } else { $probe.Size }
 $refDepth = if ($Default) { [int]$ref.Depth } else { $probe.RDepth }
 

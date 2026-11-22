@@ -61,7 +61,7 @@ type
       info*: OpenInfo
     of teXfer:
       size*: int
-      rdepth*, wdepth*: int    ## the I/Os in flight per side; 1 unless asked, until RFC-0003 s20
+      rdepth*, wdepth*: int    ## the I/Os in flight per side; the default depth unless asked (RFC-0003 s20)
       asked*: Option[int]      ## `--queue-depth`, none when not given
       slots*: int
       exec*: ExecMode

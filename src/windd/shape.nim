@@ -42,6 +42,9 @@ type
   Tuned* = object
     shape*: Shape
     cuts*: seq[Reduction]
+    asked*: bool
+      ## The user gave a depth. A reduction of the default is not news: `fit` keeps
+      ## the depth cut of a budget out of `cuts` when this is false.
 
   Fit* = object
     ## What `fit` made of a shape. `fits` is false only when a single slot does
@@ -55,7 +58,15 @@ type
 const
   depthOne* = Shape(readDepth: 1, writeDepth: 1, slots: 3)
     ## D-depth-one: one read and one write in flight, and the ring that lets them
-    ## overlap (readDepth + writeDepth + 1). The default until s20.
+    ## overlap (readDepth + writeDepth + 1). What `--queue-depth=1` asks for.
+
+  defaultDepth* = Depth(8)
+    ## D-provisional-default as amended in s20: the smallest depth within 2% of
+    ## the best at the transfer a default copy runs at on the bench NVMe (512 KiB
+    ## after plan's clamp to the adapter's maximum).
+
+  defaultShape* = Shape(readDepth: defaultDepth, writeDepth: defaultDepth,
+                        slots: 2 * int(defaultDepth) + 1)
 
   memoryBudget* = 256'i64 * 1024 * 1024
     ## What the transfer buffers may take (D-ring-floor).
@@ -73,22 +84,23 @@ func gotDepth*(r: Reduction): int =
   if r.side == sdRead: int(r.after.readDepth) else: int(r.after.writeDepth)
 
 func tune*(ask, maxSrc, maxDst: Option[Depth]): Tuned =
-  ## The user's depth (none: the default, (1, 1)) on both sides, each clamped to
-  ## its endpoint's maxDepth (none: unbounded). A cut of the user's ask is
-  ## reported; a bound above the default is not an ask.
-  let want = ask.get(Depth(1))
+  ## The user's depth (none: `defaultDepth`) on both sides, each clamped to its
+  ## endpoint's maxDepth (none: unbounded). A cut of the user's ask is reported
+  ## (D-tune: a depth the user asked for); a bound below the default is not an
+  ## ask, so it clamps the default without a cut.
+  let want = ask.get(defaultDepth)
   var r = want
   var w = want
   var cuts = newSeq[Reduction]()
   if maxSrc.isSome and maxSrc.get < r:
     r = maxSrc.get
-    cuts.add Reduction(kind: rkEndpoint, side: sdRead, before: ringOf(want, want),
+    if ask.isSome: cuts.add Reduction(kind: rkEndpoint, side: sdRead, before: ringOf(want, want),
                        after: ringOf(r, want))
   if maxDst.isSome and maxDst.get < w:
     w = maxDst.get
-    cuts.add Reduction(kind: rkEndpoint, side: sdWrite, before: ringOf(want, want),
+    if ask.isSome: cuts.add Reduction(kind: rkEndpoint, side: sdWrite, before: ringOf(want, want),
                        after: ringOf(r, w))
-  Tuned(shape: ringOf(r, w), cuts: cuts)
+  Tuned(shape: ringOf(r, w), cuts: cuts, asked: ask.isSome)
 
 func fit*[P](s: Shape; p: P; budget: int64 = memoryBudget): Fit =
   ## `s` within `budget` bytes of `arenaBytes(p, shape)`. Depth is reduced
@@ -140,8 +152,12 @@ func cutNotices*(cuts: openArray[Reduction]): string =
 
 func fit*[P](t: Tuned; p: P; budget: int64 = memoryBudget): Fit =
   ## `fit` of the tuned shape, with the endpoint cuts `tune` made kept ahead of
-  ## the budget's, so one list tells everything that was reduced, in order.
+  ## the budget's, so one list tells everything that was reduced, in order. A
+  ## budget's depth cut of an unasked default is dropped: the trace's rdepth and
+  ## wdepth show it, and no depth was promised. Ring cuts stay: they go below the
+  ## serial shape's ring.
   result = fit(t.shape, p, budget)
   var cuts = t.cuts
-  for c in result.cuts: cuts.add c
+  for c in result.cuts:
+    if t.asked or c.kind != rkBudgetDepth: cuts.add c
   result.cuts = cuts

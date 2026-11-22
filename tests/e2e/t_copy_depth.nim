@@ -65,6 +65,51 @@ suite "the golden vectors at depth":
         check field(at.run.linesOf("done ")[0], "bytesOut") ==
               field(base.run.linesOf("done ")[0], "bytesOut")
 
+suite "the default depth":
+  # D-provisional-default as amended in s20: nothing asked is depth 8 on both
+  # sides, with its 17-slot ring, and `asked` says none. The gate of the mutation
+  # row "default depth 1".
+  for v in vectors():
+    test v.name:
+      let src = scratchPath("s20", "src.bin")
+      let dst = if v.toNul: "nul" else: scratchPath("s20", "dst.bin")
+      let traceFile = scratchPath("s20", "trace.txt")
+      writeFile(src, fill(v.srcSize))
+      if v.dstSize >= 0: writeFile(dst, fill(v.dstSize))
+      let r = runWindd(exe, @["if=" & src, "of=" & dst] & v.args,
+                       env = {"WINDD_TRACE": traceFile}, merge = true)
+      let tr = readTrace(traceFile)
+      check r.code == 0
+      let x = tr.filterIt(it.startsWith("xfer "))
+      check x.len == 1
+      check field(x[0], "rdepth") == "8"
+      check field(x[0], "wdepth") == "8"
+      check field(x[0], "asked") == "none"
+      check field(x[0], "slots") == "17"
+      if not v.toNul: removeFile(dst)
+      removeFile(src)
+
+  test "a compressed file target defaults to 8 reads and one write, with no notice":
+    let src = scratchPath("s20", "csrc.bin")
+    let dst = scratchPath("s20", "cdst.bin")
+    let traceFile = scratchPath("s20", "ctrace.txt")
+    writeFile(src, fill(1024 * K))
+    writeFile(dst, fill(1024 * K))
+    let (_, rc) = execCmdEx("compact /c \"" & dst & "\"")
+    if rc != 0:
+      skip()
+    else:
+      let r = runWindd(exe, @["if=" & src, "of=" & dst, "conv=notrunc"],
+                       env = {"WINDD_TRACE": traceFile})
+      let x = readTrace(traceFile).filterIt(it.startsWith("xfer "))
+      check r.code == 0
+      check x.len == 1
+      check field(x[0], "rdepth") == "8"
+      check field(x[0], "wdepth") == "1"
+      check field(x[0], "asked") == "none"
+      check field(x[0], "slots") == "10"
+      check "queue depth reduced" notin r.err
+
 suite "a compressed target":
   test "a compressed file takes one write in flight and says so":
     let src = scratchPath("s19", "csrc.bin")

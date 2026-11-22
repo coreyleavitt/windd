@@ -19,6 +19,11 @@
 #               wiped first, diskspd cannot write into a mounted volume); the
 #               stick to a file; and the ungated disk:0 to a file figure
 #   s19         -Shape -Transfer 1M -QueueDepth 2 and 8, disk:0 to null
+#   s20         -Default (windd at default operands, queue depth 8, against the
+#               cached grid's nominated cell) on disk:0 to null and on the stick
+#               to null; a missing grid cache is made first (-Regrid, the stick -Flat).
+#               The stick's two copy cells at default operands are not run:
+#               compare.ps1 -Default has no copy cells (see the RFC's s20 note)
 #   s12 gate    tests\host\device_write_e2e.ps1 (VHD fixtures; the stick is untouched)
 #   s10         the stick is re-formatted (FAT32) so there is a volume to lock,
 #               then bin\bench\cancelprobe.exe: lock and dismount, an in-flight
@@ -34,10 +39,10 @@ param(
   [int] $Repeats = 7,
   [int] $CancelAfterMs = 200,
   # The step groups to run, for a rerun of what an earlier session lost:
-  # s2 (grids, red baseline), s12 (same-shape cells), s19, gate
-  # (device_write_e2e), s10 (cancel latency).
-  [ValidateSet('s2', 's12', 's19', 'gate', 's10')]
-  [string[]] $Only = @('s2', 's12', 's19', 'gate', 's10')
+  # s2 (grids, red baseline), s12 (same-shape cells), s19, s20 (default-target),
+  # gate (device_write_e2e), s10 (cancel latency).
+  [ValidateSet('s2', 's12', 's19', 's20', 'gate', 's10')]
+  [string[]] $Only = @('s2', 's12', 's19', 's20', 'gate', 's10')
 )
 $ErrorActionPreference = 'Stop'
 
@@ -187,6 +192,20 @@ if ($Only -contains 's19') {
 Invoke-Compare 's19 disk:0 1M depth 2' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '2')
 Invoke-Compare 's19 disk:0 1M depth 8' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '8')
 }
+if ($Only -contains 's20') {
+# s20: the default (queue depth 8) against the nominated grid cell. The grid
+# is a cache keyed on the disk number; make it when this session has none.
+foreach ($cell in @(@{ No = 0; Flat = $false }, @{ No = $stickNo; Flat = $true })) {
+  $cache = Join-Path $repo "bench\results\grid-disk$($cell.No).json"
+  if (-not (Test-Path -LiteralPath $cache)) {
+    $regrid = @('-Regrid', '-Cell', "disk:$($cell.No)")
+    if ($cell.Flat) { $regrid += '-Flat' }
+    Invoke-Compare "s20 grid disk:$($cell.No) (no cache)" 'exit 0' $regrid
+  }
+}
+Invoke-Compare 's20 default: disk:0 to null' 'pass' @('-Default', '-Cell', 'disk:0')
+Invoke-Compare "s20 default: stick (disk:$stickNo) to null" 'pass' @('-Default', '-Cell', "disk:$stickNo")
+}
 if ($Only -contains 'gate') {
 $null = Invoke-Step 's12 gate: device_write_e2e' 'DEVICE-WRITE-E2E: PASS' @('pwsh', '-NoProfile', '-File', (Join-Path $repo 'tests\host\device_write_e2e.ps1'))
 }
@@ -222,7 +241,7 @@ function Get-StepResult($s) {
   # -> Result (what the table shows), Note
   $outcomeLine = @($s.Lines | Where-Object { $_ -match '^outcome: ' }) | Select-Object -Last 1
   $figureLine = @($s.Lines | Where-Object { $_ -match '^figure: ' }) | Select-Object -Last 1
-  $bestLine = @($s.Lines | Where-Object { $_ -match '^best .* default shape ' }) | Select-Object -Last 1
+  $bestLine = @($s.Lines | Where-Object { $_ -match '^best .* default depth ' }) | Select-Object -Last 1
   $verdictLine = @($s.Lines | Where-Object { $_ -match '^batch \d+: (pass|fail|inconclusive)' }) | Select-Object -Last 1
   if ($s.Error) { return [pscustomobject]@{ Result = 'ERROR'; Note = $s.Error } }
   if ($s.Name -like 's12 gate*') {
@@ -263,7 +282,7 @@ foreach ($s in $steps) {
   $sum.Add("| $($s.Name) | $($s.Expect) | **$($r.Result)** | $(($r.Note) -replace '\|', '/') |")
 }
 $sum.Add('')
-$sum.Add('A fail on the red baseline is its expected outcome, not a session error. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
+$sum.Add('A fail on the red baseline is its expected outcome, not a session error; the s20 -Default cells are the same cell after the default flip and are expected to pass. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
 $sum.Add('')
 $sum.Add('## Cancel latency (s10)')
 $sum.Add('')

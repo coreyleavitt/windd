@@ -275,9 +275,9 @@ while ($q.Warnings.Count -gt 0) {
   if ($answer.Trim() -eq 'noisy') { Add-Content -LiteralPath $transcript -Value "ran noisy by choice at $(Get-Date -Format s)"; break }
   $q = Get-Quiesce
 }
-$quiesce = $q.Record
+$quiesceRecord = $q.Record
 $quiesceWarnings = $q.Warnings
-$quiesce | ForEach-Object { Write-Log "quiesce: $_" }
+$quiesceRecord | ForEach-Object { Write-Log "quiesce: $_" }
 
 # ---- the steps ----
 
@@ -418,7 +418,7 @@ $sum.Add("- windd: $version (``bin\windd.exe --version``, built from clean HEAD 
 $sum.Add("- host: $env:COMPUTERNAME, $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
 $sum.Add("- stick: disk $stickNo, $($stick.FriendlyName), $([math]::Round($stick.Size / 1GB, 2)) GiB (wiped by the session)")
 $sum.Add('- quiesce:')
-foreach ($q in $quiesce) { $sum.Add("  - $q") }
+foreach ($q in $quiesceRecord) { $sum.Add("  - $q") }
 foreach ($q in $quiesceWarnings) { $sum.Add("  - WARNING $q") }
 if ($Quiesce) {
   $sum.Add('- -Quiesce (the session quieted the host and put it back):')

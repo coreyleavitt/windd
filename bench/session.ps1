@@ -5,11 +5,13 @@
 #
 #   pwsh -NoProfile -File bench\session.ps1          (from an ELEVATED shell)
 #   pwsh -NoProfile -Command "& .\bench\session.ps1 -Only s20,disk0"   (a rerun of some groups)
+#   pwsh -NoProfile -Command "& .\bench\session.ps1 -Only disk0 -Quiesce"   (the session quiets the host)
 #
 # -Only takes a list, and -File passes a comma list as one string, which fails
 # the parameter's validation: name more than one group with the -Command form.
-# A rerun that needs a quiet host: the session prints how (Stop-Service WSearch,
-# Defender real-time protection off in Windows Security); it changes neither.
+# A rerun that needs a quiet host: without -Quiesce the session prints how
+# (Stop-Service WSearch, Defender real-time protection off) and changes neither.
+# With -Quiesce it quiets the host itself and puts it back (see -Quiesce below).
 #
 # What it does, in order:
 #   preflight   elevation; a clean tree; one `dev.ps1 test bench/build_cancelprobe.nim`
@@ -51,7 +53,18 @@ param(
   # disk0 (s12's disk:0 to null and s19's depth 2 and 8 cells, for a quiesced
   # rerun; not in the default set), gate (device_write_e2e), s10 (cancel latency).
   [ValidateSet('s2', 's12', 's19', 's20', 'disk0', 'gate', 's10')]
-  [string[]] $Only = @('s2', 's12', 's19', 's20', 'gate', 's10')
+  [string[]] $Only = @('s2', 's12', 's19', 's20', 'gate', 's10'),
+  # Quiet the host for the session and restore it after, whatever the ending
+  # (an error, Ctrl+C, an abort): Windows Search is disabled and stopped, and
+  # Defender real-time protection is turned off both now (Set-MpPreference) and
+  # by policy (HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time
+  # Protection\DisableRealtimeMonitoring = 1), since Windows turns the preference
+  # back on by itself. The policy takes effect only with Tamper Protection off.
+  # Before each compare cell the host is checked again: a setting Windows has
+  # reverted is re-applied once, and a host still not quiet ends the session's
+  # steps there (recorded), rather than measuring noise. The original states and
+  # every change are in the transcript and the summary.
+  [switch] $Quiesce
 )
 $ErrorActionPreference = 'Stop'
 
@@ -172,12 +185,87 @@ function Get-Quiesce {
     Warnings = @(Get-QuiesceWarning -SearchStatus $search -DefenderRealTime $defRt -DefenderScanning $defScan -OnAc $onAc)
   }
 }
+# ---- -Quiesce: quiet the host, and put it back in the finally below ----
+
+$defKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+$svcKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\WSearch'
+$quiesceLog = [Collections.Generic.List[string]]::new()
+function Write-QuiesceLog([string] $line) { Write-Log "quiesce-switch: $line"; $quiesceLog.Add($line) }
+function Get-RegValue([string] $key, [string] $name) {
+  $p = Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
+  if ($p) { $p.$name } else { $null }
+}
+function Set-QuietHost {
+  # Idempotent; each part reports and goes on, so one failure leaves the rest applied.
+  if (Get-Service WSearch -ErrorAction SilentlyContinue) {
+    try { Set-Service WSearch -StartupType Disabled; Stop-Service WSearch -Force; Write-QuiesceLog 'Windows Search disabled and stopped' }
+    catch { Write-QuiesceLog "Windows Search: $($_.Exception.Message)" }
+  }
+  try {
+    if (-not (Test-Path -LiteralPath $defKey)) { New-Item -Path $defKey -Force | Out-Null }
+    Set-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -Value 1 -Type DWord
+    Set-MpPreference -DisableRealtimeMonitoring $true
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline -and (Get-MpComputerStatus).RealTimeProtectionEnabled) { Start-Sleep -Milliseconds 500 }
+    Write-QuiesceLog "Defender real-time off by preference and policy (now reports enabled=$((Get-MpComputerStatus).RealTimeProtectionEnabled))"
+  } catch { Write-QuiesceLog "Defender: $($_.Exception.Message) (Tamper Protection on? then it cannot be scripted)" }
+}
+$orig = $null
+if ($Quiesce) {
+  $mp0 = $null; try { $mp0 = Get-MpComputerStatus -ErrorAction Stop } catch { }
+  $svc0 = Get-Service WSearch -ErrorAction SilentlyContinue
+  $orig = [pscustomobject]@{
+    SearchExists  = [bool]$svc0
+    SearchRunning = ($svc0 -and "$($svc0.Status)" -eq 'Running')
+    SearchStart   = ConvertTo-StartupType -Start (Get-RegValue $svcKey 'Start') -DelayedAutostart (Get-RegValue $svcKey 'DelayedAutostart')
+    PolicyValue   = Get-RegValue $defKey 'DisableRealtimeMonitoring'
+    RtWasOn       = if ($mp0) { [bool]$mp0.RealTimeProtectionEnabled } else { $null }
+  }
+  Write-QuiesceLog ("before: WSearch {0}, start type {1}; Defender real-time on={2}; policy DisableRealtimeMonitoring={3}" -f
+    $(if ($orig.SearchExists) { $(if ($orig.SearchRunning) { 'running' } else { 'stopped' }) } else { 'not installed' }),
+    $orig.SearchStart, $orig.RtWasOn, $(if ($null -eq $orig.PolicyValue) { 'absent' } else { $orig.PolicyValue }))
+}
+function Restore-Host {
+  if (-not $orig) { return }
+  # Defender first: the policy is removed (or put back) before the preference, which it would override.
+  try {
+    if ($null -eq $orig.PolicyValue) { Remove-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue }
+    else { Set-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -Value $orig.PolicyValue -Type DWord }
+    if ($orig.RtWasOn) {
+      Set-MpPreference -DisableRealtimeMonitoring $false
+      $deadline = (Get-Date).AddSeconds(30)
+      while ((Get-Date) -lt $deadline -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled) { Start-Sleep -Milliseconds 500 }
+    }
+    $rtNow = [bool](Get-MpComputerStatus).RealTimeProtectionEnabled
+    Write-QuiesceLog "restored Defender: policy $(if ($null -eq $orig.PolicyValue) { 'removed' } else { "= $($orig.PolicyValue)" }); real-time now on=$rtNow (was $($orig.RtWasOn))"
+    if ($orig.RtWasOn -and -not $rtNow) {
+      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: turn it on in Windows Security, or elevated: Set-MpPreference -DisableRealtimeMonitoring `$false"
+    }
+  } catch {
+    Write-QuiesceLog "COULD NOT RESTORE DEFENDER: $($_.Exception.Message)"
+    Write-QuiesceLog "  by hand, elevated: Remove-ItemProperty '$defKey' DisableRealtimeMonitoring; Set-MpPreference -DisableRealtimeMonitoring `$false"
+  }
+  if ($orig.SearchExists) {
+    try {
+      if ($orig.SearchStart) { Set-Service WSearch -StartupType $orig.SearchStart }
+      if ($orig.SearchRunning) { Start-Service WSearch }
+      Write-QuiesceLog "restored Windows Search: start type $($orig.SearchStart), $(if ($orig.SearchRunning) { 'started' } else { 'left stopped' })"
+    } catch {
+      Write-QuiesceLog "COULD NOT RESTORE WINDOWS SEARCH: $($_.Exception.Message)"
+      Write-QuiesceLog "  by hand, elevated: Set-Service WSearch -StartupType $($orig.SearchStart); Start-Service WSearch"
+    }
+  }
+}
+$aborted = ''
+try {
+if ($Quiesce) { Set-QuietHost }
+
 $q = Get-Quiesce
 # disk0 exists to measure disk:0 on a quiet host, so a noisy host stops the
 # session here until it is quiet or Corey says to run anyway
 while ($q.Warnings.Count -gt 0) {
   $q.Warnings | ForEach-Object { Write-Log "WARNING host not quiet: $_" }
-  Write-Log 'To quiet the host (this session never changes the host itself):'
+  Write-Log $(if ($Quiesce) { 'To quiet the host (-Quiesce applied what it can; the rest is yours):' } else { 'To quiet the host (without -Quiesce this session never changes the host itself; with it, it quiets and restores Search and Defender):' })
   Write-Log '  Windows Search: from an elevated shell, run   Stop-Service WSearch'
   Write-Log '  Defender: turn Real-time protection off in Windows Security (Virus & threat protection > Manage settings).'
   Write-Log '    It cannot be scripted while Tamper Protection is on. Turn it back on afterwards.'
@@ -194,7 +282,19 @@ $quiesce | ForEach-Object { Write-Log "quiesce: $_" }
 # ---- the steps ----
 
 $compare = Join-Path $PSScriptRoot 'compare.ps1'
+function Assert-StillQuiet([string] $Name) {
+  # -Quiesce only: a host Windows has made noisy again gets the settings once
+  # more; still noisy, the session's steps end here.
+  if (-not $Quiesce) { return }
+  $w = @((Get-Quiesce).Warnings)
+  if ($w.Count -eq 0) { return }
+  Write-QuiesceLog "before '$Name': not quiet ($($w -join '; ')); re-applying"
+  Set-QuietHost
+  $w = @((Get-Quiesce).Warnings)
+  if ($w.Count -gt 0) { throw "host not quiet before '$Name' after re-applying -Quiesce: $($w -join '; ')" }
+}
 function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArgs) {
+  Assert-StillQuiet $Name
   $cmd = @('pwsh', '-NoProfile', '-File', $compare) + $CompareArgs
   $r = Invoke-Step $Name $Expect $cmd
   # keep each run's own record beside the transcript
@@ -273,6 +373,13 @@ $probeCmd = @($probe, "--disk=$stickNo", "--repeats=$Repeats", "--cancel-after-m
 foreach ($v in $probeVolumes) { $probeCmd += "--volume=$v" }
 $cancel = Invoke-Step 's10 CancelIoEx latency, 16 MiB write on the stick' 'recorded' $probeCmd
 }
+} catch {
+  $aborted = $_.Exception.Message
+  Write-Log ''
+  Write-Log "SESSION STEPS ENDED EARLY: $aborted"
+} finally {
+  Restore-Host
+}
 
 # ---- the summary ----
 
@@ -313,6 +420,11 @@ $sum.Add("- stick: disk $stickNo, $($stick.FriendlyName), $([math]::Round($stick
 $sum.Add('- quiesce:')
 foreach ($q in $quiesce) { $sum.Add("  - $q") }
 foreach ($q in $quiesceWarnings) { $sum.Add("  - WARNING $q") }
+if ($Quiesce) {
+  $sum.Add('- -Quiesce (the session quieted the host and put it back):')
+  foreach ($l in $quiesceLog) { $sum.Add("  - $l") }
+}
+if ($aborted) { $sum.Add("- **steps ended early:** $aborted") }
 $sum.Add('')
 $sum.Add('| step | expected | result | detail |')
 $sum.Add('|---|---|---|---|')

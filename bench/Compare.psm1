@@ -223,6 +223,21 @@ function Get-QuiesceWarning {
   elseif (-not $OnAc) { 'on battery power' }
 }
 
+function ConvertTo-StartupType {
+  # A service's start type, from its registry values (Services\<name>\Start and
+  # DelayedAutostart), as Set-Service -StartupType names it; $null when unknown.
+  # session.ps1 -Quiesce restores Windows Search's start type with it: Get-Service
+  # reports a delayed start as plain Automatic.
+  [CmdletBinding()]
+  param($Start, $DelayedAutostart)
+  switch ("$Start") {
+    '2' { if ("$DelayedAutostart" -eq '1') { 'AutomaticDelayedStart' } else { 'Automatic' } }
+    '3' { 'Manual' }
+    '4' { 'Disabled' }
+    default { $null }
+  }
+}
+
 function Test-DefaultCopyGrid {
   # A copy cell's default-target compares windd at defaults against the best
   # cell. On a flat device (the -Regrid -Flat grid: every cell within its own
@@ -244,4 +259,4 @@ function Test-DefaultCopyGrid {
 Export-ModuleMember -Function Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
   Get-GridCells, Select-GridCell, Select-DefaultShape, Get-Extent, ConvertFrom-WinddTrace,
   ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
-  Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid
+  Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType

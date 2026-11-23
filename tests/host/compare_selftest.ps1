@@ -159,6 +159,12 @@ $q = @(Get-QuiesceWarning -SearchStatus Stopped -DefenderRealTime $false -Defend
 Check 'quiesce: a scan and battery warn' $q.Count 2
 $q = @(Get-QuiesceWarning -SearchStatus $null -DefenderRealTime $null -DefenderScanning $null -OnAc $null)
 Check 'quiesce: unknown states warn once each' $q.Count 4
+# session -Quiesce restores a service's start type from its registry values
+Check 'start type: 2 with DelayedAutostart 1 is delayed' (ConvertTo-StartupType -Start 2 -DelayedAutostart 1) 'AutomaticDelayedStart'
+Check 'start type: 2 without delay is automatic' (ConvertTo-StartupType -Start 2 -DelayedAutostart $null) 'Automatic'
+Check 'start type: 3 is manual' (ConvertTo-StartupType -Start 3 -DelayedAutostart 1) 'Manual'
+Check 'start type: 4 is disabled' (ConvertTo-StartupType -Start 4 -DelayedAutostart $null) 'Disabled'
+Check 'start type: anything else is unknown ($null)' ($null -eq (ConvertTo-StartupType -Start 0 -DelayedAutostart $null)) $true
 
 # ---- the copy cells' guards and the ungated figure ----
 Check 'write target: a USB data disk is allowed' (Test-WriteTargetDisk -BusType USB -IsSystem $false -IsBoot $false).Ok True

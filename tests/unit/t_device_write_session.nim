@@ -305,8 +305,14 @@ proc rest(r: Run): seq[string] =
   doAssert x.get("size") == "1024" and x.get("prep") == "device" and x.get("exec") == "pipeline" and
            x.get("rdepth") == "8" and x.get("wdepth") == "8" and x.get("slots") == "17" and
            x.get("asked") == "none", lines[at]
+  # RFC-0003 s26: a copy that was entered holds its power request, so its awake
+  # line (ok on a host, an error in the container) sits between xfer and done.
+  let aw = lines.mapIt(it.split(' ')[0]).find("awake")
+  let dn = lines.mapIt(it.split(' ')[0]).find("done")
+  doAssert (aw >= 0) == (dn >= 0) and lines.countIt(it.startsWith("awake")) <= 1, $lines
+  if aw >= 0: doAssert at < aw and aw < dn, $lines
   for i, l in lines:
-    if i == at: continue
+    if i == at or i == aw: continue
     if l.startsWith("done "):
       # After the lock and dismount lines, before the flush.
       let d = parseTraceLine(l)
@@ -354,7 +360,7 @@ suite "the device write session":
     check log == @[opened, "pin", "vopen " & devA, "lock " & devA, "dismount " & devA,
                    "devnum", "volumes 3", noticed] & writes &
                  @["flush", "update", "unlock " & devA, "close"]
-    check r.trace.len == 8
+    check r.trace.len == 9    # open, xfer, lock, dismount, awake, done, flush, update, unlock
     check r.trace[0].startsWith("open role=dst ")
     check r.rest == @[lockLine, dismountLine, "flush role=dst", "update disk=3", unlockLine]
 
@@ -760,7 +766,7 @@ suite "a volume target (RFC-0002 s13a)":
                    "dismount write handle", "devnum", "volumes 3", noticed] & writes &
                  @["flush", "unlock write handle", "close"]
     check log.filterIt(it.startsWith("vopen")).len == 0
-    check r.trace.len == 7
+    check r.trace.len == 8    # open, xfer, lock, dismount, awake, done, flush, unlock
     check r.trace[0].startsWith("open role=dst ")
     check r.rest == @[lockLineVol, dismountLine, "flush role=dst", unlockLine]
 

@@ -97,7 +97,7 @@ import vendor/results
 from pipeline import arenaBytes
 import wide, wincodes, alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
        inventory, openplan, operands, output, plan, refusal, setback, shape, spelling, stop, trace,
-       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock
+       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
 
 {.push raises: [].}
 
@@ -367,8 +367,14 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
   phase = phDuringCopy
   s.copied = true
   let began = getMonoTime()
-  s.fin.outcome = copy(s.plan, job.src, s.dst, s.shape, q, onConfirmed(job.obs), stop,
-                       ports.alloc)
+  block:
+    # RFC-0003 s26: a power request held across the copy alone, as cli.nim's
+    # copyToFile holds it; its owner clears and closes it on every way out.
+    let awake = holdAwake("windd: copying to " & job.spelling)
+    tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
+                       awakeCode: awake.code)
+    s.fin.outcome = copy(s.plan, job.src, s.dst, s.shape, q, onConfirmed(job.obs), stop,
+                         ports.alloc)
   tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
                      doneNs: (getMonoTime() - began).inNanoseconds,
                      srcMode: job.src.endpoint.mode, dstMode: s.dst.endpoint.mode)

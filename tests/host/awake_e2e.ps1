@@ -1,8 +1,8 @@
 # awake_e2e.ps1 - s26 host check (RFC-0003): a copy holds a system power request
 # for as long as it runs. Requires elevation (powercfg /requests, and a read of
-# \.\PhysicalDrive0) and bin\windd.exe (dev.ps1 build). Not run by the container.
+# \\.\PhysicalDrive0) and bin\windd.exe (dev.ps1 build). Not run by the container.
 #
-# windd copies \.\PhysicalDrive0 to nul; mid-copy `powercfg /requests` must list
+# windd copies 40 GiB of \\.\PhysicalDrive0 to nul; mid-copy `powercfg /requests` must list
 # windd.exe under SYSTEM and under EXECUTION with the reason text "windd: copying",
 # and after the process exits neither section may list it. The trace's awake line
 # must read `awake ok`. Ends with AWAKE-E2E: PASS. Only reads the disk; writes
@@ -41,10 +41,14 @@ function Get-RequestSection([string[]] $lines, [string] $name) {
 }
 
 $env:WINDD_TRACE = $trace
-$p = Start-Process -FilePath $exe -ArgumentList @('if=\.\PhysicalDrive0', 'of=nul') `
+# A bounded read (40 GiB, several seconds on the system NVMe) so the copy ends on
+# its own and the trace is complete; nothing here kills it unless it overruns.
+# Process exit releases a request as well, so the after-exit check shows the
+# request does not outlive windd, not which of the two released it.
+$p = Start-Process -FilePath $exe -ArgumentList @('if=\\.\PhysicalDrive0', 'of=nul', 'bs=1M', 'count=40960', 'status=none') `
   -PassThru -WindowStyle Hidden
 try {
-  # The copy runs until the disk is read through; give it time to set the request.
+  # Give the copy time to set the request.
   $deadline = [DateTime]::UtcNow.AddSeconds(20)
   $mid = $null
   while ([DateTime]::UtcNow -lt $deadline -and -not $p.HasExited) {
@@ -61,10 +65,10 @@ try {
     }
   }
 } finally {
-  if (-not $p.HasExited) { $p.Kill() }
-  $p.WaitForExit()
+  if (-not $p.WaitForExit(120000)) { $p.Kill(); $p.WaitForExit(); Check $false 'the bounded copy finished within 120 s' }
   Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
 }
+Check ($p.ExitCode -eq 0) "windd exited 0 (got $($p.ExitCode))"
 
 $after = @(powercfg /requests)
 Check (-not (($after -join "`n") -match 'windd\.exe')) 'windd.exe is gone from powercfg /requests after exit'

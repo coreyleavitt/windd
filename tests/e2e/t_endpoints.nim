@@ -383,7 +383,7 @@ suite "regular targets":
     check r.probeKind("dst") == "file"
     check r.probeKind("src") == "file"
     check readFile(dst) == data
-    check r.trace.mapIt(it.split(' ')[0]) == @["probe", "probe", "open", "open", "xfer", "done"]
+    check r.trace.mapIt(it.split(' ')[0]) == @["probe", "probe", "open", "open", "xfer", "awake", "done"]  # awake: RFC-0003 s26
     removeFile(src)
     removeFile(dst)
 

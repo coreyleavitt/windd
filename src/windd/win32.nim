@@ -50,7 +50,7 @@ proc createFile*(name: pointer; access: Access; share: ShareMode;
 proc closeKernelObject(h: pointer): int32 {.importc: "CloseHandle".}
 
 proc closeHandle*[K: EventHandle | ThreadHandle | PortHandle | TokenHandle | WinFileHandle | LinkHandle |
-                     OpenedProcess](h: K): int32 =
+                     OpenedProcess | PowerRequest](h: K): int32 =
   ## CloseHandle, for the kinds it closes: the owners' `release`, and a test's raw
   ## handle. A standard or pseudo handle is nobody's to close, and a find handle or
   ## device list has its own call, so none of those reach here.
@@ -193,6 +193,13 @@ proc getCurrentThread*(): ThreadHandle {.importc: "GetCurrentThread".}
 
 proc currentProcessId*(): DWORD {.importc: "GetCurrentProcessId".}
   ## Named apart from std/os's getCurrentProcessId, which returns an int.
+
+proc powerCreateRequest*(ctx: ptr ReasonContext): PowerRequest
+  {.importc: "PowerCreateRequest".}
+proc powerSetRequest*(h: PowerRequest; kind: PowerRequestType): int32
+  {.importc: "PowerSetRequest".}
+proc powerClearRequest*(h: PowerRequest; kind: PowerRequestType): int32
+  {.importc: "PowerClearRequest".}
 
 proc openProcess*(access: DWORD; inherit: int32; pid: DWORD): OpenedProcess
   {.importc: "OpenProcess".}

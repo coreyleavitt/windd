@@ -30,6 +30,8 @@ type
   ProcessHandle* = distinct pointer
     ## GetCurrentProcess's pseudo-handle. Borrowed: it names the caller and closes
     ## nothing, so it has no `release` and no owner.
+  PowerRequest* = distinct pointer
+    ## PowerCreateRequest's; fails with INVALID_HANDLE_VALUE. Owned.
   OpenedProcess* = distinct pointer
     ## OpenProcess's, a real handle to another process; fails with NULL. Owned.
   StdHandle* = distinct pointer
@@ -146,6 +148,23 @@ type
   FileTime* = object
     low*, high*: uint32
 
+  PowerRequestType* = enum
+    ## POWER_REQUEST_TYPE, the two kinds a copy holds (RFC-0003 s26).
+    prtSystemRequired = 1      ## PowerRequestSystemRequired
+    prtExecutionRequired = 3   ## PowerRequestExecutionRequired
+
+  AwakeStep* = enum
+    ## The step of a power request that failed, as the trace's awake line names it.
+    awCreate = "create"
+    awSystem = "system"
+    awExecution = "execution"
+
+  ReasonContext* = object   # REASON_CONTEXT, with the simple-string arm of its union
+    version*: uint32
+    flags*: uint32
+    simpleReasonString*: pointer   ## LPWSTR, the union's first word
+    unionRest: array[2, uint64]    ## the Detailed arm is 24 bytes; this pads to it
+
   ByHandleFileInformation* = object   # BY_HANDLE_FILE_INFORMATION
     fileAttributes*: uint32
     creationTime*, lastAccessTime*, lastWriteTime*: FileTime
@@ -153,6 +172,10 @@ type
     fileSizeHigh*, fileSizeLow*: uint32
     numberOfLinks*: uint32
     fileIndexHigh*, fileIndexLow*: uint32
+
+const
+  powerRequestContextVersion* = 0'u32          # POWER_REQUEST_CONTEXT_VERSION
+  powerRequestContextSimpleString* = 1'u32     # POWER_REQUEST_CONTEXT_SIMPLE_STRING
 
 template sdkLayout*(T: typedesc; f: untyped; off, size: int) =
   ## Field `f` of the hand-laid `T` is at byte `off` and `size` bytes long in the
@@ -185,6 +208,7 @@ static:
   doAssert sizeof(SpDeviceInterfaceData) == 32   # SP_DEVICE_INTERFACE_DATA
   doAssert sizeof(SpDeviceInterfaceDetail) == 8  # the size cbSize carries on x64
   doAssert sizeof(FileTime) == 8              # FILETIME
+  doAssert sizeof(ReasonContext) == 32        # REASON_CONTEXT
   doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
 
 # Offset, then size, from a C program run against the SDK headers in the
@@ -198,6 +222,9 @@ static:
 # FileFsDeviceInfo.characteristics, SystemInfoRaw's members before pageSize,
 # SpDeviceInterfaceData's GUID, flags and reserved, FileTime and ByHandleFileInformation's times,
 # size, link count and attributes, and FileFsAttributeInfo's bytes.
+sdkLayout(ReasonContext, version, 0, 4)               # Version
+sdkLayout(ReasonContext, flags, 4, 4)                 # Flags
+sdkLayout(ReasonContext, simpleReasonString, 8, 8)    # Reason.SimpleReasonString
 sdkLayout(Overlapped, internal, 0, 8)             # Internal
 sdkLayout(Overlapped, internalHigh, 8, 8)         # InternalHigh
 sdkLayout(Overlapped, offset, 16, 4)              # Offset

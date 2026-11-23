@@ -11,7 +11,7 @@
 include "warnings.inc"
 
 import vendor/results
-import errors, win32, win32error
+import errors, wide, win32, win32error
 
 {.push raises: [].}
 
@@ -99,3 +99,43 @@ proc borrow*[K](o: Owned[K]): K {.inline.} = o.raw
 proc held*[K](o: Owned[K]): bool = pointer(o.raw) != nil
   ## Whether `o` holds a handle. Total, as `borrow` is, so the console handler can
   ## ask with nothing that can raise.
+
+# ---- the copy's power request (RFC-0003 s26) ----------------------------------
+
+proc release*(h: PowerRequest) =
+  ## Clears both kinds, then closes. Clearing a kind that was never set fails and
+  ## is ignored, so a request that stopped at its first set releases the same way.
+  discard powerClearRequest(h, prtSystemRequired)
+  discard powerClearRequest(h, prtExecutionRequired)
+  discard closeHandle(h)
+
+proc failure*(_: typedesc[PowerRequest]): PowerRequest = PowerRequest(invalidHandleValue)
+
+type
+  Awake* = object
+    ## The outcome of `holdAwake`: the owner (empty when the create failed) and
+    ## whether every step held. `step` and `code` are meaningful when `ok` is false.
+    request*: Owned[PowerRequest]
+    ok*: bool
+    step*: AwakeStep
+    code*: uint32
+
+proc holdAwake*(reason: string): Awake =
+  ## One power request, SystemRequired and ExecutionRequired set, for as long as
+  ## the result lives. It never raises and never reports: a step that fails is
+  ## recorded in the result, and the later steps are still tried. The reason's
+  ## buffer outlives the create, which copies it.
+  let w = toWide(reason)
+  var ctx = ReasonContext(version: powerRequestContextVersion,
+                          flags: powerRequestContextSimpleString,
+                          simpleReasonString: if w.len > 0: unsafeAddr w[0] else: nil)
+  let raw = powerCreateRequest(addr ctx)
+  let createCode = getLastErrorRaw()    # read before anything else can reset it
+  if pointer(raw) == pointer(failure(PowerRequest)):
+    return Awake(ok: false, step: awCreate, code: createCode)
+  result = Awake(request: Owned[PowerRequest](raw: raw), ok: true)
+  for (kind, step) in [(prtSystemRequired, awSystem), (prtExecutionRequired, awExecution)]:
+    if powerSetRequest(borrow(result.request), kind) == 0 and result.ok:
+      result.ok = false
+      result.step = step
+      result.code = getLastErrorRaw()

@@ -1,0 +1,75 @@
+# awake_e2e.ps1 - s26 host check (RFC-0003): a copy holds a system power request
+# for as long as it runs. Requires elevation (powercfg /requests, and a read of
+# \.\PhysicalDrive0) and bin\windd.exe (dev.ps1 build). Not run by the container.
+#
+# windd copies \.\PhysicalDrive0 to nul; mid-copy `powercfg /requests` must list
+# windd.exe under SYSTEM and under EXECUTION with the reason text "windd: copying",
+# and after the process exits neither section may list it. The trace's awake line
+# must read `awake ok`. Ends with AWAKE-E2E: PASS. Only reads the disk; writes
+# nothing but the trace file.
+$ErrorActionPreference = 'Stop'
+
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  [Console]::Error.WriteLine('awake_e2e: this script must run from an elevated shell')
+  exit 1
+}
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$exe = Join-Path $repo 'bin\windd.exe'
+Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
+Import-Module "$PSScriptRoot\HostRun.psm1" -Force
+Assert-WinddBuild -Exe $exe -Repo $repo | Out-Null
+$results = Join-Path $repo 'testresults'
+[IO.Directory]::CreateDirectory($results) | Out-Null
+$trace = Join-Path $results 'awake_e2e.trace.txt'
+Remove-Item -LiteralPath $trace -ErrorAction SilentlyContinue
+
+$failures = 0
+function Check([bool] $ok, [string] $what) {
+  if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what"; $script:failures++ }
+}
+
+function Get-RequestSection([string[]] $lines, [string] $name) {
+  ## The lines of one `powercfg /requests` section (SYSTEM:, EXECUTION:, ...), up
+  ## to the next section heading.
+  $out = @(); $in = $false
+  foreach ($l in $lines) {
+    if ($l -match '^[A-Z ]+:\s*$') { $in = ($l.Trim() -eq "${name}:"); continue }
+    if ($in) { $out += $l }
+  }
+  $out
+}
+
+$env:WINDD_TRACE = $trace
+$p = Start-Process -FilePath $exe -ArgumentList @('if=\.\PhysicalDrive0', 'of=nul') `
+  -PassThru -WindowStyle Hidden
+try {
+  # The copy runs until the disk is read through; give it time to set the request.
+  $deadline = [DateTime]::UtcNow.AddSeconds(20)
+  $mid = $null
+  while ([DateTime]::UtcNow -lt $deadline -and -not $p.HasExited) {
+    Start-Sleep -Milliseconds 500
+    $lines = @(powercfg /requests)
+    if (($lines -join "`n") -match 'windd\.exe') { $mid = $lines; break }
+  }
+  Check ($null -ne $mid) 'powercfg /requests lists windd.exe during the copy'
+  if ($null -ne $mid) {
+    foreach ($section in 'SYSTEM', 'EXECUTION') {
+      $text = (Get-RequestSection $mid $section) -join "`n"
+      Check ($text -match 'windd\.exe') "windd.exe is listed under $section"
+      Check ($text -match 'windd: copying') "the $section entry carries the reason string"
+    }
+  }
+} finally {
+  if (-not $p.HasExited) { $p.Kill() }
+  $p.WaitForExit()
+  Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
+}
+
+$after = @(powercfg /requests)
+Check (-not (($after -join "`n") -match 'windd\.exe')) 'windd.exe is gone from powercfg /requests after exit'
+$awake = @(Get-Content -LiteralPath $trace | Where-Object { $_ -like 'awake *' })
+Check ($awake.Count -eq 1 -and $awake[0] -eq 'awake ok') "the trace says awake ok (got: $($awake -join '; '))"
+
+if ($failures -gt 0) { Write-Host "AWAKE-E2E: FAIL ($failures)"; exit 1 }
+Write-Host 'AWAKE-E2E: PASS'

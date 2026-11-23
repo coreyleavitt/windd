@@ -11,7 +11,7 @@ from pipeline import arenaBytes
 import elevation, errors, setback, wide, win32error, wincodes
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
-       win32inventory, win32io, win32system
+       win32inventory, win32io, win32own, win32system
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -238,6 +238,11 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
     if not fitted.fits:
       Outcome(ending: failedEnd(allocFailure(int(fitted.need), systemCause(errNotEnoughMemory))))
     else:
+      # RFC-0003 s26: a power request held across the copy alone; its owner
+      # clears and closes it on every way out of this block.
+      let awake = holdAwake("windd: copying " & a.src)
+      tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
+                         awakeCode: awake.code)
       copy(p.get, srcEnd, dstEnd, shape, q, onConfirmed(observer(addr r, a)), stop,
            allocatorFor(a.dst))
   tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,

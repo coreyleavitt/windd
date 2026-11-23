@@ -10,7 +10,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import devdesc, errors, openinfo, probetypes, shape, sysfacts
-from win32types import DeviceNumber, CompletionMode
+from win32types import DeviceNumber, CompletionMode, AwakeStep
 export CompletionMode
 
 {.push raises: [], tags: [], noSideEffect.}
@@ -36,7 +36,8 @@ const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trac
 
 type
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
-                       teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained
+                       teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained,
+                       teAwake
 
   Prep* = enum
     ## The xfer line's `prep=`: what the target needs before the loop writes it
@@ -106,6 +107,11 @@ type
       ## RFC-0003 s18: an error that arrived after the copy's ending was decided
       ## (`Outcome.later`), one line each, after `done`.
       drainedErr*: WinddError
+    of teAwake:
+      ## RFC-0003 s26: the copy's power request, one line before `done`.
+      awakeOk*: bool
+      awakeStep*: AwakeStep    ## the failed step; meaningful when not awakeOk
+      awakeCode*: uint32       ## its Win32 error code
 
 func opWord(op: IoOp): string =
   ## The words of an operation in a trace line; no `else`, so a new one needs its word.
@@ -198,6 +204,10 @@ func render*(ev: TraceEvent): string =
       " uninspectable=" & $ev.uninspectable & " stalled=" & $ev.stalled &
       " visited=" & $ev.visited & " named=" & $ev.named &
       " outoftime=" & (if ev.outOfTime: "1" else: "0")
+  of teAwake:
+    # `awake ok`, or the first step that failed and its Win32 code (s26).
+    if ev.awakeOk: "awake ok"
+    else: "awake err=" & $ev.awakeCode & " step=" & $ev.awakeStep
   of teDrained:
     # After `done`: `at` is the offset of the failed transfer (0 where none applies).
     "drained op=" & opWord(ev.drainedErr.op) & " role=" & $ev.drainedErr.role &

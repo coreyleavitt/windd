@@ -47,6 +47,9 @@ proc keysOf(line: string): seq[string] =
 
 proc masked*(line: string): string =
   ## `line` with the value of every machine-dependent field replaced by `*`.
+  ## The awake line (RFC-0003 s26) is masked whole: whether the machine grants a
+  ## power request (a container does not) is not the copy's; t_copy_awake reads it.
+  if line.startsWith("awake "): return "awake *"
   var parts: seq[string]
   for i, key in keysOf(line):
     if i == 0: parts.add key

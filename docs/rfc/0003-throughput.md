@@ -373,6 +373,13 @@ state = "pending"
 gate  = "tests/unit/t_engine_presize.nim"
 body  = "Waits on t-fast-drive's figures and the fork they settle (set-EOF or opt-in SetFileValidData). Whatever is chosen, the target's length after a fault, a stop and a Defect is finalEof's, and the trace's prep field names it. The mutation rows of s22-s25 are measured here, as in s21. Modules are fixed by the fork; likely win32file.nim, endpoint.nim, trace.nim."
 
+[[slice]]
+id    = "s26"
+title = "A copy holds a system power request, so idle sleep does not stall it"
+state = "pending"
+gate  = "tests/e2e/t_copy_awake.nim"
+body  = "Corey, 2026-11-23, after the factorial bench (a copy stalled ~30 min when the laptop entered Modern Standby): the copy holds one power request (PowerCreateRequest with a simple reason string naming the source, PowerSetRequest SystemRequired and ExecutionRequired) from just before copy() to just after it, cleared and closed by its owner on every ending (a fault, a stop and a Defect included). Mains only by intent: Windows caps these requests at about 5 minutes on battery and user-initiated sleep (power button, lid) always wins; windd does not hold the display and does not warn. Failing to create or set the request never fails the copy; the trace's awake line records ok or the Win32 error. Gate: t_copy_awake (the trace line, through the real entry point) and a host check that powercfg /requests lists windd during a copy. Modules: win32types.nim (REASON_CONTEXT, layout asserts), win32.nim, win32own.nim (the request's owner), trace.nim, cli.nim."
+
 [[item]]
 id       = "target-prep"
 title    = "How is a new file target prepared, given that extending unbuffered writes are synchronous?"

@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, probetypes, sysfacts, trace]
+import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, probetypes, sysfacts, trace, win32types]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -205,6 +205,16 @@ suite "the other events":
     check r.get("op") == "write"
     check r.get("at") == "131072"
     check r.get("why") == $e.cause
+  test "the awake line (s26): ok, or the first failed step and its Win32 code":
+    check render(TraceEvent(kind: teAwake, awakeOk: true)) == "awake ok"
+    let line = render(TraceEvent(kind: teAwake, awakeOk: false, awakeStep: awSystem,
+                                 awakeCode: 5))
+    check line == "awake err=5 step=system"
+    let r = parseTraceLine(line)
+    check r.event == "awake"
+    check r.keys == @["err", "step"]
+    check render(TraceEvent(kind: teAwake, awakeStep: awCreate, awakeCode: 87)) ==
+          "awake err=87 step=create"
   test "the system line: the facts in a fixed key order, parsed by the one reader":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),
                         pagefiles: some(@["\\Device\\HarddiskVolume3"]), dump: some(none(string)))

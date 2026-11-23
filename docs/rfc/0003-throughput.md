@@ -196,7 +196,21 @@ id    = "t-s12-disk0-null"
 title = "Decide s12's disk:0 to null depth-1 compare cell with a quiesced rerun"
 owner = "corey"
 state = "open"
-body  = "The 2026-11-21 bench session (windd 0.0.0-749-g48696a2) left s12's disk:0-to-null same-shape cell inconclusive after 3 reruns per D-protocol: windd min / diskspd max 0.921, windd max / diskspd min 1.001 (medians 1,312.9 against 1,386.6 MB/s). Windows Search and Defender real-time protection were on. A quiesced rerun (Windows Search stopped, Defender real-time off) decides it."
+body  = "The 2026-11-21 bench session (windd 0.0.0-749-g48696a2) left s12's disk:0-to-null same-shape cell inconclusive after 3 reruns per D-protocol: windd min / diskspd max 0.921, windd max / diskspd min 1.001 (medians 1,312.9 against 1,386.6 MB/s). Windows Search and Defender real-time protection were on. A quiesced rerun (Windows Search stopped, Defender real-time off) decides it. Rerun 2026-11-23 (session-20261123-123931, windd 0.0.0-760-g1b2e38e, with --queue-depth 1 explicit, since the default is 8 after s20): PASS, 0.971 and 1.019 (1,347.6 against 1,371.3 MB/s), with Windows Search and Defender real-time on again by then. Evidence for Corey to close."
+
+[[task]]
+id    = "t-s20-file-to-stick"
+title = "Decide s20's file-to-stick default cell (inconclusive after 3 reruns)"
+owner = "corey"
+state = "open"
+body  = "The 2026-11-23 bench session (windd 0.0.0-760-g1b2e38e) left compare.ps1 -Default file to disk:1 (the USB stick) inconclusive after 3 reruns per D-protocol: 0.915 and 1.021 (medians 9.3 against 9.7 MB/s). Windows Search was running. The same cell passed on 2026-11-21 (0.959 and 1.012). A rerun with the host quiet for the whole cell decides it."
+
+[[task]]
+id    = "t-s19-depth2"
+title = "Decide s19's disk:0 depth-2 cell (inconclusive after 3 reruns, previously FAIL)"
+owner = "corey"
+state = "open"
+body  = "The 2026-11-21 session measured disk:0 to null at 512 KiB x 2 FAIL (0.862 and 0.946; 2,502.9 against 2,777.2 MB/s). The 2026-11-23 session (windd 0.0.0-760-g1b2e38e) measured it inconclusive after 3 reruns: 0.941 and 1.033 (2,663.6 against 2,717.2 MB/s, a median ratio of 0.980), with Windows Search and Defender real-time on. A rerun with the host quiet for the whole cell decides it; a FAIL there reopens the per-I/O cost question at shallow depth."
 
 [[slice]]
 id    = "s1"
@@ -334,7 +348,7 @@ body  = "The earliest point depth above 1 runs through the real entry point, wit
 [[slice]]
 id    = "s20"
 title = "The provisional default from s2's grid: windd.exe at default operands owes default-target on disk:0"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_depth.nim"
 body  = "Per D-provisional-default. Gate: t_copy_depth asserts the trace's depth at default operands (the container's red for 'default depth 1'); compare.ps1's default-target on disk:0 to null and on both stick cells passes, recorded. Modules: shape.nim."
 
@@ -376,7 +390,7 @@ body  = "Waits on t-fast-drive's figures and the fork they settle (set-EOF or op
 [[slice]]
 id    = "s26"
 title = "A copy holds a system power request, so idle sleep does not stall it"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_copy_awake.nim"
 body  = "Corey, 2026-11-23, after the factorial bench (a copy stalled ~30 min when the laptop entered Modern Standby): the copy holds one power request (PowerCreateRequest with a simple reason string naming the source, PowerSetRequest SystemRequired and ExecutionRequired) from just before copy() to just after it, cleared and closed by its owner on every ending (a fault, a stop and a Defect included). Mains only by intent: Windows caps these requests at about 5 minutes on battery and user-initiated sleep (power button, lid) always wins; windd does not hold the display and does not warn. Failing to create or set the request never fails the copy; the trace's awake line records ok or the Win32 error. Gate: t_copy_awake (the trace line, through the real entry point) and a host check that powercfg /requests lists windd during a copy. Modules: win32types.nim (REASON_CONTEXT, layout asserts), win32.nim, win32own.nim (the request's owner), trace.nim, cli.nim (file and nul targets), devicewrite.nim (disk and volume targets)."
 
@@ -1058,6 +1072,14 @@ S12 cells (run 2, depth-one shape on the session port, windd 0.0.0-749-g48696a2)
 S19 cells (`bench\compare.ps1 -Shape -Cell disk:0 -Transfer 1M -QueueDepth N`, disk:0 to null, run 2; the transfer clamps to 512 KiB): at depth 2, FAIL (0.862 and 0.946; 2,502.9 against 2,777.2 MB/s); at depth 8, PASS (1.013 and 1.046; 5,238.9 against 5,159.6 MB/s). At depths 1 and 2 windd spends about 20 us more per I/O than diskspd (512 KiB at 1,312.9 against 1,386.6 MB/s is 399 against 378 us at depth 1; at depth 2, 2,502.9 against 2,777.2 is 209 against 189 us per I/O), and at depth 8 the device is the limit. The s19 gate is red at depth 2 and is being fixed.
 
 S10, CancelIoEx latency (bench\cancelprobe.exe, 16 MiB write to the stick, cancel at 200 ms, 7 repeats, run 2): the cancel never aborted the write. All 7 repeats completed all 16,777,216 bytes, with the completion reaped 1.41-1.64 s after the cancel (median 1.42 s), which is the rest of the write at the stick's roughly 10 MB/s. (The probe's summary line prints median_us=0 because it takes the median over aborted repeats only; the figures above are from the repeat lines.) Reading, not a decision: on this stick a close cannot shorten an in-flight write, so the time a close waits is bounded by the bytes in flight, writeDepth times the transfer. windd's stick transfer is clamped to 64 KiB, so at depth 16 that is 1 MiB, about 0.1 s, well inside closeWaitMs (4.5 s).
+
+Bench session, 2026-11-23 (bench/results/session-20261123-123931), windd 0.0.0-760-g1b2e38e, AC power. The host was quiet at the start (Windows Search stopped, Defender real-time off), but Windows Search was running again from the second cell (15:06) and Defender real-time from the fourth (15:20); every cell's quiesce record names what was on. Verdicts per D-protocol:
+
+- s20, default operands (depth 8): disk:0 to null PASS (0.991 and 1.000; 5,258.8 against 5,292.8 MB/s, quiet); the stick to null PASS (0.994 and 1.018; 20.1 against 19.9); the stick to a file PASS (0.985 and 1.036; 20.0 against 20.0); a file to the stick inconclusive after 3 reruns (0.915 and 1.021; 9.3 against 9.7), a task for Corey (t-s20-file-to-stick).
+- disk:0 to null at the traced shape, the transfer clamped to 512 KiB: depth 1 PASS (0.971 and 1.019; 1,347.6 against 1,371.3), which is the rerun t-s12-disk0-null asked for; depth 2 inconclusive after 3 reruns (0.941 and 1.033; 2,663.6 against 2,717.2), up from 2026-11-21's FAIL (0.862 and 0.946), a task for Corey (t-s19-depth2); depth 8 PASS (0.996 and 1.014; 5,278.9 against 5,276.0).
+- s26 host half (tests/host/awake_e2e.ps1, same build, AC): PASS. During a 40 GiB disk:0-to-null copy, `powercfg /requests` listed windd.exe under SYSTEM and EXECUTION with the reason "windd: copying \\.\PhysicalDrive0"; after exit it was gone, and the trace read `awake ok`.
+
+Factorial, 2026-11-22/23 (scratchpad scripts, not committed; windd 0.0.0-755-g5b1469c): disk:0 to null, 512 KiB x 8, power (AC, battery) x Defender real-time (on, off, ABBA) x affinity (CPU 0, floating) x tool, 8 runs per cell, randomized order. In all 8 power x Defender x affinity cells the windd-minus-diskspd 95% bootstrap CI includes 0 (AC within 10 MB/s). Battery lowered both tools by 100-450 MB/s, more when floating. The first battery block entered Modern Standby mid-run (one copy stalled ~30 min), so the battery block was rerun with the system and display held awake; the figures above are from the rerun. compare.ps1's diskspd pins to CPU 0 by default while windd floats; on AC that favors neither (floating is 50-130 MB/s faster for both), on battery it favored diskspd. That stall is what s26 answers.
 
 ## Definition of done
 

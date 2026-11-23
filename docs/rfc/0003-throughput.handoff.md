@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3 implementing (/tdd grind under /loop); state `in-progress`
-- **Resume:** on a quiet AC host, elevated: `pwsh -NoProfile -File bench\session.ps1 -Only s20,disk0` (s20 host half, s12 disk:0 and s19 depth-2 reruns) and `pwsh -NoProfile -File tests\host\awake_e2e.ps1` (s26 host half); then mark s20 and s26 done with their verdicts
+- **Resume:** nothing owed by a session on the done-now slices; Corey owns t-s12-disk0-null (evidence recorded: PASS), t-s20-file-to-stick and t-s19-depth2 (each a quiet-host rerun of one cell); s22-s25 wait on t-fast-drive
 
 ## State
 
@@ -14,7 +14,7 @@
   D-error-ending, D-tune, D-close-event.
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
-- Slices: s1-s19 and s21 done (gated, pushed; s21 at a17c100); s2 done (live run recorded 2026-11-21); s10's and s12's host measurements recorded; s12's disk:0-to-null cell is inconclusive, a task for Corey (t-s12-disk0-null); s19's depth-2 cell is red (0.862/0.946) and being fixed; s20's container half landed at be8b7b6 (default depth 8; the slice stays `pending` because its host half, compare.ps1 -Default on disk:0 to null and on the stick, is not yet run: `bench\session.ps1 -Only s20`); s26 (a copy holds a system power request; Corey, 2026-11-23, after a copy stalled in Modern Standby during the factorial bench) container half certified at 2c89c8b, host half `tests\host\awake_e2e.ps1` owed; s22-s25 remaining.
+- Slices: s1-s21 and s26 done (gated, pushed). s20's host half ran 2026-11-23 (session-20261123-123931): disk:0, the stick to null and the stick to a file PASS at default operands; a file to the stick inconclusive (t-s20-file-to-stick, Corey). s12's disk:0 depth-1 cell PASS on rerun (evidence in t-s12-disk0-null, Corey closes). s19's depth-2 cell moved from FAIL to inconclusive (t-s19-depth2, Corey). s26 (a copy holds a system power request; Corey, 2026-11-23, after a copy stalled in Modern Standby during the factorial bench) certified at 2c89c8b, host half PASS (tests\host\awake_e2e.ps1). s22-s25 remaining (t-fast-drive).
 - Factorial bench, 2026-11-22/23 (scratchpad, not committed): windd vs diskspd on disk:0 to null, power x Defender x affinity, 8 runs per cell; every windd-minus-diskspd 95% CI includes 0. Battery costs both tools 100-450 MB/s (more unpinned); the sessions' windd-only slowdown matched diskspd pinning by default while windd floats. Defender on battery: CIs include 0 at n=8.
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the

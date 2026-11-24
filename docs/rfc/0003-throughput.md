@@ -144,7 +144,7 @@ body  = "Architecture round 3, 2026-11-18. Makes D-error-ending exact against en
 id    = "D-stop-kind"
 title = "StopSignal carries a kind (none, interrupt, close) set before the flag; a close escalates an interrupt in progress; a write the engine cancelled is a stop, not a failure"
 state = "accepted"
-body  = "Architecture round 3, 2026-11-18. Completes D-close-event's mechanism. StopKind = skNone, skInterrupt, skClose lives in a pure leaf (stopkind.nim), since stop.nim imports win32; kind(s) is one atomic load, stored before flag.store(true) so the shell never reads stopped-but-not-close for a close. The pipeline's halt(x, why) is idempotent and only escalates. A CTRL_CLOSE_EVENT that arrives while a Ctrl+C is being handled no longer falls through to immediate termination: it sets the kind, wakes and waits closeWaitMs, since that sequence is the motivating case. The cancel-requested bit covers writes the engine cancelled on a close: their ERROR_OPERATION_ABORTED ends the copy stopped (exit 4) with bytesOut the confirmed prefix and a notice that bytes beyond it are indeterminate. The final flush and the unlock still run, inside the cancellable region, so the handler's cancel loop bounds them. How long CancelIoEx takes on an in-flight USB bulk write is measured on the stick (s10) and recorded."
+body  = "Architecture round 3, 2026-11-18. Completes D-close-event's mechanism. StopKind = skNone, skInterrupt, skClose lives in a pure leaf (stopkind.nim), since stop.nim imports win32; kind(s) is one atomic load, stored before flag.store(true) so the shell never reads stopped-but-not-close for a close. The pipeline's halt(x, why) is idempotent and only escalates. A CTRL_CLOSE_EVENT that arrives while a Ctrl+C is being handled no longer falls through to immediate termination: it sets the kind, wakes and waits closeWaitMs, since that sequence is the motivating case. The cancel-requested bit covers writes the engine cancelled on a close: their ERROR_OPERATION_ABORTED ends the copy stopped (exit 4) with bytesOut the confirmed prefix and a notice that bytes beyond it are indeterminate. The final flush and the unlock still run, shielded: the handler's cancel loop does not reach them, and a close is bounded by the system's close timeout (amended by Corey, 2026-11-24, after the wiring audit found both paths shield them, devicewrite.nim:391 and cli.nim:260; cancelling a device flush part-way would trade that bound for an unflushed disk). How long CancelIoEx takes on an in-flight USB bulk write is measured on the stick (s10) and recorded."
 
 [[decision]]
 id    = "D-waker"
@@ -762,12 +762,13 @@ Endings:
   are dropped.
 - **A close:** reads and writes are cancelled; a write the engine cancelled
   ends the copy stopped, and a notice says bytes beyond `bytesOut` are
-  indeterminate. The flush and unlock still run inside the cancellable
-  region (D-stop-kind).
+  indeterminate. The flush and unlock still run, shielded, so the system's
+  close timeout bounds them (D-stop-kind).
 - **A Defect unwinding:** the `finally` cancels every pending read record and
   calls `drain`. Like today's blocking finish it waits on a stalled write;
-  if a dequeue itself fails with records outstanding, it quits without
-  freeing the arena.
+  if a dequeue itself fails with records outstanding, its assert raises a
+  second Defect from the `finally`, which ends the process without freeing
+  the arena.
 
 In every case `drain` returns only when nothing is outstanding and never
 dequeues with nothing outstanding. Without a close, the stop latency is the

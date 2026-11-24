@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3.5 wiring audit on the done-now slices (s1-s21, s26); state `in-progress`, `wiring` unproven
-- **Resume:** fix the wiring ledger W1-W13 (below) through /tdd, then the W1 host session and certify at one sha, then /code-review; E1 waits on Corey. Earlier: Corey owns three tasks whose evidence is recorded as PASS and are his to close: t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2 (session-20261123-165425, -Quiesce). s22-s25 wait on t-fast-drive. For a quiet-host rerun: `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only <groups> -Quiesce"` elevated; afterwards check Defender real-time is back on (a long session can leave it off until the Windows Security toggle or a reboot).
+- **Resume:** fix the wiring ledger W1-W13 (below) through /tdd, then the W1 host session and certify at one sha, then /code-review; E1 decided (text amended). Earlier: Corey owns three tasks whose evidence is recorded as PASS and are his to close: t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2 (session-20261123-165425, -Quiesce). s22-s25 wait on t-fast-drive. For a quiet-host rerun: `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only <groups> -Quiesce"` elevated; afterwards check Defender real-time is back on (a long session can leave it off until the Windows Security toggle or a reboot).
 
 ## State
 
@@ -23,15 +23,7 @@
 
 ## Forks
 
-- **E1 (escalation, Corey): D-stop-kind's flush clause is false.** D-stop-kind
-  and Design (RFC lines 147, 765-766) say the final flush and unlock run
-  "inside the cancellable region, so the handler's cancel loop bounds them".
-  Neither path does: devicewrite.nim:391 runs flush, update and unlocks under
-  `shielded`, and cli.nim:260 flushes outside any region. The handler cancels
-  only when `mayCancel` holds (interrupt.nim:125, stop.nim:180-183). Recommend:
-  amend the decision to the code (shielded; a close is bounded by the system's
-  close timeout, as interrupt.nim:59-65 already says), since cancelling a
-  device flush mid-way trades a 5 s bound for an unflushed disk.
+None open. E1 (D-stop-kind's flush clause) decided by Corey 2026-11-24: the decision and Design text now say the flush and unlock run shielded, bounded by the system's close timeout.
 
 ## Wiring audit (2026-11-24, three lenses on Fable, HEAD 816f8e8)
 

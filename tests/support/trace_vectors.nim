@@ -34,6 +34,7 @@ proc vectors*(): seq[TraceVector] =
                 args: @["skip=3", "iflag=skip_bytes", "seek=1", "count=5"]),
     TraceVector(name: "copy-notrunc-existing", srcSize: 64 * K, dstSize: 128 * K,
                 args: @["conv=notrunc"]),
+    TraceVector(name: "copy-truncate-existing", srcSize: 64 * K, dstSize: 128 * K),
     TraceVector(name: "copy-count-zero", srcSize: 64 * K, dstSize: -1, args: @["count=0"]),
     TraceVector(name: "copy-empty-source", srcSize: 0, dstSize: -1),
     TraceVector(name: "copy-to-nul", srcSize: 256 * K, dstSize: -1, toNul: true),

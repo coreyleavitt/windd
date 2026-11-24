@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import devdesc, errors, openinfo, probetypes, shape, sysfacts
+import devdesc, errors, openinfo, plan, probetypes, shape, sysfacts
 from win32types import DeviceNumber, CompletionMode, AwakeStep
 export CompletionMode
 
@@ -142,13 +142,16 @@ func pipelineXfer*(size: int; rdepth, wdepth, slots: int; prep: Prep;
              asked: if asked.isSome: some(int(asked.get)) else: none(int),
              slots: slots, exec: emPipeline, prep: prep)
 
-func prepFor*(kind: EndpointKind; created: bool; finalLen, curLen: int64): Prep =
-  ## `prep=` of a target: null and device by kind; a file by whether it is new
-  ## or grows past its current length (`extend`) or is written within it (`rewrite`).
+func prepFor*(kind: EndpointKind; eof: EofPolicy; created: bool; finalLen, curLen: int64): Prep =
+  ## `prep=` of a target: null and device by kind; a file by what the copy does
+  ## to it. A target the engine cuts at the first write (`eofTruncate`) is
+  ## extended by every write, whatever it held; a kept one (`eofKeep`) is
+  ## `rewrite` when the copy ends within its current length, else `extend`.
   case kind
   of ekNull: prNull
   of ekDisk, ekVolume, ekCdrom: prDevice
-  of ekFile: (if created or finalLen > curLen: prExtend else: prRewrite)
+  of ekFile:
+    if created or eof == eofTruncate or finalLen > curLen: prExtend else: prRewrite
 
 func render*(ev: TraceEvent): string =
   ## The event's line. No `else`: a new arm without a line does not compile.

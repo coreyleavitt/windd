@@ -61,7 +61,8 @@ suite "trace goldens":
     # RFC-0003 s1: later slices change these values only. The done line closes
     # the loop: its first word is not `xfer`, its ns is the machine's.
     for (name, prep) in [("copy-aligned", "extend"), ("copy-to-nul", "null"),
-                         ("copy-notrunc-existing", "rewrite")]:
+                         ("copy-notrunc-existing", "rewrite"),
+                         ("copy-truncate-existing", "extend")]:
       for v in vectors():
         if v.name != name: continue
         let r = runVector(exe, v)

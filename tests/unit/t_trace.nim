@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, probetypes, sysfacts, trace, win32types]
+import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, plan, probetypes, sysfacts, trace, win32types]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -156,14 +156,18 @@ suite "the other events":
     var ev = pipelineXfer(1, 1, 1, 3, prNull)
     ev.asked = some(4)
     check parseTraceLine(render(ev)).get("asked") == "4"
-  test "prep follows the target and the planned final length":
-    check prepFor(ekNull, false, 5, 0) == prNull
-    check prepFor(ekDisk, false, 5, 9) == prDevice
-    check prepFor(ekVolume, false, 5, 9) == prDevice
-    check prepFor(ekFile, true, 0, 0) == prExtend        # a new file, even an empty one
-    check prepFor(ekFile, false, 9, 9) == prRewrite
-    check prepFor(ekFile, false, 4, 9) == prRewrite
-    check prepFor(ekFile, false, 10, 9) == prExtend
+  test "prep follows the target, the eof policy and the planned final length":
+    check prepFor(ekNull, eofTruncate, false, 5, 0) == prNull
+    check prepFor(ekDisk, eofTruncate, false, 5, 9) == prDevice
+    check prepFor(ekVolume, eofKeep, false, 5, 9) == prDevice
+    check prepFor(ekFile, eofTruncate, true, 0, 0) == prExtend   # a new file, even an empty one
+    check prepFor(ekFile, eofKeep, false, 9, 9) == prRewrite
+    check prepFor(ekFile, eofKeep, false, 4, 9) == prRewrite
+    check prepFor(ekFile, eofKeep, false, 10, 9) == prExtend
+  test "a truncating overwrite is extended whatever the old length: the engine cuts the target first":
+    check prepFor(ekFile, eofTruncate, false, 4, 9) == prExtend
+    check prepFor(ekFile, eofTruncate, false, 9, 9) == prExtend
+    check prepFor(ekFile, eofTruncate, false, 10, 9) == prExtend
   test "the done line closes the loop: bytes, nanoseconds and each side's mode":
     let d = parseTraceLine(render(TraceEvent(kind: teDone, doneIn: 7, doneOut: 5, doneNs: 123)))
     check d.event == "done"

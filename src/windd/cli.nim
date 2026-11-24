@@ -225,7 +225,7 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   let shape = fitted.shape       # a single slot at (1, 1) when nothing fits
   notices.add cutNotices(fitted.cuts)
   tr.emit pipelineXfer(p.get.transfer, int(shape.readDepth), int(shape.writeDepth), int(shape.slots),
-                       prepFor(dst.facts.kind, created, finalLen, int64(p.get.oldLen)),
+                       prepFor(dst.facts.kind, p.get.eof, created, finalLen, int64(p.get.oldLen)),
                        asked = a.queueDepth)
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))

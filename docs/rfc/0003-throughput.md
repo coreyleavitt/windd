@@ -5,7 +5,7 @@ title      = "RFC-0003 — Throughput: overlapped I/O pipeline, transfer size an
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "unreviewed"
+review     = "pending"
 size       = "l"
 value      = "med"
 blocked_by = ["0001", "0007"]
@@ -564,6 +564,16 @@ at = "1bed414f9a4ea05a136438a8767bca2153252a6d"
 owner = "corey"
 date = 2026-11-24
 reason = "Wiring audit W1-W13 closed: W2-W13 fixed (80ff3da..1bed414), certify PASS at 1bed414 (98 test files, rules 288/288); W1 session-20261124-130121 at 1bed414 ran device_e2e, device_write_e2e (raw-device write at default depth 8 via the pipeline executor, byte-exact) and awake_e2e PASS, and every timed cell traced the probe's shape from windd.exe on both copy call sites (cli.copyToFile, devicewrite.steps); the two file-to-stick cells are inconclusive (no fail) and stay with t-s20-file-to-stick."
+
+[[audit]]
+id = "review-1"
+closes = "review"
+verdict = "pending"
+at = "ad9ff08bb06abd15dfa8fabb6f3b4473861e92f5"
+owner = "corey"
+date = 2026-11-24
+reason = "RFC-0003 code review opens: slices s1-s21 and s26 landed and wiring proven at 1bed414 (W1-W13); surface cbf1917..ad9ff08"
+ledger = "0003-review"
 +++
 
 # RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth

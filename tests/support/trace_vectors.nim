@@ -26,6 +26,8 @@ const
 
 proc vectors*(): seq[TraceVector] =
   @[TraceVector(name: "copy-aligned", srcSize: 256 * K, dstSize: -1),
+    TraceVector(name: "copy-ring-wrap", srcSize: 20 * 4 * K, dstSize: -1,
+                args: @["--transfer-size=4K"]),  # 20 windows: more than the default 17 slots
     TraceVector(name: "copy-fsync", srcSize: 256 * K, dstSize: -1, args: @["conv=fsync"]),
     TraceVector(name: "copy-transfer-size", srcSize: 256 * K, dstSize: -1,
                 args: @["--transfer-size=64K"]),

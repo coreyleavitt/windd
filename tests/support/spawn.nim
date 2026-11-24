@@ -23,6 +23,13 @@ import trace_parse
 
 const defaultTimeoutMs* = 120_000
 
+proc inContainer*(): bool =
+  ## True under tools/container.ps1 (dev.ps1 test), which sets the variable. A
+  ## test that needs a facility the container has (NTFS compression on the
+  ## scratch volume) fails there when it is missing; outside the container the
+  ## scratch volume is the developer's and may be ReFS or exFAT, so it skips.
+  getEnv("WINDD_IN_CONTAINER") == "1"
+
 type
   Pipe = object
     lock: Lock

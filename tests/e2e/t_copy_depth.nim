@@ -96,9 +96,10 @@ suite "the default depth":
     writeFile(src, fill(1024 * K))
     writeFile(dst, fill(1024 * K))
     let (_, rc) = execCmdEx("compact /c \"" & dst & "\"")
-    if rc != 0:
-      skip()
+    if rc != 0 and not inContainer():
+      skip()      # outside the container the scratch volume may not compress
     else:
+      check rc == 0
       let r = runWindd(exe, @["if=" & src, "of=" & dst, "conv=notrunc"],
                        env = {"WINDD_TRACE": traceFile})
       let x = readTrace(traceFile).filterIt(it.startsWith("xfer "))
@@ -118,9 +119,10 @@ suite "a compressed target":
     writeFile(src, fill(1024 * K))
     writeFile(dst, fill(1024 * K))
     let (_, rc) = execCmdEx("compact /c \"" & dst & "\"")
-    if rc != 0:
-      skip()
+    if rc != 0 and not inContainer():
+      skip()      # outside the container the scratch volume may not compress
     else:
+      check rc == 0
       let r = runWindd(exe, @["if=" & src, "of=" & dst, "conv=notrunc", "--queue-depth=8"],
                        env = {"WINDD_TRACE": traceFile})
       let tr = readTrace(traceFile)

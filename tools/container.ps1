@@ -105,6 +105,7 @@ $tests = foreach ($p in $Paths) {
 if (-not $tests) { Write-Host 'no tests matched'; exit 1 }
 
 $env:WINDD_EXE = $exe
+$env:WINDD_IN_CONTAINER = '1'   # a test needing a container fact (NTFS compression) fails, not skips, here
 $env:WINDD_SEAM_EXE = $seamExe
 $env:WINDD_BUILD_FLAGS = $buildFlags -join ' '
 $env:WINDD_UNIT_FLAGS = $unitFlags -join ' '

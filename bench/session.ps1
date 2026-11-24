@@ -24,7 +24,7 @@
 #               (the baseline; at queue depth 1 it was red, since s20 it is the default's cell)
 #   s12         -Shape: disk:0 to null; file to the stick (a write; the stick is
 #               wiped first, diskspd cannot write into a mounted volume); the
-#               stick to a file; and the ungated disk:0 to a file figure
+#               stick to a file; the stick to null; and the ungated disk:0 to a file figure
 #   s19         -Shape -Transfer 1M -QueueDepth 2 and 8, disk:0 to null
 #   s20         -Default (windd at default operands, queue depth 8, against the
 #               cached grid's nominated cell) on disk:0 to null and on the stick
@@ -34,7 +34,8 @@
 #               flat stick grid is the copy reference at windd's default shape
 #   disk0       not in the default set: s12's disk:0 to null at depth 1 and s19's
 #               depth 2 and 8 cells again, for a rerun on a quiesced host
-#   s12 gate    tests\host\device_write_e2e.ps1 (VHD fixtures; the stick is untouched)
+#   gate        tests\host\device_e2e.ps1, device_write_e2e.ps1 (VHD fixtures; the stick
+#               is untouched) and awake_e2e.ps1 (a 40 GiB read of disk:0 to null)
 #   s10         the stick is re-formatted (FAT32) so there is a volume to lock,
 #               then bin\bench\cancelprobe.exe: lock and dismount, an in-flight
 #               16 MiB overlapped write, CancelIoEx, the time to the reaped
@@ -51,7 +52,7 @@ param(
   # The step groups to run, for a rerun of what an earlier session lost:
   # s2 (grids, red baseline), s12 (same-shape cells), s19, s20 (default-target),
   # disk0 (s12's disk:0 to null and s19's depth 2 and 8 cells, for a quiesced
-  # rerun; not in the default set), gate (device_write_e2e), s10 (cancel latency).
+  # rerun; not in the default set), gate (device_e2e, device_write_e2e, awake_e2e), s10 (cancel latency).
   [ValidateSet('s2', 's12', 's19', 's20', 'disk0', 'gate', 's10')]
   [string[]] $Only = @('s2', 's12', 's19', 's20', 'gate', 's10'),
   # Quiet the host for the session and restore it after, whatever the ending
@@ -325,6 +326,7 @@ if ($Only -contains 's12') {
 Invoke-Compare 's12 disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '1')
 Invoke-Compare "s12 file to stick (disk:$stickNo write)" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
 Invoke-Compare "s12 stick (disk:$stickNo) to file" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-ToFile')
+Invoke-Compare "s12 stick (disk:$stickNo) to null" 'pass' @('-Shape', '-Cell', "disk:$stickNo")
 Invoke-Compare 's12 disk:0 to file (ungated, vs 348)' 'figure only' @('-Shape', '-Cell', 'disk:0', '-ToFile', '-Figure')
 }
 if ($Only -contains 's19') {
@@ -355,7 +357,12 @@ Invoke-Compare 'disk0 rerun: disk:0 1M depth 2' 'pass' @('-Shape', '-Cell', 'dis
 Invoke-Compare 'disk0 rerun: disk:0 1M depth 8' 'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '8')
 }
 if ($Only -contains 'gate') {
-$null = Invoke-Step 's12 gate: device_write_e2e' 'DEVICE-WRITE-E2E: PASS' @('pwsh', '-NoProfile', '-File', (Join-Path $repo 'tests\host\device_write_e2e.ps1'))
+foreach ($gateScript in @(
+    @{ Name = 'device_e2e'; Marker = 'DEVICE-E2E: PASS' },
+    @{ Name = 'device_write_e2e'; Marker = 'DEVICE-WRITE-E2E: PASS' },
+    @{ Name = 'awake_e2e'; Marker = 'AWAKE-E2E: PASS' })) {
+  $null = Invoke-Step "gate: $($gateScript.Name)" $gateScript.Marker @('pwsh', '-NoProfile', '-File', (Join-Path $repo "tests\host\$($gateScript.Name).ps1"))
+}
 }
 if ($Only -contains 's10') {
 
@@ -399,8 +406,8 @@ function Get-StepResult($s) {
   $bestLine = @($s.Lines | Where-Object { $_ -match '^best .* default depth ' }) | Select-Object -Last 1
   $verdictLine = @($s.Lines | Where-Object { $_ -match '^batch \d+: (pass|fail|inconclusive)' }) | Select-Object -Last 1
   if ($s.Error) { return [pscustomobject]@{ Result = 'ERROR'; Note = $s.Error } }
-  if ($s.Name -like 's12 gate*') {
-    $pass = @($s.Lines | Where-Object { $_ -eq 'DEVICE-WRITE-E2E: PASS' }).Count -gt 0
+  if ($s.Name -like 'gate: *') {
+    $pass = @($s.Lines | Where-Object { $_ -eq $s.Expect }).Count -gt 0
     $fails = @($s.Lines | Where-Object { $_ -match '^FAIL ' })
     return [pscustomobject]@{ Result = $(if ($pass -and $s.Code -eq 0) { 'PASS' } else { 'FAIL' }); Note = "exit $($s.Code); $($fails.Count) FAIL line(s)" }
   }

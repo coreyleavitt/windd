@@ -2,7 +2,7 @@
 # for as long as it runs. Requires elevation (powercfg /requests, and a read of
 # \\.\PhysicalDrive0) and bin\windd.exe (dev.ps1 build). Not run by the container.
 #
-# windd copies 40 GiB of \\.\PhysicalDrive0 to nul; mid-copy `powercfg /requests` must list
+# windd copies 40 GiB (8 GiB under GITHUB_ACTIONS) of \\.\PhysicalDrive0 to nul; mid-copy `powercfg /requests` must list
 # windd.exe under SYSTEM and under EXECUTION with the reason text "windd: copying",
 # and after the process exits neither section may list it. The trace's awake line
 # must read `awake ok`. Ends with AWAKE-E2E: PASS. Only reads the disk; writes
@@ -45,7 +45,14 @@ $env:WINDD_TRACE = $trace
 # its own and the trace is complete; nothing here kills it unless it overruns.
 # Process exit releases a request as well, so the after-exit check shows the
 # request does not outlive windd, not which of the two released it.
-$p = Start-Process -FilePath $exe -ArgumentList @('if=\\.\PhysicalDrive0', 'of=nul', 'bs=1M', 'count=40960', 'status=none') `
+#
+# On the hosted CI runner the disk is a network-backed VM disk of unknown speed, and
+# the 120 s bound below must hold, so the read is 8 GiB there: still far longer than
+# the poll needs (the request is listed within a second of the copy starting). The
+# runner has no battery, so the mains-only caveat does not apply to it; a runner
+# that grants no power request fails the first check by name, as it should.
+$countMiB = if ($env:GITHUB_ACTIONS) { 8192 } else { 40960 }
+$p = Start-Process -FilePath $exe -ArgumentList @('if=\\.\PhysicalDrive0', 'of=nul', 'bs=1M', "count=$countMiB", 'status=none') `
   -PassThru -WindowStyle Hidden
 try {
   # Give the copy time to set the request.

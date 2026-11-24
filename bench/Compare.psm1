@@ -21,6 +21,9 @@
 #   Test-ScratchSpace     free space for a copy cell's scratch file plus headroom
 #   Get-FigureSummary     an ungated cell: median, range and ratio to a recorded baseline
 #   Test-DefaultCopyGrid  a copy cell's default-target is allowed only on a cached -Flat grid
+#   Test-WinddRunShape    a timed windd run's size, depths and bytesOut against the probe and extent
+#   Test-StepExpectation  a session step's result against its Expect (unknown Expect = mismatch)
+#   Get-SessionVerdict    the session's SESSION: PASS / FAIL line and exit code
 
 Set-StrictMode -Version Latest
 
@@ -256,7 +259,49 @@ function Test-DefaultCopyGrid {
   [pscustomobject]@{ Ok = (-not $reason); Reason = $reason }
 }
 
-Export-ModuleMember -Function Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
+function Test-WinddRunShape {
+  # A timed windd run against the probe the cell's shape was read from: the same
+  # size, read depth and write depth, and the requested extent in bytesOut. A
+  # run at another shape is not the run the reference was sized for.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] $Probe, [Parameter(Mandatory)] $Run, [Parameter(Mandatory)][int64] $ExpectedBytes)
+  $bad = [Collections.Generic.List[string]]::new()
+  if ([int64]$Run.Size -ne [int64]$Probe.Size) { $bad.Add("size $($Run.Size) (probe $($Probe.Size))") }
+  if ([int]$Run.RDepth -ne [int]$Probe.RDepth) { $bad.Add("rdepth $($Run.RDepth) (probe $($Probe.RDepth))") }
+  if ([int]$Run.WDepth -ne [int]$Probe.WDepth) { $bad.Add("wdepth $($Run.WDepth) (probe $($Probe.WDepth))") }
+  if ([int64]$Run.BytesOut -ne $ExpectedBytes) { $bad.Add("bytesOut $($Run.BytesOut) (expected $ExpectedBytes)") }
+  [pscustomobject]@{ Ok = ($bad.Count -eq 0); Reason = ($bad -join '; ') }
+}
+
+function Test-StepExpectation {
+  # One session step's result (Get-StepResult's Result and the exit code) against
+  # its Expect. An Expect this does not know is a mismatch: a new kind of step
+  # cannot pass by being unclassified.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Expect, [Parameter(Mandatory)][string] $Result, [Parameter(Mandatory)][int] $Code)
+  $ok = switch -Regex ($Expect) {
+    '^pass$' { $Result -eq 'PASS' -and $Code -eq 0; break }
+    '^exit 0$' { $Result -ne 'ERROR' -and $Code -eq 0; break }
+    '^figure only$' { $Result -like 'FIGURE*' -and $Code -eq 0; break }
+    '^recorded$' { $Result -eq 'RECORDED'; break }
+    ': PASS$' { $Result -eq 'PASS' -and $Code -eq 0; break }
+    default { return [pscustomobject]@{ Ok = $false; Reason = "unknown expectation '$Expect' (result $Result, exit $Code)" } }
+  }
+  [pscustomobject]@{ Ok = [bool]$ok; Reason = $(if ($ok) { '' } else { "expected $Expect, got $Result (exit $Code)" }) }
+}
+
+function Get-SessionVerdict {
+  # The session's one-line verdict, and the exit code that carries it.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][int] $Mismatches, [string] $Aborted = '', [Parameter(Mandatory)][string] $Version)
+  $parts = @()
+  if ($Mismatches -gt 0) { $parts += "$Mismatches mismatch$(if ($Mismatches -ne 1) { 'es' })" }
+  if ($Aborted) { $parts += "aborted ($Aborted)" }
+  if ($parts.Count -eq 0) { return [pscustomobject]@{ Ok = $true; Line = "SESSION: PASS windd $Version"; ExitCode = 0 } }
+  [pscustomobject]@{ Ok = $false; Line = "SESSION: FAIL $($parts -join ', ') windd $Version"; ExitCode = 1 }
+}
+
+Export-ModuleMember -Function Test-WinddRunShape, Test-StepExpectation, Get-SessionVerdict, Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
   Get-GridCells, Select-GridCell, Select-DefaultShape, Get-Extent, ConvertFrom-WinddTrace,
   ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
   Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType

@@ -191,5 +191,64 @@ $old = Test-DefaultCopyGrid -Cell disk:2 -Flat $null
 Check 'default copy: a cache without the field is refused' $old.Ok False
 Check 'default copy: the refusal gives the regrid command' ($old.Reason -like '*bench\compare.ps1 -Regrid -Cell disk:2 -Flat*') True
 
+# ---- a timed run re-asserts the probe's shape (W8) ----
+$probeShape = [pscustomobject]@{ Size = 524288; RDepth = 8; WDepth = 4 }
+$sameRun = [pscustomobject]@{ Size = 524288; RDepth = 8; WDepth = 4; BytesOut = 1073741824 }
+$sh = Test-WinddRunShape -Probe $probeShape -Run $sameRun -ExpectedBytes 1073741824
+Check 'run shape: an identical run is accepted' $sh.Ok True
+$sh = Test-WinddRunShape -Probe $probeShape -Run ([pscustomobject]@{ Size = 1048576; RDepth = 8; WDepth = 4; BytesOut = 1073741824 }) -ExpectedBytes 1073741824
+Check 'run shape: a different size is refused' $sh.Ok False
+Check 'run shape: the refusal names size, probe and run values' ($sh.Reason -like '*size 1048576*probe*524288*') True
+$sh = Test-WinddRunShape -Probe $probeShape -Run ([pscustomobject]@{ Size = 524288; RDepth = 2; WDepth = 4; BytesOut = 1073741824 }) -ExpectedBytes 1073741824
+Check 'run shape: a different rdepth is refused' $sh.Ok False
+Check 'run shape: the refusal names rdepth' ($sh.Reason -like '*rdepth 2*probe*8*') True
+$sh = Test-WinddRunShape -Probe $probeShape -Run ([pscustomobject]@{ Size = 524288; RDepth = 8; WDepth = 1; BytesOut = 1073741824 }) -ExpectedBytes 1073741824
+Check 'run shape: a different wdepth is refused' $sh.Ok False
+Check 'run shape: the refusal names wdepth' ($sh.Reason -like '*wdepth 1*probe*4*') True
+$sh = Test-WinddRunShape -Probe $probeShape -Run ([pscustomobject]@{ Size = 524288; RDepth = 8; WDepth = 4; BytesOut = 1073741824 - 524288 }) -ExpectedBytes 1073741824
+Check 'run shape: a short bytesOut is refused' $sh.Ok False
+Check 'run shape: the refusal names bytesOut' ($sh.Reason -like '*bytesOut 1073217536*1073741824*') True
+$sh = Test-WinddRunShape -Probe $probeShape -Run ([pscustomobject]@{ Size = 1; RDepth = 1; WDepth = 1; BytesOut = 1 }) -ExpectedBytes 1073741824
+Check 'run shape: every mismatch is listed' (($sh.Reason -split ';').Count) 4
+
+# ---- the session's verdict (W7): each step against its Expect ----
+function Step($expect, $result, $code) { Test-StepExpectation -Expect $expect -Result $result -Code $code }
+Check 'expect pass: PASS at exit 0' (Step 'pass' 'PASS' 0).Ok True
+Check 'expect pass: FAIL is a mismatch' (Step 'pass' 'FAIL' 1).Ok False
+Check 'expect pass: INCONCLUSIVE is a mismatch' (Step 'pass' 'INCONCLUSIVE' 0).Ok False
+Check 'expect pass: a TASK is a mismatch' (Step 'pass' 'TASK for Corey: inconclusive after 3 reruns' 2).Ok False
+Check 'expect pass: ERROR is a mismatch' (Step 'pass' 'ERROR' -1).Ok False
+Check 'expect pass: PASS with a nonzero exit is a mismatch' (Step 'pass' 'PASS' 1).Ok False
+Check 'expect exit 0: a grid at exit 0' (Step 'exit 0' 'GRID' 0).Ok True
+Check 'expect exit 0: the build with no outcome (RECORDED-less) at exit 0' (Step 'exit 0' 'ERROR' 0).Ok False
+Check 'expect exit 0: nonzero is a mismatch' (Step 'exit 0' 'GRID' 3).Ok False
+Check 'expect figure only: a figure at exit 0' (Step 'figure only' 'FIGURE (ungated, no verdict)' 0).Ok True
+Check 'expect figure only: ERROR is a mismatch' (Step 'figure only' 'ERROR' 0).Ok False
+Check 'expect figure only: a verdict is a mismatch' (Step 'figure only' 'PASS' 0).Ok False
+Check 'expect recorded: RECORDED' (Step 'recorded' 'RECORDED' 0).Ok True
+Check 'expect recorded: ERROR is a mismatch' (Step 'recorded' 'ERROR' 1).Ok False
+Check 'expect a gate marker: PASS' (Step 'AWAKE-E2E: PASS' 'PASS' 0).Ok True
+Check 'expect a gate marker: FAIL is a mismatch' (Step 'AWAKE-E2E: PASS' 'FAIL' 1).Ok False
+$un = Step 'something new' 'PASS' 0
+Check 'an unknown Expect is a mismatch, not a pass' $un.Ok False
+Check 'the unknown-Expect reason says so' ($un.Reason -like "*unknown expectation 'something new'*") True
+Check 'a mismatch reason names expected and got' ((Step 'pass' 'FAIL' 1).Reason -like '*expected pass*FAIL*exit 1*') True
+
+$sv = Get-SessionVerdict -Mismatches 0 -Aborted '' -Version '0.0.0-755-gabc1234'
+Check 'session verdict: clean is PASS' $sv.Ok True
+Check 'session verdict: the PASS line names the version' $sv.Line 'SESSION: PASS windd 0.0.0-755-gabc1234'
+Check 'session verdict: clean exits 0' $sv.ExitCode 0
+$sv = Get-SessionVerdict -Mismatches 2 -Aborted '' -Version '0.0.0-755-gabc1234'
+Check 'session verdict: mismatches fail' $sv.Ok False
+Check 'session verdict: the FAIL line counts them' $sv.Line 'SESSION: FAIL 2 mismatches windd 0.0.0-755-gabc1234'
+Check 'session verdict: a mismatch exits 1' $sv.ExitCode 1
+Check 'session verdict: one mismatch is singular' (Get-SessionVerdict -Mismatches 1 -Aborted '' -Version v).Line 'SESSION: FAIL 1 mismatch windd v'
+$sv = Get-SessionVerdict -Mismatches 0 -Aborted 'host not quiet' -Version v
+Check 'session verdict: an aborted run fails with no mismatches' $sv.Ok False
+Check 'session verdict: the aborted line says aborted and why' $sv.Line 'SESSION: FAIL aborted (host not quiet) windd v'
+$sv = Get-SessionVerdict -Mismatches 3 -Aborted 'x' -Version v
+Check 'session verdict: aborted and mismatched says both' $sv.Line 'SESSION: FAIL 3 mismatches, aborted (x) windd v'
+Check 'session verdict: aborted exits 1' $sv.ExitCode 1
+
 if ($failures -gt 0) { Write-Host "COMPARE-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'COMPARE-SELFTEST: PASS'

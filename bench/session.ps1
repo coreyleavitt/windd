@@ -44,7 +44,11 @@
 # A step that errors is recorded and the session goes on. The stick's contents
 # are destroyed. Output: bench\results\session-<stamp>\ holds transcript.txt,
 # summary.md (every verdict and figure, with the windd --version sha) and a copy
-# of each compare run's .md and .csv. The window waits for a key at the end.
+# of each compare run's .md and .csv. Each step's result is compared with its
+# Expect; the last line is `SESSION: PASS windd <version>` or `SESSION: FAIL
+# <n mismatches and/or aborted> windd <version>`, also the summary's first line,
+# and the exit code is 0 for PASS and 1 for FAIL (or for any Stop-Session refusal).
+# The window waits for a key at the end unless -NoPause is given.
 [CmdletBinding()]
 param(
   [int] $Repeats = 7,
@@ -69,7 +73,9 @@ param(
   # reverted is re-applied once, and a host still not quiet ends the session's
   # steps there (recorded), rather than measuring noise. The original states and
   # every change are in the transcript and the summary.
-  [switch] $Quiesce
+  [switch] $Quiesce,
+  # Do not wait for a key at the end (the default keeps an elevated window open).
+  [switch] $NoPause
 )
 $ErrorActionPreference = 'Stop'
 
@@ -427,8 +433,20 @@ function Get-StepResult($s) {
   [pscustomobject]@{ Result = 'ERROR'; Note = "exit $($s.Code), no outcome line" }
 }
 
+# Every step against its Expect, before the summary is written, so the summary
+# and the exit code carry one verdict.
+$stepResults = @(foreach ($s in $steps) {
+    $r = Get-StepResult $s
+    $m = Test-StepExpectation -Expect $s.Expect -Result $r.Result -Code $s.Code
+    [pscustomobject]@{ Step = $s; Result = $r; Match = $m }
+  })
+$mismatched = @($stepResults | Where-Object { -not $_.Match.Ok })
+$sessionVerdict = Get-SessionVerdict -Mismatches $mismatched.Count -Aborted $aborted -Version $version
+
 $sum = [Collections.Generic.List[string]]::new()
 $sum.Add("# RFC-0003 bench session $stamp")
+$sum.Add('')
+$sum.Add("**$($sessionVerdict.Line)**")
 $sum.Add('')
 $sum.Add("- windd: $version (``bin\windd.exe --version``, built from clean HEAD $((& git -C $repo rev-parse --short HEAD).Trim()))")
 $sum.Add("- host: $env:COMPUTERNAME, $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
@@ -442,11 +460,15 @@ if ($Quiesce) {
 }
 if ($aborted) { $sum.Add("- **steps ended early:** $aborted") }
 $sum.Add('')
-$sum.Add('| step | expected | result | detail |')
-$sum.Add('|---|---|---|---|')
-foreach ($s in $steps) {
-  $r = Get-StepResult $s
-  $sum.Add("| $($s.Name) | $($s.Expect) | **$($r.Result)** | $(($r.Note) -replace '\|', '/') |")
+$sum.Add('| step | expected | result | match | detail |')
+$sum.Add('|---|---|---|---|---|')
+foreach ($sr in $stepResults) {
+  $sum.Add("| $($sr.Step.Name) | $($sr.Step.Expect) | **$($sr.Result.Result)** | $(if ($sr.Match.Ok) { 'yes' } else { '**MISMATCH**' }) | $(($sr.Result.Note) -replace '\|', '/') |")
+}
+if ($mismatched.Count -gt 0) {
+  $sum.Add('')
+  $sum.Add('Mismatches:')
+  foreach ($sr in $mismatched) { $sum.Add("- $($sr.Step.Name): $($sr.Match.Reason)") }
 }
 $sum.Add('')
 $sum.Add('The s2 baseline and the s20 -Default cells run the default, queue depth 8 since s20, and are expected to pass. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
@@ -467,5 +489,13 @@ $sum | Set-Content -LiteralPath $summaryPath -Encoding utf8
 Write-Log ''
 Write-Log "summary: $summaryPath"
 Write-Log "transcript: $transcript"
-Write-Host 'Press any key to close this window.'
-try { $null = [Console]::ReadKey($true) } catch { $null = Read-Host 'Press Enter to close' }
+foreach ($sr in $mismatched) { Write-Log "MISMATCH $($sr.Step.Name): $($sr.Match.Reason)" }
+Write-Log $sessionVerdict.Line
+# An elevated window opened for this run vanishes at exit, taking the verdict
+# with it, so it waits for a key; -NoPause skips that for a caller that reads
+# the exit code. The exit code is the verdict either way.
+if (-not $NoPause) {
+  Write-Host 'Press any key to close this window.'
+  try { $null = [Console]::ReadKey($true) } catch { $null = Read-Host 'Press Enter to close' }
+}
+exit $sessionVerdict.ExitCode

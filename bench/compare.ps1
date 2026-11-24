@@ -256,7 +256,7 @@ if ($Regrid) {
       $r = Invoke-DiskSpd $c.Transfer $c.Depth $GridSeconds
       $runs["$($c.Transfer)x$($c.Depth)"].Add($r.Mbps)
       $rows.Add([pscustomobject]@{ Mode = 'regrid'; Cell = $Cell; Batch = 1; Repeat = $rep; Tool = 'diskspd'
-          Transfer = $c.Transfer; Depth = $c.Depth; Mbps = [math]::Round($r.Mbps, 1); Seconds = $r.Seconds; Bytes = $r.Bytes })
+          Transfer = $c.Transfer; Depth = $c.Depth; WDepth = $null; Mbps = [math]::Round($r.Mbps, 1); Seconds = $r.Seconds; Bytes = $r.Bytes })
       Write-Host ("rep {0}/{1}  {2,9} x {3,2}  {4,8:N1} MB/s" -f $rep, $GridRepeats, $c.Transfer, $c.Depth, $r.Mbps)
     }
   }
@@ -395,10 +395,12 @@ while ($action -eq 'rerun') {
       if ($tool -eq 'windd') {
         $r = Invoke-Windd $winddBlocks $winddBs ([bool]$Shape)
         $secs = $r.Ns / 1e9
+        $shapeCheck = Test-WinddRunShape -Probe $probe -Run $r -ExpectedBytes ($winddBlocks * $winddBs)
+        if (-not $shapeCheck.Ok) { throw "windd timed run (batch $batch rep $rep) differs from the probe: $($shapeCheck.Reason)" }
         if ($secs -lt $Seconds) { Write-Warning "windd's run was $([math]::Round($secs, 2)) s, under $Seconds s" }
         $w.Add($r.Mbps)
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'windd'
-            Transfer = $r.Size; Depth = $r.RDepth; Mbps = [math]::Round($r.Mbps, 1); Seconds = [math]::Round($secs, 2); Bytes = $r.BytesOut })
+            Transfer = $r.Size; Depth = $r.RDepth; WDepth = $r.WDepth; Mbps = [math]::Round($r.Mbps, 1); Seconds = [math]::Round($secs, 2); Bytes = $r.BytesOut })
         Write-Host ("batch {0} rep {1}  windd   {2,8:N1} MB/s ({3:N1} s)" -f $batch, $rep, $r.Mbps, $secs)
       } elseif ($copy) {
         # the copy's two diskspd sides, each at windd's depth for it, over the same extent
@@ -413,15 +415,15 @@ while ($action -eq 'rerun') {
         $sr.Add($rr.Mbps)
         $sw.Add($rw.Mbps)
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd-read'
-            Transfer = $refSize; Depth = $readDepth; Mbps = [math]::Round($rr.Mbps, 1); Seconds = $rr.Seconds; Bytes = $rr.Bytes })
+            Transfer = $refSize; Depth = $readDepth; WDepth = $null; Mbps = [math]::Round($rr.Mbps, 1); Seconds = $rr.Seconds; Bytes = $rr.Bytes })
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd-write'
-            Transfer = $refSize; Depth = $writeDepth; Mbps = [math]::Round($rw.Mbps, 1); Seconds = $rw.Seconds; Bytes = $rw.Bytes })
+            Transfer = $refSize; Depth = $writeDepth; WDepth = $writeDepth; Mbps = [math]::Round($rw.Mbps, 1); Seconds = $rw.Seconds; Bytes = $rw.Bytes })
         Write-Host ("batch {0} rep {1}  diskspd read {2,8:N1} MB/s, write {3,8:N1} MB/s (reference: the slower)" -f $batch, $rep, $rr.Mbps, $rw.Mbps)
       } else {
         $r = Invoke-DiskSpd $refSize $refDepth $runSeconds $extent
         $s.Add($r.Mbps)
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd'
-            Transfer = $refSize; Depth = $refDepth; Mbps = [math]::Round($r.Mbps, 1); Seconds = $r.Seconds; Bytes = $r.Bytes })
+            Transfer = $refSize; Depth = $refDepth; WDepth = $null; Mbps = [math]::Round($r.Mbps, 1); Seconds = $r.Seconds; Bytes = $r.Bytes })
         Write-Host ("batch {0} rep {1}  diskspd {2,8:N1} MB/s ({3:N1} s)" -f $batch, $rep, $r.Mbps, $r.Seconds)
       }
     }

@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3.5 wiring audit on the done-now slices (s1-s21, s26); state `in-progress`, `wiring` unproven
-- **Resume:** fix the wiring ledger W1-W13 (below) through /tdd, then the W1 host session and certify at one sha, then /code-review; E1 decided (text amended). Earlier: Corey owns three tasks whose evidence is recorded as PASS and are his to close: t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2 (session-20261123-165425, -Quiesce). s22-s25 wait on t-fast-drive. For a quiet-host rerun: `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only <groups> -Quiesce"` elevated; afterwards check Defender real-time is back on (a long session can leave it off until the Windows Security toggle or a reboot).
+- **Resume:** wiring-audit fixes in flight. Landed on main: W2, W3, W7, W8 and the W1 session wiring (80ff3da, 02b650f); W4, W5, W6, W11 (808c56d, e42ae20); W12 (RFC-0004 note) and the W13 doc text (cee4ffe); E1 decided (7e7c7a5). In flight: W9, W10 and W13's code comments, help and allocRemedy, on agent branch worktree-agent-aae25efd8dc75e3b1 (its dev.ps1 rules run pending). Next: cherry-pick that branch, `pwsh -NoProfile -File tools/certify.ps1 <sha>`, then elevated `pwsh -NoProfile -Command "& .ench\session.ps1 -Only s12,s19,s20,gate -Quiesce"` at the same sha (W1; ends on SESSION: PASS|FAIL), then `quipu audit 0003/wiring proven` if all green, then /code-review (note for it: the device path's summary rate now excludes the final flush, the file path's includes it). s22-s25 still wait on t-fast-drive; Corey owns t-s12-disk0-null, t-s20-file-to-stick, t-s19-depth2.
 
 ## State
 

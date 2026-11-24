@@ -8,7 +8,7 @@
 import std/unittest
 import vendor/results
 import windd/[endpoint, faults, win32io]
-import ../support/[completions, manualendpoint, memendpoint, rawoff]
+import ../support/[completions, manualendpoint, memendpoint, rawoff, teststop]
 
 type
   Stub = ref object of Endpoint
@@ -55,7 +55,7 @@ suite "an inline queue":
       discard q.reap(batch)
 
 proc wake(q: Completions) =
-  if q of FakeCompletions: wake(FakeCompletions(q)) else: wake(Win32Completions(q))
+  if q of FakeCompletions: wake(FakeCompletions(q)) else: wakeOnce(Win32Completions(q))
 proc tableSize(q: Completions): int =
   if q of FakeCompletions: tableSize(FakeCompletions(q)) else: tableSize(Win32Completions(q))
 proc closed(q: Completions): bool =

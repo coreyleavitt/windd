@@ -172,11 +172,6 @@ proc keyOf(io: Io): uint =
   if io of Win32Io: uint(cast[int](ovp(Win32Io(io))))
   else: uint(cast[int](io))
 
-proc wake*(q: Win32Completions) =
-  ## The next `reap` returns (with 0 if no record is ready). Never outstanding.
-  let r = win32port.post(borrow(q.port), keyWake, nil)
-  doAssert r.isOk, "posting a wake to the completion port failed"
-
 method enroll*(q: Win32Completions; io: Io) {.raises: [], gcsafe.} =
   q.table[keyOf(io)] = io
 

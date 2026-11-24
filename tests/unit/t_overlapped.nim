@@ -10,7 +10,7 @@
 import std/[options, os, osproc, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, shape, stop, win32, win32file, win32io, wincodes]
-import ../support/[rawoff, scratch]
+import ../support/[rawoff, scratch, teststop]
 
 const
   MiB = 1 shl 20
@@ -271,7 +271,7 @@ suite "records of the Win32 completion queue":
     check q.outstanding == 0
     doAssert io.state == ioCompleted
     check e.finish(io).get == 512
-    q.wake()
+    q.wakeOnce()
     check q.reapOne().len == 0                 # no second packet for the same transfer
     check q.outstanding == 0
     q.close()
@@ -366,7 +366,7 @@ suite "records of the Win32 completion queue":
     check pointer(Win32Io(io).box.ov.hEvent) == nil          # a data record has no event
     check q.outstanding == 0
     check win32port.post(q.portHandle, keyKernel, old).isOk   # the packet arrives late
-    q.wake()
+    q.wakeOnce()
     check q.reapOne().len == 0                               # discarded, not a Defect
     check q.tombstones == 0
     q.close()

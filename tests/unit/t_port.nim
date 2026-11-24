@@ -233,11 +233,11 @@ proc startReaper(q: Win32Completions; r: var Reaper) =
   r.done = createEventW(nil, 1, 0, nil)
   createThread(r.thread, reaperMain, addr r)
 
-proc finish(q: Win32Completions; r: var Reaper; ms = 5000'u32): bool =
+proc finish(ts: TestStop; r: var Reaper; ms = 5000'u32): bool =
   ## Whether the reaper came out within `ms`. A stuck one is unblocked by hand so
   ## it can be joined.
   result = waitForSingleObject(waitable(r.done), ms) == WAIT_OBJECT_0
-  if not result: q.wake()
+  if not result: ts.staleWake()
   joinThread(r.thread)
   discard closeHandle(r.done)
 
@@ -251,7 +251,7 @@ suite "the stop's waker on a real port (D-waker)":
     sleep(100)
     check r.got.load() == 0                       # blocked
     ts.trigger()
-    check finish(q, r)
+    check finish(ts, r)
     check r.got.load() == 1                       # reap returned 0
     check ts.sig.stopped
     q.disarm(ts.sig)
@@ -266,7 +266,7 @@ suite "the stop's waker on a real port (D-waker)":
       startReaper(q, r)
       sleep(100)
       ts.trigger()
-      check finish(q, r)
+      check finish(ts, r)
       check r.got.load() == 1
       check not quiet.stopped
       check quiet.kind == skNone
@@ -280,7 +280,7 @@ suite "the stop's waker on a real port (D-waker)":
     ts.staleWake()
     var r: Reaper
     startReaper(q, r)
-    check finish(q, r)
+    check finish(ts, r)
     check r.got.load() == 1
     check not ts.sig.stopped
     check ts.sig.kind == skNone

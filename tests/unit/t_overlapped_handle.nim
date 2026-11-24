@@ -8,7 +8,7 @@ import std/[os, options, unittest]
 import vendor/results
 import windd/[admit, alignedbuf, devquery, endpoint, errors, probe, probetypes, spelling, stop, wide, win32, win32device,
               win32file, win32io, win32port]
-import ../support/[hookcodes, rawoff, scratch]
+import ../support/[hookcodes, rawoff, scratch, teststop]
 
 const
   fileSynchronousIoNonalert = 0x20'u32
@@ -107,7 +107,7 @@ suite "synchronous calls on a handle attached to a completion port":
       q.retire(io)
       check dst.setEof(int64(unit)).isOk
       check dst.flush().isOk
-      q.wake()
+      q.wakeOnce()
       var batch: array[4, Io]
       check q.reap(batch) == 0
       check q.outstanding == 0

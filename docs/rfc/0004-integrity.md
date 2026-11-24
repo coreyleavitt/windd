@@ -105,3 +105,22 @@ SHA-256 per FIPS 180-4. With SHA-NI, CNG sustains several GB/s per core, which
 is above the sequential bandwidth of most single devices, so inline hashing
 should cost nothing measurable. Slice s4 measures this against RFC-0003's
 target; it is not assumed.
+
+## Inputs from RFC-0003's wiring audit (2026-11-24)
+
+s2 (verify) has a seam waiting for it that cannot run as RFC-0003 declares
+it. `WriteJob.afterFlush` (devicewrite.nim, the `AfterFlush` hook called
+after the target's flush, which emits the `verify` trace line) has no
+producer: cli.nim builds `WriteJob` without it. When s2 produces it, two
+things must change with it:
+
+- The hook runs under `shielded(stop, quiet)`, and `quiet` is `noStop()`,
+  which has no region (stop.nim, `shielded`). `engine.copy` asserts that a
+  queue that wakes on stop is given a signal with a region (engine.nim,
+  "a real queue needs a stop signal with a region"), and the session's
+  Win32 queue does wake on stop, so a re-read through `copy` on the
+  session's queue would be a Defect (exit 6). The quiet signal needs a
+  region whose flag never sets, or the assert's condition must admit a
+  signal that can never stop.
+- `AfterFlush` receives the queue but no stop signal; give it the one the
+  re-read runs under.

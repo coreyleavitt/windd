@@ -824,6 +824,13 @@ func fit*(p: CopyPlan; want: Shape; budget: int64): Result[Fit, int64]  # after
 func arenaBytes*(p: CopyPlan; s: Shape): int64
 ```
 
+As built through s21 (wiring audit, 2026-11-24): `tune(ask, maxSrc, maxDst:
+Option[Depth])` (shape.nim) chooses depths only, and the transfer size still
+comes from the operands and plan's clamp; `fit` returns a `Fit` whose `fits`
+is false when one slot does not fit. The sketch above is the shape s24 gives
+it, when the per-bus table supplies a transfer size: then `Tuned` feeds
+`PlanRequest`'s transfer size at both call sites.
+
 - **Per-side depth:** `min(tuned, the endpoint's maxDepth)`. The buffered
   fallback and a compressed or EFS file on either side have maxDepth 1
   (s15); a pipe is RFC-0006's.
@@ -1119,7 +1126,11 @@ D-protocol.
 
 The RFC reaches `implemented` only when both lists are green.
 
-Each mutation below must turn a named gate red. s21 measured every row whose
+Each mutation below must turn a named gate red. Its `file:line` citations are
+at the mutant's sha and drift as the tests change (the wiring audit,
+2026-11-24, found t_copy_depth :87/:89/:91, pipesim.nim:95, t_shape :82/:111
+and t_engine_depth :423 moved); the test name beside each is the stable
+reference. s21 measured every row whose
 gate is in s1-s20 as RFC-0002 s19 did, in the container: a throwaway
 `mut/0003-<row>` branch cut from main carrying the one mutation, the row's
 named gate run from a `git worktree` at the mutant's sha (`dev.ps1 test

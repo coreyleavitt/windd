@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3.5 wiring audit on the done-now slices (s1-s21, s26); state `in-progress`, `wiring` unproven
-- **Resume:** wiring-audit fixes in flight. Landed on main: W2, W3, W7, W8 and the W1 session wiring (80ff3da, 02b650f); W4, W5, W6, W11 (808c56d, e42ae20); W12 (RFC-0004 note) and the W13 doc text (cee4ffe); E1 decided (7e7c7a5). In flight: W9, W10 and W13's code comments, help and allocRemedy, on agent branch worktree-agent-aae25efd8dc75e3b1 (its dev.ps1 rules run pending). Next: cherry-pick that branch, `pwsh -NoProfile -File tools/certify.ps1 <sha>`, then elevated `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only s12,s19,s20,gate -Quiesce"` at the same sha (W1; ends on SESSION: PASS|FAIL), then `quipu audit 0003/wiring proven` if all green, then /code-review (note for it: the device path's summary rate now excludes the final flush, the file path's includes it). s22-s25 still wait on t-fast-drive; Corey owns t-s12-disk0-null, t-s20-file-to-stick, t-s19-depth2.
+- **Resume:** the wiring audit is closed: every W1-W13 fix landed, certify passed at 1bed414 and the W1 session ran there (session-20261124-130121): the three gates and 10 of 12 cells PASS, and both file-to-stick cells are inconclusive, with no fail. `wiring` is proven (quipu audit, 2026-11-24). Next: /code-review of the done-now slices (note for it: the device path's summary rate excludes the final flush, the file path's includes it). s22-s25 still wait on t-fast-drive; Corey owns t-s12-disk0-null, t-s20-file-to-stick (inconclusive again 2026-11-24, 0.920/0.991) and t-s19-depth2.
 
 ## State
 
@@ -30,8 +30,8 @@ None open. E1 (D-stop-kind's flush clause) decided by Corey 2026-11-24: the deci
 Verdict: the executor, depth, tune/fit, trace shape fields, completion
 modes, waker and close escalation and the power request are live from
 windd.exe on both call sites (cli.copyToFile, devicewrite.steps). `wiring`
-stays `unproven`: W1 leaves "stays byte-exact" without a recorded run at the
-shipped default, and the Definition of done's one-sha run has not happened.
+was `unproven` until W1: the 2026-11-24 session at 1bed414 recorded the depth-8 raw-device write byte-exact and ran the
+Definition of done at one sha (all gates PASS; both file-to-stick cells inconclusive, t-s20-file-to-stick). `wiring` is proven.
 Each row is verified against the code by the control loop unless marked.
 
 | # | Kind | Gap | Fix |

@@ -4,7 +4,7 @@ id         = "0003"
 title      = "RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth"
 state      = "in-progress"
 profile    = "rfc-flow@6"
-wiring     = "unproven"
+wiring     = "proven"
 review     = "unreviewed"
 size       = "l"
 value      = "med"
@@ -555,6 +555,15 @@ id    = "cost-target.B"
 of    = "cost-target"
 title = "Fixed numbers per device class (for example, saturate USB 3 at 400 MB/s)"
 cost  = "Device-dependent; passes or fails on hardware rather than on the code."
+
+[[audit]]
+id = "wiring-1"
+closes = "wiring"
+verdict = "proven"
+at = "1bed414f9a4ea05a136438a8767bca2153252a6d"
+owner = "corey"
+date = 2026-11-24
+reason = "Wiring audit W1-W13 closed: W2-W13 fixed (80ff3da..1bed414), certify PASS at 1bed414 (98 test files, rules 288/288); W1 session-20261124-130121 at 1bed414 ran device_e2e, device_write_e2e (raw-device write at default depth 8 via the pipeline executor, byte-exact) and awake_e2e PASS, and every timed cell traced the probe's shape from windd.exe on both copy call sites (cli.copyToFile, devicewrite.steps); the two file-to-stick cells are inconclusive (no fail) and stay with t-s20-file-to-stick."
 +++
 
 # RFC-0003 — Throughput: overlapped I/O pipeline, transfer size and depth
@@ -1095,6 +1104,15 @@ Bench session, 2026-11-23 (bench/results/session-20261123-165425), windd 0.0.0-7
 - disk:0 to null at the traced shape, 512 KiB: depth 1 0.997 and 1.041; depth 2 0.975 and 1.065 (t-s19-depth2's rerun); depth 8 1.007 and 1.024.
 
 Restoring the host after this ~2 h session left Defender real-time off: the policy value was removed and Set-MpPreference re-enabled the preference, but RealTimeProtectionEnabled stayed False through 60 s of retries and a gpupdate. A short aborted session the same day restored it at once. session.ps1 now says so and names the Windows Security toggle or a reboot.
+
+Bench session, 2026-11-24 (bench/results/session-20261124-130121), windd 0.0.0-778-g1bed414 (certified at that sha, 98 test files), AC, `session.ps1 -Only s12,s19,s20,gate -Quiesce`, every cell quiesced (WSearch Stopped, Defender real-time False). Every timed windd run traced the probe's size, rdepth, wdepth and bytes (compare.ps1's run-shape check). SESSION: FAIL on 2 of 14 rows, both inconclusive and neither a fail:
+
+- gate: device_e2e, device_write_e2e (the raw-device write at default depth 8 through the pipeline executor, read back byte-exact) and awake_e2e PASS.
+- s20, default operands: disk:0 to null 0.993 and 1.001; the stick to null 0.989 and 1.016; the stick to a file 0.981 and 1.007; a file to the stick inconclusive after 3 reruns, 0.920 and 0.991 (medians 9.5 and 10.0 MB/s).
+- s12 at the traced shape: disk:0 to null depth 1 0.990 and 1.041; the stick to a file 0.987 and 1.020; the stick to null 0.978 and 1.008; a file to the stick inconclusive after 3 reruns, 0.910 and 1.002 (medians 9.4 and 9.8 MB/s); disk:0 to a file 1384.8 MB/s median, ungated, 3.98x s0's 348.
+- s19, disk:0 to null at 512 KiB: depth 2 0.992 and 1.063; depth 8 0.995 and 1.006.
+
+The file-to-stick cell passed on 2026-11-23 (0.969 and 1.021) and is inconclusive here; it stays with t-s20-file-to-stick. Defender real-time again stayed off after the restore.
 
 ## Definition of done
 

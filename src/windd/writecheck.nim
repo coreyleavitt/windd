@@ -21,6 +21,7 @@ type
     outcome*: Outcome
     flush*: Option[WinddError]
     updateFailed*: Option[Cause]
+    copyNs*: int64    ## nanoseconds of the copy call alone: the summary's rate, as the done line's ns
 
 func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
   ## Whether the volumes enumerated once the locks are held are the ones

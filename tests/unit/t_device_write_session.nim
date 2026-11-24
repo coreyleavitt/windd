@@ -4,7 +4,7 @@
 ## the handle is closed exactly once; the table at the end runs "fail at step k"
 ## for every step and checks the finally against the module doc's table.
 
-import std/[options, os, sequtils, strutils, tables, unittest]
+import std/[monotimes, options, os, sequtils, strutils, tables, times, unittest]
 import vendor/results
 import windd/[alignedbuf, cli, nullendpoint, shape, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, printable, lockplan,
               openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
@@ -52,6 +52,7 @@ type
     srcBuffered, dstBuffered: bool  ## the endpoint opened buffered: its maxDepth is 1
     second: bool              ## the disk has a second volume, F.: a set of two
     busyOn: string            ## lockCode applies to this device only ("": every volume)
+    clock: bool               ## a fake clock, which the power request advances by five seconds
 
 const
   ntDevA = "\\Device\\HarddiskVolume5"   # the confirmed volume's NT device (tests/support/confirmed.nim)
@@ -209,6 +210,21 @@ proc fakeWalk(devices: openArray[string]; stop: StopSignal; skipPid: uint32): Ho
 
 proc fakeElevated(): bool {.nimcall, raises: [].} = true
 
+const
+  awakeNs = 5_000_000_000'i64     # what the fake power request costs on the fake clock
+
+var fakeNs = 0'i64                # the fake clock's reading, advanced only by the fake power request
+let fakeBase = getMonoTime()
+
+proc fakeNow(): MonoTime {.nimcall, raises: [], gcsafe.} =
+  {.cast(gcsafe).}:
+    fakeBase + initDuration(nanoseconds = fakeNs)
+
+proc fakeHold(reason: string): Awake {.nimcall, raises: [].} =
+  {.cast(gcsafe).}:
+    fakeNs += awakeNs
+  Awake(ok: true)
+
 const fakePorts = SessionPorts(device: fakeOpener,
                                disks: DiskReads(pinOf: fakePinOfDisk, volumesOn: fakeVolumesOn),
                                locks: fakePort, holders: fakeWalk, notice: fakeNotice,
@@ -279,7 +295,12 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
                      src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
   let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
                         else: confirmedDisk(3, sc.second)
-  result.res = writeSession(confirmedTarget, job, ts.sig, tr, lastPhase, queue, fakePorts)
+  var ports = fakePorts
+  if sc.clock:
+    fakeNs = 0
+    ports.now = fakeNow
+    ports.hold = fakeHold
+  result.res = writeSession(confirmedTarget, job, ts.sig, tr, lastPhase, queue, ports)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
@@ -363,6 +384,18 @@ suite "the device write session":
     check r.trace.len == 9    # open, xfer, lock, dismount, awake, done, flush, update, unlock
     check r.trace[0].startsWith("open role=dst ")
     check r.rest == @[lockLine, dismountLine, "flush role=dst", "update disk=3", unlockLine]
+
+  test "the done line and the session's copy time are the copy call alone: the power request is not in them":
+    # W6, W11: the clock starts after the awake request is held and traced, so
+    # what the request took (five fake seconds) is in neither number.
+    sc.clock = true
+    let r = run()
+    check r.res.isOk
+    let d = r.trace.filterIt(it.startsWith("done "))
+    check d.len == 1
+    check parseTraceLine(d[0]).get("ns") == "0"
+    check r.res.get.copyNs == 0
+    check fakeNs == awakeNs
 
   test "an endpoint that cannot run deep cuts the asked depth: the notice, the fitted shape reaches the copy":
     sc.askDepth = some(Depth(4))

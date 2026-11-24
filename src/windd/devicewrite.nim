@@ -115,6 +115,16 @@ type
   Notice* = proc (line: string) {.nimcall, raises: [].}
     ## Where the one stderr line of the session goes.
 
+  Clock* = proc (): MonoTime {.nimcall, raises: [], gcsafe.}
+    ## The monotonic clock the copy's timing reads (a test substitutes its own).
+
+  HoldAwake* = proc (reason: string): Awake {.nimcall, raises: [].}
+    ## win32own's `holdAwake`: the power request held across the copy alone.
+
+  CopyBegan* = proc () {.closure, raises: [], gcsafe.}
+    ## Called as the copy begins (the power request held and traced), so the
+    ## caller's progress meter counts the copy's time and not the session's.
+
   HolderWalk* = proc (devices: openArray[string]; stop: StopSignal;
                       skipPid: uint32): HoldersReport {.nimcall, raises: [].}
     ## holders.nim's `findHolders`: the processes holding handles on the NT
@@ -166,6 +176,8 @@ type
     notice*: Notice
     alloc*: BufAlloc
     elevated*: Elevated
+    now*: Clock = getMonoTime
+    hold*: HoldAwake = holdAwake
 
   WriteJob* = object
     ## What one run asks for, as data. `spelling` is what the user typed for the
@@ -182,6 +194,7 @@ type
     src*: Ended[rSrc]
     obs*: Observer
     afterFlush*: AfterFlush
+    began*: CopyBegan            ## called as the copy begins; nil: nothing
 
 # ---- the Win32 opener ---------------------------------------------------------
 
@@ -366,17 +379,21 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
   if stop.stopped: return err(Setback(kind: sbStopped))
   phase = phDuringCopy
   s.copied = true
-  let began = getMonoTime()
   block:
     # RFC-0003 s26: a power request held across the copy alone, as cli.nim's
     # copyToFile holds it; its owner clears and closes it on every way out.
-    let awake = holdAwake("windd: copying to " & job.spelling)
+    # The copy's clock starts once the request is held and traced: the done
+    # line's ns, and the summary's rate (`Finished.copyNs`), time the copy call.
+    let awake = ports.hold("windd: copying to " & job.spelling)
     tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
                        awakeCode: awake.code)
+    if job.began != nil: job.began()
+    let began = ports.now()
     s.fin.outcome = copy(s.plan, job.src, s.dst, s.shape, q, onConfirmed(job.obs), stop,
                          ports.alloc)
+    s.fin.copyNs = (ports.now() - began).inNanoseconds
   tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
-                     doneNs: (getMonoTime() - began).inNanoseconds,
+                     doneNs: s.fin.copyNs,
                      srcMode: job.src.endpoint.mode, dstMode: s.dst.endpoint.mode)
   phase = phAfterDeviceCopy
   ok()

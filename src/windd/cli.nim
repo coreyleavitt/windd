@@ -160,14 +160,18 @@ proc openTargetStep(a: CopyOperands; route: StreamRoute; ds: OpenSpec; pol: Copy
 # ---- the copy and its report --------------------------------------------------
 
 type Running = object
-  ## The progress meter of one copy, started when the copy is.
+  ## The progress meter of one copy. `started` is the copy's own start (the
+  ## power request is held, and traced, before it is read), for the rate of the
+  ## meter and of the summary alike.
+  now: Clock
   started: MonoTime
   prog: Progress
   seen: int64
   width: int
 
-proc startRunning(): Running =
-  Running(started: getMonoTime(), prog: initProgress(intervalFromMs(getEnv(progressIntervalEnv))),
+proc startRunning(now: Clock): Running =
+  Running(now: now, started: now(),
+          prog: initProgress(intervalFromMs(getEnv(progressIntervalEnv))),
           width: consoleWidth(sErr))
 
 proc observer(r: ptr Running; a: CopyOperands): Observer =
@@ -175,7 +179,7 @@ proc observer(r: ptr Running; a: CopyOperands): Observer =
   if a.status != some(stProgress): return nil
   proc (dstOff: Pos[rDst]; payload: openArray[byte]) {.closure, raises: [], gcsafe.} =
     r.seen += payload.len
-    emit(sErr, r.prog.tick(r.seen, getMonoTime() - r.started, r.width))
+    emit(sErr, r.prog.tick(r.seen, r.now() - r.started, r.width))
 
 proc traceDrained(tr: Tracer; outcome: Outcome) =
   ## One `drained` line per error that arrived after the ending was decided, after `done`.
@@ -183,8 +187,9 @@ proc traceDrained(tr: Tracer; outcome: Outcome) =
 
 proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError]; deviceTarget: bool;
                 indeterminate: bool; stop: StopSignal;
-                notices: string; r: Running): int =
-  ## The copy's error, the exit code and the statistics. The flush's error was
+                notices: string; elapsed: Duration): int =
+  ## The copy's error, the exit code and the statistics (`elapsed` is the rate's
+  ## time: the copy call, and a file target's flush after it). The flush's error was
   ## already printed by whoever flushed. Interrupted: the engine has already
   ## finalised EOF by the final-length rule; a failure (exit 3) wins over the
   ## interrupt. GNU prints the statistics after a mid-copy error too, after the
@@ -199,13 +204,15 @@ proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
   if a.status != some(stNone): emit(sErr, notices)
   # Safety notices are not informational: they print under every status=, as the error does.
   emit(sErr, endingNotices(outcome, stop.kind, indeterminate, a.src, a.dst))
-  emit(sErr, render(outcome, int(a.ibs), int(a.obs), getMonoTime() - r.started, a.status))
+  emit(sErr, render(outcome, int(a.ibs), int(a.obs), elapsed, a.status))
   code
 
 proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ended[rSrc];
                 dstEnd: Ended[rDst]; q: Completions; tr: Tracer; stop: StopSignal;
-                phase: var Phase): int =
-  ## A file or nul target: plan, copy, flush, report.
+                phase: var Phase; budget: int64; ports: SessionPorts): int =
+  ## A file or nul target: plan, copy, flush, report. `budget` and `ports` are
+  ## what the device session takes: the bytes the buffers may take, the clock and
+  ## the power request.
   let ops = spelled(a.src, a.dst)
   let src = srcEnd.endpoint
   let dst = dstEnd.endpoint
@@ -220,33 +227,41 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
     return usageFail(render(p.error, ops, created))
   let finalLen = int64(finalEof(p.get, p.get.len))
   # The ring and depth the budget allows. One slot that does not fit is the
-  # allocation failure, which ends the copy as the allocator's refusal does.
-  let fitted = fit(tuned, p.get)
-  let shape = fitted.shape       # a single slot at (1, 1) when nothing fits
-  notices.add cutNotices(fitted.cuts)
+  # allocation failure, refused here as the device session refuses it (devicewrite
+  # step 3): before the xfer line, with nothing run, flushed or summarised.
+  let fitted = fit(tuned, p.get, budget)
+  if not fitted.fits:
+    return report(Setback(kind: sbFailed, err: allocFailure(int(fitted.need),
+                                                            systemCause(errNotEnoughMemory))),
+                  rDst, ops)
+  let shape = fitted.shape
   tr.emit pipelineXfer(p.get.transfer, int(shape.readDepth), int(shape.writeDepth), int(shape.slots),
                        prepFor(dst.facts.kind, p.get.eof, created, finalLen, int64(p.get.oldLen)),
                        asked = a.queueDepth)
+  if a.status != some(stNone): emit(sErr, cutNotices(fitted.cuts))
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
 
   # Copy.
-  var r = startRunning()
+  var r = startRunning(ports.now)
+  var copyNs = 0'i64
   phase = phDuringCopy
-  let outcome =
-    if not fitted.fits:
-      Outcome(ending: failedEnd(allocFailure(int(fitted.need), systemCause(errNotEnoughMemory))))
-    else:
-      # RFC-0003 s26: a power request held across the copy alone; its owner
-      # clears and closes it on every way out of this block.
-      let awake = holdAwake("windd: copying " & a.src)
-      tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
-                         awakeCode: awake.code)
-      copy(p.get, srcEnd, dstEnd, shape, q, onConfirmed(observer(addr r, a)), stop,
-           allocatorFor(a.dst))
+  let outcome = block:
+    # RFC-0003 s26: a power request held across the copy alone; its owner
+    # clears and closes it on every way out of this block. The copy's clock
+    # starts once the request is held and traced: the done line's ns and the
+    # summary's rate time the copy call (and the flush after it), not the request.
+    let awake = ports.hold("windd: copying " & a.src)
+    tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
+                       awakeCode: awake.code)
+    r.started = r.now()
+    let o = copy(p.get, srcEnd, dstEnd, shape, q, onConfirmed(observer(addr r, a)), stop,
+                 allocatorFor(a.dst))
+    copyNs = (r.now() - r.started).inNanoseconds
+    o
   tr.emit TraceEvent(kind: teDone, doneIn: outcome.bytesIn, doneOut: outcome.bytesOut,
-                     doneNs: (getMonoTime() - r.started).inNanoseconds,
+                     doneNs: copyNs,
                      srcMode: src.mode, dstMode: dst.mode)
   traceDrained(tr, outcome)
   phase = phAfterCopy
@@ -263,7 +278,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
       flushErr = some(fl.error)
     else:
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
-  reportCopy(a, outcome, flushErr, false, a.eof == eofKeep and dst.facts.kind == ekFile, stop, notices, r)
+  reportCopy(a, outcome, flushErr, false, a.eof == eofKeep and dst.facts.kind == ekFile, stop, notices,
+             r.now() - r.started)
 
 # ---- a disk or volume target (RFC-0002 s9c, s13a) -----------------------------
 
@@ -326,7 +342,7 @@ proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended
 
 proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc];
                  req: PlanRequest; pol: CopyPolicy; q: Completions; tr: Tracer; stop: StopSignal;
-                 phase: var Phase): int =
+                 phase: var Phase; budget: int64; sessionPorts: SessionPorts): int =
   ## A disk or volume target: guard, confirm, then the write session
   ## (devicewrite.nim), which opens, pins, plans, locks, copies, flushes and
   ## releases, and traces its own open and xfer lines.
@@ -339,14 +355,19 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
 
-  var r = startRunning()
+  var r = startRunning(sessionPorts.now)
   # The session's own blocking calls are its cancellable regions, and it advances
   # `phase` to phDuringCopy when its copy begins (step 7), not before.
-  var ports = realPorts()
+  var ports = sessionPorts
   ports.alloc = allocatorFor(a.dst)
+  let meter = addr r
+  # The meter and the summary time the copy, not the session (open, pin, locks,
+  # flush, unlock): the session restarts the meter as the copy begins and says
+  # how long the copy took.
   let job = WriteJob(spelling: a.dst, writeThrough: pol.writeThrough, plan: req,
-                     queueDepth: a.queueDepth, budget: memoryBudget,
-                     status: a.status, src: srcEnd, obs: observer(addr r, a))
+                     queueDepth: a.queueDepth, budget: budget,
+                     status: a.status, src: srcEnd, obs: observer(meter, a),
+                     began: proc () {.closure, raises: [], gcsafe.} = meter.started = meter.now())
   let fin = writeSession(confirmed.get, job, stop, tr, phase, q, ports)
   emit(sErr, r.prog.finish())
   if fin.isErr:
@@ -361,9 +382,10 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   if f.updateFailed.isSome:      # a fault, like the flush error: under every status=
     say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.diskNumber, f))
   traceDrained(tr, f.outcome)
-  reportCopy(a, f.outcome, f.flush, true, true, stop, bufferedNotice(src.facts), r)
+  reportCopy(a, f.outcome, f.flush, true, true, stop, bufferedNotice(src.facts),
+             initDuration(nanoseconds = f.copyNs))
 
-proc runCopy(a: CopyOperands; phase: var Phase): int =
+proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: SessionPorts): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
   defer: tr.close()
   let pol = a.policy
@@ -398,15 +420,19 @@ proc runCopy(a: CopyOperands; phase: var Phase): int =
   let route = adm.get.route
   case route.kind
   of dsDevice:
-    writeDevice(a, adm.get.probed, route.target, src.get, req, pol, q, tr, stop, phase)
+    writeDevice(a, adm.get.probed, route.target, src.get, req, pol, q, tr, stop, phase, budget, ports)
   of dsStream:
     let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
-    copyToFile(a, req, pol, src.get, dst.get, q, tr, stop, phase)
+    copyToFile(a, req, pol, src.get, dst.get, q, tr, stop, phase, budget, ports)
 
 proc runCli*(args: seq[string]; phase: var Phase;
-             installStop: proc (): Result[void, Cause] = installInterrupt): int =
+             installStop: proc (): Result[void, Cause] = installInterrupt;
+             budget: int64 = memoryBudget; ports: SessionPorts = realPorts()): int =
+  ## `budget` (the bytes the copy's buffers may take) and `ports` (the device
+  ## session's, whose clock and power request the file copy takes too) are
+  ## what a test substitutes, for both kinds of target alike.
   ## `installStop` sets up Ctrl+C handling, or says what stopped it. Only a copy needs it: --help, --version and `list`
   ## neither start work a stop could cut short nor leave a target to finish,
   ## so they run, and take the system's default Ctrl+C, even where it fails.
@@ -437,4 +463,4 @@ proc runCli*(args: seq[string]; phase: var Phase;
       # A run that cannot be stopped does not start: nothing has been touched.
       say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", installed.error))
       return exitCode(ecOpen)
-    runCopy(a.copy, phase)
+    runCopy(a.copy, phase, budget, ports)

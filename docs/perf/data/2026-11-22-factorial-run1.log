@@ -1,0 +1,142 @@
+factorial 2026-11-22T20:49:50  windd windd 0.0.0-755-g5b1469c  seed 402191  rounds 4  order ac-first  dry False
+scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+== ac block  2026-11-22T20:49:52  battery 82%
+-- ac, Defender ON, sub-block 1  2026-11-22T20:49:54
+  1 ac      def-on  r1 p1 windd   float   5,249 MB/s  batt 82%  mp 0.62
+  2 ac      def-on  r1 p2 diskspd float   5,201 MB/s  batt 81%  mp 2.81
+  3 ac      def-on  r1 p3 diskspd cpu0    5,253 MB/s  batt 81%  mp 1.64
+  4 ac      def-on  r1 p4 windd   cpu0    5,269 MB/s  batt 80%  mp 0.94
+  5 ac      def-on  r2 p1 diskspd cpu0    5,184 MB/s  batt 80%  mp 0.75
+  6 ac      def-on  r2 p2 windd   float   5,253 MB/s  batt 80%  mp 0.42
+  7 ac      def-on  r2 p3 diskspd float   5,255 MB/s  batt 80%  mp 0.34
+  8 ac      def-on  r2 p4 windd   cpu0    5,179 MB/s  batt 79%  mp 0.78
+  9 ac      def-on  r3 p1 windd   float   5,253 MB/s  batt 79%  mp 0.44
+ 10 ac      def-on  r3 p2 diskspd cpu0    5,180 MB/s  batt 79%  mp 0.67
+ 11 ac      def-on  r3 p3 windd   cpu0    5,192 MB/s  batt 79%  mp 0.62
+ 12 ac      def-on  r3 p4 diskspd float   5,252 MB/s  batt 79%  mp 0.94
+ 13 ac      def-on  r4 p1 windd   cpu0    5,164 MB/s  batt 79%  mp 0.5
+ 14 ac      def-on  r4 p2 diskspd cpu0    5,196 MB/s  batt 79%  mp 0.73
+ 15 ac      def-on  r4 p3 windd   float   5,237 MB/s  batt 79%  mp 0.53
+ 16 ac      def-on  r4 p4 diskspd float   5,258 MB/s  batt 79%  mp 0.52
+-- ac, Defender OFF, sub-block 2  2026-11-22T20:52:54
+ 17 ac      def-off r1 p1 diskspd cpu0    5,190 MB/s  batt 79%  mp 0.08
+ 18 ac      def-off r1 p2 windd   float   5,243 MB/s  batt 79%  mp 0
+ 19 ac      def-off r1 p3 windd   cpu0    5,132 MB/s  batt 79%  mp 0.06
+ 20 ac      def-off r1 p4 diskspd float   5,260 MB/s  batt 79%  mp 0
+ 21 ac      def-off r2 p1 windd   float   5,250 MB/s  batt 79%  mp 0.02
+ 22 ac      def-off r2 p2 windd   cpu0    5,007 MB/s  batt 79%  mp 0
+ 23 ac      def-off r2 p3 diskspd cpu0    5,089 MB/s  batt 79%  mp 0
+ 24 ac      def-off r2 p4 diskspd float   5,235 MB/s  batt 79%  mp 0
+ 25 ac      def-off r3 p1 diskspd float   5,248 MB/s  batt 79%  mp 8.41
+ 26 ac      def-off r3 p2 diskspd cpu0    5,109 MB/s  batt 79%  mp 2
+ 27 ac      def-off r3 p3 windd   cpu0    5,152 MB/s  batt 79%  mp 0.38
+ 28 ac      def-off r3 p4 windd   float   5,243 MB/s  batt 79%  mp 1.83
+ 29 ac      def-off r4 p1 diskspd cpu0    5,012 MB/s  batt 79%  mp 1.33
+ 30 ac      def-off r4 p2 diskspd float   5,248 MB/s  batt 79%  mp 1.08
+ 31 ac      def-off r4 p3 windd   float   5,250 MB/s  batt 79%  mp 0.73
+ 32 ac      def-off r4 p4 windd   cpu0    5,176 MB/s  batt 79%  mp 0.86
+-- ac, Defender OFF, sub-block 3  2026-11-22T20:55:56
+ 33 ac      def-off r1 p1 diskspd cpu0    5,095 MB/s  batt 79%  mp 0.06
+ 34 ac      def-off r1 p2 windd   float   5,234 MB/s  batt 79%  mp 0
+ 35 ac      def-off r1 p3 diskspd float   5,256 MB/s  batt 79%  mp 0.03
+ 36 ac      def-off r1 p4 windd   cpu0    5,058 MB/s  batt 79%  mp 0
+ 37 ac      def-off r2 p1 windd   float   5,254 MB/s  batt 79%  mp 0
+ 38 ac      def-off r2 p2 diskspd float   5,253 MB/s  batt 79%  mp 0.02
+ 39 ac      def-off r2 p3 diskspd cpu0    5,159 MB/s  batt 79%  mp 0.02
+ 40 ac      def-off r2 p4 windd   cpu0    5,160 MB/s  batt 79%  mp 0
+ 41 ac      def-off r3 p1 diskspd cpu0    5,086 MB/s  batt 79%  mp 0
+ 42 ac      def-off r3 p2 diskspd float   5,256 MB/s  batt 79%  mp 0
+ 43 ac      def-off r3 p3 windd   cpu0    5,123 MB/s  batt 79%  mp 0
+ 44 ac      def-off r3 p4 windd   float   5,244 MB/s  batt 79%  mp 0
+ 45 ac      def-off r4 p1 diskspd float   5,239 MB/s  batt 79%  mp 0
+ 46 ac      def-off r4 p2 windd   float   5,236 MB/s  batt 79%  mp 0
+ 47 ac      def-off r4 p3 diskspd cpu0    5,217 MB/s  batt 79%  mp 0
+ 48 ac      def-off r4 p4 windd   cpu0    5,226 MB/s  batt 79%  mp 0
+-- ac, Defender ON, sub-block 4  2026-11-22T20:58:57
+ 49 ac      def-on  r1 p1 diskspd float   5,264 MB/s  batt 79%  mp 7.47
+ 50 ac      def-on  r1 p2 windd   float   5,225 MB/s  batt 79%  mp 1.7
+ 51 ac      def-on  r1 p3 windd   cpu0    5,212 MB/s  batt 79%  mp 0.58
+ 52 ac      def-on  r1 p4 diskspd cpu0    5,212 MB/s  batt 79%  mp 1.09
+ 53 ac      def-on  r2 p1 diskspd float   5,253 MB/s  batt 79%  mp 0.62
+ 54 ac      def-on  r2 p2 windd   float   5,238 MB/s  batt 79%  mp 0.38
+ 55 ac      def-on  r2 p3 diskspd cpu0    5,190 MB/s  batt 79%  mp 0.42
+ 56 ac      def-on  r2 p4 windd   cpu0    5,161 MB/s  batt 79%  mp 1.36
+ 57 ac      def-on  r3 p1 windd   float   5,235 MB/s  batt 79%  mp 0.88
+ 58 ac      def-on  r3 p2 diskspd cpu0    5,160 MB/s  batt 79%  mp 0.58
+ 59 ac      def-on  r3 p3 diskspd float   5,260 MB/s  batt 79%  mp 0.61
+ 60 ac      def-on  r3 p4 windd   cpu0    5,160 MB/s  batt 79%  mp 1.36
+ 61 ac      def-on  r4 p1 diskspd float   5,250 MB/s  batt 79%  mp 0.59
+ 62 ac      def-on  r4 p2 diskspd cpu0    5,197 MB/s  batt 79%  mp 0.59
+ 63 ac      def-on  r4 p3 windd   cpu0    5,172 MB/s  batt 79%  mp 0.78
+ 64 ac      def-on  r4 p4 windd   float   5,255 MB/s  batt 79%  mp 0.67
+== battery block  2026-11-22T21:19:38  battery 88%
+-- battery, Defender ON, sub-block 1  2026-11-22T21:19:39
+ 65 battery def-on  r1 p1 diskspd float   4,298 MB/s  batt 88%  mp 2.23
+ 66 battery def-on  r1 p2 windd   float   3,633 MB/s  batt 88%  mp 2.06
+ 67 battery def-on  r1 p3 windd   cpu0    4,870 MB/s  batt 88%  mp 1.39
+ 68 battery def-on  r1 p4 diskspd cpu0    4,000 MB/s  batt 87%  mp 9.28
+ 69 battery def-on  r2 p1 diskspd cpu0    4,036 MB/s  batt 87%  mp 7.61
+ 70 battery def-on  r2 p2 windd   cpu0    4,687 MB/s  batt 87%  mp 3.8
+ 71 battery def-on  r2 p3 diskspd float   3,983 MB/s  batt 87%  mp 3.42
+ 72 battery def-on  r2 p4 windd   float   3,577 MB/s  batt 86%  mp 6.42
+ 73 battery def-on  r3 p1 diskspd float   4,125 MB/s  batt 86%  mp 2.61
+ 74 battery def-on  r3 p2 diskspd cpu0    4,258 MB/s  batt 86%  mp 1.61
+ 75 battery def-on  r3 p3 windd   cpu0    4,514 MB/s  batt 86%  mp 4.38
+ 76 battery def-on  r3 p4 windd   float   4,291 MB/s  batt 85%  mp 2.75
+ 77 battery def-on  r4 p1 diskspd cpu0    4,923 MB/s  batt 85%  mp 1.03
+ 78 battery def-on  r4 p2 diskspd float   3,178 MB/s  batt 85%  mp 1.83
+ 79 battery def-on  r4 p3 windd   float   3,405 MB/s  batt 85%  mp 3.41
+ 80 battery def-on  r4 p4 windd   cpu0    5,055 MB/s  batt 85%  mp 1.05
+-- battery, Defender OFF, sub-block 2  2026-11-22T21:23:04
+ 81 battery def-off r1 p1 diskspd float   3,166 MB/s  batt 84%  mp 0.19
+ 82 battery def-off r1 p2 windd   float   3,287 MB/s  batt 84%  mp 0.02
+ 83 battery def-off r1 p3 windd   cpu0    5,024 MB/s  batt 84%  mp 0.08
+ 84 battery def-off r1 p4 diskspd cpu0    5,050 MB/s  batt 84%  mp 0
+ 85 battery def-off r2 p1 diskspd float   3,086 MB/s  batt 84%  mp 0.02
+ 86 battery def-off r2 p2 diskspd cpu0    5,067 MB/s  batt 84%  mp 0
+ 87 battery def-off r2 p3 windd   cpu0    5,000 MB/s  batt 83%  mp 4.55
+ 88 battery def-off r2 p4 windd   float   3,456 MB/s  batt 83%  mp 10
+ 89 battery def-off r3 p1 diskspd float   3,136 MB/s  batt 83%  mp 2.14
+ 90 battery def-off r3 p2 diskspd cpu0    4,960 MB/s  batt 83%  mp 2.58
+ 91 battery def-off r3 p3 windd   cpu0    5,010 MB/s  batt 83%  mp 1.09
+ 92 battery def-off r3 p4 windd   float   3,826 MB/s  batt 83%  mp 1.61
+ 93 battery def-off r4 p1 diskspd float   3,813 MB/s  batt 83%  mp 2.05
+ 94 battery def-off r4 p2 windd   cpu0    4,886 MB/s  batt 82%  mp 2.94
+ 95 battery def-off r4 p3 diskspd cpu0    5,016 MB/s  batt 82%  mp 2.64
+ 96 battery def-off r4 p4 windd   float   4,160 MB/s  batt 82%  mp 2.25
+-- battery, Defender OFF, sub-block 3  2026-11-22T21:26:29
+ 97 battery def-off r1 p1 diskspd float   3,519 MB/s  batt 82%  mp 0.12
+ 98 battery def-off r1 p2 windd   float   4,014 MB/s  batt 82%  mp 0
+ 99 battery def-off r1 p3 diskspd cpu0    5,068 MB/s  batt 82%  mp 0.05
+100 battery def-off r1 p4 windd   cpu0    5,047 MB/s  batt 82%  mp 0.03
+101 battery def-off r2 p1 windd   float   4,334 MB/s  batt 81%  mp 0.02
+102 battery def-off r2 p2 diskspd float   3,969 MB/s  batt 81%  mp 0
+103 battery def-off r2 p3 windd   cpu0    5,022 MB/s  batt 81%  mp 0
+104 battery def-off r2 p4 diskspd cpu0    5,065 MB/s  batt 81%  mp 0
+105 battery def-off r3 p1 diskspd float   4,780 MB/s  batt 81%  mp 0
+106 battery def-off r3 p2 windd   float   4,602 MB/s  batt 81%  mp 0
+107 battery def-off r3 p3 windd   cpu0    4,977 MB/s  batt 81%  mp 0
+108 battery def-off r3 p4 diskspd cpu0    4,994 MB/s  batt 80%  mp 0
+109 battery def-off r4 p1 diskspd float   4,767 MB/s  batt 80%  mp 0
+110 battery def-off r4 p2 windd   float   4,640 MB/s  batt 80%  mp 0
+111 battery def-off r4 p3 diskspd cpu0    5,032 MB/s  batt 80%  mp 0.97
+112 battery def-off r4 p4 windd   cpu0    5,057 MB/s  batt 80%  mp 8.02
+-- battery, Defender ON, sub-block 4  2026-11-22T21:29:39
+113 battery def-on  r1 p1 diskspd cpu0    4,940 MB/s  batt 80%  mp 3.31
+114 battery def-on  r1 p2 diskspd float   4,714 MB/s  batt 80%  mp 1
+115 battery def-on  r1 p3 windd   float   4,373 MB/s  batt 80%  mp 1.33
+116 battery def-on  r1 p4 windd   cpu0    4,991 MB/s  batt 79%  mp 1.62
+117 battery def-on  r2 p1 windd   cpu0       31 MB/s  batt 79%  mp 17.41
+118 battery def-on  r2 p2 windd   float   5,010 MB/s  batt 78%  mp 5.36
+119 battery def-on  r2 p3 diskspd cpu0    4,883 MB/s  batt 77%  mp 1.58
+120 battery def-on  r2 p4 diskspd float   5,146 MB/s  batt 77%  mp 0.84
+121 battery def-on  r3 p1 windd   cpu0    4,783 MB/s  batt 77%  mp 2.11
+122 battery def-on  r3 p2 windd   float   5,144 MB/s  batt 77%  mp 0.97
+123 battery def-on  r3 p3 diskspd float   5,156 MB/s  batt 76%  mp 0.61
+124 battery def-on  r3 p4 diskspd cpu0    5,118 MB/s  batt 76%  mp 0.78
+125 battery def-on  r4 p1 diskspd cpu0    5,144 MB/s  batt 76%  mp 0.58
+126 battery def-on  r4 p2 windd   float   5,137 MB/s  batt 76%  mp 0.86
+127 battery def-on  r4 p3 diskspd float   5,102 MB/s  batt 76%  mp 0.53
+128 battery def-on  r4 p4 windd   cpu0    5,125 MB/s  batt 76%  mp 1.66
+Defender real-time is back ON.
+DONE  csv: factorial.csv

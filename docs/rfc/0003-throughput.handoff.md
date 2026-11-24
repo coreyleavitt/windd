@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
-- **Stage:** 3 implementing (/tdd grind under /loop); state `in-progress`
-- **Resume:** nothing owed by a session on the done-now slices. Corey owns three tasks whose evidence is recorded as PASS and are his to close: t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2 (session-20261123-165425, -Quiesce). s22-s25 wait on t-fast-drive. For a quiet-host rerun: `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only <groups> -Quiesce"` elevated; afterwards check Defender real-time is back on (a long session can leave it off until the Windows Security toggle or a reboot).
+- **Stage:** 3.5 wiring audit on the done-now slices (s1-s21, s26); state `in-progress`, `wiring` unproven
+- **Resume:** fix the wiring ledger W1-W13 (below) through /tdd, then the W1 host session and certify at one sha, then /code-review; E1 waits on Corey. Earlier: Corey owns three tasks whose evidence is recorded as PASS and are his to close: t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2 (session-20261123-165425, -Quiesce). s22-s25 wait on t-fast-drive. For a quiet-host rerun: `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only <groups> -Quiesce"` elevated; afterwards check Defender real-time is back on (a long session can leave it off until the Windows Security toggle or a reboot).
 
 ## State
 
@@ -15,7 +15,7 @@
 - Round 3 decisions: D-io-states, D-inline-status, D-error-key, D-stop-kind,
   D-waker, D-ring-floor, D-protocol, D-provisional-default, D-bus-scope.
 - Slices: s1-s21 and s26 done (gated, pushed). s20's host half ran 2026-11-23 (session-20261123-123931): disk:0, the stick to null and the stick to a file PASS at default operands; a file to the stick inconclusive (t-s20-file-to-stick, Corey). s12's disk:0 depth-1 cell PASS on rerun (evidence in t-s12-disk0-null, Corey closes). s19's depth-2 cell moved from FAIL to inconclusive (t-s19-depth2, Corey). s26 (a copy holds a system power request; Corey, 2026-11-23, after a copy stalled in Modern Standby during the factorial bench) certified at 2c89c8b, host half PASS (tests\host\awake_e2e.ps1). s22-s25 remaining (t-fast-drive).
-- Factorial bench, 2026-11-22/23 (scratchpad, not committed): windd vs diskspd on disk:0 to null, power x Defender x affinity, 8 runs per cell; every windd-minus-diskspd 95% CI includes 0. Battery costs both tools 100-450 MB/s (more unpinned); the sessions' windd-only slowdown matched diskspd pinning by default while windd floats. Defender on battery: CIs include 0 at n=8.
+- Factorial bench, 2026-11-22/23: bench/factorial.ps1, recorded in docs/perf/README.md with its data (816f8e8).
   - s1-s21 are "done now": the system NVMe and the USB stick.
   - s22-s25 are the t-fast-drive group: the bus fact, the file bus join, the
     per-bus table and target preparation.
@@ -23,7 +23,48 @@
 
 ## Forks
 
-None open.
+- **E1 (escalation, Corey): D-stop-kind's flush clause is false.** D-stop-kind
+  and Design (RFC lines 147, 765-766) say the final flush and unlock run
+  "inside the cancellable region, so the handler's cancel loop bounds them".
+  Neither path does: devicewrite.nim:391 runs flush, update and unlocks under
+  `shielded`, and cli.nim:260 flushes outside any region. The handler cancels
+  only when `mayCancel` holds (interrupt.nim:125, stop.nim:180-183). Recommend:
+  amend the decision to the code (shielded; a close is bounded by the system's
+  close timeout, as interrupt.nim:59-65 already says), since cancelling a
+  device flush mid-way trades a 5 s bound for an unflushed disk.
+
+## Wiring audit (2026-11-24, three lenses on Fable, HEAD 816f8e8)
+
+Verdict: the executor, depth, tune/fit, trace shape fields, completion
+modes, waker and close escalation and the power request are live from
+windd.exe on both call sites (cli.copyToFile, devicewrite.steps). `wiring`
+stays `unproven`: W1 leaves "stays byte-exact" without a recorded run at the
+shipped default, and the Definition of done's one-sha run has not happened.
+Each row is verified against the code by the control loop unless marked.
+
+| # | Kind | Gap | Fix |
+|---|---|---|---|
+| W1 | 7 | Raw-device writes at default depth 8 have no recorded byte-exact run: device_write_e2e last ran at 47084dd (depth 1, before be8b7b6 and f75c365); device_e2e has no RFC-0003 run; the cells never read the stick back. DoD's one-sha run (RFC 1093-1107) unmet. | session `gate` group runs device_e2e, device_write_e2e and awake_e2e; one `-Quiesce` session of s12,s19,s20,gate plus certify at one sha |
+| W2 | 5 | tests/host/awake_e2e.ps1 is run by nothing; host.yml:74-107's exact-set check would fail on it. | register in host.yml and the session `gate` group |
+| W3 | 2 | "the stick to null at the traced shape" (RFC 1103, 884) has no cell; session.ps1:319-324 runs only -Default for it (:341). | add the s12 stick-to-null -Shape cell |
+| W4 | 3 | `prep=rewrite` is traced for a truncating overwrite the engine extends: prepFor (trace.nim:145-151) ignores the eof policy; engine.nim:103-104 truncates to dstOff. | prepFor takes the plan's eof; e2e vectors for a truncating overwrite and conv=notrunc |
+| W5 | 2 | copyToFile emits `xfer` (cli.nim:227) and `done bytesIn=0` for a shape that never ran when one slot does not fit (:238); devicewrite returns the refusal before `xfer` (devicewrite.nim:316-320). | copyToFile refuses before `xfer`, like the session |
+| W6 | 7 | `done ns=` no longer times the copy call alone (s1): the clock starts before holdAwake and the awake emit (cli.nim:235-249, devicewrite.nim:369-379). | start the timer after the awake emit at both sites |
+| W7 | 3 | session.ps1's `Expect` is printed (:442) and never compared; no session verdict, no exit code. | per-step match, a `SESSION: PASS|FAIL <sha>` line, nonzero exit on mismatch |
+| W8 | 3 | compare.ps1's timed runs record size and rdepth (:396-401) without asserting them equal to the probe; wdepth not recorded. | throw on a timed run whose size, rdepth, wdepth or bytesOut differs |
+| W9 | 6 | t_copy_depth.nim:100,122 `skip()` when `compact /c` fails (the maxDepth row's gate); nine of ten trace vectors are one window at 1 MiB (trace_vectors.nim:28-41). Lens-reported, not re-verified. | fail, not skip, in the container; a vector of at least 17 windows |
+| W10 | 5 | Test-only producers: shape.depthOne/defaultShape (shape.nim:59,68) have no product reader; Win32Completions.wake (win32io.nim:175-178) is called only by tests while the handler uses wakePost (win32port.nim:98-105). | tune returns defaultShape on the unasked path; tests wake through wakePost |
+| W11 | 2 | A device target's summary rate times the whole session (cli.nim:342), the file path only the copy and flush. Lens-reported. | Finished carries the copy's duration |
+| W12 | 4 | WriteJob.afterFlush (devicewrite.nim:184) has no producer (cli.nim:347-349), and the seam would Defect as declared: `shielded`'s quiet has no region (stop.nim:233) against engine.nim:72's assert. RFC-0004 anticipation. | record as an RFC-0004 input (the verify needs a region-carrying quiet and the stop); not wired here |
+| W13 | 7 | Stale text: Design's D-tune sketch (Tuned.transfer, tune(asked, src, dst), RFC 813-821) vs shape.nim:86; "quits" on a failed dequeue (RFC 768-770) is a doAssert; comments nullendpoint.nim:2, interrupt.nim:7, engine.nim:20-26, endpoint.nim:189-190; help omits default 8 and the budget; allocRemedy names --queue-depth where depth is already 1; handoff facts (s20 host half, Select-DefaultShape); mutation-table citations drifted (mark "at the mutant sha"). | text fixes |
+
+Forward to t-fast-drive (not gaps today): compare.ps1 -ToFile deletes the
+target (:201), so its file cell is `prep=extend` and nothing reads `prep`;
+s25's rewrite cell needs a prefilled target, conv=notrunc and a `prep`
+assert. The open line's `bus=unknown` literal (trace.nim:177) is s22's.
+Noted, not acted on: the stick's -Shape and -Default cells are one
+configuration (compare.ps1:339-340); port close order against cli.nim:391
+is unsettled (hypothesis).
 
 ## Round 3 (2026-11-18, five lenses on Fable)
 

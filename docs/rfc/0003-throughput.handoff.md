@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
 - **Stage:** 3 implementing (/tdd grind under /loop); state `in-progress`
-- **Resume:** nothing owed by a session on the done-now slices; Corey owns t-s12-disk0-null (evidence recorded: PASS), t-s20-file-to-stick and t-s19-depth2 (each a quiet-host rerun of one cell); s22-s25 wait on t-fast-drive
+- **Resume:** nothing owed by a session on the done-now slices. Corey owns three tasks whose evidence is recorded as PASS and are his to close: t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2 (session-20261123-165425, -Quiesce). s22-s25 wait on t-fast-drive. For a quiet-host rerun: `pwsh -NoProfile -Command "& .\bench\session.ps1 -Only <groups> -Quiesce"` elevated; afterwards check Defender real-time is back on (a long session can leave it off until the Windows Security toggle or a reboot).
 
 ## State
 

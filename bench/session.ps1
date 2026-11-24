@@ -60,6 +60,10 @@ param(
   # by policy (HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time
   # Protection\DisableRealtimeMonitoring = 1), since Windows turns the preference
   # back on by itself. The policy takes effect only with Tamper Protection off.
+  # Restoring removes the policy and turns the preference back on, but Defender
+  # keeps a policy it has loaded: after a long session (2026-11-23, about two
+  # hours) real-time stayed off through Set-MpPreference and gpupdate. The
+  # session then warns; the Windows Security toggle or a reboot turns it back on.
   # Before each compare cell the host is checked again: a setting Windows has
   # reverted is re-applied once, and a host still not quiet ends the session's
   # steps there (recorded), rather than measuring noise. The original states and
@@ -219,6 +223,7 @@ if ($Quiesce) {
     SearchRunning = ($svc0 -and "$($svc0.Status)" -eq 'Running')
     SearchStart   = ConvertTo-StartupType -Start (Get-RegValue $svcKey 'Start') -DelayedAutostart (Get-RegValue $svcKey 'DelayedAutostart')
     PolicyValue   = Get-RegValue $defKey 'DisableRealtimeMonitoring'
+    PolicyKeyWas  = Test-Path -LiteralPath $defKey
     RtWasOn       = if ($mp0) { [bool]$mp0.RealTimeProtectionEnabled } else { $null }
   }
   Write-QuiesceLog ("before: WSearch {0}, start type {1}; Defender real-time on={2}; policy DisableRealtimeMonitoring={3}" -f
@@ -229,7 +234,11 @@ function Restore-Host {
   if (-not $orig) { return }
   # Defender first: the policy is removed (or put back) before the preference, which it would override.
   try {
-    if ($null -eq $orig.PolicyValue) { Remove-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue }
+    if ($null -eq $orig.PolicyValue) {
+      Remove-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue
+      # a key the session created goes too, empty or not it was not there before
+      if (-not $orig.PolicyKeyWas) { Remove-Item -LiteralPath $defKey -Recurse -Force -ErrorAction SilentlyContinue }
+    }
     else { Set-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -Value $orig.PolicyValue -Type DWord }
     if ($orig.RtWasOn) {
       Set-MpPreference -DisableRealtimeMonitoring $false
@@ -239,7 +248,7 @@ function Restore-Host {
     $rtNow = [bool](Get-MpComputerStatus).RealTimeProtectionEnabled
     Write-QuiesceLog "restored Defender: policy $(if ($null -eq $orig.PolicyValue) { 'removed' } else { "= $($orig.PolicyValue)" }); real-time now on=$rtNow (was $($orig.RtWasOn))"
     if ($orig.RtWasOn -and -not $rtNow) {
-      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: turn it on in Windows Security, or elevated: Set-MpPreference -DisableRealtimeMonitoring `$false"
+      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: Defender still holds the policy it loaded. Turn Real-time protection on in Windows Security (Virus & threat protection > Manage settings), or reboot."
     }
   } catch {
     Write-QuiesceLog "COULD NOT RESTORE DEFENDER: $($_.Exception.Message)"

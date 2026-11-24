@@ -203,14 +203,14 @@ id    = "t-s20-file-to-stick"
 title = "Decide s20's file-to-stick default cell (inconclusive after 3 reruns)"
 owner = "corey"
 state = "open"
-body  = "The 2026-11-23 bench session (windd 0.0.0-760-g1b2e38e) left compare.ps1 -Default file to disk:1 (the USB stick) inconclusive after 3 reruns per D-protocol: 0.915 and 1.021 (medians 9.3 against 9.7 MB/s). Windows Search was running. The same cell passed on 2026-11-21 (0.959 and 1.012). A rerun with the host quiet for the whole cell decides it."
+body  = "The 2026-11-23 bench session (windd 0.0.0-760-g1b2e38e) left compare.ps1 -Default file to disk:1 (the USB stick) inconclusive after 3 reruns per D-protocol: 0.915 and 1.021 (medians 9.3 against 9.7 MB/s). Windows Search was running. The same cell passed on 2026-11-21 (0.959 and 1.012). A rerun with the host quiet for the whole cell decides it. Rerun 2026-11-23 (session-20261123-165425, windd 0.0.0-763-gffcaf50, session.ps1 -Quiesce, quiet for every cell): PASS, 0.969 and 1.021. Evidence for Corey to close."
 
 [[task]]
 id    = "t-s19-depth2"
 title = "Decide s19's disk:0 depth-2 cell (inconclusive after 3 reruns, previously FAIL)"
 owner = "corey"
 state = "open"
-body  = "The 2026-11-21 session measured disk:0 to null at 512 KiB x 2 FAIL (0.862 and 0.946; 2,502.9 against 2,777.2 MB/s). The 2026-11-23 session (windd 0.0.0-760-g1b2e38e) measured it inconclusive after 3 reruns: 0.941 and 1.033 (2,663.6 against 2,717.2 MB/s, a median ratio of 0.980), with Windows Search and Defender real-time on. A rerun with the host quiet for the whole cell decides it; a FAIL there reopens the per-I/O cost question at shallow depth."
+body  = "The 2026-11-21 session measured disk:0 to null at 512 KiB x 2 FAIL (0.862 and 0.946; 2,502.9 against 2,777.2 MB/s). The 2026-11-23 session (windd 0.0.0-760-g1b2e38e) measured it inconclusive after 3 reruns: 0.941 and 1.033 (2,663.6 against 2,717.2 MB/s, a median ratio of 0.980), with Windows Search and Defender real-time on. A rerun with the host quiet for the whole cell decides it; a FAIL there reopens the per-I/O cost question at shallow depth. Rerun 2026-11-23 (session-20261123-165425, windd 0.0.0-763-gffcaf50, session.ps1 -Quiesce, quiet for every cell): PASS, 0.975 and 1.065. Evidence for Corey to close."
 
 [[slice]]
 id    = "s1"
@@ -1080,6 +1080,13 @@ Bench session, 2026-11-23 (bench/results/session-20261123-123931), windd 0.0.0-7
 - s26 host half (tests/host/awake_e2e.ps1, same build, AC): PASS. During a 40 GiB disk:0-to-null copy, `powercfg /requests` listed windd.exe under SYSTEM and EXECUTION with the reason "windd: copying \\.\PhysicalDrive0"; after exit it was gone, and the trace read `awake ok`.
 
 Factorial, 2026-11-22/23 (scratchpad scripts, not committed; windd 0.0.0-755-g5b1469c): disk:0 to null, 512 KiB x 8, power (AC, battery) x Defender real-time (on, off, ABBA) x affinity (CPU 0, floating) x tool, 8 runs per cell, randomized order. In all 8 power x Defender x affinity cells the windd-minus-diskspd 95% bootstrap CI includes 0 (AC within 10 MB/s). Battery lowered both tools by 100-450 MB/s, more when floating. The first battery block entered Modern Standby mid-run (one copy stalled ~30 min), so the battery block was rerun with the system and display held awake; the figures above are from the rerun. compare.ps1's diskspd pins to CPU 0 by default while windd floats; on AC that favors neither (floating is 50-130 MB/s faster for both), on battery it favored diskspd. That stall is what s26 answers.
+
+Bench session, 2026-11-23 (bench/results/session-20261123-165425), windd 0.0.0-763-gffcaf50, AC, `session.ps1 -Only s20,disk0 -Quiesce`: Windows Search stopped and Defender real-time off (preference and policy) for the whole session; every cell's quiesce record reads WSearch Stopped, Defender real-time False, AC True. All seven cells PASS:
+
+- s20, default operands: disk:0 to null 0.990 and 1.001; the stick to null 0.988 and 1.018; a file to the stick 0.969 and 1.021 (t-s20-file-to-stick's rerun); the stick to a file 0.989 and 1.003.
+- disk:0 to null at the traced shape, 512 KiB: depth 1 0.997 and 1.041; depth 2 0.975 and 1.065 (t-s19-depth2's rerun); depth 8 1.007 and 1.024.
+
+Restoring the host after this ~2 h session left Defender real-time off: the policy value was removed and Set-MpPreference re-enabled the preference, but RealTimeProtectionEnabled stayed False through 60 s of retries and a gpupdate. A short aborted session the same day restored it at once. session.ps1 now says so and names the Windows Security toggle or a reboot.
 
 ## Definition of done
 

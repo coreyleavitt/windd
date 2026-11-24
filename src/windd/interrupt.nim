@@ -4,8 +4,9 @@
 ## (stop.nim); the engine, the CLI and devquery take it as a value, and reach the
 ## cancellable region through it.
 ##
-## The first press sets the flag, sets the event (which ends the engine's wait
-## and devquery's ioctl wait) and, only while the main thread is inside the
+## The first press sets the flag, sets the event (which ends devquery's ioctl wait)
+## and posts the waker (the only thing that ends the engine's wait in `reap`)
+## and, only while the main thread is inside the
 ## cancellable region (`cancellable`: the pre-copy probes, opens and
 ## queries), calls CancelSynchronousIo on it. The flag and the event come
 ## first so a thread the cancel releases already sees `stopped`. Outside the

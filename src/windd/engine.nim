@@ -22,8 +22,9 @@
 ## (or completing despite the cancel) is a stop, not an error. A read that
 ## settles with any other error is that error, never hidden by the stop; a read
 ## that fails on its own with ERROR_OPERATION_ABORTED, with no stop, is an
-## ordinary error. After a stop the target holds exactly the confirmed prefix
-## (D-error-key).
+## ordinary error. After an interrupt the target holds exactly the confirmed prefix
+## (D-error-key); after a console close (skClose) writes are cancelled too, so
+## the bytes beyond bytesOut are indeterminate (pipeline.nim halt).
 
 include "warnings.inc"
 

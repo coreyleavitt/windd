@@ -447,7 +447,7 @@ suite "the device write session":
     check e.op == opAlloc
     check classOf(r.res.error) == ecOpen
     check ("1024 bytes requested: " & systemCause(errNotEnoughMemory).text) in e.cause.text
-    check e.hint == allocRemedy
+    check e.hint == fitRemedy
     check log == @[opened, "pin", "close"]
     check log.filterIt(it.startsWith("vopen") or it.startsWith("lock") or it.startsWith("write")).len == 0
     check r.trace.len == 1

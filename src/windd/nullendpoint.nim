@@ -1,5 +1,5 @@
 ## The discarding endpoint (`of=nul`): accepts every aligned write, keeps none.
-## It completes inside start (the base interface's newIo, poll, finish and
+## It completes inside start (the base interface's newIo, finish and
 ## cancel serve a record that never pends). MemEndpoint, its in-memory sibling, is a test
 ## fixture and lives in tests/support.
 

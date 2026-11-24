@@ -321,7 +321,7 @@ const switchRows*: array[Switch, SwitchRow] = [
                             text: "I/O transfer size in bytes (rounded up to the sector size)"),
   swQueueDepth: SwitchRow(usage: "[--queue-depth=N]", name: "--queue-depth=N",
                           example: "--queue-depth=4", valued: true,
-                          text: "reads and writes in flight per side, 1 to 64"),
+                          text: "reads and writes in flight per side, 1 to 64 (default 8, 256 MiB of buffers)"),
   swAllowFixed: SwitchRow(usage: "[--allow-fixed]", name: "--allow-fixed", example: "--allow-fixed",
                           text: "device targets: allow a fixed (non-removable) disk"),
   swYes: SwitchRow(usage: "[--yes]", name: "--yes", example: "--yes",

@@ -32,7 +32,7 @@ Operands:
   status=noxfer        omit the final transfer line
   status=none          print nothing but errors
   --transfer-size=N    I/O transfer size in bytes (rounded up to the sector size)
-  --queue-depth=N      reads and writes in flight per side, 1 to 64
+  --queue-depth=N      reads and writes in flight per side, 1 to 64 (default 8, 256 MiB of buffers)
   --allow-fixed        device targets: allow a fixed (non-removable) disk
   --yes                device targets: write without asking for the typed confirmation
   --help               show this text

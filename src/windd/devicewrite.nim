@@ -328,7 +328,8 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; ports: SessionPorts; q: 
   let fitted = fit(tuned, s.plan, job.budget)
   if not fitted.fits:
     return err(Setback(kind: sbFailed, err: allocFailure(int(fitted.need),
-                                                         systemCause(errNotEnoughMemory))))
+                                                         systemCause(errNotEnoughMemory),
+                                                         fitRemedy)))
   s.shape = fitted.shape
   tr.emit pipelineXfer(s.plan.transfer, int(s.shape.readDepth), int(s.shape.writeDepth),
                        int(s.shape.slots), prDevice, asked = job.queueDepth)

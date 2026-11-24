@@ -232,7 +232,8 @@ proc copyToFile(a: CopyOperands; req: PlanRequest; pol: CopyPolicy; srcEnd: Ende
   let fitted = fit(tuned, p.get, budget)
   if not fitted.fits:
     return report(Setback(kind: sbFailed, err: allocFailure(int(fitted.need),
-                                                            systemCause(errNotEnoughMemory))),
+                                                            systemCause(errNotEnoughMemory),
+                                                            fitRemedy)),
                   rDst, ops)
   let shape = fitted.shape
   tr.emit pipelineXfer(p.get.transfer, int(shape.readDepth), int(shape.writeDepth), int(shape.slots),

@@ -187,8 +187,9 @@ proc attach*(io: Io; q: Completions): Io {.raises: [], gcsafe.} =
   io
 
 proc pend*(io: Io): Started {.raises: [], gcsafe.} =
-  ## The one way any layer says stPending: the record is counted outstanding in
-  ## its queue until a `reap` releases it.
+  ## The one way any layer says stPending for a queue's record: it is counted
+  ## outstanding in its queue until a `reap` releases it. A queue-less record
+  ## (the foreign open probe) returns a bare stPending and never comes here.
   doAssert io.q != nil, "pend on a record made without a queue"
   inc io.q.outstanding
   stPending

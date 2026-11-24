@@ -212,6 +212,13 @@ suite "exit table":
     check allocRemedy == "use a smaller bs=, --transfer-size= or --queue-depth="
     check "--queue-depth" in allocRemedy
 
+  test "a budget the one slot cannot fit is not helped by a depth: its remedy leaves --queue-depth out":
+    let e = allocFailure(1024, win32Cause(Win32Code(8), "Not enough memory"), fitRemedy)
+    check e.hint == fitRemedy
+    check fitRemedy == "use a smaller bs= or --transfer-size="
+    check "--queue-depth" notin $e
+    check allocFailure(1024, win32Cause(Win32Code(8), "Not enough memory")).hint == allocRemedy
+
   test "a line is the code, two spaces, and the class's own text":
     check exitTable([ecOpen]) == "  2  " & exitDoc[ecOpen] & "\n"
 

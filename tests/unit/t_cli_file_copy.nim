@@ -87,6 +87,7 @@ suite "a file copy's budget":
     check r.named("open").len == 2          # the target open is still traced
     check "windd: " in r.err
     check "bytes requested" in r.err
+    check "--queue-depth" notin r.err        # depth 1, one slot: only a smaller window helps
     check "records in" notin r.err          # no summary of a copy that never ran
     check r.phase == phBeforeCopy
 

@@ -7,7 +7,7 @@ import std/[options, unittest]
 import vendor/results
 
 import windd/[endpoint, pipeline, plan, shape, units]
-import ../support/memendpoint
+import ../support/[memendpoint, shapes]
 
 const MiB = 1'i64 shl 20
 
@@ -30,6 +30,10 @@ suite "tune":
     check t.shape == Shape(readDepth: d(8), writeDepth: d(8), slots: 17)
     check t.cuts.len == 0
     check not t.asked
+
+  test "asking for 1 is the depth-one shape: one read, one write, three slots":
+    check tune(some(d(1)), none(Depth), none(Depth)).shape == depthOne
+    check depthOne == Shape(readDepth: d(1), writeDepth: d(1), slots: 3)
 
   test "an ask is marked asked":
     check tune(some(d(1)), none(Depth), none(Depth)).asked

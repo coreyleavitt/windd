@@ -9,7 +9,7 @@ import vendor/results
 import windd/[alignedbuf, cli, nullendpoint, shape, devicewrite, devquery, endpoint, engine, errors, guard, holderwords, inventory, printable, lockplan,
               openinfo, openplan, operands, plan, refusal, setback, stop, tracewriter, units, wide, win32,
               win32error, win32lock, win32own]
-import ../support/[confirmed, completions, memendpoint, scratch, teststop, trace_parse]
+import ../support/[confirmed, completions, memendpoint, scratch, shapes, teststop, trace_parse]
 
 {.push raises: [].}  # the fakes only; the suites below may raise
 

@@ -56,10 +56,6 @@ type
     cuts*: seq[Reduction]
 
 const
-  depthOne* = Shape(readDepth: 1, writeDepth: 1, slots: 3)
-    ## D-depth-one: one read and one write in flight, and the ring that lets them
-    ## overlap (readDepth + writeDepth + 1). What `--queue-depth=1` asks for.
-
   defaultDepth* = Depth(8)
     ## D-provisional-default as amended in s20: the smallest depth within 2% of
     ## the best at the transfer a default copy runs at on the bench NVMe (512 KiB
@@ -88,6 +84,8 @@ func tune*(ask, maxSrc, maxDst: Option[Depth]): Tuned =
   ## endpoint's maxDepth (none: unbounded). A cut of the user's ask is reported
   ## (D-tune: a depth the user asked for); a bound below the default is not an
   ## ask, so it clamps the default without a cut.
+  if ask.isNone and maxSrc.isNone and maxDst.isNone:
+    return Tuned(shape: defaultShape)
   let want = ask.get(defaultDepth)
   var r = want
   var w = want

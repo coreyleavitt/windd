@@ -4,7 +4,7 @@
 import std/[options, sequtils, unittest]
 import vendor/results
 import windd/[endpoint, engine, errors, plan, shape, stop]
-import ../support/[completions, manualendpoint, memendpoint, runcopy, teststop, window]
+import ../support/[completions, manualendpoint, memendpoint, runcopy, shapes, teststop, window]
 
 const
   cancelled = 995'u32

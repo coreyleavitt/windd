@@ -4,7 +4,7 @@ import std/[options, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, errors, nullendpoint, plan, refusal, engine, shape, stop]
 from windd/pipeline import arenaBytes
-import ../support/[completions, window, memendpoint, rawoff, runcopy]
+import ../support/[completions, window, memendpoint, rawoff, runcopy, shapes]
 
 let inline = newInlineCompletions()   # Mem and Bare endpoints never pend
 

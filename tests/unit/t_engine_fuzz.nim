@@ -40,7 +40,7 @@ import ../../vendor/nelli/nelli/int128
 import windd/[endpoint, errors, plan, shape, stop]
 # nelli's engine and windd's share a module name; the alias keeps them apart.
 import windd/engine as copyengine
-import ../support/[completions, memendpoint, enginecase, runcopy]
+import ../support/[completions, memendpoint, enginecase, runcopy, shapes]
 
 const
   fuzzId = "engine-fuzz"          # nelli's test id: the corpus file is named from it

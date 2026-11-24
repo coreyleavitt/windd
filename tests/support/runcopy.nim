@@ -5,7 +5,7 @@
 ## endpoints pend passes a Scripted queue through `copyOver`.
 
 import windd/[alignedbuf, endpoint, engine, plan, shape, stop]
-import completions
+import completions, shapes
 
 export shape
 

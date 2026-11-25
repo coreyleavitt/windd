@@ -65,7 +65,7 @@ type
   CmdKind* = enum
     cRead       ## issue a source read of `buf` at `srcOff` on `rec`
     cMergeRead  ## issue a read of the target's kept sectors into `buf` at `dstOff` on `rec`
-    cCompose    ## `compose(how, buf, stage)`: no I/O, no completion
+    cCompose    ## `compose(how, buf, stage)`: no I/O, no completion; the window is `buf`
     cWrite      ## issue a write of `buf` at `dstOff` on `rec`
     cCancel     ## cancel the transfer pending on `rec`; its completion still comes
     cFilled     ## tap: the payload `buf`, bound for `dstOff`, is read and composed
@@ -78,6 +78,7 @@ type
     of cRead: srcOff*: Pos[rSrc]
     of cMergeRead, cWrite, cFilled, cConfirmed: dstOff*: Pos[rDst]
     of cCompose:
+      window*: Pos[rDst]  ## names the window; the compose reads none of it
       how*: Composition  ## the window's composition, by value
       stage*: Span       ## the source read's bytes; empty for a direct transfer
     of cCancel: discard
@@ -171,15 +172,9 @@ func halt*(x: var Pipeline; why: range[skInterrupt .. skClose]) =
     x.halted = why
     x.sweep = true
 
-func mergeCount(t: Transfer): int =
-  case t.staging
-  of sDirect: 0
-  of sStaged: t.targetReads.len
+func mergeCount(t: Transfer): int = t.targetReads.len
 
-func targetRead(t: Transfer; k: int): TargetRead =
-  case t.staging
-  of sDirect: raiseAssert "a merge read on a direct transfer"
-  of sStaged: t.targetReads[k]
+func targetRead(t: Transfer; k: int): TargetRead = t.targetReads[k]
 
 func mayRun(x: Pipeline; win: int; phase: KeyPhase): bool =
   ## Whether an operation with this key is still wanted: no stop, and no
@@ -249,7 +244,7 @@ func done*(x: var Pipeline; r: Rec; res: IoResult) =
   let got = res.get
   case rec.op
   of okSource:
-    if got < x.slots[si].t.srcSkip + x.slots[si].t.payload:
+    if got < x.slots[si].t.how.srcSkip + x.slots[si].t.how.payload:
       x.fail(win, kpShort, WinddError(op: opRead, role: rSrc, at: int64(x.slots[si].t.srcOff),
                                       cause: ownCause(sourceShorterMsg)))
     else:
@@ -280,7 +275,7 @@ func stageSpan(x: Pipeline; srcRec, len: int): Span =
   Span(at: x.slots.len * x.winLen + srcRec * x.stageLen, len: len)
 
 func payloadSpan(x: Pipeline; si: int): Span =
-  x.windowSpan(si, x.slots[si].t.dstSkip, x.slots[si].t.payload)
+  x.windowSpan(si, x.slots[si].t.how.dstSkip, x.slots[si].t.how.payload)
 
 func freeDst(x: Pipeline): int =
   ## A target record with nothing pending, or -1.
@@ -334,11 +329,11 @@ func next*(x: var Pipeline; c: var Cmd): bool =
         let sr = x.slots[si].srcRec
         x.recs[sr].held = false
         dec x.srcHeld
-        let stage = case x.slots[si].t.staging
+        let stage = case x.slots[si].t.how.staging
                     of sStaged: x.stageSpan(sr, x.slots[si].t.srcLen)
                     of sDirect: Span(at: 0, len: 0)
         c = Cmd(kind: cCompose, rec: Rec(int32(sr)), buf: x.windowSpan(si, 0, x.slots[si].t.len),
-                how: composition(x.slots[si].t), stage: stage)
+                window: x.slots[si].t.dstOff, how: x.slots[si].t.how, stage: stage)
         return true
 
   # 4. The filled tap, in plan order.
@@ -386,12 +381,12 @@ func next*(x: var Pipeline; c: var Cmd): bool =
       let si = x.nextWin mod n
       doAssert t.len <= x.winLen
       x.slots[si] = SlotState(win: x.nextWin, before: x.allocated, t: t, srcRec: i)
-      x.allocated += int64(t.payload)
+      x.allocated += int64(t.how.payload)
       x.mergesWanted += mergeCount(t)
       inc x.nextWin
       x.cur = after(x.p, t)
       x.issue(i, okSource, si)
-      let buf = if t.staging == sStaged: x.stageSpan(i, t.srcLen)
+      let buf = if t.how.staging == sStaged: x.stageSpan(i, t.srcLen)
                 else: x.windowSpan(si, 0, t.srcLen)
       c = Cmd(kind: cRead, rec: Rec(int32(i)), buf: buf, srcOff: t.srcOff)
       return true

@@ -123,21 +123,21 @@ suite "plan properties":
         doAssert int64(t.srcOff) + t.srcLen <= p.srcEnd.heldBytes
         # plan.nim, Transfer: "payload starts at window byte dstSkip"; the rest of
         # the window is padding or kept target bytes, never outside the window.
-        doAssert t.dstSkip >= 0 and t.payload >= 0
-        doAssert t.dstSkip + t.payload <= t.len
-        doAssert t.headMerge >= 0 and t.headMerge <= t.dstSkip
-        doAssert t.tailMerge >= 0 and t.dstSkip + t.payload + t.tailMerge <= t.len
-        if p.eof == eofTruncate: doAssert t.tailMerge == 0   # plan.nim, EofPolicy
-        if t.payload > 0:
+        doAssert t.how.dstSkip >= 0 and t.how.payload >= 0
+        doAssert t.how.dstSkip + t.how.payload <= t.len
+        doAssert t.how.headMerge >= 0 and t.how.headMerge <= t.how.dstSkip
+        doAssert t.how.tailMerge >= 0 and t.how.dstSkip + t.how.payload + t.how.tailMerge <= t.len
+        if p.eof == eofTruncate: doAssert t.how.tailMerge == 0   # plan.nim, EofPolicy
+        if t.how.payload > 0:
           # The payload tiles [dstOff, dstOff + len) with no gap and no overlap.
-          doAssert int64(t.dstOff) + t.dstSkip == payloadAt, "payload is contiguous"
+          doAssert int64(t.dstOff) + t.how.dstSkip == payloadAt, "payload is contiguous"
           # plan.nim, rebase: the source byte at the same distance from the start.
-          doAssert int64(t.srcOff) + t.srcSkip ==
+          doAssert int64(t.srcOff) + t.how.srcSkip ==
                    int64(rebase(p.srcOff, p.dstOff, Pos[rDst](payloadAt)))
           # The payload lies inside the source read.
-          doAssert t.srcSkip + t.payload <= t.srcLen
-          payloadAt += t.payload
-          paid += t.payload
+          doAssert t.how.srcSkip + t.how.payload <= t.srcLen
+          payloadAt += t.how.payload
+          paid += t.how.payload
         at += t.len
         if n >= walkLimit: break
       if p.len == 0:
@@ -433,8 +433,8 @@ suite "plan boundaries (RFC-0002 s0d)":
                         discard scheduleNeeds(p)       # the first, second and last windows
                         var k = 0
                         for t in transfers(p):
-                          doAssert t.dstSkip + t.payload + t.tailMerge <= t.len
-                          doAssert t.srcSkip + t.payload <= t.srcLen
+                          doAssert t.how.dstSkip + t.how.payload + t.how.tailMerge <= t.len
+                          doAssert t.how.srcSkip + t.how.payload <= t.srcLen
                           inc k
                           if k == 3: break
     doAssert cases == 3 * 3 * 5 * 5 * 4 * 2 * 2 * 2 * 2 * 2

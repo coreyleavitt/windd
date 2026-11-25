@@ -40,31 +40,28 @@ type
     need*: int                # the least that must come back; fewer means the
                               # target shrank under the copy
 
+  Composition* = object
+    ## What `compose` needs of a window: the staging and the skews and kept
+    ## bytes, by value. The window's length is the window `compose` is handed.
+    staging*: Staging         # sStaged: skew or kept bytes, see windowAt
+    srcSkip*: int             # payload starts at source window byte srcSkip
+    dstSkip*: int             # payload starts at window byte dstSkip
+    headMerge*, tailMerge*: int  # bytes kept from the target's existing sectors
+    payload*: int             # bytes copied; the rest of the window is zero
+
   Transfer* = object
-    ## One target-aligned window and everything needed to execute it.
+    ## One target-aligned window and everything needed to execute it: where it
+    ## lies and what to read (the I/O), and how it is composed.
     dstOff*: Pos[rDst]       # window start in the target, a multiple of unit
     len*: int                 # window length, a multiple of unit
     srcOff*: Pos[rSrc]       # aligned source window start
     srcLen*: int              # source read length: covers srcSkip + payload, a
                               # multiple of the source unit, never past the
                               # source's own unit-rounded end
-    srcSkip*: int             # payload starts at source window byte srcSkip
-    dstSkip*: int             # payload starts at window byte dstSkip
-    headMerge*, tailMerge*: int  # bytes kept from the target's existing sectors
-    payload*: int             # bytes copied; the rest of the window is zero
-    case staging*: Staging    # sStaged: skew or kept bytes, see windowAt
-    of sDirect: discard
-    of sStaged:
-      targetReads*: seq[TargetRead]  # none, one, or two (one when head and tail
-                                     # share a unit), issued before compose
-
-  Composition* = object
-    ## What `compose` needs of a Transfer, by value and without the target-read
-    ## list: a command carries one, so the shell never asks the pipeline for the
-    ## Transfer afterwards. `dstOff` names the window.
-    staging*: Staging
-    dstOff*: Pos[rDst]
-    len*, srcSkip*, dstSkip*, headMerge*, tailMerge*, payload*: int
+    how*: Composition
+    targetReads*: seq[TargetRead]  # none, one, or two (one when head and tail
+                                   # share a unit), issued before compose; empty
+                                   # when direct
 
   CopyPlan* = object
     srcOff*: Pos[rSrc]
@@ -131,7 +128,10 @@ func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
   let srcLen = int(p.srcEnd.clampedTo(so + roundedUp(srcSkip + payload, p.unit)) - so)
   # Staged exactly when the source read does not land in the window as it is.
   # A target read needs a head or tail merge, so it implies staged.
+  var how = Composition(staging: sDirect, srcSkip: srcSkip, dstSkip: dstSkip,
+                        headMerge: head, tailMerge: tail, payload: payload)
   if srcSkip != 0 or dstSkip != 0 or head > 0 or tail > 0:
+    how.staging = sStaged
     var reads: seq[TargetRead] = @[]
     if head > 0 and tail > 0 and p.unit == wl:
       reads.add TargetRead(at: 0, len: int(p.unit), need: tailAt + tail)
@@ -140,13 +140,10 @@ func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
       if tail > 0:
         let at = wl - int(p.unit)
         reads.add TargetRead(at: at, len: int(p.unit), need: tailAt - at + tail)
-    Transfer(staging: sStaged, dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
-             srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
-             tailMerge: tail, payload: payload, targetReads: reads)
+    Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen, targetReads: reads,
+             how: how)
   else:
-    Transfer(staging: sDirect, dstOff: wd, len: wl, srcOff: so, srcLen: srcLen,
-             srcSkip: srcSkip, dstSkip: dstSkip, headMerge: head,
-             tailMerge: tail, payload: payload)
+    Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen, how: how)
 
 func first*(p: CopyPlan): Option[Transfer] =
   ## The plan's first transfer; none for an empty plan.
@@ -185,7 +182,7 @@ func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   for wd in [a, a + step, last]:
     if wd >= b: continue
     let t = windowAt(p, wd)
-    case t.staging
+    case t.how.staging
     of sDirect: discard
     of sStaged:
       result.stage = true
@@ -197,24 +194,19 @@ func zeroed(window: var openArray[byte]; at, n: int) =
   doAssert at >= 0 and n >= 0 and at <= window.len - n
   if n > 0: zeroMem(addr window[at], n)
 
-func composition*(t: Transfer): Composition =
-  Composition(staging: t.staging, dstOff: t.dstOff, len: t.len, srcSkip: t.srcSkip,
-              dstSkip: t.dstSkip, headMerge: t.headMerge, tailMerge: t.tailMerge,
-              payload: t.payload)
-
 func compose*(c: Composition; window: var openArray[byte]; stage: openArray[byte]) =
   ## Builds the write window once the reads are in. `window` holds the
   ## target merge reads at their offsets (or, for an unstaged transfer, the
   ## source read itself); `stage` holds the source read (empty when unstaged).
   ## Kept bytes stay, the payload lands at dstSkip, every other byte is zero,
   ## so nothing in the window is stale and bytes the source read did not return
-  ## are zero. `windowAt` makes every offset below fit a window of `c.len` bytes
+  ## are zero. `windowAt` makes every offset below fit the window
   ## and a stage of `srcLen`; the checks hold that at the write, so a
   ## Composition built by hand that broke it stops the process instead of
   ## corrupting memory.
   case c.staging
   of sDirect:
-    window.zeroed(c.payload, c.len - c.payload)
+    window.zeroed(c.payload, window.len - c.payload)
   of sStaged:
     window.zeroed(c.headMerge, c.dstSkip - c.headMerge)
     doAssert c.payload >= 0 and c.dstSkip <= window.len - c.payload and
@@ -222,11 +214,7 @@ func compose*(c: Composition; window: var openArray[byte]; stage: openArray[byte
     if c.payload > 0:
       copyMem(addr window[c.dstSkip], unsafeAddr stage[c.srcSkip], c.payload)
     let after = c.dstSkip + c.payload
-    window.zeroed(after + c.tailMerge, c.len - after - c.tailMerge)
-
-func compose*(t: Transfer; window: var openArray[byte]; stage: openArray[byte]) =
-  ## `compose` of the transfer's composition.
-  compose(composition(t), window, stage)
+    window.zeroed(after + c.tailMerge, window.len - after - c.tailMerge)
 
 type CopySpan* = object
   ## What a request moves, derived once from the request and the two sides'

@@ -169,7 +169,7 @@ proc all(p: CopyPlan): seq[Transfer] =
   for t in transfers(p): result.add t
 
 proc prefix(ts: seq[Transfer]; k: int): int =
-  for i in 0 ..< k: result += ts[i].payload
+  for i in 0 ..< k: result += ts[i].how.payload
 
 suite "notrunc and truncate":
   test "notrunc onto a longer target with an unaligned end keeps the old length exactly":
@@ -351,7 +351,7 @@ suite "interrupt at an unaligned edge (D-error-key's stop property)":
       for nt in [false, true]:
         let (r, ts, old, src) = edgeRun(su, du, nt, rDst, 1)
         check ts.len >= 4
-        check ts[0].headMerge > 0                 # the first dst read is the head merge
+        check ts[0].how.headMerge > 0                 # the first dst read is the head merge
         check prefixHolds(r, ts, old, src, max(su, du), nt, 1)
 
   test "a stop during a middle transfer's source read: at most the serial prefix is confirmed, none later starts":
@@ -364,10 +364,10 @@ suite "interrupt at an unaligned edge (D-error-key's stop property)":
     for (su, du) in combos:
       let probe = edgeRun(su, du, true, rDst, 0)      # no read is number 0: the plan alone
       let ts = probe.ts
-      check ts[^1].tailMerge > 0
+      check ts[^1].how.tailMerge > 0
       var targetReads = 0
       for t in ts:
-        if t.staging == sStaged: targetReads += t.targetReads.len
+        if t.how.staging == sStaged: targetReads += t.targetReads.len
       let (r, _, old, src) = edgeRun(su, du, true, rDst, targetReads)   # the last dst read
       check r.outcome.ending.kind == ekStopped
       check r.outcome.bytesOut < prefix(ts, ts.len)
@@ -383,7 +383,7 @@ suite "short reads at the edges":
       let probe = runCase(su, du, pattern(20 * u), @[], s, d, l, 2 * u)
       let ts = all(probe.p)
       var k = 0
-      while int(ts[k].srcOff) + ts[k].srcSkip + ts[k].payload <= src.len: inc k
+      while int(ts[k].srcOff) + ts[k].how.srcSkip + ts[k].how.payload <= src.len: inc k
       let short = newMemEndpoint(src, su, role = rSrc)
       let dst = newMemEndpoint(@[], du, role = rDst)
       let o = copyInline(probe.p, short.asEnd(rSrc), dst.asEnd(rDst), nil, noStop())
@@ -454,7 +454,7 @@ suite "the source read stays inside the source":
     for t in ts:
       check int64(t.srcOff) + t.srcLen <= int64(n)           # n is already a multiple of 512
       check t.srcLen mod 512 == 0
-      check t.srcLen >= t.srcSkip + t.payload
+      check t.srcLen >= t.how.srcSkip + t.how.payload
 
   test "an engine over a source that refuses reads past its end copies it whole":
     let n = 3 * 4096 + 512

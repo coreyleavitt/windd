@@ -83,7 +83,7 @@ proc checkCommon(p: CopyPlan; r: SimResult; shape: Shape; where: string) =
   var prefix = 0'i64
   var k = 0
   for t in transfers(p):
-    if k < r.confirmed: prefix += int64(t.payload)
+    if k < r.confirmed: prefix += int64(t.how.payload)
     inc k
   doAssert o.bytesOut == prefix, "bytesOut " & $o.bytesOut & " is not the confirmed prefix " & $prefix & where
   doAssert o.bytesIn >= o.bytesOut, "bytesIn below bytesOut" & where
@@ -562,15 +562,15 @@ suite "pipeline: a same-file copy with the target behind the source":
       var stage = newSeq[byte](t.srcLen)
       for i in 0 ..< t.srcLen:
         if int(t.srcOff) + i < result.len: stage[i] = result[int(t.srcOff) + i]
-      case t.staging
+      case t.how.staging
       of sDirect:
         for i in 0 ..< t.srcLen: window[i] = stage[i]
-        compose(t, window, newSeq[byte](0))
+        compose(t.how, window, newSeq[byte](0))
       of sStaged:
         for r in t.targetReads:
           for i in 0 ..< r.len:
             if int(t.dstOff) + r.at + i < result.len: window[r.at + i] = result[int(t.dstOff) + r.at + i]
-        compose(t, window, stage)
+        compose(t.how, window, stage)
       if int(t.dstOff) + t.len > result.len: result.setLen(int(t.dstOff) + t.len)
       for i in 0 ..< t.len: result[int(t.dstOff) + i] = window[i]
 

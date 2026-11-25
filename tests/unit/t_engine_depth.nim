@@ -356,7 +356,7 @@ proc check1(c: Case; shape: Shape; order: int) =
   if o.bytesOut == 0: k = 0
   for t in transfers(p):
     windows.add (off: int64(t.dstOff), len: t.len)
-    sum += int64(t.payload)
+    sum += int64(t.how.payload)
     if sum == o.bytesOut and k < 0: k = windows.len
   doAssert k >= 0, "bytesOut " & $o.bytesOut & " is not a whole number of windows" & where
   doAssert o.bytesIn >= o.bytesOut, "bytesOut past bytesIn" & where

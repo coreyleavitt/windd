@@ -8,7 +8,7 @@ import windd/[plan, openinfo]
 
 proc walked(p: CopyPlan): tuple[targetRead, stage: bool] =
   for t in transfers(p):
-    case t.staging
+    case t.how.staging
     of sDirect: discard
     of sStaged:
       result.stage = true

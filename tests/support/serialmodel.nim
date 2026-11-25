@@ -98,7 +98,7 @@ func serialModel*(p: CopyPlan; src: openArray[byte]; dst: seq[byte];
       inc srcReads
       if s.stop == ssInSrcRead and srcReads == s.stopAt: stopUp = true
     var failed = false
-    if t.staging == sStaged:
+    if t.how.staging == sStaged:
       for r in t.targetReads:
         let off = int64(t.dstOff) + int64(r.at)
         if hits(s.dstFail, off, r.len):
@@ -117,21 +117,21 @@ func serialModel*(p: CopyPlan; src: openArray[byte]; dst: seq[byte];
       result.fail(opRead, rSrc, int64(t.srcOff), mwFault)
       break
     let held = clamp(int64(src.len) - int64(t.srcOff), 0'i64, int64(t.srcLen))
-    if held < int64(t.srcSkip + t.payload):
+    if held < int64(t.how.srcSkip + t.how.payload):
       result.fail(opRead, rSrc, int64(t.srcOff), mwSrcShort)
       break
-    result.bytesIn += t.payload
+    result.bytesIn += t.how.payload
 
     # The window: kept target bytes, the payload, zeros elsewhere.
     var window = newSeq[byte](t.len)
-    for i in 0 ..< t.headMerge:
+    for i in 0 ..< t.how.headMerge:
       window[i] = result.target[int(t.dstOff) + i]
-    let tailAt = t.dstSkip + t.payload
-    for i in 0 ..< t.tailMerge:
+    let tailAt = t.how.dstSkip + t.how.payload
+    for i in 0 ..< t.how.tailMerge:
       window[tailAt + i] = result.target[int(t.dstOff) + tailAt + i]
-    let from0 = int(rebase(p.srcOff, p.dstOff, t.dstOff + t.dstSkip))
-    for i in 0 ..< t.payload:
-      window[t.dstSkip + i] = src[from0 + i]
+    let from0 = int(rebase(p.srcOff, p.dstOff, t.dstOff + t.how.dstSkip))
+    for i in 0 ..< t.how.payload:
+      window[t.how.dstSkip + i] = src[from0 + i]
 
     result.issued.add (off: int64(t.dstOff), len: t.len)
     if hits(s.dstFail, int64(t.dstOff), t.len):
@@ -141,7 +141,7 @@ func serialModel*(p: CopyPlan; src: openArray[byte]; dst: seq[byte];
     if endAt > result.target.len: result.target.setLen(endAt)
     for i in 0 ..< t.len: result.target[int(t.dstOff) + i] = window[i]
     inc writes
-    result.bytesOut += t.payload
+    result.bytesOut += t.how.payload
     if s.stop == ssAfterWrite and writes == s.stopAt: stopUp = true
 
   if resizable:

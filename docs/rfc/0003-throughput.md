@@ -28,7 +28,7 @@ body     = "Corey, 2026-11-16, picking io-model.B on s0's figures: events, iocp 
 id    = "D-completions"
 title = "Endpoints issue; a Completions queue owns the wait. Io.wake, poll and the blocking finish leave the Endpoint interface"
 state = "accepted"
-body  = "Architecture round 1, 2026-11-17. RFC-0001's Endpoint was shaped by per-record events (Io.wake, poll, a finish that blocks on one record); a port dequeues whichever record finished and never reports an inline success. Endpoint keeps issue (start, cancel) and gains attach(q); a Completions object owns reap, post and close. start returning stDone means the result is in the record now: Mem, Null, an issue-time error and a skip-on-success inline completion are one case. Checked against three executors before it freezes: the Windows port (stPending then reap), a POSIX synchronous arm (always stDone, reap never reached), and a ring API such as io_uring or IoRing (start queues, reap submits and waits); the one rule that makes the third fit is that a pending start may be issued to the kernel as late as the next reap. Supersedes RFC-0001's line that RFC-0003 'waits with waitAny on their wake handles'."
+body  = "Architecture round 1, 2026-11-17. RFC-0001's Endpoint was shaped by per-record events (Io.wake, poll, a finish that blocks on one record); a port dequeues whichever record finished and never reports an inline success. Endpoint keeps issue (start, cancel); a record is made with its queue (newIo(e, q)), and a Completions object owns reap, post and close. start returning stDone means the result is in the record now: Mem, Null, an issue-time error and a skip-on-success inline completion are one case. Checked against three executors before it freezes: the Windows port (stPending then reap), a POSIX synchronous arm (always stDone, reap never reached), and a ring API such as io_uring or IoRing (start queues, reap submits and waits); the one rule that makes the third fit is that a pending start may be issued to the kernel as late as the next reap. Supersedes RFC-0001's line that RFC-0003 'waits with waitAny on their wake handles'. Amended in code review round 1, 2026-11-24 (text brought to the code): Endpoint has no attach method and no queue-less newIo(e). A pipeline record is made with its queue: newRecord(q) in endpoint.nim for Mem, Null and decorators, newWin32Io(q, mode) in win32io.nim for a handle on the port. The open's probe is no record: it is a foreign call (issueForeign and foreignResult on a ForeignCall in win32io.nim), never an Io."
 
 [[decision]]
 id    = "D-one-executor"
@@ -46,13 +46,13 @@ body  = "Architecture round 1, 2026-11-17. Port association and the skip flags a
 id    = "D-stop-wake"
 title = "A stop reaches the port as a posted packet, under the Region lock that already guards the cancellable region"
 state = "accepted"
-body  = "Architecture round 1, 2026-11-17. GetQueuedCompletionStatusEx cannot wait on the stop event. Options weighed: a timed dequeue polling the flag (bounded latency, wake-ups while a device stalls), NtAssociateWaitCompletionPacket (binds the event to the port; native API), a posted packet. The posted packet is documented, has no latency and no polling, and the handler already takes stop.nim's Region lock to signal the event; the Completions object registers its port there at creation and unregisters it at close under the same lock, so the handler never posts to a closed port. The POSIX analogue is an eventfd the reap also waits on."
+body  = "Architecture round 1, 2026-11-17. GetQueuedCompletionStatusEx cannot wait on the stop event. Options weighed: a timed dequeue polling the flag (bounded latency, wake-ups while a device stalls), NtAssociateWaitCompletionPacket (binds the event to the port; native API), a posted packet. The posted packet is documented, has no latency and no polling, and the handler already takes stop.nim's Region lock to signal the event; the Completions object is created bound to its stop (newWin32Completions(stop); cli's runCopy makes it through seam.nim's newQueue(dst, stop)): it registers its port on the Region at creation, and close clears it under the same lock before the port is closed, so the handler never posts to a closed port. There is no arm or disarm call. The POSIX analogue is an eventfd the reap also waits on. Amended in code review round 1, 2026-11-24 (text brought to the code): the creation-time binding above replaces a separate registration step."
 
 [[decision]]
 id    = "D-io-size"
 title = "Throughput tuning changes the transfer size and the depth, never bs; there is no bs=auto"
 state = "accepted"
-body  = "Architecture round 1, 2026-11-17. bs is dd's unit for count, skip and seek, resolved when operands are parsed, before any device is open; the I/O size is already its own operand (--transfer-size, default max(ibs, obs, 1 MiB)). Redefining bs by device would change what count=N means. Tuning keys on facts known after open and sets --transfer-size and --queue-depth when the user gave neither. --queue-depth=N is public, beside --transfer-size: the cost target is owed at the depth the user picks, and RFC-0005 needs depth 1."
+body  = "Architecture round 1, 2026-11-17. bs is dd's unit for count, skip and seek, resolved when operands are parsed, before any device is open; the I/O size is already its own operand (--transfer-size, default max(ibs, obs, 1 MiB)). Redefining bs by device would change what count=N means. Tuning keys on facts known after open and sets the queue depth whenever --queue-depth is absent, including when --transfer-size or bs= is given (shape.nim tune: the default depth, 8, clamped to each endpoint's maxDepth); tune does not yet choose a transfer size, which stays the operands' value clamped by plan. --queue-depth=N is public, beside --transfer-size: the cost target is owed at the depth the user picks, and RFC-0005 needs depth 1. Amended in code review round 1, 2026-11-24: text brought to the code (the earlier wording applied tuning only when neither operand was given)."
 
 [[decision]]
 id    = "D-taps"
@@ -72,7 +72,7 @@ id       = "D-default-target"
 title    = "At default operands windd owes 95% of diskspd's best sequential cell on that device"
 resolves = ["default-target"]
 state    = "accepted"
-body     = "Corey, 2026-11-17, picking default-target.A as the best-in-class design. The same-shape target (D-cost-target) passes a depth-1 engine, so it cannot tell whether the defaults use the pipeline; this one can. With no --transfer-size and no --queue-depth, windd's rate is held against the best median diskspd cell over transfer 64K..16M x depth 1..16 on the same device (for a copy, the slower side's best), at the same 0.95 and with the same inconclusive band. compare.ps1 runs that grid once per device; s20's provisional default and, after t-fast-drive, s24's per-bus table must each earn it."
+body     = "Corey, 2026-11-17, picking default-target.A as the best-in-class design. The same-shape target (D-cost-target) passes a depth-1 engine, so it cannot tell whether the defaults use the pipeline; this one can. At default operands (no --transfer-size, no bs= and no --queue-depth; the default depth also applies when only --transfer-size or bs= is given, which is not this cell), windd's rate is held against the best median diskspd cell over transfer 64K..16M x depth 1..16 on the same device (for a copy, the slower side's best), at the same 0.95 and with the same inconclusive band. compare.ps1 runs that grid once per device; s20's provisional default and, after t-fast-drive, s24's per-bus table must each earn it."
 
 [[decision]]
 id    = "D-settle"
@@ -84,19 +84,19 @@ body  = "Architecture round 2, 2026-11-18. Refines D-completions without reversi
 id    = "D-records"
 title = "A record is made against its queue: newIo(e, q) attaches on first use, and the Win32 Completions owns the record table"
 state = "accepted"
-body  = "Architecture round 2, 2026-11-18. Replaces D-completions' separate attach method, whose 'before the first start' ordering nothing enforced. newIo(e, q) is called at copy start, after every probe, so D-port-lifetime's 'attach in the executor' holds: the first call on a handle associates it with q's port and sets the skip flags (idempotent for the same port, refused for another), and the Win32 arm registers the record's OVERLAPPED in q's table, which also keeps the record alive while the kernel holds it. reap demuxes, so the table belongs to the Win32 Completions, not to the portable executor. A record cannot exist without its queue, and a decorator still returns inner.newIo(q), RFC-0001's rule. A port is created only by the commands that copy; its creation failure is an open-class failure (exit 2, before any I/O), as an allocation failure is."
+body  = "Architecture round 2, 2026-11-18. Replaces D-completions' separate attach method, whose 'before the first start' ordering nothing enforced. newIo(e, q) is called at copy start, after every probe, so D-port-lifetime's 'attach in the executor' holds: the first call on a handle associates it with q's port and sets the skip flags (idempotent for the same port, refused for another), and the Win32 arm registers the record's OVERLAPPED in q's table, which also keeps the record alive while the kernel holds it. reap demuxes, so the table belongs to the Win32 Completions, not to the portable executor. A record cannot exist without its queue, and a decorator still returns inner.newIo(q), RFC-0001's rule. A record is constructed with its queue in one expression: newRecord(q) (endpoint.nim) for Mem, Null and decorators, newWin32Io(q, mode) (win32io.nim) for an overlapped handle; there is no queue-less newIo(e) and no attach on Endpoint (code review round 1, 2026-11-24: text brought to the code). A port is created only by the commands that copy; its creation failure is an open-class failure (exit 2, before any I/O), as an allocation failure is."
 
 [[decision]]
 id    = "D-drain"
 title = "drain(q) ends a copy and close(q) ends the session; a normal ending drains through the pipeline, and the finally is only a backstop"
 state = "accepted"
-body  = "Architecture round 2, 2026-11-18. The port is session-scoped (D-port-lifetime), so the executor's finally cannot close it: a second copy and RFC-0004's verify pass reuse it. drain(q) reaps until q's outstanding count is 0 and never dequeues with nothing outstanding; close(q) runs once at the composition root, asserts nothing is outstanding, unregisters the waker and closes the port. On an error, a stop or the plan running out, the pipeline enters its draining state (cancel commands, no new issue) and the shell keeps feeding done until inFlight is 0, so every write completion reaches the pipeline and bytesOut, the confirmed tap and the traced errors stay exact. Only a Defect unwinding takes the backstop: the finally cancels every pending read record directly (it cannot ask the pipeline) and calls drain. An entry the table does not hold, seen while draining, is recorded and raised once outstanding reaches 0, so the safety rule survives the Defect."
+body  = "Architecture round 2, 2026-11-18. The port is session-scoped (D-port-lifetime), so the executor's finally cannot close it: a second copy and RFC-0004's verify pass reuse it. drain(q) reaps until q's outstanding count is 0 and never dequeues with nothing outstanding; close(q) runs once at the composition root: it clears the waker under the Region lock, asserts nothing is outstanding and closes the port (the queue was created bound to its stop, so there is no separate arm or disarm; code review round 1, 2026-11-24: text brought to the code). On an error, a stop or the plan running out, the pipeline enters its draining state (cancel commands, no new issue) and the shell keeps feeding done until inFlight is 0, so every write completion reaches the pipeline and bytesOut, the confirmed tap and the traced errors stay exact. Only a Defect unwinding takes the backstop: the finally cancels every pending read record directly (it cannot ask the pipeline) and calls drain. An entry the table does not hold, seen while draining, is recorded and raised once outstanding reaches 0, so the safety rule survives the Defect."
 
 [[decision]]
 id    = "D-wake"
 title = "reap returns on any wake; the stop is read from the StopSignal at the top of each turn; stop.nim registers an opaque waker"
 state = "accepted"
-body  = "Architecture round 2, 2026-11-18. Refines D-stop-wake's mechanism (still a posted packet, still under the Region lock). reap(q, into) takes no StopSignal: a second stop channel can disagree with the first, as under shielded(stop, quiet), where RFC-0004's verify runs on the same port. reap settles every entry of a dequeued batch before it returns their count; a wake packet is never outstanding, makes reap return 0 when the batch held nothing else, and a stale one (posted after an earlier copy's last reap) is harmless. The shell's only stop path is 'if stop.stopped: pipeline.stop()' at the top of each turn. stop.nim stays core (RFC-0008): it holds an opaque Waker (a nimcall proc and an env pointer) that the Win32 Completions registers at creation and unregisters at close, and wakeAll runs inside locked from the handler on every round of its cancel loop (a failed PostQueuedCompletionStatus is retried 50 ms later) and from TestStop.trigger, so a test stop wakes a real port. The StopSignal also says whether the stop is a console close (D-close-event)."
+body  = "Architecture round 2, 2026-11-18. Refines D-stop-wake's mechanism (still a posted packet, still under the Region lock). reap(q, into) takes no StopSignal: a second stop channel can disagree with the first, as under shielded(stop, quiet), where RFC-0004's verify runs on the same port. reap settles every entry of a dequeued batch before it returns their count; a wake packet is never outstanding, makes reap return 0 when the batch held nothing else, and a stale one (posted after an earlier copy's last reap) is harmless. The shell's only stop path is 'if stop.stopped: pipeline.stop()' at the top of each turn. stop.nim stays core (RFC-0008): it holds an opaque Waker (a nimcall proc and an env pointer) that the Win32 Completions registers at creation (it is made bound to its stop) and clears at close, and wakeAll runs inside locked from the handler on every round of its cancel loop (a failed PostQueuedCompletionStatus is retried 50 ms later) and from TestStop.trigger, so a test stop wakes a real port. The StopSignal also says whether the stop is a console close (D-close-event)."
 
 [[decision]]
 id    = "D-depth-one"
@@ -112,9 +112,9 @@ body  = "Architecture round 2, 2026-11-18. Cancelling every pending read on any 
 
 [[decision]]
 id    = "D-tune"
-title = "tune runs before plan and fixes the transfer size and depths; shapeFor runs after it and fits the ring to the budget"
+title = "tune runs before plan and fixes the depths; fit runs after it and fits the ring to the budget"
 state = "accepted"
-body  = "Architecture round 2, 2026-11-18. The transfer size is part of CopyPlan, so a function of the finished plan cannot choose it. tune(asked, src, dst): Tuned is pure and runs on the opened endpoints' facts before plan(): when the user gave neither --transfer-size nor --queue-depth it takes the default (s20) or the per-bus table (s24), keyed on the slower side's bus, and an unknown bus takes the default. shapeFor(plan, depths, budget) is pure and runs after: per-side depth is min(tuned, the endpoint's maxDepth), then reduced until the ring fits the budget. maxDepth is a fact of the opened endpoint beside maxTransfer: 1 for a pipe, the buffered fallback, a compressed or EFS file on either side (KB156932), and a POSIX synchronous endpoint. A depth the user asked for and the budget or maxDepth reduced is named in a stderr notice and in the trace, never silently: the cost target is owed at the depth the user picks."
+body  = "Architecture round 2, 2026-11-18. The transfer size is part of CopyPlan, so a function of the finished plan cannot choose it. tune(ask, maxSrc, maxDst: Option[Depth]): Tuned is pure and runs on the opened endpoints' maxDepth before plan(): when --queue-depth is absent it takes the default (s20), later the per-bus table (s24), keyed on the slower side's bus, and an unknown bus takes the default; per-side depth is then min(tuned, the endpoint's maxDepth). fit(tuned, plan, budget) (shape.nim) is pure and runs after plan: it reduces the ring until it fits the budget. copyphase.nim's resolveShape runs tune, plan, fit in that order for both targets. maxDepth is a fact of the opened endpoint beside maxTransfer: 1 for a pipe, the buffered fallback, a compressed or EFS file on either side (KB156932), and a POSIX synchronous endpoint. A depth the user asked for and the budget or maxDepth reduced is named in a stderr notice and in the trace, never silently: the cost target is owed at the depth the user picks. Amended in code review round 1, 2026-11-24: text brought to the code (the names tune(ask, maxSrc, maxDst) and fit replace tune(asked, src, dst) and shapeFor, and the default depth applies whenever --queue-depth is absent)."
 
 [[decision]]
 id    = "D-close-event"
@@ -126,7 +126,7 @@ body  = "Architecture round 2, 2026-11-18. interrupt.nim gives a CTRL_CLOSE_EVEN
 id    = "D-io-states"
 title = "reap releases a record and finish settles it; pend is the only way to say stPending; a record carries an opaque tag and retires at copy end"
 state = "accepted"
-body  = "Architecture round 3, 2026-11-18. Removes a contradiction between D-settle (finish settles) and D-wake and the Demux text (reap settles). An Io moves idle -> pending -> completed -> settled. reap only marks a record completed (kernel-released: the kernel no longer touches its OVERLAPPED or buffer) and decrements its queue's outstanding count; finish, which holds the handle, role and spelling, is the only writer of the result (GetOverlappedResult with bWait=FALSE, so today's mapping) and the only place a decorator overrides. A Defect backstop can therefore promise 'every record completed', never 'finished'. Outstanding is base-class state: proc pend(io): Started is the one way any layer returns stPending, and it increments io's queue's count, so FaultEndpoint's .hang. (which pends without touching its inner endpoint) is counted; drain is a plain proc over reap, not a per-arm method; the shell asserts outstanding == pipeline.inFlight each turn. Io keeps its queue from newIo and carries an opaque tag: int32 the shell sets, so endpoint.nim never names a pipeline type. retire(io) removes a record from its queue's table at copy end, so a second copy and RFC-0004's verify on the same queue start from an empty table. During s6-s13 a record made by the legacy newIo(e) keeps today's waiting finish; one made by newIo(e, q) never waits; s14 removes the legacy constructor."
+body  = "Architecture round 3, 2026-11-18. Removes a contradiction between D-settle (finish settles) and D-wake and the Demux text (reap settles). An Io moves idle -> pending -> completed -> settled. reap only marks a record completed (kernel-released: the kernel no longer touches its OVERLAPPED or buffer) and decrements its queue's outstanding count, in one generic proc over the queue implementation's collect, which returns the records it released: reap checks each belongs to the queue and was pended, releases its count, marks it completed, then calls the implementation's audit (Win32Completions' stray-packet check). No queue implementation sets the state or the count itself, and markCompleted is gone. finish, which holds the handle, role and spelling, is the only writer of the result (GetOverlappedResult with bWait=FALSE, so today's mapping) and the only place a decorator overrides. A Defect backstop can therefore promise 'every record completed', never 'finished'. Outstanding is base-class state: proc pend(io): Started is the one way any layer returns stPending (a pending Started is made by nothing else), and it increments io's queue's count, so FaultEndpoint's .hang. (which pends without touching its inner endpoint) is counted; drain is a plain proc over reap, not a per-arm method; the shell asserts outstanding == pipeline.inFlight each turn. Io keeps its queue from newIo and carries an opaque tag: int32 the shell sets, so endpoint.nim never names a pipeline type. retire(io) removes a record from its queue's table at copy end, so a second copy and RFC-0004's verify on the same queue start from an empty table. During s6-s13 a record made by the legacy newIo(e) keeps today's waiting finish; one made by newIo(e, q) never waits; s14 removed the legacy constructor. Amended in code review round 1, 2026-11-24 (text brought to the code): a record is made with its queue (newRecord(q), newWin32Io(q, mode)), and the open's probe is a foreign call (issueForeign and foreignResult on a ForeignCall), never an Io."
 
 [[decision]]
 id    = "D-inline-status"
@@ -144,7 +144,7 @@ body  = "Architecture round 3, 2026-11-18. Makes D-error-ending exact against en
 id    = "D-stop-kind"
 title = "StopSignal carries a kind (none, interrupt, close) set before the flag; a close escalates an interrupt in progress; a write the engine cancelled is a stop, not a failure"
 state = "accepted"
-body  = "Architecture round 3, 2026-11-18. Completes D-close-event's mechanism. StopKind = skNone, skInterrupt, skClose lives in a pure leaf (stopkind.nim), since stop.nim imports win32; kind(s) is one atomic load, stored before flag.store(true) so the shell never reads stopped-but-not-close for a close. The pipeline's halt(x, why) is idempotent and only escalates. A CTRL_CLOSE_EVENT that arrives while a Ctrl+C is being handled no longer falls through to immediate termination: it sets the kind, wakes and waits closeWaitMs, since that sequence is the motivating case. The cancel-requested bit covers writes the engine cancelled on a close: their ERROR_OPERATION_ABORTED ends the copy stopped (exit 4) with bytesOut the confirmed prefix and a notice that bytes beyond it are indeterminate. The final flush and the unlock still run, shielded: the handler's cancel loop does not reach them, and a close is bounded by the system's close timeout (amended by Corey, 2026-11-24, after the wiring audit found both paths shield them, devicewrite.nim:391 and cli.nim:260; cancelling a device flush part-way would trade that bound for an unflushed disk). How long CancelIoEx takes on an in-flight USB bulk write is measured on the stick (s10) and recorded."
+body  = "Architecture round 3, 2026-11-18. Completes D-close-event's mechanism. StopKind = skNone, skInterrupt, skClose lives in a pure leaf (stopkind.nim), since stop.nim imports win32; kind(s) is one atomic load, stored before flag.store(true) so the shell never reads stopped-but-not-close for a close. The pipeline's halt(x, why) is idempotent and only escalates. A CTRL_CLOSE_EVENT that arrives while a Ctrl+C is being handled no longer falls through to immediate termination: it sets the kind, wakes and waits closeWaitMs, since that sequence is the motivating case. The cancel-requested bit covers writes the engine cancelled on a close: their ERROR_OPERATION_ABORTED ends the copy stopped (exit 4) with bytesOut the confirmed prefix and a notice that bytes beyond it are indeterminate. The final flush still runs, and on a device target so does the unlock, and the handler's cancel loop does not reach them; a close is bounded by the system's close timeout (amended by Corey, 2026-11-24, after the wiring audit; cancelling a device flush part-way would trade that bound for an unflushed disk). Corrected in code review round 1, 2026-11-24: text brought to the code, the mechanism per path. Device target: devicewrite's cleanup runs the flush, the verify and the unlocks inside shielded, which holds the cancellable region closed. File or nul target: cli's copyToFile runs the flush after the copy, outside any cancellable region (only the pre-copy phase's blocking calls open one), so the handler's cancel never reaches it; there is no shield there. How long CancelIoEx takes on an in-flight USB bulk write is measured on the stick (s10) and recorded."
 
 [[decision]]
 id    = "D-waker"
@@ -217,7 +217,7 @@ id    = "s1"
 title = "Trace: every depth-era field declared now at today's values, a closing 'done' line with the loop's time and bytes, and exact-line asserts made field reads"
 state = "done"
 gate  = "tests/e2e/t_golden_trace.nim"
-body  = "First, because the protocol reads windd's shape and rate from the trace and today's xfer line is 'xfer size=N' only (trace.nim). The xfer line gains rdepth, wdepth, asked (the user's depth or none), slots, exec=step and prep=extend|rewrite|device|null; the open line gains bus=unknown. A closing line, whose first word is not 'xfer' (the host scripts count Get-TraceLine 'xfer '), carries bytesIn, bytesOut, the loop's nanoseconds and each side's completion mode (none until s12). cli and devicewrite time the copy call itself, so lock, dismount and the final flush stay outside. Later slices change values only. The exact-line asserts become field reads here, so s12, s19 and s20 do not redo them: t_copy_aligned, t_operands (unit and e2e), t_endpoints' event list, t_device_write_session's sequences, t_trace, trace_vectors' maskedKeys and t_golden_trace's pin of it; the 10 trace goldens are regenerated. Modules: trace.nim, cli.nim, devicewrite.nim."
+body  = "First, because the protocol reads windd's shape and rate from the trace and today's xfer line is 'xfer size=N' only (trace.nim). The xfer line gains rdepth, wdepth, asked (the user's depth or none), slots, exec=step and prep=extend|rewrite|device|null; the open line gains bus=unknown. A closing line, whose first word is not 'xfer' (the host scripts count Get-TraceLine 'xfer '), carries bytesIn, bytesOut, the loop's nanoseconds and each side's completion mode (none until s12). The closing line's ns is the copy loop's: cli and devicewrite time the copy call itself, so lock, dismount and the final flush stay outside it. Amended in code review round 1, 2026-11-24 (F11, decided by Corey 2026-11-24): the summary's elapsed time and rate cover the copy loop plus the final flush on both targets (Finished carries flushNs; elapsed is copy plus flush), and the trace's flush line gains ns=; the done line's ns stays the copy loop only, and compare.ps1 measures that. Later slices change values only. The exact-line asserts become field reads here, so s12, s19 and s20 do not redo them: t_copy_aligned, t_operands (unit and e2e), t_endpoints' event list, t_device_write_session's sequences, t_trace, trace_vectors' maskedKeys and t_golden_trace's pin of it; the 10 trace goldens are regenerated. Modules: trace.nim, cli.nim, devicewrite.nim."
 
 [[slice]]
 id    = "s2"
@@ -620,16 +620,21 @@ type
     outstanding: int                     # base state; only pend and reap move it
   IoState* = enum ioIdle, ioPending, ioCompleted, ioSettled
 method newIo*(e: Endpoint; q: Completions): Result[Io, WinddError] {.base.}
-  ## at copy start, after every probe; the first call on a handle attaches it
+  ## at copy start, after every probe; the first call on a handle attaches it;
+  ## a record is made with its queue (newRecord(q), newWin32Io(q, mode))
 method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base.}
   ## stDone: complete now; stPending only through pend(io)
 proc pend*(io: Io): Started              # the one way to say stPending
 method finish*(e: Endpoint; io: Io): IoResult {.base.}
   ## never waits; from ioCompleted or stDone; the one writer of the result
 method cancel*(e: Endpoint; io: Io) {.base.}
-method reap*(q: Completions; into: var openArray[Io]): int {.base.}
-  ## blocks until a record completes or a wake; marks the batch completed;
-  ## 0 means woken with nothing (check the stop)
+method collect*(q: Completions; into: var openArray[Io]): int {.base.}
+  ## the implementation's part: blocks until a record completes or a wake and
+  ## returns the records it released; 0 means woken with nothing
+method audit*(q: Completions) {.base.}          # the implementation's own check
+proc reap*(q: Completions; into: var openArray[Io]): int
+  ## collect, then for each record released: release its count, mark it
+  ## completed; then audit. 0 means woken with nothing (check the stop)
 method post*(q: Completions; io: Io) {.base.}   # a pended record, result set
 method retire*(q: Completions; io: Io) {.base.} # copy end: leaves the table
 method close*(q: Completions) {.base.}          # once, at the composition root
@@ -639,8 +644,8 @@ proc tagged*(io: Io; tag: int32): Io            # the shell's id, opaque here
 func tag*(io: Io): int32
 ```
 
-`Io.wake`, `setWake`, `poll`, the waiting `finish` and `newIo(e)` leave the
-interface (s14). `stDone` covers every completion the executor learns of at
+`Io.wake`, `setWake`, `poll`, the waiting `finish` and `newIo(e)` left the
+interface (s14); the open's probe is a `ForeignCall` (win32io.nim), not an `Io`. `stDone` covers every completion the executor learns of at
 issue: Mem and Null, an issue-time error, and a skip-on-success inline
 completion. A pending start may reach the kernel as late as the next `reap`,
 which lets a submission-ring backend (io_uring, IoRing) implement the same
@@ -669,12 +674,14 @@ type
     case kind*: CmdKind
     of cRead: srcOff*: Pos[rSrc]
     of cMergeRead, cWrite, cFilled, cConfirmed: dstOff*: Pos[rDst]
-    of cCompose: stage*: Span           # transfer(x, rec) gives the Transfer
+    of cCompose:
+      how*: Composition                 # the window's composition, by value
+                                        # (plan.nim; built by composition(t))
+      stage*: Span                      # the source read's bytes; empty when direct
     of cCancel: discard
 func initPipeline*(p: CopyPlan; s: Shape): Pipeline
 func records*(s: Shape): tuple[src, dst: int]
 func side*(x: Pipeline; r: Rec): Role
-func transfer*(x: Pipeline; r: Rec): lent Transfer
 func next*(x: var Pipeline; c: var Cmd): bool     # while pipe.next(c): ...
 func done*(x: var Pipeline; r: Rec; res: IoResult)
 func halt*(x: var Pipeline; why: range[skInterrupt .. skClose])  # escalates only
@@ -747,7 +754,7 @@ records what the kernel does in each case.
 **Demux.** The Win32 Completions owns the record table and the tombstones.
 `reap` dispatches on the completion key: kernel packets are looked up (a
 tombstone's is discarded; an OVERLAPPED the table never held is a Defect,
-raised after a drain reaches 0) and marked completed; a posted record is
+raised after a drain reaches 0) and returned by `collect`, which `reap` releases and marks completed; a posted record is
 already settled; a wake is counted nowhere. `finish` then settles a kernel
 record through `GetOverlappedResult(bWait=FALSE)`, so a status reaches the
 error vectors through the same mapping as today.
@@ -781,8 +788,10 @@ Endings:
   are dropped.
 - **A close:** reads and writes are cancelled; a write the engine cancelled
   ends the copy stopped, and a notice says bytes beyond `bytesOut` are
-  indeterminate. The flush and unlock still run, shielded, so the system's
-  close timeout bounds them (D-stop-kind).
+  indeterminate. The flush still runs and the handler's cancel does not reach
+  it, so the system's close timeout bounds it: on a device the flush and
+  unlock run shielded, on a file the flush is outside any cancellable region
+  (D-stop-kind).
 - **A Defect unwinding:** the `finally` cancels every pending read record and
   calls `drain`. Like today's blocking finish it waits on a stalled write;
   if a dequeue itself fails with records outstanding, its assert raises a
@@ -901,8 +910,11 @@ does not tick while every write is stalled, as today.
   - *fail* when windd's maximum over diskspd's minimum is below 0.95;
   - *inconclusive* otherwise, rerun up to 3 times, then a task for Corey. An
     inconclusive cell never counts toward done.
-- **windd's rate** is the copy loop's own time, from the closing line. Lock,
-  dismount and the final flush are outside it, as diskspd has none.
+- **windd's rate** (the compared rate) is the copy loop's own time, the `done`
+  line's `ns`. Lock, dismount and the final flush are outside it, as diskspd
+  has none. The summary windd prints for the user is a different figure: its
+  elapsed time is the copy loop plus the final flush (the `flush` line's `ns`),
+  so its rate reads lower than the compared one by the flush's share.
 - **Provenance:** compare.ps1 prints `windd --version` and refuses a
   `-dirty` exe, so every verdict names a sha.
 - **Gated cells:**
@@ -1106,7 +1118,7 @@ Bench session, 2026-11-23 (bench/results/session-20261123-123931), windd 0.0.0-7
 - disk:0 to null at the traced shape, the transfer clamped to 512 KiB: depth 1 PASS (0.971 and 1.019; 1,347.6 against 1,371.3), which is the rerun t-s12-disk0-null asked for; depth 2 inconclusive after 3 reruns (0.941 and 1.033; 2,663.6 against 2,717.2), up from 2026-11-21's FAIL (0.862 and 0.946), a task for Corey (t-s19-depth2); depth 8 PASS (0.996 and 1.014; 5,278.9 against 5,276.0).
 - s26 host half (tests/host/awake_e2e.ps1, same build, AC): PASS. During a 40 GiB disk:0-to-null copy, `powercfg /requests` listed windd.exe under SYSTEM and EXECUTION with the reason "windd: copying \\.\PhysicalDrive0"; after exit it was gone, and the trace read `awake ok`.
 
-Factorial, 2026-11-22/23 (bench/factorial.ps1; data and report in docs/perf/; windd 0.0.0-755-g5b1469c): disk:0 to null, 512 KiB x 8, power (AC, battery) x Defender real-time (on, off, ABBA) x affinity (CPU 0, floating) x tool, 8 runs per cell, randomized order. In all 8 power x Defender x affinity cells the windd-minus-diskspd 95% bootstrap CI includes 0 (AC within 10 MB/s). Battery lowered both tools by 100-450 MB/s, more when floating. The first battery block entered Modern Standby mid-run (one copy stalled ~30 min), so the battery block was rerun with the system and display held awake; the figures above are from the rerun. compare.ps1's diskspd pins to CPU 0 by default while windd floats; on AC that favors neither (floating is 50-130 MB/s faster for both), on battery it favored diskspd. That stall is what s26 answers.
+Factorial, 2026-11-22/23 (bench/factorial.ps1; data and report in docs/perf/; windd 0.0.0-755-g5b1469c): disk:0 to null, 512 KiB x 8, power (AC, battery) x Defender real-time (on, off, ABBA) x affinity (CPU 0, floating) x tool, 8 runs planned per cell, randomized order. The analysis was redone on 2026-11-24 (code review round 1) and the report regenerated. Intervals are 95% percentile block-bootstrap intervals (4000 resamples) over sub-blocks, the unit the design randomises, with 2 sub-blocks per Defender state: each interval is 2 blocks against 2 and coarse, close to the range of the block-mean combinations, not a precise statement. 32 intervals are reported and the 95% intervals are unadjusted, so about 1.6 would exclude 0 by chance alone; the report's Bonferroni column equals the 95% interval here. 20 of the 64 Defender-off runs are excluded because the Defender state read back (DefenderSeen) was on, leaving 5 or 6 runs in each off cell. Windd minus diskspd, in MB/s: 3 of the 8 cells' intervals exclude 0. CPU 0, Defender on, AC: -8 ([-13, -2]). Floating, Defender off, AC: -7 ([-9, -1]). CPU 0, Defender on, battery: +79 ([16, 143]). CPU 0, Defender off, AC: -22 ([-70, 3]), including 0. The other 4 cells (floating, Defender on, on AC and on battery; CPU 0, Defender off, on battery; floating, Defender off, on battery) include 0, with differences of -6, +20, +16 and -3. On AC every difference is between -22 and -6 on rates of about 5,120 to 5,250. At this block count the factorial cannot show there is no shortfall: the battery intervals span tens to a hundred MB/s, and the AC ones are as narrow as they are because two blocks agree. Battery lowered both tools, by 110 to 449 MB/s across the 8 tool, affinity and Defender cells (every interval excludes 0), more when floating (windd 279 to 423; diskspd 283 to 449) than pinned (windd 110 to 205; diskspd 148 to 292). On AC, floating was faster than CPU 0 for both tools: windd +54 (Defender on) and +126 (off), diskspd +53 and +111, every interval excluding 0. On battery floating minus CPU 0 is negative in all four cells (windd -163 and -43, diskspd -104 and -24), with two intervals including 0. The first battery block entered Modern Standby mid-run (one copy stalled ~30 min), so the battery block was rerun with the system and display held awake; the battery figures are from the rerun. compare.ps1's diskspd pins to CPU 0 by default while windd floats. The factorial pairs the tools at the same affinity, so it does not measure that pairing; it does show floating faster than CPU 0 for both tools on AC by 53 to 126 MB/s, so a floating windd against a CPU 0 diskspd is not a neutral pairing there, and on battery the sign is the other way. The data does not say why affinity moves the figure. That stall is what s26 answers.
 
 Bench session, 2026-11-23 (bench/results/session-20261123-165425), windd 0.0.0-763-gffcaf50, AC, `session.ps1 -Only s20,disk0 -Quiesce`: Windows Search stopped and Defender real-time off (preference and policy) for the whole session; every cell's quiesce record reads WSearch Stopped, Defender real-time False, AC True. All seven cells PASS:
 

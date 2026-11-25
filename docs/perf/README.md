@@ -93,45 +93,61 @@ summary (2026-11-22 15:12) is not listed.
 ## Findings
 
 From the factorial bench (run 1's AC rows with the battery rerun; disk:0 to
-null, 512 KiB x depth 8, 8 runs per cell; intervals are 95% percentile
-bootstrap intervals of a mean difference at n = 8 against 8, from
-`bench/Factorial.psm1`; full tables in
-[the report](data/2026-11-23-factorial-report.md)):
+null, 512 KiB x depth 8, 8 runs planned per cell; full tables in
+[the report](data/2026-11-23-factorial-report.md), regenerated 2026-11-24).
+Method, from `bench/Factorial.psm1`: the intervals are 95% percentile
+block-bootstrap intervals of a mean difference (4000 resamples), resampling
+whole sub-blocks (power x Defender state x sub-block), the unit the design
+randomises. There are 2 sub-blocks per Defender state, so each interval is 2
+blocks against 2 and coarse: close to the range of the block-mean
+combinations. 32 intervals are reported and the 95% ones are unadjusted, so
+about 1.6 would exclude 0 by chance alone (the report's Bonferroni column
+equals the 95% interval here). Rows where the Defender state read back
+(DefenderSeen) disagreed with the one set are left out: 20 of the 64
+Defender-off runs read back on, so the off cells have 5 or 6 runs.
 
-- In all 8 power x Defender x affinity cells the windd-minus-diskspd interval
-  includes 0. On AC the differences are within 10 MB/s of 0; on battery they are
-  wider (for example floating with Defender off, -111 MB/s, interval -299 to 36).
-  The factorial found no windd shortfall in these cells at this n. It cannot
-  show there is none: the battery intervals span a few hundred MB/s.
-- Battery power lowers both tools: the battery-minus-AC means run from about
-  -100 to -450 MB/s, with the larger drops when floating (windd floating -416
-  to -423; diskspd floating -310 to -449) than when pinned (windd -111 to -205;
-  diskspd -103 to -292). Every one of these intervals excludes 0.
-- On AC, floating is faster than pinning to CPU 0 for both tools, by about 50 to
-  130 MB/s (intervals exclude 0). On battery the sign flips and the intervals
-  are wide: floating minus CPU 0 ranges from -190 to -78 MB/s, and half of
-  those intervals include 0.
-- Defender real-time on against off is small on battery: the intervals all
-  include 0 at n = 8. On AC the two pinned-to-CPU-0 cells read 60 MB/s (windd)
-  and 77 MB/s (diskspd) higher with Defender on, intervals excluding 0, which is
-  the wrong sign for a Defender cost and is not interpreted here; the floating
-  AC cells show no difference. This design cannot separate those from drift
-  between sub-blocks.
-- Position in the round. Averaged over all cells the four positions are 5,087,
-  5,019, 5,059 and 5,068 MB/s in the combined data, with no consistent trend. In
-  run 1's AC block the four positions are within 12 MB/s of each other. Run 1's
-  battery block shows position 1 lowest (3,930, then 4,449, 4,777, 4,622), but
-  that is the block the standby stall confounds, and the rerun shows no such
-  pattern (4,973, 4,836, 4,921, 4,926). No warm-up effect is established.
+- Windd minus diskspd: 3 of the 8 power x Defender x affinity cells have an
+  interval that excludes 0. CPU 0, Defender on, AC: -8 MB/s ([-13, -2]).
+  Floating, Defender off, AC: -7 ([-9, -1]). CPU 0, Defender on, battery: +79
+  ([16, 143]). CPU 0, Defender off, AC is -22 ([-70, 3]) and includes 0, as do
+  the other four cells (differences -6, +20, +16, -3). On AC every difference
+  is -22 to -6 MB/s on rates of about 5,120 to 5,250. The factorial cannot
+  show there is no shortfall: with two blocks against two the intervals are
+  coarse, and the battery ones span tens to a hundred MB/s.
+- Battery power lowers both tools: the battery-minus-AC differences run from
+  -110 to -449 MB/s, with the larger drops when floating (windd -279 to -423;
+  diskspd -283 to -449) than when pinned (windd -110 to -205; diskspd -148 to
+  -292). Every one of these intervals excludes 0.
+- On AC, floating is faster than pinning to CPU 0 for both tools: windd +54
+  (Defender on) and +126 (off), diskspd +53 and +111 MB/s, every interval
+  excluding 0. On battery floating minus CPU 0 is negative in all four cells
+  (windd -163 and -43, diskspd -104 and -24), and two of those intervals
+  include 0.
+- Defender real-time on against off, on battery: windd -24 (CPU 0) and -144
+  (floating), both intervals including 0; diskspd -87 (CPU 0) and -166
+  (floating), both excluding 0, Defender on lower. On AC the two pinned cells
+  read 71 MB/s (windd) and 57 MB/s (diskspd) higher with Defender on, intervals
+  excluding 0, which is the wrong sign for a Defender cost and is not
+  interpreted here; the floating AC cells show no difference (-0 and -1). The
+  on cells have 8 runs and the off cells 5 or 6 after the exclusion, and this
+  design cannot separate these from drift between sub-blocks.
+- Position in the round. Averaged over all 108 kept runs the four positions are
+  5,093, 5,040, 5,055 and 5,080 MB/s, with no consistent trend. In
+  run 1's AC block the four positions were within 12 MB/s of each
+  other, and run 1's battery block showed position 1 lowest (3,930, then 4,449,
+  4,777, 4,622), but that is the block the standby stall confounds, and the
+  rerun showed no such pattern (4,973, 4,836, 4,921, 4,926). No warm-up effect
+  is established.
 - compare.ps1's diskspd pins to CPU 0 by default and windd floats. The
-  factorial shows the pinning alone moves a tool's figure by tens to a couple of
-  hundred MB/s, in either direction depending on power. So a cell that pairs
-  floating windd with pinned diskspd carries that difference in its ratio, and
-  on battery it favors the pinned side. What the factorial did not do is
+  factorial pairs the tools at the same affinity, so it does not measure that
+  pairing. It shows floating faster than CPU 0 for both tools on AC (by 53 to
+  126 MB/s), so a floating windd against a pinned diskspd is not a neutral
+  pairing on AC, and on battery the sign is the other way. The data does not
+  say why affinity moves a tool's figure. What the factorial did not do is
   reproduce the 2026-11-22 battery session's shortfalls, which were larger:
-  windd's median was 3,653 MB/s against diskspd's 5,181, below every run in the
-  factorial's battery block (the slowest of its 64 runs was 3,960 MB/s). That
-  session had Search and Defender on and varied nothing, so its cause is not
+  windd's median was 3,653 MB/s against diskspd's 5,181, below every run kept
+  in the factorial's battery block (the slowest was 3,960 MB/s). That session
+  had Search and Defender on and varied nothing, so its cause is not
   established here.
 - The quiesced AC session (2026-11-23 18:58) passed every cell, including the
   two (file to stick; disk:0 depth 2) that had been inconclusive on the same
@@ -183,6 +199,6 @@ bootstrap intervals of a mean difference at n = 8 against 8, from
 - The 2026-11-22 battery session's shortfall (windd 3,653 against diskspd 5,181
   MB/s) is not reproduced or explained; a battery session with the host kept
   awake and quiet would test it.
-- The factorial's Defender-on-faster result on AC pinned to CPU 0 is an
-  unexplained reading at n = 8; a rerun with more rounds would show whether it
-  stays.
+- The factorial's Defender-on-faster result on AC pinned to CPU 0 (windd +71,
+  diskspd +57 MB/s) is an unexplained reading from 2 blocks against 2; a rerun
+  with more rounds would show whether it stays.

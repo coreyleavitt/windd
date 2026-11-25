@@ -153,3 +153,5 @@ Trend: round 1, 19 Medium; round 2, 10 Medium (1 fix-induced defect, the purity 
 Round 3 fix plan: N1 plan and records (R3-1, R3-2, R3-7); N2 copyphase and device session (R3-3, R3-4), serialized on the container; P bench, host-only, in parallel (R3-5, R3-6, R3-8).
 
 - Round 3 fixes landed 3432888..d4710ec; dev.ps1 rules 289/289 at both Nim fix commits. R3-9, R3-10, R3-11 stay open as Lows.
+- Main 08648d5 is CERTIFIED (22.5 min, WINDD_TEST_TIMEOUT_SEC=900).
+- Round 4 (checkpoint): delta 3432888..08648d5, judged against the surface. Reviewers: correctness, tests and bench, security, design, liveness.

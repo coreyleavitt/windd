@@ -138,8 +138,9 @@ Defender-off runs read back on, so the off cells have 5 or 6 runs.
   4,777, 4,622), but that is the block the standby stall confounds, and the
   rerun showed no such pattern (4,973, 4,836, 4,921, 4,926). No warm-up effect
   is established.
-- compare.ps1's diskspd pins to CPU 0 by default and windd floats. The
-  factorial pairs the tools at the same affinity, so it does not measure that
+- compare.ps1 ran diskspd at its default affinity, CPU 0, while windd
+  floats, until code review round 1 (2026-11-24, F19) added -n so both float.
+  The factorial pairs the tools at the same affinity, so it does not measure that
   pairing. It shows floating faster than CPU 0 for both tools on AC (by 53 to
   126 MB/s), so a floating windd against a pinned diskspd is not a neutral
   pairing on AC, and on battery the sign is the other way. The data does not
@@ -177,9 +178,9 @@ Defender-off runs read back on, so the off cells have 5 or 6 runs.
   reading on again. A short aborted session restored it at once. `session.ps1`
   now warns and names the Windows Security toggle and a reboot as the remedies.
   Check `Get-MpComputerStatus` after a quiesced session.
-- diskspd pins to CPU 0 by default (`compare.ps1`'s diskspd) while windd floats;
-  see Findings for the size of that on this host. The factorial bench runs both
-  tools both ways.
+- diskspd pins to CPU 0 by default; `compare.ps1` passes -n (since 2026-11-24)
+  so it floats like windd. See Findings for the size of that on this host. The
+  factorial bench runs both tools both ways.
 - Writes to the system disk are not usable as references: diskspd itself moved
   from 1,048 to 4,936 MB/s between neighbouring cells in the RFC's spike, which
   is why write and SATA cells wait for a fast non-system drive.

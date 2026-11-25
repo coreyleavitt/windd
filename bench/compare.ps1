@@ -201,7 +201,7 @@ $quiesceWarnings | ForEach-Object { Write-Warning "host not quiet: $_" }
 
 function Invoke-DiskSpd([int64] $bs, [int] $qd, [double] $secs, [int64] $extent = 0, [string] $Target = "#$disk", [switch] $Write) {
   if ($Write -and $Target -like '#*') { $null = Assert-ConfirmedDisk -Write }
-  $argv = @("-b$bs", "-o$qd", '-t1', '-s', '-Su', $(if ($Write) { '-w100' } else { '-w0' }), "-d$([int][math]::Ceiling($secs))", '-W0', '-C0', '-Rxml')
+  $argv = @("-b$bs", "-o$qd", '-t1', '-n', '-s', '-Su', $(if ($Write) { '-w100' } else { '-w0' }), "-d$([int][math]::Ceiling($secs))", '-W0', '-C0', '-Rxml')
   if ($extent -gt 0) { $argv += "-f$extent" }
   if ($Write -and $Target -notlike '#*') {
     # a file target is made fresh (as windd's is) at the extent, or 1 GiB for the calibration
@@ -507,9 +507,9 @@ if ($Figure) {
 } else {
   $outcome = if ($action -eq 'task') { 'TASK for Corey: inconclusive after 3 reruns' } else { $final.Verdict.ToUpper() }
   $refLine = if ($copy) {
-    "- reference: per repeat the slower of diskspd -b$refSize -o$readDepth reading the source and -o$writeDepth writing the target (-s -Su -t1), over the first $extent bytes"
+    "- reference: per repeat the slower of diskspd -b$refSize -o$readDepth reading the source and -o$writeDepth writing the target (-s -Su -t1 -n), over the first $extent bytes"
   } else {
-    "- reference: diskspd -b$refSize -o$refDepth -s -Su -t1 -w0 over the first $extent bytes"
+    "- reference: diskspd -b$refSize -o$refDepth -s -Su -t1 -n -w0 over the first $extent bytes"
   }
   $ruleLine = if ($Default -and $copy) {
     "- reference rule: the cached grid (disk $disk, $($g.date)) is flat, so every cell is the best within noise and the reference is the copy reference at windd's traced default shape, not a nominated cell"

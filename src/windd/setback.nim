@@ -24,7 +24,10 @@ type
       ## A handle of this open had created the file before it ended, in either
       ## of the two opens (an unbuffered one that created it and was then
       ## refused, whose buffered reopen then failed, still created it). False
-      ## for a probe, a source open and a device open.
+      ## for a probe and a source open. The resolve step's refusal
+      ## (`resolveShape`) carries the target's own `facts.created`, on either
+      ## target, so this is the one reading of it; a device open creates
+      ## nothing, so it is false there.
     case kind*: SetbackKind
     of sbStopped: discard
     of sbFailed: err*: WinddError

@@ -57,7 +57,7 @@ proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc
   removeFile(traceFile)
   putEnv("WINDD_TRACE", traceFile)
   var ports = realPorts()
-  ports.copy.alloc = alloc
+  if alloc != nil: ports.copy.alloc = alloc
   if fake:
     fakeNs = 0
     ports.copy.now = fakeNow

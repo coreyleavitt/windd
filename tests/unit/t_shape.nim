@@ -170,19 +170,19 @@ suite "the notices":
   test "an endpoint cut names the side and both depths":
     let r = Reduction(kind: rkEndpoint, side: sdRead, before: shapeOf(4, 4), after: shapeOf(1, 4))
     check notice(r) == "windd: queue depth reduced from 4 to 1 on the source: " &
-                       "it cannot run more than 1 in flight\n"
+                       "it cannot run more than 1 in flight"
     let w = Reduction(kind: rkEndpoint, side: sdWrite, before: shapeOf(4, 4), after: shapeOf(4, 2))
     check notice(w) == "windd: queue depth reduced from 4 to 2 on the target: " &
-                       "it cannot run more than 2 in flight\n"
+                       "it cannot run more than 2 in flight"
 
   test "a budget cut names both depths, or the ring":
     check notice(Reduction(kind: rkBudgetDepth, before: shapeOf(8, 8), after: shapeOf(7, 8))) ==
       "windd: queue depth reduced from 8 reads and 8 writes to 7 reads and 8 writes " &
-      "to fit the 256 MiB buffer budget\n"
+      "to fit the 256 MiB buffer budget"
     check notice(Reduction(kind: rkBudgetSlots, before: depthOne,
                            after: Shape(readDepth: d(1), writeDepth: d(1), slots: 2))) ==
-      "windd: buffer ring reduced from 3 windows to 2 to fit the 256 MiB buffer budget\n"
+      "windd: buffer ring reduced from 3 windows to 2 to fit the 256 MiB buffer budget"
     check notice(Reduction(kind: rkBudgetSlots, before: Shape(readDepth: d(1), writeDepth: d(1), slots: 2),
                            after: Shape(readDepth: d(1), writeDepth: d(1), slots: 1))) ==
       "windd: buffer ring reduced from 2 windows to 1 to fit the 256 MiB buffer budget " &
-      "(one window at a time)\n"
+      "(one window at a time)"

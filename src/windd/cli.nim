@@ -229,7 +229,6 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
   let ops = spelled(a.src, a.dst)
   let src = srcEnd.endpoint
   let dst = dstEnd.endpoint
-  let created = dst.facts.created
   let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
 
   # Resolve: the planner makes every refusal (identity, capability, geometry,
@@ -240,8 +239,8 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
   if shaped.isErr:
     let f = shaped.error
     return report(f, rDst, ops,
-                  if f.kind == sbRefused and created: emptyTargetNote(ops[rDst]) else: "")
-  announce(env, shaped.get, a.status == some(stNone))
+                  if f.kind == sbRefused and f.created: emptyTargetNote(ops[rDst]) else: "")
+  announce(env, shaped.get)
   let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
                        a.status == some(stNone))
   if sw.isSome: emit(sErr, sw.get & "\n")
@@ -250,8 +249,7 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
   var r = startRunning(env.ports.now)
   let meter = addr r
   env.enter phDuringCopy
-  let timed = timedCopy(env, shaped.get, srcEnd, dstEnd, "windd: copying to " & a.dst,
-                        observer(meter, a),
+  let timed = timedCopy(env, shaped.get, observer(meter, a),
                         proc (at: MonoTime) {.closure, raises: [], gcsafe.} = meter.started = at)
   let outcome = timed.outcome
   traceDrained(tr, outcome)
@@ -361,7 +359,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   # flush (`elapsedNs`), not the open, the locks or the release.
   let job = WriteJob(spelling: a.dst, writeThrough: pol.writeThrough, plan: req,
                      queueDepth: a.queueDepth,
-                     status: a.status, src: srcEnd, obs: observer(meter, a),
+                     src: srcEnd, obs: observer(meter, a),
                      began: proc (at: MonoTime) {.closure, raises: [], gcsafe.} = meter.started = at)
   let fin = writeSession(confirmed.get, job, env, dev)
   emit(sErr, r.prog.finish())
@@ -404,11 +402,13 @@ proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: RunPorts):
     return exitCode(failureClass(made.error))
   let q = made.get
   defer: q.close()                # clears the waker, then closes the port
-  # The allocator is a seam on every path: a caller's own is used as given; the
-  # product's depends on the target (the seam build's fault allocator).
+  # The allocator is a seam on every path: the ports' own (the product's by
+  # default, or a caller's), under the seam build's fault allocator, which
+  # replaces it only when the target's spelling asks.
   var copyPorts = ports.copy
-  if copyPorts.alloc == nil: copyPorts.alloc = allocatorFor(a.dst)
-  let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: budget, ports: copyPorts)
+  copyPorts.alloc = allocatorFor(a.dst, copyPorts.alloc)
+  let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: budget, ports: copyPorts,
+                    silent: a.status == some(stNone))
   let adm = admitOperands(a, ss.get, ds.get, tr, stop)
   if adm.isErr: return int(adm.error)
   let src = openSourceStep(a, adm.get, ss.get, pol, tr, stop)

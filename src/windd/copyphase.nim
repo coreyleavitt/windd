@@ -14,18 +14,26 @@
 
 include "warnings.inc"
 
-import std/[monotimes, options, strutils, times]
+import std/[monotimes, options, times]
 import vendor/results
 from pipeline import arenaBytes
-import wincodes, alignedbuf, endpoint, engine, errors, output, plan, setback, shape, stop, trace,
-       tracewriter, win32error, win32own
+import wincodes, alignedbuf, endpoint, engine, errors, inventory, output, plan, setback, shape, stop, trace,
+       tracewriter, win32error, win32own, writecheck
 
 {.push raises: [].}
 
 type
-  Notice* = proc (line: string) {.nimcall, raises: [].}
-    ## Where a one-line stderr notice goes (the cut notices, the device's
-    ## locked-and-dismounted line).
+  NoteKind* = enum nkCut, nkLocked
+
+  Note* = object
+    ## A stderr notice as data: a cut of the shape asked for, or the volumes a
+    ## device copy locked and dismounted. The sink renders it (`line`).
+    case kind*: NoteKind
+    of nkCut: cut*: Reduction
+    of nkLocked: volumes*: VolumeSet
+
+  Notice* = proc (n: Note) {.nimcall, raises: [].}
+    ## Where a stderr notice goes: the sink renders the `Note` (`line`).
 
   Clock* = proc (): MonoTime {.nimcall, raises: [], gcsafe.}
     ## The monotonic clock the copy's timing reads (a test substitutes its own).
@@ -38,19 +46,26 @@ type
     ## reading the copy's clock starts from, so the caller's progress meter
     ## counts the copy's time and not the session's.
 
-proc sayErr*(line: string) = say(sErr, line)
+func line*(n: Note): string =
+  ## The notice's words, one line, no line end (the sink ends it).
+  case n.kind
+  of nkCut: notice(n.cut)
+  of nkLocked: lockedLine(n.volumes)
+
+proc sayErr*(n: Note) = say(sErr, line(n))
 
 type
   CopyPorts* = object
     ## The seams every copy takes, to a file or to a device: the monotonic
     ## clock, the power request held across the copy, the stderr notice and the
-    ## engine's buffer allocator. `alloc` nil is the product's choice, which
-    ## depends on the target (`seam.allocatorFor`) and is made by the one that
-    ## knows it (cli's runCopy); a supplied one is used as given, on every path.
+    ## engine's buffer allocator. Every field defaults to the product's, so a
+    ## `CopyEnv` built from `CopyPorts()` always has a working allocator; the
+    ## seam build's fault allocator (`seam.allocatorFor`) is applied over it by
+    ## cli's runCopy.
     now*: Clock = getMonoTime
     hold*: HoldAwake = holdAwake
     notice*: Notice = sayErr
-    alloc*: BufAlloc
+    alloc*: BufAlloc = newAlignedBuf
 
   CopyEnv* = object
     ## What every copy of a run runs in, whatever its target: the stop, the
@@ -64,14 +79,28 @@ type
     phase*: ptr Phase
     budget*: int64
     ports*: CopyPorts
+    silent*: bool      ## status=none: the cut and lock notices are not printed
 
-  Shaped* = object
-    ## A copy resolved: the plan, the shape the budget allows, the cuts that
-    ## took it from the one asked for, and the `xfer` line that says so.
-    plan*: CopyPlan
-    shape*: Shape
-    cuts*: seq[Reduction]
-    xfer*: TraceEvent
+  ShapedBody = object
+    src: Ended[rSrc]
+    dst: Ended[rDst]
+    plan: CopyPlan
+    shape: Shape
+    cuts: seq[Reduction]
+    xfer: TraceEvent
+
+  Shaped0 = distinct ShapedBody
+    ## The body behind a distinct type, for the reason guard's `Cleared` is one:
+    ## an `Ended` field makes the body `requiresInit`, and a `requiresInit` object
+    ## mixing it with plain fields cannot sit in a `Result`'s err branch (Nim
+    ## 2.2.10); one distinct field can.
+
+  Shaped* {.requiresInit.} = object
+    ## A copy resolved: the two endpoints it was resolved against, the plan, the
+    ## shape the budget allows, the cuts that took it from the one asked for,
+    ## and the `xfer` line that says so. Resolve-then-copy is this one value;
+    ## `resolveShape` is the one place that makes it.
+    body: Shaped0
 
   Timed* = object
     ## The engine's outcome, and the copy call's own nanoseconds.
@@ -81,6 +110,10 @@ type
 proc enter*(env: CopyEnv; p: Phase) =
   ## Advance the caller's `Phase`.
   env.phase[] = p
+
+proc notify*(env: CopyEnv; n: Note) =
+  ## A notice to the sink, unless status=none: the one place that silences.
+  if not env.silent: env.ports.notice(n)
 
 proc resolveShape*(env: CopyEnv; req: PlanRequest; queueDepth: Option[Depth];
                    srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]): Result[Shaped, Setback] =
@@ -103,36 +136,45 @@ proc resolveShape*(env: CopyEnv; req: PlanRequest; queueDepth: Option[Depth];
                                                          fitRemedy)))
   let finalLen = int64(finalEof(p, p.len))
   let shape = fitted.shape
-  ok(Shaped(plan: p, shape: shape, cuts: fitted.cuts,
-            xfer: pipelineXfer(p.transfer, int(shape.readDepth), int(shape.writeDepth),
-                               int(shape.slots),
-                               prepFor(dst.facts.kind, p.eof, dst.facts.created, finalLen,
-                                       int64(p.oldLen)),
-                               asked = queueDepth)))
+  ok(Shaped(body: Shaped0(ShapedBody(
+    src: srcEnd, dst: dstEnd, plan: p, shape: shape, cuts: fitted.cuts,
+    xfer: pipelineXfer(p.transfer, int(shape.readDepth), int(shape.writeDepth),
+                       int(shape.slots),
+                       prepFor(dst.facts.kind, p.eof, dst.facts.created, finalLen,
+                               int64(p.oldLen)),
+                       asked = queueDepth)))))
 
-proc announce*(env: CopyEnv; s: Shaped; silent: bool) =
+func src*(s: Shaped): lent Ended[rSrc] = ShapedBody(s.body).src
+func dst*(s: Shaped): lent Ended[rDst] = ShapedBody(s.body).dst
+func plan*(s: Shaped): lent CopyPlan = ShapedBody(s.body).plan
+func shape*(s: Shaped): Shape = ShapedBody(s.body).shape
+func cuts*(s: Shaped): lent seq[Reduction] = ShapedBody(s.body).cuts
+func xfer*(s: Shaped): lent TraceEvent = ShapedBody(s.body).xfer
+
+proc announce*(env: CopyEnv; s: Shaped) =
   ## The `xfer` line, then each cut as a notice (not under status=none).
   env.tr.emit s.xfer
-  if not silent:
-    for cut in s.cuts: env.ports.notice(notice(cut).strip(leading = false))
+  for cut in s.cuts: env.notify Note(kind: nkCut, cut: cut)
 
-proc timedCopy*(env: CopyEnv; s: Shaped; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
-                reason: string; obs: Observer; began: CopyBegan = nil): Timed =
+proc timedCopy*(env: CopyEnv; s: Shaped; obs: Observer; began: CopyBegan = nil): Timed =
   ## RFC-0003 s26: the copy under a power request held across it alone (its
-  ## owner clears and closes it on every way out). The request is traced
-  ## (`awake`), `began` is told the clock's first reading, the engine copies,
-  ## and the `done` line says what the loop moved and how long it took.
-  let awake = env.ports.hold(reason)
-  env.tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
-                         awakeCode: awake.code)
-  let at = env.ports.now()
-  if began != nil: began(at)
-  result.outcome = copy(s.plan, srcEnd, dstEnd, s.shape, env.q, onConfirmed(obs), env.stop,
-                        env.ports.alloc)
-  result.copyNs = (env.ports.now() - at).inNanoseconds
+  ## owner clears and closes it on every way out; the hold is scoped to the
+  ## copy, so it is released before the `done` line is traced). The request is
+  ## traced (`awake`), `began` is told the clock's first reading, the engine
+  ## copies, and the `done` line says what the loop moved and how long it took.
+  ## The request's reason names the target as the user spelled it.
+  block held:
+    let awake = env.ports.hold("windd: copying to " & s.dst.endpoint.spelling)
+    env.tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
+                           awakeCode: awake.code)
+    let at = env.ports.now()
+    if began != nil: began(at)
+    result.outcome = copy(s.plan, s.src, s.dst, s.shape, env.q, onConfirmed(obs), env.stop,
+                          env.ports.alloc)
+    result.copyNs = (env.ports.now() - at).inNanoseconds
   env.tr.emit TraceEvent(kind: teDone, doneIn: result.outcome.bytesIn,
                          doneOut: result.outcome.bytesOut, doneNs: result.copyNs,
-                         srcMode: srcEnd.endpoint.mode, dstMode: dstEnd.endpoint.mode)
+                         srcMode: s.src.endpoint.mode, dstMode: s.dst.endpoint.mode)
 
 proc sinceNs*(env: CopyEnv; t0: MonoTime): int64 =
   ## Nanoseconds since `t0` on the copy's clock: the flush's own time.

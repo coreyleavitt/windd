@@ -128,25 +128,20 @@ func fit*[P](s: Shape; p: P; budget: int64 = memoryBudget): Fit =
   Fit(fits: bytes <= budget, need: (if bytes <= budget: 0'i64 else: bytes), shape: cur, cuts: cuts)
 
 func notice*(r: Reduction): string =
-  ## The stderr line of a reduction, newline included.
+  ## The stderr line of a reduction, without its line end.
   const budgetWords = "to fit the 256 MiB buffer budget"
   case r.kind
   of rkEndpoint:
     let side = if r.side == sdRead: "source" else: "target"
     "windd: queue depth reduced from " & $r.askedDepth & " to " & $r.gotDepth & " on the " & side &
-      ": it cannot run more than " & $r.gotDepth & " in flight\n"
+      ": it cannot run more than " & $r.gotDepth & " in flight"
   of rkBudgetDepth:
     "windd: queue depth reduced from " & $r.before.readDepth & " reads and " &
       $r.before.writeDepth & " writes to " & $r.after.readDepth & " reads and " &
-      $r.after.writeDepth & " writes " & budgetWords & "\n"
+      $r.after.writeDepth & " writes " & budgetWords
   of rkBudgetSlots:
     "windd: buffer ring reduced from " & $r.before.slots & " windows to " & $r.after.slots & " " &
-      budgetWords & (if r.after.slots == 1: " (one window at a time)" else: "") & "\n"
-
-func cutNotices*(cuts: openArray[Reduction]): string =
-  ## Every cut's line, in order.
-  result = ""
-  for c in cuts: result.add notice(c)
+      budgetWords & (if r.after.slots == 1: " (one window at a time)" else: "")
 
 func fit*[P](t: Tuned; p: P; budget: int64 = memoryBudget): Fit =
   ## `fit` of the tuned shape, with the endpoint cuts `tune` made kept ahead of

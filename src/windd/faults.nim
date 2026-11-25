@@ -258,12 +258,12 @@ proc faultHooks*(stop: StopSignal): OpenHooks =
       result = real.storage(spelling, h, storage)
       if result.isOk and fUnitZero in fs: storage.logicalBytesPerSector = 0)
 
-proc faultAlloc*(dst: string): BufAlloc =
-  ## The engine's buffer allocator, failing as VirtualAlloc does under a commit
-  ## limit when the target's spelling says so.
+proc faultAlloc*(dst: string; base: BufAlloc): BufAlloc =
+  ## The engine's buffer allocator (`base` unless a fault asks), failing as
+  ## VirtualAlloc does under a commit limit when the target's spelling says so.
   if fAllocFail in parseFaults(dst):
     return proc (size: int): AllocResult = AllocResult.err(systemCause(errNotEnoughMemory))
-  newAlignedBuf
+  base
 
 proc faultQueue*(dst: string; stop: StopSignal): Result[Win32Completions, WinddError] =
   ## The session's completion port, failing as CreateIoCompletionPort does when

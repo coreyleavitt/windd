@@ -97,7 +97,7 @@ include "warnings.inc"
 import std/options
 import vendor/results
 import copyphase, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
-       inventory, openplan, operands, plan, refusal, setback, shape, spelling, stop, trace,
+       inventory, openplan, plan, refusal, setback, shape, spelling, stop, trace,
        tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock
 
 {.push raises: [].}
@@ -170,13 +170,11 @@ type
     ## What one run asks for, as data. `spelling` is what the user typed for the
     ## target (the errors and the `open` trace line); `writeThrough` is
     ## oflag=sync, which the plan carries and nothing forces; `plan` is the
-    ## request the plan is made from; `status` decides the stderr line;
-    ## `src` and `obs` are the copy's source and its observer.
+    ## request the plan is made from; `src` and `obs` are the copy's source and its observer.
     spelling*: string
     writeThrough*: bool
     plan*: PlanRequest
     queueDepth*: Option[Depth]   ## --queue-depth, for both sides; none: the default shape
-    status*: Option[Status]
     src*: Ended[rSrc]
     obs*: Observer
     afterFlush*: AfterFlush
@@ -257,7 +255,7 @@ type
     ## What the steps leave for the finally: how far they got, and what they hold.
     dst: Ended[rDst]
     spelling: string
-    shaped: Shaped      ## what step 3 resolved: the plan, and the depths and ring the copy runs at
+    plan: CopyPlan      ## what step 3 resolved, for the verify after the copy
     held: Held          ## nothing until the lock verdict was vHeld; `release` of nothing is nothing
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
@@ -310,8 +308,8 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   # (as the allocator's refusal does) ends the session before any lock or write.
   let shaped = resolveShape(env, job.plan, job.queueDepth, job.src, s.dst)
   if shaped.isErr: return err(shaped.error)
-  s.shaped = shaped.get
-  announce(env, s.shaped, job.status == some(stNone))
+  s.plan = shaped.get.plan
+  announce(env, shaped.get)
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held. A set
@@ -347,9 +345,8 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
     return err(refused(Why(kind: wVolumesChanged)))
 
   # 6. The one line.
-  if job.status != some(stNone):
-    let line = lockedLine(c.clearance.volumes)
-    if line.len > 0: env.ports.notice(line)
+  if c.clearance.volumes.members.len > 0:
+    env.notify Note(kind: nkLocked, volumes: c.clearance.volumes)
 
   # 7. The copy. From here the finally flushes, verifies and updates, and a
   # Defect is a Defect during the copy. A stop seen here ends the session before
@@ -357,8 +354,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   if stop.stopped: return err(Setback(kind: sbStopped))
   env.enter phDuringCopy
   s.copied = true
-  let timed = timedCopy(env, s.shaped, job.src, s.dst, "windd: copying to " & job.spelling,
-                        job.obs, job.began)
+  let timed = timedCopy(env, shaped.get, job.obs, job.began)
   s.fin.outcome = timed.outcome
   s.fin.copyNs = timed.copyNs
   env.enter phAfterDeviceCopy
@@ -384,7 +380,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; afterFlush: AfterFlush; env: C
         tr.emit TraceEvent(kind: teFlush, flushRole: rDst, flushNs: s.fin.flushNs)
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
-        afterFlush(s.dst, s.shaped.plan, s.fin.outcome, env.q)
+        afterFlush(s.dst, s.plan, s.fin.outcome, env.q)
       if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)

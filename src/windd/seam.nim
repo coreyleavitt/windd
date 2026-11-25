@@ -14,10 +14,10 @@ when defined(winddNobufSeam):
 
   proc fileHooks*(stop: StopSignal): OpenHooks = faultHooks(stop)
   proc decorate*(ep: Endpoint): Endpoint = withFaults(ep)
-  proc allocatorFor*(dst: string): BufAlloc = faultAlloc(dst)
+  proc allocatorFor*(dst: string; base: BufAlloc): BufAlloc = faultAlloc(dst, base)
   proc newQueue*(dst: string; stop: StopSignal): Result[Win32Completions, WinddError] = faultQueue(dst, stop)
 else:
   proc fileHooks*(stop: StopSignal): OpenHooks = realHooks()
   proc decorate*(ep: Endpoint): Endpoint = ep
-  proc allocatorFor*(dst: string): BufAlloc = newAlignedBuf
+  proc allocatorFor*(dst: string; base: BufAlloc): BufAlloc = base
   proc newQueue*(dst: string; stop: StopSignal): Result[Win32Completions, WinddError] = newWin32Completions(stop)

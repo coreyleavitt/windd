@@ -206,8 +206,8 @@ proc lockWait(ms: int; stop: StopSignal): bool =
 
 const fakePort = LockPort(open: lockOpen, control: lockControl, wait: lockWait)
 
-proc fakeNotice(line: string) =
-  log.add "notice " & line
+proc fakeNotice(n: Note) =
+  log.add "notice " & line(n)
 
 proc fakeWalk(devices: openArray[string]; stop: StopSignal; skipPid: uint32): HoldersReport =
   log.add "walk " & devices.join(" ")
@@ -300,7 +300,7 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
                                  Taps(), ts.sig)
           second.add "bytes=" & $o2.bytesOut & " ended=" & $(o2.ending.kind == ekEnded)
         second.add "table=" & $queue.tableSize
-  let job = WriteJob(spelling: if sc.volumeTarget: "vol:E" else: "disk:3", plan: req, status: status,
+  let job = WriteJob(spelling: if sc.volumeTarget: "vol:E" else: "disk:3", plan: req,
                      queueDepth: sc.askDepth,
                      src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
   let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
@@ -312,7 +312,8 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
     copyPorts.now = fakeNow
     copyPorts.hold = fakeHold
   let env = CopyEnv(stop: ts.sig, tr: tr, q: queue, phase: addr lastPhase,
-                    budget: (if sc.budget == 0: memoryBudget else: sc.budget), ports: copyPorts)
+                    budget: (if sc.budget == 0: memoryBudget else: sc.budget), ports: copyPorts,
+                    silent: status == some(stNone))
   result.res = writeSession(confirmedTarget, job, env, fakePorts)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()

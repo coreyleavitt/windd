@@ -373,6 +373,17 @@ try {
   Write-QuiesceRecord -Path $wp -Record (Remove-RecordOwner $own)
   Check 'write record: an existing record is replaced' ((ConvertFrom-QuiesceRecordJson (Get-Content -Raw -LiteralPath $wp)).PSObject.Properties.Name -contains 'OwnerPid') False
   Check 'write record: no temp file is left after a replace' @(Get-ChildItem -LiteralPath $wdir).Count 1
+  # A failure at the swap itself (the record held open with no sharing) must
+  # leave the record byte-identical and no temp file behind. A plain
+  # Set-Content to the target, or a Replace whose backup is then deleted,
+  # would not hold this.
+  $held = [System.IO.File]::ReadAllBytes($wp)
+  $fs = [System.IO.File]::Open($wp, 'Open', 'Read', 'None')
+  try { $swap = Outcome { Write-QuiesceRecord -Path $wp -Record $own } }
+  finally { $fs.Dispose() }
+  Check 'write record: a failed swap throws' $swap threw
+  Check 'write record: a failed swap leaves the record byte-identical' (([System.IO.File]::ReadAllBytes($wp) -join ',') -eq ($held -join ',')) True
+  Check 'write record: no temp or backup file is left after a failed swap' @(Get-ChildItem -LiteralPath $wdir).Count 1
   $np = Join-Path $wdir 'never.json'
   Check 'write record: a refused first write creates nothing' ((Outcome { Write-QuiesceRecord -Path $np -Record $bad }) + (Test-Path -LiteralPath $np)) 'threwFalse'
 }

@@ -426,22 +426,23 @@ function Remove-RecordOwner {
 
 function Write-QuiesceRecord {
   # The one writer of the restore record. It serializes, refuses a record the
-  # reader would refuse, writes a temp file beside the target, then swaps it in
-  # atomically (File.Replace when the record exists, else a same-volume move),
-  # so a kill or a failure at any point leaves the existing record untouched.
+  # reader would refuse, writes a temp file beside the target, then renames it
+  # over the target in one step: File.Move with overwrite is MoveFileEx with
+  # MOVEFILE_REPLACE_EXISTING, a single rename on the same volume, so there is
+  # no moment with no record and no backup copy to strand. A failure before or
+  # at the rename leaves the existing record untouched; only the temp file,
+  # which is never the record, is removed.
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] $Record)
   $json = ConvertTo-QuiesceRecordJson $Record
   $null = ConvertFrom-QuiesceRecordJson $json
   $tmp = "$Path.$PID.tmp"
-  $bak = "$Path.$PID.bak"   # File.Replace wants a backup name on every runtime; it is removed below
   try {
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $Path) { [System.IO.File]::Replace($tmp, $Path, $bak) }
-    else { Move-Item -LiteralPath $tmp -Destination $Path }
+    [System.IO.File]::Move($tmp, $Path, $true)
   }
   finally {
-    foreach ($t in $tmp, $bak) { if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue } }
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
   }
 }
 

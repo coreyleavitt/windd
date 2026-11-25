@@ -74,7 +74,7 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
   ## louder one could be up while `reap` sleeps, the hang a wake exists to end.
   ## That pairing is checked before any I/O; a queue never bound (the fakes)
   ## never sleeps, so any stop is safe on it.
-  doAssert not q.bound or stop.isViewOf(q.signal),
+  doAssert not q.bound or stop.id.isViewOf(q.signal),
     "copy polls a stop the queue's reap is not woken by"
   let unit = int(p.unit)
   let sEnd = source.endpoint

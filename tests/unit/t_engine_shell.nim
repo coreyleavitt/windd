@@ -250,7 +250,7 @@ suite "copy polls only the stop its queue wakes on":
       let (src, dst, p) = smallCopy()
       let q = quietQueue().get
       let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(),
-                   if quiet: noStop() else: q.signal)
+                   if quiet: noStop() else: q.stopOf)
       check o.ending.kind == ekEnded
       q.close()
 

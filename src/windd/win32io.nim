@@ -122,6 +122,9 @@ proc newWin32Io*(q: Win32Completions; mode: CompletionMode): Win32Io =
   ## nil hEvent, and enrolled in the queue's table. Nothing else makes one.
   Win32Io(box: OvBox(), wq: q, mode: mode).attach(q)
 
+func stopOf*(q: Win32Completions): StopSignal = q.stop
+  ## The signal the queue was made with.
+
 proc newWin32Completions*(stop: StopSignal): Result[Win32Completions, WinddError] =
   ## The session's port, bound to `stop`: its waker is registered on the signal's
   ## region here and cleared by `close`, so a stop wakes this queue's `reap` for
@@ -134,7 +137,7 @@ proc newWin32Completions*(stop: StopSignal): Result[Win32Completions, WinddError
     return Result[Win32Completions, WinddError].err(
       inContext(p.error, opAlloc, rSrc, 0, "", "creating the completion port"))
   let q = Win32Completions(port: move(p.get), stop: stop)
-  q.bindSignal(stop)
+  q.bindSignal(stop.id)
   q.cell = newWakeCell(borrow(q.port))
   stop.setWaker(wakeEnv(q.cell), wakePost)
   Result[Win32Completions, WinddError].ok(q)

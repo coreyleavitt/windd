@@ -24,7 +24,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import errors, identity, ioresult, openinfo, shape, stop, win32types
+import errors, identity, ioresult, openinfo, shape, stopkind, win32types
 
 {.push raises: [].}
 export results, errors, identity, ioresult, openinfo
@@ -72,7 +72,7 @@ type
     ## be up while `reap` sleeps. A queue never bound completes without waiting
     ## (the fakes), so any stop is safe on it.
     outstanding: int
-    signal: StopSignal
+    signal: SignalId
     bound: bool
 
   Io* = ref object of RootObj
@@ -157,13 +157,13 @@ proc tagged*(io: Io; tag: int32): Io {.discardable.} =
 
 func outstanding*(q: Completions): int = q.outstanding
 
-proc bindSignal*(q: Completions; s: StopSignal) =
+proc bindSignal*(q: Completions; s: SignalId) =
   ## The queue's reap is woken by `s`: once, at creation.
   doAssert not q.bound, "a queue is bound to its stop once"
   q.signal = s
   q.bound = true
 
-func signal*(q: Completions): StopSignal = q.signal
+func signal*(q: Completions): SignalId = q.signal
 func bound*(q: Completions): bool = q.bound
 
 proc arm*(io: Io; rq: Xfer) {.raises: [], gcsafe.} =

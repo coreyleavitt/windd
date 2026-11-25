@@ -172,3 +172,5 @@ No Critical or High. Every Medium is in a round-3 fix. No reachable Defect: fiel
 | R4-8 | Low | open | tests, liveness | pipesim's sameFile mode binds a compose to its window by record only; the device path's skip silencing and the ownerless-record replay have no run-level proof. | pipesim.nim:234, cli.nim:347 |
 
 Trend (in-scope Medium or above per round, and how many were in the previous round's own fixes): round 1, 19 Medium, 0 C/H after verification; round 2, 10 Medium, all residuals or defects of round-1 fixes; round 3, 6 Medium, all in round-2 fixes; round 4, 5 Medium, all in round-3 fixes. No Critical or High since round 1; the remaining findings are shape refinements of the fixes themselves, plus one bench durability defect (R4-1).
+
+- Round 4 checkpoint (Corey, 2026-11-25): fix R4-1..R4-5, certify, then round 5 is verify-only (each round-4 fix does what it claims); close at the floor if it holds. Plan: Q bench host-only (R4-1, R4-7 catch line); M Nim (R4-2, R4-3, R4-4, R4-5, with R4-6 dead bufferedNotice and R4-7 copied: Option[Shaped]).

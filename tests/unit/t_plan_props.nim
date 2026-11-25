@@ -12,6 +12,7 @@ import ../../vendor/nelli/nelli/[strategy, engine, datasource]
 # generic, and Nim resolves that open symbol at the instantiating module.
 import ../../vendor/nelli/nelli/int128
 import windd/[endpoint, plan, operands]
+import ../support/composeview
 
 const
   seed = 0x57494e444400'u64     # "WINDD": fixed, so a run is reproducible

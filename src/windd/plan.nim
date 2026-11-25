@@ -42,9 +42,10 @@ type
 
   Composition* = object
     ## What `compose` needs of a window: the staging and, for a staged window,
-    ## the skews and kept bytes and the target reads that fetch them, by value.
-    ## A direct window has none of them: the source read lands in the window as
-    ## it is, so there is no skew, no kept byte and no target read to hold.
+    ## the skews and kept bytes, by value and flat (no heap). A direct window has
+    ## none of them: the source read lands in the window as it is, so there is no
+    ## skew and no kept byte to hold. The reads that fetch the kept bytes are
+    ## scheduling, not composition: they live on `Transfer`.
     ## `payload` precedes the case because both branches carry it. The window's
     ## length is the window `compose` is handed.
     payload*: int             # bytes copied; the rest of the window is zero
@@ -54,8 +55,6 @@ type
       srcSkip*: int           # payload starts at source window byte srcSkip
       dstSkip*: int           # payload starts at window byte dstSkip
       headMerge*, tailMerge*: int  # bytes kept from the target's existing sectors
-      targetReads*: seq[TargetRead]  # one or two (one when head and tail share a
-                                     # unit), issued before compose
 
   Transfer* = object
     ## One target-aligned window and everything needed to execute it: where it
@@ -66,6 +65,9 @@ type
     srcLen*: int              # source read length: covers srcSkip + payload, a
                               # multiple of the source unit, never past the
                               # source's own unit-rounded end
+    targetReads*: seq[TargetRead]
+                              # one or two (one when head and tail share a unit),
+                              # issued before compose; empty for a direct window
     how*: Composition
 
   CopyPlan* = object
@@ -133,9 +135,9 @@ func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
   let srcLen = int(p.srcEnd.clampedTo(so + roundedUp(srcSkip + payload, p.unit)) - so)
   # Staged exactly when the source read does not land in the window as it is.
   # A target read needs a head or tail merge, so it implies staged.
+  var reads: seq[TargetRead] = @[]
   let how =
     if srcSkip != 0 or dstSkip != 0 or head > 0 or tail > 0:
-      var reads: seq[TargetRead] = @[]
       if head > 0 and tail > 0 and p.unit == wl:
         reads.add TargetRead(at: 0, len: int(p.unit), need: tailAt + tail)
       else:
@@ -144,11 +146,11 @@ func windowAt(p: CopyPlan; wd: Pos[rDst]): Transfer =
           let at = wl - int(p.unit)
           reads.add TargetRead(at: at, len: int(p.unit), need: tailAt - at + tail)
       Composition(staging: sStaged, payload: payload, srcSkip: srcSkip,
-                  dstSkip: dstSkip, headMerge: head, tailMerge: tail,
-                  targetReads: reads)
+                  dstSkip: dstSkip, headMerge: head, tailMerge: tail)
     else:
       Composition(staging: sDirect, payload: payload)
-  Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen, how: how)
+  doAssert how.staging == sStaged or reads.len == 0, "a direct window has no target reads"
+  Transfer(dstOff: wd, len: wl, srcOff: so, srcLen: srcLen, targetReads: reads, how: how)
 
 func first*(p: CopyPlan): Option[Transfer] =
   ## The plan's first transfer; none for an empty plan.
@@ -187,41 +189,22 @@ func scheduleNeeds*(p: CopyPlan): tuple[targetRead, stage: bool] =
   for wd in [a, a + step, last]:
     if wd >= b: continue
     let t = windowAt(p, wd)
-    case t.how.staging
-    of sDirect: discard
-    of sStaged:
-      result.stage = true
-      if t.how.targetReads.len > 0: result.targetRead = true
+    if t.how.staging == sStaged: result.stage = true
+    if t.targetReads.len > 0: result.targetRead = true
 
 func srcSkipOf*(c: Composition): int =
-  ## Where the payload starts in the source window; a direct window has no skew.
+  ## Derived fact: where the payload starts in the source window; a direct
+  ## window has no skew.
   case c.staging
   of sDirect: 0
   of sStaged: c.srcSkip
 
 func dstSkipOf*(c: Composition): int =
-  ## Where the payload starts in the window; a direct window has no skew.
+  ## Derived fact: where the payload starts in the window; a direct window has
+  ## no skew.
   case c.staging
   of sDirect: 0
   of sStaged: c.dstSkip
-
-func headMergeOf*(c: Composition): int =
-  ## Bytes kept from the target ahead of the payload; none in a direct window.
-  case c.staging
-  of sDirect: 0
-  of sStaged: c.headMerge
-
-func tailMergeOf*(c: Composition): int =
-  ## Bytes kept from the target after the payload; none in a direct window.
-  case c.staging
-  of sDirect: 0
-  of sStaged: c.tailMerge
-
-func readsOf*(c: Composition): seq[TargetRead] =
-  ## The target reads before compose; none for a direct window.
-  case c.staging
-  of sDirect: @[]
-  of sStaged: c.targetReads
 
 func zeroed(window: var openArray[byte]; at, n: int) =
   ## `n` zero bytes at `at`. A range outside the window is a Defect (exit 6),

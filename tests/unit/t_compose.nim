@@ -3,6 +3,7 @@
 
 import std/unittest
 import windd/[plan, openinfo]
+import ../support/composeview
 
 const u = 512
 
@@ -105,32 +106,32 @@ suite "target reads":
 
   test "head only: one read of the first unit needing headMerge bytes":
     let ts = all(cp(0, 700, 2000, 4096, 1024, false))
-    check ts[0].how.readsOf.len == 1
-    check (ts[0].how.readsOf[0].at, ts[0].how.readsOf[0].len,
-           ts[0].how.readsOf[0].need) == (0, u, 188)
-    check ts[1].how.readsOf.len == 0
+    check ts[0].targetReads.len == 1
+    check (ts[0].targetReads[0].at, ts[0].targetReads[0].len,
+           ts[0].targetReads[0].need) == (0, u, 188)
+    check ts[1].targetReads.len == 0
 
   test "tail only: one read of the last unit needing tail bytes past its start":
     # dst 0..1000 under notrunc over 4096 old: window 1024, tail in the second unit
     let ts = all(cp(0, 0, 1000, 4096, 1024, true))
     check ts.len == 1
-    check ts[0].how.readsOf.len == 1
-    let r = ts[0].how.readsOf[0]
+    check ts[0].targetReads.len == 1
+    let r = ts[0].targetReads[0]
     check (r.at, r.len, r.need) == (u, u, 1000 - u + ts[0].how.tailMergeOf)
 
   test "head and tail in separate units: two reads":
     let ts = all(cp(0, 100, 1000, 4096, 4096, true))
     check ts.len == 1
-    check ts[0].how.readsOf.len == 2
-    check ts[0].how.readsOf[0].at == 0
-    check ts[0].how.readsOf[1].at == ts[0].len - u
+    check ts[0].targetReads.len == 2
+    check ts[0].targetReads[0].at == 0
+    check ts[0].targetReads[1].at == ts[0].len - u
 
   test "head and tail in one sector: a single read needing both":
     let ts = all(cp(0, 50, 200, 4096, 4096, true))
     check ts.len == 1
     check ts[0].len == u
-    check ts[0].how.readsOf.len == 1
-    check ts[0].how.readsOf[0].need == 50 + 200 + ts[0].how.tailMergeOf
+    check ts[0].targetReads.len == 1
+    check ts[0].targetReads[0].need == 50 + 200 + ts[0].how.tailMergeOf
 
   test "nothing kept: no reads":
     let ts = all(cp(0, 0, 2048, 4096, 1024, false))

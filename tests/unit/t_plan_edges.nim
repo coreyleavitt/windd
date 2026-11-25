@@ -5,6 +5,7 @@
 
 import std/[options, strutils, unittest]
 import windd/[endpoint, plan, refusal]
+import ../support/composeview
 import ../support/[window, memendpoint]
 
 proc pattern(n: int; seed = 0): seq[byte] =
@@ -175,7 +176,7 @@ suite "staging is the old four-field predicate, and target reads imply it":
                     of sDirect: inc direct
                     of sStaged:
                       inc staged
-                      if t.how.targetReads.len > 0:
+                      if t.targetReads.len > 0:
                         inc withReads
                         check t.how.headMergeOf > 0 or t.how.tailMergeOf > 0
                       else:

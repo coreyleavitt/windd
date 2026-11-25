@@ -17,6 +17,7 @@ import std/options
 import vendor/results
 import windd/pipeline
 import serialmodel
+import composeview
 
 type
   Mode* = enum
@@ -65,10 +66,7 @@ func hits(f: Option[int64]; off: int64; len: int): bool =
 func byteAt(s: openArray[byte]; i: int64): byte =
   if i >= 0 and i < int64(s.len): s[int(i)] else: 0
 
-func mergeReads(t: Transfer): seq[TargetRead] =
-  case t.how.staging
-  of sDirect: @[]
-  of sStaged: t.how.targetReads
+func mergeReads(t: Transfer): seq[TargetRead] = t.targetReads
 
 proc expectedWindow*(p: CopyPlan; t: Transfer; src, base: openArray[byte]): seq[byte] =
   ## What the window's write must carry: the target's kept bytes, the payload,

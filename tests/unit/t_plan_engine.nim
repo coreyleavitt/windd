@@ -5,6 +5,7 @@
 import std/[atomics, options, unittest]
 import vendor/results
 import windd/[endpoint, errors, nullendpoint, plan, engine, stop]
+import ../support/composeview
 import ../support/[window, memendpoint, runcopy]
 
 proc pattern(n: int; seed = 0): seq[byte] =
@@ -367,7 +368,7 @@ suite "interrupt at an unaligned edge (D-error-key's stop property)":
       check ts[^1].how.tailMergeOf > 0
       var targetReads = 0
       for t in ts:
-        if t.how.staging == sStaged: targetReads += t.how.targetReads.len
+        if t.how.staging == sStaged: targetReads += t.targetReads.len
       let (r, _, old, src) = edgeRun(su, du, true, rDst, targetReads)   # the last dst read
       check r.outcome.ending.kind == ekStopped
       check r.outcome.bytesOut < prefix(ts, ts.len)

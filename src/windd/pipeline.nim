@@ -172,16 +172,10 @@ func halt*(x: var Pipeline; why: range[skInterrupt .. skClose]) =
     x.sweep = true
 
 func mergeCount(t: Transfer): int =
-  ## A direct window has no target reads: only the staged branch holds them.
-  case t.how.staging
-  of sDirect: 0
-  of sStaged: t.how.targetReads.len
+  ## A direct window has none: `windowAt` asserts it.
+  t.targetReads.len
 
-func targetRead(t: Transfer; k: int): TargetRead =
-  ## The `k`th target read of a staged window; asking a direct one is a Defect.
-  case t.how.staging
-  of sDirect: raiseAssert "a direct window has no target reads"
-  of sStaged: t.how.targetReads[k]
+func targetRead(t: Transfer; k: int): TargetRead = t.targetReads[k]
 
 func mayRun(x: Pipeline; win: int; phase: KeyPhase): bool =
   ## Whether an operation with this key is still wanted: no stop, and no

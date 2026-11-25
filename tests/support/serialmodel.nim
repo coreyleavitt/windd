@@ -27,6 +27,7 @@
 
 import std/options
 import windd/[errors, plan]
+import composeview
 
 type
   ScriptStop* = enum
@@ -99,7 +100,7 @@ func serialModel*(p: CopyPlan; src: openArray[byte]; dst: seq[byte];
       if s.stop == ssInSrcRead and srcReads == s.stopAt: stopUp = true
     var failed = false
     if t.how.staging == sStaged:
-      for r in t.how.targetReads:
+      for r in t.targetReads:
         let off = int64(t.dstOff) + int64(r.at)
         if hits(s.dstFail, off, r.len):
           result.fail(opRead, rDst, off, mwFault)

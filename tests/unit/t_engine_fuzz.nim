@@ -38,6 +38,7 @@ import ../../vendor/nelli/nelli/[strategy, engine, datasource, db]
 # generic, and Nim resolves that open symbol at the instantiating module.
 import ../../vendor/nelli/nelli/int128
 import windd/[endpoint, errors, plan, shape, stop]
+import ../support/composeview
 # nelli's engine and windd's share a module name; the alias keeps them apart.
 import windd/engine as copyengine
 import ../support/[completions, memendpoint, enginecase, runcopy, shapes]
@@ -106,7 +107,7 @@ proc predict(c: Case; p: CopyPlan): Expect =
       inc srcReads
       if c.stop == skInSrcRead and srcReads == c.stopAt: stopUp = true
     if staged:
-      for r in t.how.targetReads:
+      for r in t.targetReads:
         let off = int64(t.dstOff) + int64(r.at)
         if hits(c.dstFail, off, r.len):
           return result.failed(opRead, rDst, off, wCode33)
@@ -163,7 +164,7 @@ proc signature(c: Case; p: CopyPlan; x: Expect) =
   for t in transfers(p):
     if t.how.staging == sStaged:
       staged = 1
-      if t.how.targetReads.len == 1 and t.how.headMergeOf > 0 and t.how.tailMergeOf > 0: shared = 1
+      if t.targetReads.len == 1 and t.how.headMergeOf > 0 and t.how.tailMergeOf > 0: shared = 1
     if t.how.headMergeOf > 0: head = 1
     if t.how.tailMergeOf > 0: tail = 1
   let fault = if x.kind != ekFailed: 0 else: 1 + ord(x.why) * 4 + ord(x.op) * 2 + ord(x.role)

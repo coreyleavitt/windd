@@ -76,6 +76,10 @@ param(
   [switch] $FromFile,
   [switch] $Figure,
   [switch] $ClearTarget,
+  # The identity session.ps1 recorded when the stick was confirmed (Get-DiskIdentityKey).
+  # -FromFile needs it: the disk at -Cell must have it before Clear-Disk and before
+  # every windd and diskspd write to it, or compare.ps1 throws.
+  [string] $ExpectDiskId = '',
   [double] $FigureBaseline = 348,
   [string] $Cell = 'disk:0',
   [switch] $Flat,
@@ -103,6 +107,7 @@ $copy = [bool]($ToFile -or $FromFile)
 if ($copy -and -not ($Shape -or $Default)) { throw '-ToFile and -FromFile are -Shape or -Default cells' }
 if ($Figure -and -not $ToFile) { throw '-Figure is for -ToFile (the ungated disk to file figure)' }
 if ($ClearTarget -and -not $FromFile) { throw '-ClearTarget is for -FromFile' }
+if ($FromFile -and -not $ExpectDiskId) { throw '-FromFile writes a disk and needs -ExpectDiskId (the identity of the confirmed stick; bench\session.ps1 passes it)' }
 if ($Repeats -lt 5) { throw '-Repeats below 5 cannot give a verdict' }
 if ($Seconds -lt 10) { throw '-Seconds below 10 breaks the protocol (each run lasts at least 10 s)' }
 if ($QueueDepth -lt 0) { throw '-QueueDepth must be positive' }
@@ -118,16 +123,33 @@ if ($size % 4096) { throw "-Transfer $Transfer is not sector-aligned" }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { throw 'compare.ps1 reads raw disks: run it from an elevated shell' }
+function Assert-ConfirmedDisk([switch] $Write) {
+  # A fresh look at the disk now at this number: its identity is the confirmed
+  # stick's (when -ExpectDiskId is given; required for a write), and for a write
+  # it is still USB, not system, not boot. Called immediately before Clear-Disk
+  # and before each write, so a replug or a second USB disk cannot be wiped.
+  $cur = Get-Disk -Number $disk -ErrorAction Stop
+  if ($Write -or $ExpectDiskId) {
+    $id = Test-DiskIdentity -Expected $ExpectDiskId -UniqueId "$($cur.UniqueId)" -SerialNumber "$($cur.SerialNumber)" -Size ([int64]$cur.Size)
+    if (-not $id.Ok) { throw "refusing to touch disk ${disk}: $($id.Reason)" }
+  }
+  if ($Write) {
+    $wt = Test-WriteTargetDisk -BusType "$($cur.BusType)" -IsSystem ([bool]$cur.IsSystem) -IsBoot ([bool]$cur.IsBoot)
+    if (-not $wt.Ok) { throw "refusing to write disk ${disk}: $($wt.Reason)" }
+  }
+  $cur
+}
 $d = Get-Disk -Number $disk -ErrorAction Stop
 if ($d.IsOffline) { throw "disk $disk is offline" }
+if ($ExpectDiskId -and -not $FromFile) { $null = Assert-ConfirmedDisk }
 if ($FromFile) {
-  $wt = Test-WriteTargetDisk -BusType "$($d.BusType)" -IsSystem ([bool]$d.IsSystem) -IsBoot ([bool]$d.IsBoot)
-  if (-not $wt.Ok) { throw "refusing to write disk ${disk}: $($wt.Reason)" }
+  $d = Assert-ConfirmedDisk -Write
   if (@(Get-Partition -DiskNumber $disk -ErrorAction SilentlyContinue).Count -gt 0) {
     if (-not $ClearTarget) {
       throw "disk $disk has partitions and diskspd cannot write into a mounted volume: pass -ClearTarget to wipe the disk ($($d.FriendlyName), $([math]::Round($d.Size / 1GB, 1)) GiB)"
     }
     Write-Host "clearing disk $disk ($($d.FriendlyName)): its contents are destroyed"
+    $null = Assert-ConfirmedDisk -Write
     Clear-Disk -Number $disk -RemoveData -RemoveOEM -Confirm:$false
   }
 }
@@ -178,6 +200,7 @@ $quiesceWarnings | ForEach-Object { Write-Warning "host not quiet: $_" }
 # ---- runners ----
 
 function Invoke-DiskSpd([int64] $bs, [int] $qd, [double] $secs, [int64] $extent = 0, [string] $Target = "#$disk", [switch] $Write) {
+  if ($Write -and $Target -like '#*') { $null = Assert-ConfirmedDisk -Write }
   $argv = @("-b$bs", "-o$qd", '-t1', '-s', '-Su', $(if ($Write) { '-w100' } else { '-w0' }), "-d$([int][math]::Ceiling($secs))", '-W0', '-C0', '-Rxml')
   if ($extent -gt 0) { $argv += "-f$extent" }
   if ($Write -and $Target -notlike '#*') {
@@ -194,6 +217,7 @@ function Invoke-DiskSpd([int64] $bs, [int] $qd, [double] $secs, [int64] $extent 
 }
 
 function Invoke-Windd([int64] $blocks, [int64] $bs, [bool] $explicitShape) {
+  if ($FromFile) { $null = Assert-ConfirmedDisk -Write }
   $trace = Join-Path $env:TEMP "compare-trace-$PID.txt"
   Remove-Item -LiteralPath $trace -ErrorAction SilentlyContinue
   $argv = @("if=$srcArg", "of=$dstArg", "bs=$bs", "count=$blocks", 'status=none')
@@ -377,6 +401,9 @@ $winddBs = if ($Default) { 512 } else { $probe.Size }
 $winddBlocks = [int64]($extent / $winddBs)
 Write-Host "extent $extent bytes from offset 0 ($calNote)"
 $batch = 0
+$growths = 0
+$growNotes = @()
+$growWhy = ''
 $reruns = 0
 $action = 'rerun'
 $final = $null
@@ -388,16 +415,24 @@ while ($action -eq 'rerun') {
   $s = [Collections.Generic.List[double]]::new()
   $sr = [Collections.Generic.List[double]]::new()
   $sw = [Collections.Generic.List[double]]::new()
-  for ($rep = 1; $rep -le $Repeats; $rep++) {
+  $rowsStart = $rows.Count
+  $growTo = [int64]0
+  for ($rep = 1; $rep -le $Repeats -and -not $growTo; $rep++) {
     # Interleaved and rotated: the first tool alternates each repeat.
     $order = if ($Figure) { @('windd') } elseif ($rep % 2) { 'windd', 'diskspd' } else { 'diskspd', 'windd' }
     foreach ($tool in $order) {
+      if ($growTo) { break }
       if ($tool -eq 'windd') {
         $r = Invoke-Windd $winddBlocks $winddBs ([bool]$Shape)
         $secs = $r.Ns / 1e9
         $shapeCheck = Test-WinddRunShape -Probe $probe -Run $r -ExpectedBytes ($winddBlocks * $winddBs)
         if (-not $shapeCheck.Ok) { throw "windd timed run (batch $batch rep $rep) differs from the probe: $($shapeCheck.Reason)" }
-        if ($secs -lt $Seconds) { Write-Warning "windd's run was $([math]::Round($secs, 2)) s, under $Seconds s" }
+        # D-protocol: each run lasts at least Seconds. A windd run that is short means
+        # the extent (from diskspd's calibration) is too small for it: grow it and
+        # restart the batch; nothing from a short batch reaches a verdict.
+        $ta = Get-TimedRunAction -Tool windd -Seconds $secs -MinSeconds $Seconds -Extent $extent -Size $refSize -Grown $growths
+        if ($ta.Action -eq 'invalid') { throw "batch $batch is invalid: $($ta.Reason)" }
+        if ($ta.Action -eq 'grow') { $growTo = $ta.NewExtent; $growWhy = $ta.Reason; break }
         $w.Add($r.Mbps)
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'windd'
             Transfer = $r.Size; Depth = $r.RDepth; WDepth = $r.WDepth; Mbps = [math]::Round($r.Mbps, 1); Seconds = [math]::Round($secs, 2); Bytes = $r.BytesOut })
@@ -412,6 +447,10 @@ while ($action -eq 'rerun') {
           $rr = Invoke-DiskSpd $refSize $readDepth $runSeconds $extent -Target $scratchSrc
           $rw = Invoke-DiskSpd $refSize $writeDepth $runSeconds $extent -Target "#$disk" -Write
         }
+        foreach ($dr in $rr, $rw) {
+          $ta = Get-TimedRunAction -Tool diskspd -Seconds $dr.Seconds -MinSeconds $Seconds -Extent $extent -Size $refSize -Grown $growths
+          if ($ta.Action -ne 'ok') { throw "batch $batch is invalid: $($ta.Reason)" }
+        }
         $sr.Add($rr.Mbps)
         $sw.Add($rw.Mbps)
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd-read'
@@ -421,12 +460,26 @@ while ($action -eq 'rerun') {
         Write-Host ("batch {0} rep {1}  diskspd read {2,8:N1} MB/s, write {3,8:N1} MB/s (reference: the slower)" -f $batch, $rep, $rr.Mbps, $rw.Mbps)
       } else {
         $r = Invoke-DiskSpd $refSize $refDepth $runSeconds $extent
+        $ta = Get-TimedRunAction -Tool diskspd -Seconds $r.Seconds -MinSeconds $Seconds -Extent $extent -Size $refSize -Grown $growths
+        if ($ta.Action -ne 'ok') { throw "batch $batch is invalid: $($ta.Reason)" }
         $s.Add($r.Mbps)
         $rows.Add([pscustomobject]@{ Mode = $mode; Cell = $cellName; Batch = $batch; Repeat = $rep; Tool = 'diskspd'
             Transfer = $refSize; Depth = $refDepth; WDepth = $null; Mbps = [math]::Round($r.Mbps, 1); Seconds = $r.Seconds; Bytes = $r.Bytes })
         Write-Host ("batch {0} rep {1}  diskspd {2,8:N1} MB/s ({3:N1} s)" -f $batch, $rep, $r.Mbps, $r.Seconds)
       }
     }
+  }
+  if ($growTo) {
+    $growths++
+    $rows.RemoveRange($rowsStart, $rows.Count - $rowsStart)
+    $extent = $growTo
+    $winddBlocks = [int64]($extent / $winddBs)
+    $sp = Test-ScratchSpace -ExtentBytes $extent -FreeBytes (Get-PSDrive -Name ([IO.Path]::GetPathRoot($resultsDir).Substring(0, 1))).Free
+    if ($copy -and -not $sp.Ok) { throw "scratch space for the grown extent: $($sp.Reason)" }
+    if ($FromFile) { New-ScratchFile $scratchSrc $extent }
+    $growNotes += "- extent grown to $extent bytes (growth $growths): $growWhy"
+    Write-Warning "$growWhy; extent grown to $extent bytes and batch $batch restarted"
+    continue
   }
   if ($Figure) { $action = 'figure'; break }
   $refRates = if ($copy) { @(Get-CopyReference -Read $sr.ToArray() -Write $sw.ToArray()) } else { $s.ToArray() }
@@ -440,6 +493,7 @@ $kind = if ($Figure) { 'figure' } else { $mode }
 $shapeLine = "- windd shape: size $($probe.Size), rdepth $($probe.RDepth), wdepth $($probe.WDepth)"
 if ($clampNote) { $shapeLine += "`n$clampNote" }
 $extentLine = "- extent: $extent bytes from offset 0 ($winddBlocks blocks of $winddBs for windd)"
+if ($growNotes) { $extentLine += "`n" + ($growNotes -join "`n") }
 if ($Figure) {
   $fig = Get-FigureSummary -Windd $w.ToArray() -Baseline $FigureBaseline
   $outcome = 'FIGURE (ungated, no verdict)'

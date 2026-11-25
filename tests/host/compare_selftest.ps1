@@ -250,5 +250,75 @@ $sv = Get-SessionVerdict -Mismatches 3 -Aborted 'x' -Version v
 Check 'session verdict: aborted and mismatched says both' $sv.Line 'SESSION: FAIL 3 mismatches, aborted (x) windd v'
 Check 'session verdict: aborted exits 1' $sv.ExitCode 1
 
+# ---- F1: the confirmed stick's identity ----
+$k1 = Get-DiskIdentityKey -UniqueId 'USBSTOR\DISK&VEN_X\ABC&0' -SerialNumber 'S1' -Size 15523119104
+Check 'disk id: a UniqueId is the identity' $k1 'uid=USBSTOR\DISK&VEN_X\ABC&0'
+$k2 = Get-DiskIdentityKey -UniqueId '' -SerialNumber ' S1 ' -Size 15523119104
+Check 'disk id: no UniqueId falls back to serial and size' $k2 'ser=S1;size=15523119104'
+Check 'disk id: neither UniqueId nor serial is refused' (Outcome { Get-DiskIdentityKey -UniqueId '' -SerialNumber '' -Size 1 }) threw
+Check 'disk id: same disk is accepted' (Test-DiskIdentity -Expected $k1 -UniqueId 'USBSTOR\DISK&VEN_X\ABC&0' -SerialNumber 'S1' -Size 15523119104).Ok True
+$di = Test-DiskIdentity -Expected $k1 -UniqueId 'USBSTOR\DISK&VEN_X\OTHER&0' -SerialNumber 'S2' -Size 15523119104
+Check 'disk id: another disk at the number is refused' $di.Ok False
+Check 'disk id: the refusal names both identities' ($di.Reason -like '*OTHER*ABC*') True
+Check 'disk id: fallback composite matches' (Test-DiskIdentity -Expected $k2 -UniqueId $null -SerialNumber 'S1' -Size 15523119104).Ok True
+Check 'disk id: fallback with another size is refused' (Test-DiskIdentity -Expected $k2 -UniqueId '' -SerialNumber 'S1' -Size 64).Ok False
+Check 'disk id: a disk with no identity is refused' (Test-DiskIdentity -Expected $k1 -UniqueId '' -SerialNumber '' -Size 1).Ok False
+Check 'disk id: an empty expectation is refused' (Test-DiskIdentity -Expected '' -UniqueId 'a' -SerialNumber 's' -Size 1).Ok False
+Check 'disk id: a UniqueId expectation does not match the fallback' (Test-DiskIdentity -Expected $k1 -UniqueId '' -SerialNumber 'S1' -Size 15523119104).Ok False
+
+# ---- F4: each timed run lasts at least Seconds ----
+$ra = Get-TimedRunAction -Tool windd -Seconds 12 -MinSeconds 10 -Extent 1000MB -Size 1MB -Grown 0
+Check 'timed run: long enough is ok' $ra.Action ok
+Check 'timed run: exactly the minimum is ok' (Get-TimedRunAction -Tool windd -Seconds 10 -MinSeconds 10 -Extent 1000MB -Size 1MB -Grown 0).Action ok
+$ra = Get-TimedRunAction -Tool windd -Seconds 5 -MinSeconds 10 -Extent 1000MB -Size 1MB -Grown 0
+Check 'timed run: a short windd run grows the extent' $ra.Action grow
+Check 'timed run: the grown extent covers the minimum with margin' ($ra.NewExtent -ge 1000MB * 2.2) True
+Check 'timed run: the grown extent is block aligned' ($ra.NewExtent % 1MB) 0
+Check 'timed run: growth is capped' (Get-TimedRunAction -Tool windd -Seconds 5 -MinSeconds 10 -Extent 1000MB -Size 1MB -Grown 3).Action invalid
+Check 'timed run: a short diskspd run is invalid, never grown' (Get-TimedRunAction -Tool diskspd -Seconds 9 -MinSeconds 10 -Extent 1000MB -Size 1MB -Grown 0).Action invalid
+Check 'timed run: a long diskspd run is ok' (Get-TimedRunAction -Tool diskspd -Seconds 10.2 -MinSeconds 10 -Extent 1000MB -Size 1MB -Grown 0).Action ok
+Check 'timed run: a near-zero windd run still grows finitely' ((Get-TimedRunAction -Tool windd -Seconds 0 -MinSeconds 10 -Extent 100MB -Size 1MB -Grown 0).Action) grow
+
+# ---- F2: the Windows Search quiet and restore plans, the restore record ----
+$qp = Get-SearchQuietPlan -OrigStart 'Automatic'
+Check 'search quiet: a known start type may be disabled' $qp.SetDisabled True
+$qp = Get-SearchQuietPlan -OrigStart $null
+Check 'search quiet: an unknown start type is never set to Disabled' $qp.SetDisabled False
+Check 'search quiet: the unknown case says so' ($qp.Note -like '*unknown*') True
+$rp = Get-SearchRestorePlan -StartType 'AutomaticDelayedStart' -WasRunning $true
+Check 'search restore: known type is set' $rp.SetStartType 'AutomaticDelayedStart'
+Check 'search restore: running is restarted' $rp.StartService True
+Check 'search restore: message says restored with the type' $rp.Message 'restored Windows Search: start type AutomaticDelayedStart, started'
+$rp = Get-SearchRestorePlan -StartType $null -WasRunning $false
+Check 'search restore: unknown type sets nothing' ($null -eq $rp.SetStartType) True
+Check 'search restore: unknown type never claims restored' ($rp.Message -like 'restored*') False
+Check 'search restore: unknown type message says it was not changed' ($rp.Message -like '*not changed*') True
+$rec = [pscustomobject]@{ SearchExists = $true; SearchRunning = $true; SearchStart = $null; SearchDisabledByUs = $false
+  PolicyValue = $null; PolicyKeyWas = $false; RtWasOn = $true }
+$back = ConvertFrom-QuiesceRecordJson (ConvertTo-QuiesceRecordJson $rec)
+Check 'restore record: null start type survives' ($null -eq $back.SearchStart) True
+Check 'restore record: null policy survives' ($null -eq $back.PolicyValue) True
+Check 'restore record: booleans survive' "$($back.SearchRunning)/$($back.PolicyKeyWas)/$($back.RtWasOn)" 'True/False/True'
+$rec2 = [pscustomobject]@{ SearchExists = $true; SearchRunning = $false; SearchStart = 'Manual'; SearchDisabledByUs = $true
+  PolicyValue = 0; PolicyKeyWas = $true; RtWasOn = $false }
+$back = ConvertFrom-QuiesceRecordJson (ConvertTo-QuiesceRecordJson $rec2)
+Check 'restore record: start type survives' $back.SearchStart Manual
+Check 'restore record: a policy value of 0 is not null' ($null -ne $back.PolicyValue -and [int]$back.PolicyValue -eq 0) True
+Check 'restore record: garbage is refused' (Outcome { ConvertFrom-QuiesceRecordJson 'not json' }) threw
+Check 'restore record: a record missing fields is refused' (Outcome { ConvertFrom-QuiesceRecordJson '{"SearchExists":true}' }) threw
+
+# ---- F5: a noisy host never reads as a plain PASS ----
+$sv = Get-SessionVerdict -Mismatches 0 -Aborted '' -Version v -QuietState quiet
+Check 'quiet state: quiet is PASS' $sv.Line 'SESSION: PASS windd v'
+$sv = Get-SessionVerdict -Mismatches 0 -Aborted '' -Version v -QuietState noisy
+Check 'quiet state: a noisy host fails' $sv.Ok False
+Check 'quiet state: the noisy line says why' $sv.Line 'SESSION: FAIL host not quiet windd v'
+Check 'quiet state: noisy exits 1' $sv.ExitCode 1
+$sv = Get-SessionVerdict -Mismatches 0 -Aborted '' -Version v -QuietState noisy-override
+Check 'quiet state: a noisy override is not a plain PASS' $sv.Line 'SESSION: FAIL ran noisy by choice windd v'
+Check 'quiet state: a noisy override exits 1' $sv.ExitCode 1
+$sv = Get-SessionVerdict -Mismatches 1 -Aborted '' -Version v -QuietState noisy
+Check 'quiet state: noisy with mismatches lists both' $sv.Line 'SESSION: FAIL 1 mismatch, host not quiet windd v'
+
 if ($failures -gt 0) { Write-Host "COMPARE-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'COMPARE-SELFTEST: PASS'

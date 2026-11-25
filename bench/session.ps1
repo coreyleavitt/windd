@@ -24,14 +24,17 @@
 #               (the baseline; at queue depth 1 it was red, since s20 it is the default's cell)
 #   s12         -Shape: disk:0 to null; file to the stick (a write; the stick is
 #               wiped first, diskspd cannot write into a mounted volume); the
-#               stick to a file; the stick to null; and the ungated disk:0 to a file figure
+#               stick to null; and the ungated figures: the stick to a file and
+#               disk:0 to a file (their scratch file is on the system drive and
+#               windd's target is an extending file: outside the RFC's gate)
 #   s19         -Shape -Transfer 1M -QueueDepth 2 and 8, disk:0 to null
 #   s20         -Default (windd at default operands, queue depth 8, against the
 #               cached grid's nominated cell) on disk:0 to null and on the stick
 #               to null; a missing grid cache is made first (-Regrid, the stick -Flat);
 #               then the stick's two copy cells at default operands (file to the
-#               stick, wiping it; the stick to a file), whose reference on the
-#               flat stick grid is the copy reference at windd's default shape
+#               stick, wiping it, gated; the stick to a file, an ungated figure),
+#               whose reference on the flat stick grid is the copy reference at
+#               windd's default shape
 #   disk0       not in the default set: s12's disk:0 to null at depth 1 and s19's
 #               depth 2 and 8 cells again, for a rerun on a quiesced host
 #   gate        tests\host\device_e2e.ps1, device_write_e2e.ps1 (VHD fixtures; the stick
@@ -46,7 +49,8 @@
 # summary.md (every verdict and figure, with the windd --version sha) and a copy
 # of each compare run's .md and .csv. Each step's result is compared with its
 # Expect; the last line is `SESSION: PASS windd <version>` or `SESSION: FAIL
-# <n mismatches and/or aborted> windd <version>`, also the summary's first line,
+# <n mismatches, aborted, host not quiet and/or ran noisy by choice> windd <version>`,
+# so a session on a host that was not quiet never reads as a plain PASS; also the summary's first line,
 # and the exit code is 0 for PASS and 1 for FAIL (or for any Stop-Session refusal).
 # The window waits for a key at the end unless -NoPause is given.
 [CmdletBinding()]
@@ -74,6 +78,10 @@ param(
   # steps there (recorded), rather than measuring noise. The original states and
   # every change are in the transcript and the summary.
   [switch] $Quiesce,
+  # Only restore the host from bench\results\quiesce-restore.json (written before
+  # -Quiesce changes anything, deleted after a successful restore) and exit. Every
+  # run does this first when the file exists; this switch does nothing else.
+  [switch] $RestoreHost,
   # Do not wait for a key at the end (the default keeps an elevated window open).
   [switch] $NoPause
 )
@@ -95,12 +103,88 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) {
   Stop-Session 'this session reads and writes raw disks and must run from an ELEVATED shell (start pwsh as administrator, then run: pwsh -NoProfile -File bench\session.ps1)'
 }
+Import-Module (Join-Path $PSScriptRoot 'Compare.psm1') -Force
+Import-Module (Join-Path $repo 'tests\host\WinddBuild.psm1') -Force
+
+# ---- the host's restore record: put the host back before anything else ----
+# A previous -Quiesce session that was closed or killed left Windows Search
+# disabled and the Defender policy set, and its original state only in
+# bench\results\quiesce-restore.json. Restoring from it is the first thing every
+# run does; -RestoreHost does only that.
+
+$transcript = $null
+$preLog = [Collections.Generic.List[string]]::new()   # lines logged before the transcript exists
+function Write-Log([string] $line) {
+  Write-Host $line
+  if ($transcript) { Add-Content -LiteralPath $transcript -Value $line } else { $preLog.Add($line) }
+}
+$defKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+$svcKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\WSearch'
+$restorePath = Join-Path $repo 'bench\results\quiesce-restore.json'
+$quiesceLog = [Collections.Generic.List[string]]::new()
+function Write-QuiesceLog([string] $line) { Write-Log "quiesce-switch: $line"; $quiesceLog.Add($line) }
+function Get-RegValue([string] $key, [string] $name) {
+  $p = Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
+  if ($p) { $p.$name } else { $null }
+}
+function Restore-Host($rec) {
+  # $rec: the original state (live from -Quiesce, or read from the restore
+  # record). True when everything it could restore was restored.
+  $ok = $true
+  # Defender first: the policy is removed (or put back) before the preference, which it would override.
+  try {
+    if ($null -eq $rec.PolicyValue) {
+      Remove-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue
+      # a key the session created goes too, empty or not it was not there before
+      if (-not $rec.PolicyKeyWas) { Remove-Item -LiteralPath $defKey -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    else {
+      if (-not (Test-Path -LiteralPath $defKey)) { New-Item -Path $defKey -Force | Out-Null }
+      Set-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -Value ([int]$rec.PolicyValue) -Type DWord
+    }
+    if ($rec.RtWasOn) {
+      Set-MpPreference -DisableRealtimeMonitoring $false
+      $deadline = (Get-Date).AddSeconds(30)
+      while ((Get-Date) -lt $deadline -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled) { Start-Sleep -Milliseconds 500 }
+    }
+    $rtNow = [bool](Get-MpComputerStatus).RealTimeProtectionEnabled
+    Write-QuiesceLog "restored Defender: policy $(if ($null -eq $rec.PolicyValue) { 'removed' } else { "= $($rec.PolicyValue)" }); real-time now on=$rtNow (was $($rec.RtWasOn))"
+    if ($rec.RtWasOn -and -not $rtNow) {
+      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: Defender still holds the policy it loaded. Turn Real-time protection on in Windows Security (Virus & threat protection > Manage settings), or reboot."
+    }
+  } catch {
+    $ok = $false
+    Write-QuiesceLog "COULD NOT RESTORE DEFENDER: $($_.Exception.Message)"
+    Write-QuiesceLog "  by hand, elevated: Remove-ItemProperty '$defKey' DisableRealtimeMonitoring; Set-MpPreference -DisableRealtimeMonitoring `$false"
+  }
+  if ($rec.SearchExists) {
+    $plan = Get-SearchRestorePlan -StartType $rec.SearchStart -WasRunning ([bool]$rec.SearchRunning)
+    try {
+      if ($plan.SetStartType) { Set-Service WSearch -StartupType $plan.SetStartType }
+      if ($plan.StartService) { Start-Service WSearch }
+      Write-QuiesceLog $plan.Message
+    } catch {
+      $ok = $false
+      Write-QuiesceLog "COULD NOT RESTORE WINDOWS SEARCH: $($_.Exception.Message)"
+      Write-QuiesceLog "  by hand, elevated: $(if ($plan.SetStartType) { "Set-Service WSearch -StartupType $($plan.SetStartType); " })Start-Service WSearch"
+    }
+  }
+  $ok
+}
+if (Test-Path -LiteralPath $restorePath) {
+  Write-Log "found ${restorePath}: an earlier -Quiesce session did not put the host back; restoring from it first"
+  try { $recFile = ConvertFrom-QuiesceRecordJson (Get-Content -Raw -LiteralPath $restorePath) }
+  catch { Stop-Session "$restorePath is unreadable ($($_.Exception.Message)); restore the host by hand, then delete it" }
+  if (Restore-Host $recFile) {
+    Remove-Item -LiteralPath $restorePath -Force
+    Write-Log "host restored; deleted $restorePath"
+  } else { Stop-Session "the host could not be restored from $restorePath (kept); fix it by hand, then rerun" }
+} elseif ($RestoreHost) { Write-Log "nothing to restore: ${restorePath} does not exist" }
+if ($RestoreHost) { exit 0 }
+
 $dirty = (& git -C $repo status --porcelain 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { Stop-Session "cannot read the git status of ${repo}: $dirty" }
 if ($dirty) { Stop-Session "the working tree is not clean; commit or stash first, so the build and every verdict name one sha:`n$dirty" }
-
-Import-Module (Join-Path $PSScriptRoot 'Compare.psm1') -Force
-Import-Module (Join-Path $repo 'tests\host\WinddBuild.psm1') -Force
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $sessionDir = Join-Path $repo "bench\results\session-$stamp"
@@ -108,11 +192,7 @@ New-Item -ItemType Directory -Force $sessionDir | Out-Null
 $transcript = Join-Path $sessionDir 'transcript.txt'
 $summaryPath = Join-Path $sessionDir 'summary.md'
 New-Item -ItemType File -Force $transcript | Out-Null
-
-function Write-Log([string] $line) {
-  Write-Host $line
-  Add-Content -LiteralPath $transcript -Value $line
-}
+foreach ($l in $preLog) { Add-Content -LiteralPath $transcript -Value $l }
 
 # One step: its command, its output teed into the transcript, its exit code.
 # Never throws; the record is what the summary reads.
@@ -173,10 +253,20 @@ foreach ($p in $parts) {
   $v = $p | Get-Volume -ErrorAction SilentlyContinue
   Write-Log "  partition $($p.PartitionNumber): $([math]::Round($p.Size / 1MB)) MiB $(if ($v) { "$($v.FileSystem) '$($v.FileSystemLabel)' $($p.DriveLetter)" })"
 }
+try { $stickId = Get-DiskIdentityKey -UniqueId "$($stick.UniqueId)" -SerialNumber "$($stick.SerialNumber)" -Size ([int64]$stick.Size) }
+catch { Stop-Session "the stick's identity cannot be recorded: $($_.Exception.Message)" }
+Write-Log "Identity recorded for the confirmation: $stickId"
 Write-Log "ITS CONTENTS WILL BE DESTROYED. Disk 0 is never written."
 $answer = Read-Host "Type the disk number ($stickNo) to confirm this is the stick and may be wiped, anything else aborts"
 if ($answer.Trim() -ne "$stickNo") { Stop-Session 'not confirmed; nothing was written' }
-Add-Content -LiteralPath $transcript -Value "confirmed disk $stickNo ($($stick.FriendlyName), $($stick.Size) bytes) at $(Get-Date -Format s)"
+Add-Content -LiteralPath $transcript -Value "confirmed disk $stickNo ($($stick.FriendlyName), $($stick.Size) bytes, $stickId) at $(Get-Date -Format s)"
+function Assert-StickIdentity {
+  # Every step that writes the stick re-checks, via compare.ps1 -ExpectDiskId, that
+  # the disk at that number is still the one confirmed; the s10 steps here use this.
+  $cur = Get-Disk -Number $stickNo -ErrorAction Stop
+  $id = Test-DiskIdentity -Expected $stickId -UniqueId "$($cur.UniqueId)" -SerialNumber "$($cur.SerialNumber)" -Size ([int64]$cur.Size)
+  if (-not $id.Ok) { throw "refusing to touch disk ${stickNo}: $($id.Reason)" }
+}
 
 # ---- the quiesce record ----
 
@@ -198,18 +288,16 @@ function Get-Quiesce {
 }
 # ---- -Quiesce: quiet the host, and put it back in the finally below ----
 
-$defKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-$svcKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\WSearch'
-$quiesceLog = [Collections.Generic.List[string]]::new()
-function Write-QuiesceLog([string] $line) { Write-Log "quiesce-switch: $line"; $quiesceLog.Add($line) }
-function Get-RegValue([string] $key, [string] $name) {
-  $p = Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
-  if ($p) { $p.$name } else { $null }
-}
 function Set-QuietHost {
   # Idempotent; each part reports and goes on, so one failure leaves the rest applied.
   if (Get-Service WSearch -ErrorAction SilentlyContinue) {
-    try { Set-Service WSearch -StartupType Disabled; Stop-Service WSearch -Force; Write-QuiesceLog 'Windows Search disabled and stopped' }
+    # Disabled only when the original start type is known and so can be put back.
+    $plan = Get-SearchQuietPlan -OrigStart $orig.SearchStart
+    try {
+      if ($plan.SetDisabled) { Set-Service WSearch -StartupType Disabled }
+      Stop-Service WSearch -Force
+      Write-QuiesceLog $plan.Note
+    }
     catch { Write-QuiesceLog "Windows Search: $($_.Exception.Message)" }
   }
   try {
@@ -233,52 +321,26 @@ if ($Quiesce) {
     PolicyKeyWas  = Test-Path -LiteralPath $defKey
     RtWasOn       = if ($mp0) { [bool]$mp0.RealTimeProtectionEnabled } else { $null }
   }
+  $orig | Add-Member -NotePropertyName SearchDisabledByUs -NotePropertyValue ([bool]($orig.SearchExists -and $orig.SearchStart)) -Force
+  # The record goes to disk before anything is changed, so a closed window or a
+  # kill can be undone by the next run (or -RestoreHost).
+  New-Item -ItemType Directory -Force (Split-Path $restorePath) | Out-Null
+  ConvertTo-QuiesceRecordJson $orig | Set-Content -LiteralPath $restorePath -Encoding utf8
+  Write-QuiesceLog "restore record written to $restorePath"
   Write-QuiesceLog ("before: WSearch {0}, start type {1}; Defender real-time on={2}; policy DisableRealtimeMonitoring={3}" -f
     $(if ($orig.SearchExists) { $(if ($orig.SearchRunning) { 'running' } else { 'stopped' }) } else { 'not installed' }),
     $orig.SearchStart, $orig.RtWasOn, $(if ($null -eq $orig.PolicyValue) { 'absent' } else { $orig.PolicyValue }))
 }
-function Restore-Host {
-  if (-not $orig) { return }
-  # Defender first: the policy is removed (or put back) before the preference, which it would override.
-  try {
-    if ($null -eq $orig.PolicyValue) {
-      Remove-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -ErrorAction SilentlyContinue
-      # a key the session created goes too, empty or not it was not there before
-      if (-not $orig.PolicyKeyWas) { Remove-Item -LiteralPath $defKey -Recurse -Force -ErrorAction SilentlyContinue }
-    }
-    else { Set-ItemProperty -LiteralPath $defKey -Name DisableRealtimeMonitoring -Value $orig.PolicyValue -Type DWord }
-    if ($orig.RtWasOn) {
-      Set-MpPreference -DisableRealtimeMonitoring $false
-      $deadline = (Get-Date).AddSeconds(30)
-      while ((Get-Date) -lt $deadline -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled) { Start-Sleep -Milliseconds 500 }
-    }
-    $rtNow = [bool](Get-MpComputerStatus).RealTimeProtectionEnabled
-    Write-QuiesceLog "restored Defender: policy $(if ($null -eq $orig.PolicyValue) { 'removed' } else { "= $($orig.PolicyValue)" }); real-time now on=$rtNow (was $($orig.RtWasOn))"
-    if ($orig.RtWasOn -and -not $rtNow) {
-      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: Defender still holds the policy it loaded. Turn Real-time protection on in Windows Security (Virus & threat protection > Manage settings), or reboot."
-    }
-  } catch {
-    Write-QuiesceLog "COULD NOT RESTORE DEFENDER: $($_.Exception.Message)"
-    Write-QuiesceLog "  by hand, elevated: Remove-ItemProperty '$defKey' DisableRealtimeMonitoring; Set-MpPreference -DisableRealtimeMonitoring `$false"
-  }
-  if ($orig.SearchExists) {
-    try {
-      if ($orig.SearchStart) { Set-Service WSearch -StartupType $orig.SearchStart }
-      if ($orig.SearchRunning) { Start-Service WSearch }
-      Write-QuiesceLog "restored Windows Search: start type $($orig.SearchStart), $(if ($orig.SearchRunning) { 'started' } else { 'left stopped' })"
-    } catch {
-      Write-QuiesceLog "COULD NOT RESTORE WINDOWS SEARCH: $($_.Exception.Message)"
-      Write-QuiesceLog "  by hand, elevated: Set-Service WSearch -StartupType $($orig.SearchStart); Start-Service WSearch"
-    }
-  }
-}
 $aborted = ''
+$quietState = 'quiet'   # set by the quiet check below; an abort before it fails the verdict anyway
 try {
 if ($Quiesce) { Set-QuietHost }
 
 $q = Get-Quiesce
+$noisyOverride = $false
 # disk0 exists to measure disk:0 on a quiet host, so a noisy host stops the
-# session here until it is quiet or Corey says to run anyway
+# session here until it is quiet or Corey says to run anyway. A host that is
+# still not quiet when this ends is carried to the verdict (never a plain PASS).
 while ($q.Warnings.Count -gt 0) {
   $q.Warnings | ForEach-Object { Write-Log "WARNING host not quiet: $_" }
   Write-Log $(if ($Quiesce) { 'To quiet the host (-Quiesce applied what it can; the rest is yours):' } else { 'To quiet the host (without -Quiesce this session never changes the host itself; with it, it quiets and restores Search and Defender):' })
@@ -288,9 +350,11 @@ while ($q.Warnings.Count -gt 0) {
   Write-Log '  Power: plug the charger in.'
   if ($Only -notcontains 'disk0') { break }
   $answer = Read-Host "disk0 measures a quiet host: fix the above and press Enter to recheck, or type noisy to run anyway"
-  if ($answer.Trim() -eq 'noisy') { Add-Content -LiteralPath $transcript -Value "ran noisy by choice at $(Get-Date -Format s)"; break }
+  if ($answer.Trim() -eq 'noisy') { $noisyOverride = $true; Add-Content -LiteralPath $transcript -Value "ran noisy by choice at $(Get-Date -Format s)"; break }
   $q = Get-Quiesce
 }
+$quietState = if ($q.Warnings.Count -eq 0) { 'quiet' } elseif ($noisyOverride) { 'noisy-override' } else { 'noisy' }
+if ($quietState -ne 'quiet') { Write-Log "the session's verdict will be FAIL: the host was not quiet ($quietState)" }
 $quiesceRecord = $q.Record
 $quiesceWarnings = $q.Warnings
 $quiesceRecord | ForEach-Object { Write-Log "quiesce: $_" }
@@ -298,6 +362,9 @@ $quiesceRecord | ForEach-Object { Write-Log "quiesce: $_" }
 # ---- the steps ----
 
 $compare = Join-Path $PSScriptRoot 'compare.ps1'
+# the stick-to-file figures' baseline: the stick's file-to-stick/stick-to-file medians
+# recorded 2026-11-23 were about 9.7 MB/s (RFC-0003 t-stick task); a figure, not a verdict
+$stickFigureBaseline = 9.7
 function Assert-StillQuiet([string] $Name) {
   # -Quiesce only: a host Windows has made noisy again gets the settings once
   # more; still noisy, the session's steps end here.
@@ -324,15 +391,16 @@ function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArg
 
 if ($Only -contains 's2') {
 Invoke-Compare 's2 grid disk:0'        'exit 0' @('-Regrid', '-Cell', 'disk:0')
-Invoke-Compare 's2 grid disk:1 (flat)' 'exit 0' @('-Regrid', '-Cell', 'disk:1', '-Flat')
+Invoke-Compare "s2 grid stick (disk:$stickNo, flat)" 'exit 0' @('-Regrid', '-Cell', "disk:$stickNo", '-Flat', '-ExpectDiskId', $stickId)
 # the red baseline was the default at queue depth 1; since s20 the default is depth 8, so this cell is s20's
 Invoke-Compare 's2 baseline: disk:0 default (depth 8 since s20)' 'pass' @('-Default', '-Cell', 'disk:0')
 }
 if ($Only -contains 's12') {
 Invoke-Compare 's12 disk:0 to null, depth 1'   'pass' @('-Shape', '-Cell', 'disk:0', '-Transfer', '1M', '-QueueDepth', '1')
-Invoke-Compare "s12 file to stick (disk:$stickNo write)" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
-Invoke-Compare "s12 stick (disk:$stickNo) to file" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-ToFile')
-Invoke-Compare "s12 stick (disk:$stickNo) to null" 'pass' @('-Shape', '-Cell', "disk:$stickNo")
+Invoke-Compare "s12 file to stick (disk:$stickNo write)" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget', '-ExpectDiskId', $stickId)
+# ungated: the scratch file is on the system drive and windd's target is a new extending file (RFC-0003, Definition of done, "Outside the gate")
+Invoke-Compare "s12 stick (disk:$stickNo) to file (ungated, vs $stickFigureBaseline)" 'figure only' @('-Shape', '-Cell', "disk:$stickNo", '-ToFile', '-Figure', '-FigureBaseline', "$stickFigureBaseline", '-ExpectDiskId', $stickId)
+Invoke-Compare "s12 stick (disk:$stickNo) to null" 'pass' @('-Shape', '-Cell', "disk:$stickNo", '-ExpectDiskId', $stickId)
 Invoke-Compare 's12 disk:0 to file (ungated, vs 348)' 'figure only' @('-Shape', '-Cell', 'disk:0', '-ToFile', '-Figure')
 }
 if ($Only -contains 's19') {
@@ -346,15 +414,16 @@ foreach ($cell in @(@{ No = 0; Flat = $false }, @{ No = $stickNo; Flat = $true }
   $cache = Join-Path $repo "bench\results\grid-disk$($cell.No).json"
   if (-not (Test-Path -LiteralPath $cache)) {
     $regrid = @('-Regrid', '-Cell', "disk:$($cell.No)")
-    if ($cell.Flat) { $regrid += '-Flat' }
+    if ($cell.Flat) { $regrid += '-Flat', '-ExpectDiskId', $stickId }
     Invoke-Compare "s20 grid disk:$($cell.No) (no cache)" 'exit 0' $regrid
   }
 }
 Invoke-Compare 's20 default: disk:0 to null' 'pass' @('-Default', '-Cell', 'disk:0')
-Invoke-Compare "s20 default: stick (disk:$stickNo) to null" 'pass' @('-Default', '-Cell', "disk:$stickNo")
-# the two copy cells at default operands, on the stick's flat grid (a write, as in s12)
-Invoke-Compare "s20 default: file to stick (disk:$stickNo write)" 'pass' @('-Default', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget')
-Invoke-Compare "s20 default: stick (disk:$stickNo) to file" 'pass' @('-Default', '-Cell', "disk:$stickNo", '-ToFile')
+Invoke-Compare "s20 default: stick (disk:$stickNo) to null" 'pass' @('-Default', '-Cell', "disk:$stickNo", '-ExpectDiskId', $stickId)
+# the copy cells at default operands, on the stick's flat grid: the file to stick write is gated (as in s12)
+Invoke-Compare "s20 default: file to stick (disk:$stickNo write)" 'pass' @('-Default', '-Cell', "disk:$stickNo", '-FromFile', '-ClearTarget', '-ExpectDiskId', $stickId)
+# ungated, as in s12: a new extending file on the system drive
+Invoke-Compare "s20 default: stick (disk:$stickNo) to file (ungated, vs $stickFigureBaseline)" 'figure only' @('-Default', '-Cell', "disk:$stickNo", '-ToFile', '-Figure', '-FigureBaseline', "$stickFigureBaseline", '-ExpectDiskId', $stickId)
 }
 if ($Only -contains 'disk0') {
 # a quiesced rerun of disk:0 to null: s12's depth 1 cell and s19's depth 2 and 8 cells
@@ -377,6 +446,7 @@ $probeVolumes = @()
 $restage = ''
 try {
   $ErrorActionPreference = 'Stop'
+  Assert-StickIdentity
   if (@(Get-Partition -DiskNumber $stickNo -ErrorAction SilentlyContinue).Count -eq 0) {
     if ("$((Get-Disk -Number $stickNo).PartitionStyle)" -eq 'RAW') { Initialize-Disk -Number $stickNo -PartitionStyle MBR }
     $np = New-Partition -DiskNumber $stickNo -UseMaximumSize -AssignDriveLetter
@@ -390,6 +460,8 @@ try {
 } catch { $restage = "re-staging the stick failed: $($_.Exception.Message); the probe runs on whatever the disk holds" }
 Write-Log ''
 Write-Log "s10 stage: $restage"
+# the probe writes the stick: re-check its identity right before (a failure here is recorded, not run)
+Assert-StickIdentity
 # parseopt takes a long option's value after = or :, never as the next word
 $probeCmd = @($probe, "--disk=$stickNo", "--repeats=$Repeats", "--cancel-after-ms=$CancelAfterMs")
 foreach ($v in $probeVolumes) { $probeCmd += "--volume=$v" }
@@ -400,7 +472,10 @@ $cancel = Invoke-Step 's10 CancelIoEx latency, 16 MiB write on the stick' 'recor
   Write-Log ''
   Write-Log "SESSION STEPS ENDED EARLY: $aborted"
 } finally {
-  Restore-Host
+  if ($orig) {
+    if (Restore-Host $orig) { Remove-Item -LiteralPath $restorePath -Force -ErrorAction SilentlyContinue }
+    else { Write-QuiesceLog "the restore record $restorePath is kept: run bench\session.ps1 -RestoreHost after fixing the above" }
+  }
 }
 
 # ---- the summary ----
@@ -441,7 +516,7 @@ $stepResults = @(foreach ($s in $steps) {
     [pscustomobject]@{ Step = $s; Result = $r; Match = $m }
   })
 $mismatched = @($stepResults | Where-Object { -not $_.Match.Ok })
-$sessionVerdict = Get-SessionVerdict -Mismatches $mismatched.Count -Aborted $aborted -Version $version
+$sessionVerdict = Get-SessionVerdict -Mismatches $mismatched.Count -Aborted $aborted -Version $version -QuietState $quietState
 
 $sum = [Collections.Generic.List[string]]::new()
 $sum.Add("# RFC-0003 bench session $stamp")
@@ -450,7 +525,7 @@ $sum.Add("**$($sessionVerdict.Line)**")
 $sum.Add('')
 $sum.Add("- windd: $version (``bin\windd.exe --version``, built from clean HEAD $((& git -C $repo rev-parse --short HEAD).Trim()))")
 $sum.Add("- host: $env:COMPUTERNAME, $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
-$sum.Add("- stick: disk $stickNo, $($stick.FriendlyName), $([math]::Round($stick.Size / 1GB, 2)) GiB (wiped by the session)")
+$sum.Add("- stick: disk $stickNo, $($stick.FriendlyName), $([math]::Round($stick.Size / 1GB, 2)) GiB, identity $stickId (wiped by the session)")
 $sum.Add('- quiesce:')
 foreach ($q in $quiesceRecord) { $sum.Add("  - $q") }
 foreach ($q in $quiesceWarnings) { $sum.Add("  - WARNING $q") }
@@ -471,7 +546,7 @@ if ($mismatched.Count -gt 0) {
   foreach ($sr in $mismatched) { $sum.Add("- $($sr.Step.Name): $($sr.Match.Reason)") }
 }
 $sum.Add('')
-$sum.Add('The s2 baseline and the s20 -Default cells run the default, queue depth 8 since s20, and are expected to pass. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, with no verdict.')
+$sum.Add('The s2 baseline and the s20 -Default cells run the default, queue depth 8 since s20, and are expected to pass. s12''s disk:0 to a file is a figure against s0''s 348 MB/s, and the stick-to-file cells (s12, s20) are figures against 9.7 MB/s, with no verdict: their scratch file is on the system drive and windd''s target is an extending file, both outside the RFC''s gate.')
 $sum.Add('')
 $sum.Add('## Cancel latency (s10)')
 $sum.Add('')

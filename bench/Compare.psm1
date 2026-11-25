@@ -23,7 +23,10 @@
 #   Test-DefaultCopyGrid  a copy cell's default-target is allowed only on a cached -Flat grid
 #   Test-WinddRunShape    a timed windd run's size, depths and bytesOut against the probe and extent
 #   Test-StepExpectation  a session step's result against its Expect (unknown Expect = mismatch)
-#   Get-SessionVerdict    the session's SESSION: PASS / FAIL line and exit code
+#   Get-SessionVerdict    the session's SESSION: PASS / FAIL line and exit code (a noisy host is never PASS)
+#   Get-DiskIdentityKey, Test-DiskIdentity   the confirmed stick's identity and its recheck
+#   Get-TimedRunAction    a timed run under Seconds: grow windd's extent, or invalidate the batch
+#   Get-SearchQuietPlan, Get-SearchRestorePlan, ConvertTo/From-QuiesceRecordJson   -Quiesce's restore
 
 Set-StrictMode -Version Latest
 
@@ -290,13 +293,102 @@ function Test-StepExpectation {
   [pscustomobject]@{ Ok = [bool]$ok; Reason = $(if ($ok) { '' } else { "expected $Expect, got $Result (exit $Code)" }) }
 }
 
-function Get-SessionVerdict {
-  # The session's one-line verdict, and the exit code that carries it.
+function Get-DiskIdentityKey {
+  # A disk's identity, recorded when the stick is confirmed and compared before
+  # every write to it: Get-Disk's UniqueId, or when that is empty the composite
+  # of SerialNumber and Size. A disk with neither has no identity to confirm.
   [CmdletBinding()]
-  param([Parameter(Mandatory)][int] $Mismatches, [string] $Aborted = '', [Parameter(Mandatory)][string] $Version)
+  param([AllowEmptyString()][AllowNull()][string] $UniqueId, [AllowEmptyString()][AllowNull()][string] $SerialNumber, [int64] $Size)
+  if ($UniqueId -and $UniqueId.Trim()) { return "uid=$($UniqueId.Trim())" }
+  if ($SerialNumber -and $SerialNumber.Trim()) { return "ser=$($SerialNumber.Trim());size=$Size" }
+  throw 'the disk reports neither a UniqueId nor a SerialNumber: its identity cannot be confirmed'
+}
+
+function Test-DiskIdentity {
+  # The disk now at the confirmed number against the identity confirmed.
+  [CmdletBinding()]
+  param([AllowEmptyString()][AllowNull()][string] $Expected, [AllowEmptyString()][AllowNull()][string] $UniqueId,
+        [AllowEmptyString()][AllowNull()][string] $SerialNumber, [int64] $Size)
+  if (-not $Expected) { return [pscustomobject]@{ Ok = $false; Reason = 'no expected disk identity (-ExpectDiskId) was given' } }
+  try { $actual = Get-DiskIdentityKey -UniqueId $UniqueId -SerialNumber $SerialNumber -Size $Size }
+  catch { return [pscustomobject]@{ Ok = $false; Reason = $_.Exception.Message } }
+  if ($actual -ieq $Expected) { return [pscustomobject]@{ Ok = $true; Reason = '' } }
+  [pscustomobject]@{ Ok = $false; Reason = "the disk is not the one confirmed: it is $actual, the confirmed stick was $Expected" }
+}
+
+function Get-TimedRunAction {
+  # A timed run (either tool) must last at least MinSeconds. A windd run that is
+  # short means the extent, sized from diskspd's calibration, is too small for a
+  # faster windd: grow it (by the shortfall with 10% margin, block-aligned) and
+  # restart the batch, at most MaxGrowths times. A short diskspd run, or one
+  # that outlives the growth cap, is invalid: it never contributes to a verdict.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][ValidateSet('windd', 'diskspd')][string] $Tool, [Parameter(Mandatory)][double] $Seconds,
+        [Parameter(Mandatory)][double] $MinSeconds, [Parameter(Mandatory)][int64] $Extent, [Parameter(Mandatory)][int64] $Size,
+        [Parameter(Mandatory)][int] $Grown, [int] $MaxGrowths = 3)
+  if ($Seconds -ge $MinSeconds) { return [pscustomobject]@{ Action = 'ok'; NewExtent = $Extent; Reason = '' } }
+  $short = "$Tool run lasted $([math]::Round($Seconds, 2)) s, under the $MinSeconds s minimum"
+  if ($Tool -eq 'diskspd') { return [pscustomobject]@{ Action = 'invalid'; NewExtent = $Extent; Reason = $short } }
+  if ($Grown -ge $MaxGrowths) { return [pscustomobject]@{ Action = 'invalid'; NewExtent = $Extent; Reason = "$short, after growing the extent $Grown times" } }
+  $factor = ($MinSeconds * 1.1) / [math]::Max($Seconds, 0.1)
+  $blocks = [int64][math]::Ceiling([double]$Extent * $factor / $Size)
+  [pscustomobject]@{ Action = 'grow'; NewExtent = $blocks * $Size; Reason = $short }
+}
+
+function Get-SearchQuietPlan {
+  # Windows Search is disabled for a session only when its original start type is
+  # known, so it can be put back; unknown, it is only stopped.
+  [CmdletBinding()]
+  param([AllowNull()][AllowEmptyString()][string] $OrigStart)
+  if ($OrigStart) { return [pscustomobject]@{ SetDisabled = $true; Note = 'Windows Search disabled and stopped' } }
+  [pscustomobject]@{ SetDisabled = $false; Note = 'Windows Search stopped; its start type is unknown, so it is not set to Disabled and is left as found' }
+}
+
+function Get-SearchRestorePlan {
+  [CmdletBinding()]
+  param([AllowNull()][AllowEmptyString()][string] $StartType, [Parameter(Mandatory)][bool] $WasRunning)
+  $run = if ($WasRunning) { 'started' } else { 'left stopped' }
+  if ($StartType) {
+    return [pscustomobject]@{ SetStartType = $StartType; StartService = $WasRunning; Message = "restored Windows Search: start type $StartType, $run" }
+  }
+  [pscustomobject]@{ SetStartType = $null; StartService = $WasRunning
+    Message = "Windows Search start type not changed (the original was unknown, so it was never disabled); service $run" }
+}
+
+$script:QuiesceRecordFields = 'SearchExists', 'SearchRunning', 'SearchStart', 'SearchDisabledByUs', 'PolicyValue', 'PolicyKeyWas', 'RtWasOn'
+
+function ConvertTo-QuiesceRecordJson {
+  # The host's original state, written before -Quiesce changes anything.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] $Record)
+  $o = [ordered]@{}
+  foreach ($f in $script:QuiesceRecordFields) { $o[$f] = $Record.$f }
+  $o['Written'] = (Get-Date -Format s)
+  $o | ConvertTo-Json
+}
+
+function ConvertFrom-QuiesceRecordJson {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Json)
+  try { $r = $Json | ConvertFrom-Json -ErrorAction Stop } catch { throw "the quiesce restore record is not JSON: $($_.Exception.Message)" }
+  foreach ($f in $script:QuiesceRecordFields) {
+    if (-not $r.PSObject.Properties[$f]) { throw "the quiesce restore record has no $f" }
+  }
+  $r
+}
+
+function Get-SessionVerdict {
+  # The session's one-line verdict, and the exit code that carries it. A host
+  # that was not quiet (QuietState noisy, or noisy-override when the run went on
+  # by choice) can never read as a plain PASS.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][int] $Mismatches, [string] $Aborted = '', [Parameter(Mandatory)][string] $Version,
+        [ValidateSet('quiet', 'noisy', 'noisy-override')][string] $QuietState = 'quiet')
   $parts = @()
   if ($Mismatches -gt 0) { $parts += "$Mismatches mismatch$(if ($Mismatches -ne 1) { 'es' })" }
   if ($Aborted) { $parts += "aborted ($Aborted)" }
+  if ($QuietState -eq 'noisy') { $parts += 'host not quiet' }
+  if ($QuietState -eq 'noisy-override') { $parts += 'ran noisy by choice' }
   if ($parts.Count -eq 0) { return [pscustomobject]@{ Ok = $true; Line = "SESSION: PASS windd $Version"; ExitCode = 0 } }
   [pscustomobject]@{ Ok = $false; Line = "SESSION: FAIL $($parts -join ', ') windd $Version"; ExitCode = 1 }
 }
@@ -304,4 +396,6 @@ function Get-SessionVerdict {
 Export-ModuleMember -Function Test-WinddRunShape, Test-StepExpectation, Get-SessionVerdict, Get-Median, Get-CellVerdict, Get-RerunAction, Get-CopyReference,
   Get-GridCells, Select-GridCell, Select-DefaultShape, Get-Extent, ConvertFrom-WinddTrace,
   ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
-  Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType
+  Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType,
+  Get-DiskIdentityKey, Test-DiskIdentity, Get-TimedRunAction, Get-SearchQuietPlan, Get-SearchRestorePlan,
+  ConvertTo-QuiesceRecordJson, ConvertFrom-QuiesceRecordJson

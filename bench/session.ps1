@@ -344,7 +344,7 @@ if ($Quiesce) {
   # The record goes to disk before anything is changed, so a closed window or a
   # kill can be undone by the next run (or -RestoreHost).
   New-Item -ItemType Directory -Force (Split-Path $restorePath) | Out-Null
-  ConvertTo-QuiesceRecordJson $orig | Set-Content -LiteralPath $restorePath -Encoding utf8
+  Write-QuiesceRecord -Path $restorePath -Record $orig
   Write-QuiesceLog "restore record written to $restorePath"
   Write-QuiesceLog ("before: WSearch {0}, start type {1}; Defender real-time on={2}; policy DisableRealtimeMonitoring={3}" -f
     $(if ($orig.SearchExists) { $(if ($orig.SearchRunning) { 'running' } else { 'stopped' }) } else { 'not installed' }),
@@ -510,9 +510,16 @@ Assert-StillQuiet 'the end of the session' -RecordOnly
     else {
       # This session is done with the record: it names no owner, so -RestoreHost
       # in another window (while this one sits at its final pause) may replay it.
-      try { ConvertTo-QuiesceRecordJson (Remove-RecordOwner $orig) | Set-Content -LiteralPath $restorePath -Encoding utf8 }
-      catch { Write-QuiesceLog "could not drop this session as the record's owner: $($_.Exception.Message); end this window before -RestoreHost" }
-      Write-QuiesceLog "the restore record $restorePath is kept (no owner): run bench\session.ps1 -RestoreHost after fixing the above"
+      # The write is atomic and validated, so on failure the record is still the
+      # earlier valid one, with its owner.
+      try {
+        Write-QuiesceRecord -Path $restorePath -Record (Remove-RecordOwner $orig)
+        Write-QuiesceLog "the restore record $restorePath is kept (no owner): run bench\session.ps1 -RestoreHost after fixing the above"
+      }
+      catch {
+        Write-QuiesceLog "could not drop this session as the record's owner: $($_.Exception.Message)"
+        Write-QuiesceLog "the restore record $restorePath is kept with its owner (unchanged and still valid): end this window, then run bench\session.ps1 -RestoreHost after fixing the above"
+      }
     }
   }
 }

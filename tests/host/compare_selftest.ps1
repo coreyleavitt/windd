@@ -358,6 +358,26 @@ Check 'owner dropped: it is never owned, even by a process with the old start ti
 Check 'owner dropped: the rest of the record survives' "$($dropped.SearchStart)/$($dropped.PolicyValue)/$($dropped.PolicyKeyWas)" 'Manual/0/True'
 Check 'restore record: an owner pid of 0 is refused' (Outcome { $o = (ConvertTo-QuiesceRecordJson $own | ConvertFrom-Json); $o.OwnerPid = 0; ConvertFrom-QuiesceRecordJson ($o | ConvertTo-Json) }) threw
 
+# ---- R4-1: the record is written atomically and validated ----
+$wdir = Join-Path ([System.IO.Path]::GetTempPath()) "windd-wqr-$PID"
+New-Item -ItemType Directory -Force $wdir | Out-Null
+try {
+  $wp = Join-Path $wdir 'restore.json'
+  Write-QuiesceRecord -Path $wp -Record $own
+  Check 'write record: a new record is written and reads back' (ConvertFrom-QuiesceRecordJson (Get-Content -Raw -LiteralPath $wp)).SearchStart 'Manual'
+  $before = [System.IO.File]::ReadAllBytes($wp)
+  $bad = $own | Select-Object -Property *; $bad.SearchExists = 'yes'
+  Check 'write record: a record the validator refuses is not written' (Outcome { Write-QuiesceRecord -Path $wp -Record $bad }) threw
+  Check 'write record: the existing file is byte-identical after a refusal' (([System.IO.File]::ReadAllBytes($wp) -join ',') -eq ($before -join ',')) True
+  Check 'write record: no temp file is left after a refusal' @(Get-ChildItem -LiteralPath $wdir).Count 1
+  Write-QuiesceRecord -Path $wp -Record (Remove-RecordOwner $own)
+  Check 'write record: an existing record is replaced' ((ConvertFrom-QuiesceRecordJson (Get-Content -Raw -LiteralPath $wp)).PSObject.Properties.Name -contains 'OwnerPid') False
+  Check 'write record: no temp file is left after a replace' @(Get-ChildItem -LiteralPath $wdir).Count 1
+  $np = Join-Path $wdir 'never.json'
+  Check 'write record: a refused first write creates nothing' ((Outcome { Write-QuiesceRecord -Path $np -Record $bad }) + (Test-Path -LiteralPath $np)) 'threwFalse'
+}
+finally { Remove-Item -LiteralPath $wdir -Recurse -Force -ErrorAction SilentlyContinue }
+
 # ---- R2-9: the quiet state is the whole session's, not one snapshot ----
 Check 'quiet state: quiet and a quiet check stays quiet' (Merge-QuietState -Current quiet -Warnings @()) quiet
 Check 'quiet state: a noisy check later makes the session noisy' (Merge-QuietState -Current quiet -Warnings 'Windows Search is running (stop WSearch)') noisy

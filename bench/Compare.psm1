@@ -424,6 +424,27 @@ function Remove-RecordOwner {
   $Record | Select-Object -Property * -ExcludeProperty OwnerPid, OwnerStartTicks
 }
 
+function Write-QuiesceRecord {
+  # The one writer of the restore record. It serializes, refuses a record the
+  # reader would refuse, writes a temp file beside the target, then swaps it in
+  # atomically (File.Replace when the record exists, else a same-volume move),
+  # so a kill or a failure at any point leaves the existing record untouched.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] $Record)
+  $json = ConvertTo-QuiesceRecordJson $Record
+  $null = ConvertFrom-QuiesceRecordJson $json
+  $tmp = "$Path.$PID.tmp"
+  $bak = "$Path.$PID.bak"   # File.Replace wants a backup name on every runtime; it is removed below
+  try {
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    if (Test-Path -LiteralPath $Path) { [System.IO.File]::Replace($tmp, $Path, $bak) }
+    else { Move-Item -LiteralPath $tmp -Destination $Path }
+  }
+  finally {
+    foreach ($t in $tmp, $bak) { if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue } }
+  }
+}
+
 function Get-QuietCheckAction {
   # What one check of the host does to the session. Every measured step runs
   # this before it. State: the session's quiet state after the check (any
@@ -472,4 +493,4 @@ Export-ModuleMember -Function Test-WinddRunShape, Test-StepExpectation, Get-Sess
   Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType,
   Get-DiskIdentityKey, Test-DiskIdentity, Get-TimedRunAction, Get-SearchQuietPlan, Get-SearchRestorePlan,
   ConvertTo-QuiesceRecordJson, ConvertFrom-QuiesceRecordJson, Test-RecordOwnerAlive, Merge-QuietState,
-  Remove-RecordOwner, Get-QuietCheckAction
+  Remove-RecordOwner, Get-QuietCheckAction, Write-QuiesceRecord

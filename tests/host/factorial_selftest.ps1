@@ -104,6 +104,17 @@ Check 'report: coarse-interval caveat stated' ($mmd.Contains('adjusted interval 
 Check 'report: unit stated'($mmd -match 'sub-blocks') True
 Check 'report: adjusted column' ($mmd.Contains('adjusted')) True
 
+# ---- R2-10: a dry run never toggles Defender, so it records DefenderSeen as unverified ----
+Check 'dry run: DefenderSeen is blank whatever Get-Rt read' (Get-DefenderSeenValue -DryRun -Read $true) ''
+Check 'real run: DefenderSeen is what was read (True)' (Get-DefenderSeenValue -Read $true) 'True'
+Check 'real run: DefenderSeen is what was read (null stays blank)' (Get-DefenderSeenValue -Read $null) ''
+$dry = @($brows | ForEach-Object { $c = $_.PSObject.Copy(); $c.DefenderSeen = (Get-DefenderSeenValue -DryRun -Read $true); $c })
+$dryOff = @($dry | Where-Object Defender -eq 'off')
+Check 'dry run: rows set off but read on are not mismatches' @(Get-DefenderMismatch -Rows $dry).Count 0
+Check 'dry run: no cell is short for want of excluded rows' @(Get-ShortCells -Rows $dry -Rounds 2 -Powers 'ac', 'battery').Count 0
+$live = @($brows | ForEach-Object { $c = $_.PSObject.Copy(); if ($c.Defender -eq 'off') { $c.DefenderSeen = 'True' }; $c })
+Check 'without the blank, the same rows are mismatches (the old dry-run failure)' (@(Get-DefenderMismatch -Rows $live).Count -gt 0 -and @(Get-ShortCells -Rows $live -Rounds 2 -Powers 'ac', 'battery').Count -gt 0) True
+
 # ---- an incomplete run ----
 $short = @(Get-ShortCells -Rows $brows -Rounds 2 -Powers 'ac', 'battery')
 Check 'complete design: no short cells' $short.Count 0

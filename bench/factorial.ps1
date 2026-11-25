@@ -64,7 +64,7 @@ param(
   [int] $MinBatteryPct = 30,  # stop the battery block below this (battery saver engages at 20% by default)
   [ValidateSet('both', 'battery', 'ac')] [string] $PowerBlocks = 'both',  # which power blocks to run
   [string] $Tag = '',         # a suffix for the output directory
-  [switch] $DryRun,           # unelevated flow check: a small file, no Defender toggle, no power wait, no build check
+  [switch] $DryRun,           # unelevated flow check: a small file, no Defender toggle (DefenderSeen recorded blank, unverified), no power wait, no build check
   [string[]] $Analyze,        # analysis only: the CSV(s) to report on
   [string] $AcFrom,           # analysis only: take the AC rows from this CSV ...
   [string] $BatteryFrom       # ... and the battery rows from this one
@@ -219,7 +219,7 @@ function Invoke-SubBlock([string] $power, [bool] $defOn, [int] $sub) {
       $mbps = if ($c.Tool -eq 'windd') { Invoke-Windd $c.Pin } else { Invoke-DiskSpd $c.Pin }
       $mp = [math]::Round((Get-MpCpu) - $mp0, 2)
       $row = [pscustomobject]@{
-        Run = $script:runNo; Power = $power; Defender = $(if ($defOn) { 'on' } else { 'off' }); DefenderSeen = (Get-Rt)
+        Run = $script:runNo; Power = $power; Defender = $(if ($defOn) { 'on' } else { 'off' }); DefenderSeen = (Get-DefenderSeenValue -DryRun:$DryRun -Read (Get-Rt))
         SubBlock = $sub; Round = $r; Position = $pos; Tool = $c.Tool; Affinity = $(if ($c.Pin) { 'cpu0' } else { 'float' })
         Mbps = [math]::Round($mbps, 1); BatteryPct = $pw.Pct; MsMpEngCpu = $mp; Start = $t0.ToString('s') }
       $row | Export-Csv -Append -NoTypeInformation -LiteralPath $csv

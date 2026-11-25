@@ -307,6 +307,48 @@ Check 'restore record: a policy value of 0 is not null' ($null -ne $back.PolicyV
 Check 'restore record: garbage is refused' (Outcome { ConvertFrom-QuiesceRecordJson 'not json' }) threw
 Check 'restore record: a record missing fields is refused' (Outcome { ConvertFrom-QuiesceRecordJson '{"SearchExists":true}' }) threw
 
+# ---- R2-11: a record is validated before any of it is replayed ----
+function Get-BadRecord([string] $field, $value) {
+  $o = ConvertTo-QuiesceRecordJson $rec2 | ConvertFrom-Json
+  $o.$field = $value
+  $o | ConvertTo-Json
+}
+Check 'restore record: a string where a boolean belongs is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'SearchExists' 'yes') }) threw
+Check 'restore record: a number where a boolean belongs is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'PolicyKeyWas' 1) }) threw
+Check 'restore record: null where a boolean belongs is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'SearchRunning' $null) }) threw
+Check 'restore record: RtWasOn as a string is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'RtWasOn' 'True') }) threw
+Check 'restore record: PolicyValue 2 is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'PolicyValue' 2) }) threw
+Check 'restore record: PolicyValue as a string is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'PolicyValue' '1') }) threw
+Check 'restore record: PolicyValue true is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'PolicyValue' $true) }) threw
+Check 'restore record: an unknown start type is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'SearchStart' 'Sometimes') }) threw
+Check 'restore record: a start type of another case is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'SearchStart' 'manual') }) threw
+Check 'restore record: a non-string start type is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'SearchStart' 3) }) threw
+Check 'restore record: a non-object is refused' (Outcome { ConvertFrom-QuiesceRecordJson '[1,2]' }) threw
+foreach ($st in 'Automatic', 'AutomaticDelayedStart', 'Manual', 'Disabled') {
+  Check "restore record: start type $st is accepted" (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'SearchStart' $st) }) ok
+}
+foreach ($pv in 0, 1) { Check "restore record: PolicyValue $pv is accepted" (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'PolicyValue' $pv) }) ok }
+
+# ---- R2-18: the record names its owner; a live owner's record is not replayed ----
+$own = [pscustomobject]@{ SearchExists = $true; SearchRunning = $false; SearchStart = 'Manual'; SearchDisabledByUs = $true
+  PolicyValue = 0; PolicyKeyWas = $true; RtWasOn = $false; OwnerPid = 4242; OwnerStartTicks = [int64]638000000000000000 }
+$ob = ConvertFrom-QuiesceRecordJson (ConvertTo-QuiesceRecordJson $own)
+Check 'restore record: the owner survives' "$($ob.OwnerPid)/$($ob.OwnerStartTicks)" '4242/638000000000000000'
+Check 'owner: same pid and start time is alive' (Test-RecordOwnerAlive -Record $ob -ProcessStartTicks 638000000000000000) True
+Check 'owner: no such process is not alive' (Test-RecordOwnerAlive -Record $ob -ProcessStartTicks $null) False
+Check 'owner: a reused pid (another start time) is not alive' (Test-RecordOwnerAlive -Record $ob -ProcessStartTicks 638000000000000001) False
+Check 'owner: a record with no owner is never owned' (Test-RecordOwnerAlive -Record $back -ProcessStartTicks 638000000000000000) False
+Check 'restore record: a pid without a start time is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'OwnerPid' 7) }) threw
+Check 'restore record: an owner pid of 0 is refused' (Outcome { $o = (ConvertTo-QuiesceRecordJson $own | ConvertFrom-Json); $o.OwnerPid = 0; ConvertFrom-QuiesceRecordJson ($o | ConvertTo-Json) }) threw
+
+# ---- R2-9: the quiet state is the whole session's, not one snapshot ----
+Check 'quiet state: quiet and a quiet check stays quiet' (Merge-QuietState -Current quiet -Warnings @()) quiet
+Check 'quiet state: a noisy check later makes the session noisy' (Merge-QuietState -Current quiet -Warnings 'Windows Search is running (stop WSearch)') noisy
+Check 'quiet state: a later quiet check does not clear noisy' (Merge-QuietState -Current noisy -Warnings @()) noisy
+Check 'quiet state: an override stays an override' (Merge-QuietState -Current noisy-override -Warnings 'on battery power') noisy-override
+$mq = 'quiet'; foreach ($w in @(@(), @('a Defender scan is running'), @())) { $mq = Merge-QuietState -Current $mq -Warnings $w }
+Check 'quiet state: noise in the middle of a session fails its verdict' (Get-SessionVerdict -Mismatches 0 -Version v -QuietState $mq).Line 'SESSION: FAIL host not quiet windd v'
+
 # ---- F5: a noisy host never reads as a plain PASS ----
 $sv = Get-SessionVerdict -Mismatches 0 -Aborted '' -Version v -QuietState quiet
 Check 'quiet state: quiet is PASS' $sv.Line 'SESSION: PASS windd v'

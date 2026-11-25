@@ -150,6 +150,16 @@ function Get-ClusterBootstrapDiffCi {
 # disagree was not measured in the state its Defender column says (Windows can
 # revert the preference). A blank or absent DefenderSeen (Get-Rt failed, or an
 # older CSV) is unverified, not a disagreement.
+function Get-DefenderSeenValue {
+  # The DefenderSeen column of a run's row: what Get-Rt read back, or blank
+  # (unverified, which Test-DefenderMismatch never counts) in a -DryRun, where
+  # Defender is never toggled and so what it reads says nothing of the state set.
+  [CmdletBinding()]
+  param([switch] $DryRun, [AllowNull()] $Read)
+  if ($DryRun) { return '' }
+  $Read
+}
+
 function Test-DefenderMismatch($r) {
   $p = $r.PSObject.Properties['DefenderSeen']
   if (-not $p) { return $false }
@@ -340,4 +350,4 @@ function New-FactorialReport {
   $sb.ToString()
 }
 
-Export-ModuleMember -Function Get-CellStats, Get-QuantileIndex, Get-BootstrapDiffCi, Get-ClusterBootstrapDiffCi, Get-DefenderMismatch, Get-FactorialCells, Get-SimpleEffects, Get-ShortCells, Get-PositionMeans, New-FactorialReport
+Export-ModuleMember -Function Get-DefenderSeenValue, Get-CellStats, Get-QuantileIndex, Get-BootstrapDiffCi, Get-ClusterBootstrapDiffCi, Get-DefenderMismatch, Get-FactorialCells, Get-SimpleEffects, Get-ShortCells, Get-PositionMeans, New-FactorialReport

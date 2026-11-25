@@ -358,23 +358,74 @@ function Get-SearchRestorePlan {
 $script:QuiesceRecordFields = 'SearchExists', 'SearchRunning', 'SearchStart', 'SearchDisabledByUs', 'PolicyValue', 'PolicyKeyWas', 'RtWasOn'
 
 function ConvertTo-QuiesceRecordJson {
-  # The host's original state, written before -Quiesce changes anything.
+  # The host's original state, written before -Quiesce changes anything. It
+  # carries its owner (OwnerPid, OwnerStartTicks) when the record has them: the
+  # session that wrote it, so another session can tell a live owner from a dead one.
   [CmdletBinding()]
   param([Parameter(Mandatory)] $Record)
   $o = [ordered]@{}
   foreach ($f in $script:QuiesceRecordFields) { $o[$f] = $Record.$f }
+  foreach ($f in 'OwnerPid', 'OwnerStartTicks') {
+    if ($Record.PSObject.Properties[$f]) { $o[$f] = $Record.$f }
+  }
   $o['Written'] = (Get-Date -Format s)
   $o | ConvertTo-Json
 }
 
 function ConvertFrom-QuiesceRecordJson {
+  # Parses and validates the record; anything else is refused with the reason,
+  # before any of it is replayed on the host.
   [CmdletBinding()]
   param([Parameter(Mandatory)][string] $Json)
   try { $r = $Json | ConvertFrom-Json -ErrorAction Stop } catch { throw "the quiesce restore record is not JSON: $($_.Exception.Message)" }
+  if ($r -isnot [pscustomobject]) { throw 'the quiesce restore record is not a JSON object' }
   foreach ($f in $script:QuiesceRecordFields) {
     if (-not $r.PSObject.Properties[$f]) { throw "the quiesce restore record has no $f" }
   }
+  foreach ($f in 'SearchExists', 'SearchRunning', 'SearchDisabledByUs', 'PolicyKeyWas') {
+    if ($r.$f -isnot [bool]) { throw "the quiesce restore record: $f must be true or false, not '$($r.$f)'" }
+  }
+  # unknown at the time of writing is null
+  if ($null -ne $r.RtWasOn -and $r.RtWasOn -isnot [bool]) { throw "the quiesce restore record: RtWasOn must be true, false or null, not '$($r.RtWasOn)'" }
+  if ($null -ne $r.PolicyValue -and -not (($r.PolicyValue -is [int] -or $r.PolicyValue -is [long]) -and $r.PolicyValue -in 0, 1)) {
+    throw "the quiesce restore record: PolicyValue must be 0, 1 or null, not '$($r.PolicyValue)'"
+  }
+  # the names ConvertTo-StartupType writes (null when the start type was unknown)
+  if ($null -ne $r.SearchStart -and ($r.SearchStart -isnot [string] -or $r.SearchStart -cnotin 'Automatic', 'AutomaticDelayedStart', 'Manual', 'Disabled')) {
+    throw "the quiesce restore record: SearchStart must be Automatic, AutomaticDelayedStart, Manual, Disabled or null, not '$($r.SearchStart)'"
+  }
+  $hasPid = $r.PSObject.Properties['OwnerPid']; $hasTicks = $r.PSObject.Properties['OwnerStartTicks']
+  if ([bool]$hasPid -ne [bool]$hasTicks) { throw 'the quiesce restore record has one of OwnerPid and OwnerStartTicks but not both' }
+  if ($hasPid) {
+    if (-not (($r.OwnerPid -is [int] -or $r.OwnerPid -is [long]) -and $r.OwnerPid -gt 0)) { throw "the quiesce restore record: OwnerPid must be a positive integer, not '$($r.OwnerPid)'" }
+    if (-not (($r.OwnerStartTicks -is [int] -or $r.OwnerStartTicks -is [long]) -and $r.OwnerStartTicks -gt 0)) { throw "the quiesce restore record: OwnerStartTicks must be a positive integer, not '$($r.OwnerStartTicks)'" }
+  }
   $r
+}
+
+function Test-RecordOwnerAlive {
+  # True when the session that wrote the record is still running: a process with
+  # its pid exists and started when it did (a reused pid starts at another time).
+  # $ProcessStartTicks is the start (UTC ticks) of the live process with the
+  # record's pid, $null when there is none. A record without an owner (written
+  # before records had one) is never owned.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] $Record, [AllowNull()] $ProcessStartTicks)
+  if (-not $Record.PSObject.Properties['OwnerPid']) { return $false }
+  if ($null -eq $ProcessStartTicks) { return $false }
+  [int64]$ProcessStartTicks -eq [int64]$Record.OwnerStartTicks
+}
+
+function Merge-QuietState {
+  # The session's quiet state after one more check of the host: a check that
+  # finds the host noisy makes the session noisy, and nothing a later check
+  # finds quiet takes that back (the session ran, at least in part, on a noisy
+  # host). A noisy-override (run on by choice) stays what it is.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][ValidateSet('quiet', 'noisy', 'noisy-override')][string] $Current, [string[]] $Warnings = @())
+  if (@($Warnings).Count -eq 0) { return $Current }
+  if ($Current -eq 'quiet') { return 'noisy' }
+  $Current
 }
 
 function Get-SessionVerdict {
@@ -398,4 +449,4 @@ Export-ModuleMember -Function Test-WinddRunShape, Test-StepExpectation, Get-Sess
   ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
   Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType,
   Get-DiskIdentityKey, Test-DiskIdentity, Get-TimedRunAction, Get-SearchQuietPlan, Get-SearchRestorePlan,
-  ConvertTo-QuiesceRecordJson, ConvertFrom-QuiesceRecordJson
+  ConvertTo-QuiesceRecordJson, ConvertFrom-QuiesceRecordJson, Test-RecordOwnerAlive, Merge-QuietState

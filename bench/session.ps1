@@ -80,7 +80,10 @@ param(
   [switch] $Quiesce,
   # Only restore the host from bench\results\quiesce-restore.json (written before
   # -Quiesce changes anything, deleted after a successful restore) and exit. Every
-  # run does this first when the file exists; this switch does nothing else.
+  # run does this first when the file exists; this switch does nothing else. The
+  # record is kept when Defender real-time still reads off after the restore (rerun
+  # this switch once it is on), and it names the session that owns it: a record
+  # whose session is still running is not replayed, the run stops instead.
   [switch] $RestoreHost,
   # Do not wait for a key at the end (the default keeps an elevated window open).
   [switch] $NoPause
@@ -150,7 +153,9 @@ function Restore-Host($rec) {
     $rtNow = [bool](Get-MpComputerStatus).RealTimeProtectionEnabled
     Write-QuiesceLog "restored Defender: policy $(if ($null -eq $rec.PolicyValue) { 'removed' } else { "= $($rec.PolicyValue)" }); real-time now on=$rtNow (was $($rec.RtWasOn))"
     if ($rec.RtWasOn -and -not $rtNow) {
-      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: Defender still holds the policy it loaded. Turn Real-time protection on in Windows Security (Virus & threat protection > Manage settings), or reboot."
+      # not restored: the caller keeps the restore record, so -RestoreHost can retry
+      $ok = $false
+      Write-QuiesceLog "WARNING DEFENDER REAL-TIME IS STILL OFF: Defender still holds the policy it loaded. Turn Real-time protection on in Windows Security (Virus & threat protection > Manage settings), or reboot; then run bench\session.ps1 -RestoreHost."
     }
   } catch {
     $ok = $false
@@ -174,7 +179,18 @@ function Restore-Host($rec) {
 if (Test-Path -LiteralPath $restorePath) {
   Write-Log "found ${restorePath}: an earlier -Quiesce session did not put the host back; restoring from it first"
   try { $recFile = ConvertFrom-QuiesceRecordJson (Get-Content -Raw -LiteralPath $restorePath) }
-  catch { Stop-Session "$restorePath is unreadable ($($_.Exception.Message)); restore the host by hand, then delete it" }
+  catch { Stop-Session "$restorePath is unreadable or invalid ($($_.Exception.Message)); nothing was replayed. Restore the host by hand, then delete it" }
+  # A record whose session is still running is that session's to restore: replaying
+  # it here would put the host back under it. Its pid must be alive and have the
+  # start time the record names (a reused pid starts at another time).
+  $ownerTicks = $null
+  if ($recFile.PSObject.Properties['OwnerPid']) {
+    $ownerProc = Get-Process -Id ([int]$recFile.OwnerPid) -ErrorAction SilentlyContinue
+    if ($ownerProc) { try { $ownerTicks = $ownerProc.StartTime.ToUniversalTime().Ticks } catch { $ownerTicks = $null } }
+  }
+  if (Test-RecordOwnerAlive -Record $recFile -ProcessStartTicks $ownerTicks) {
+    Stop-Session "${restorePath} belongs to a running session (pid $($recFile.OwnerPid)); it restores the host when it ends. Not replayed; wait for it, or end it, then rerun"
+  }
   if (Restore-Host $recFile) {
     Remove-Item -LiteralPath $restorePath -Force
     Write-Log "host restored; deleted $restorePath"
@@ -320,6 +336,9 @@ if ($Quiesce) {
     PolicyValue   = Get-RegValue $defKey 'DisableRealtimeMonitoring'
     PolicyKeyWas  = Test-Path -LiteralPath $defKey
     RtWasOn       = if ($mp0) { [bool]$mp0.RealTimeProtectionEnabled } else { $null }
+    # this session owns the record: a later run replays it only when this process is gone
+    OwnerPid        = $PID
+    OwnerStartTicks = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
   }
   $orig | Add-Member -NotePropertyName SearchDisabledByUs -NotePropertyValue ([bool]($orig.SearchExists -and $orig.SearchStart)) -Force
   # The record goes to disk before anything is changed, so a closed window or a
@@ -366,10 +385,20 @@ $compare = Join-Path $PSScriptRoot 'compare.ps1'
 # recorded 2026-11-23 were about 9.7 MB/s (RFC-0003 t-stick task); a figure, not a verdict
 $stickFigureBaseline = 9.7
 function Assert-StillQuiet([string] $Name) {
-  # -Quiesce only: a host Windows has made noisy again gets the settings once
+  # Every cell boundary checks the host again. Without -Quiesce the check only
+  # records: a noisy host makes the session's quiet state noisy (its verdict FAIL),
+  # since the start-of-session snapshot says nothing of the hours after it.
+  # With -Quiesce a host Windows has made noisy again gets the settings once
   # more; still noisy, the session's steps end here.
-  if (-not $Quiesce) { return }
   $w = @((Get-Quiesce).Warnings)
+  if (-not $Quiesce) {
+    if ($w.Count -gt 0) {
+      Write-Log "WARNING host not quiet before '$Name': $($w -join '; ')"
+      if ($script:quietState -eq 'quiet') { Write-Log "the session's verdict will be FAIL: the host was not quiet before '$Name'" }
+    }
+    $script:quietState = Merge-QuietState -Current $script:quietState -Warnings $w
+    return
+  }
   if ($w.Count -eq 0) { return }
   Write-QuiesceLog "before '$Name': not quiet ($($w -join '; ')); re-applying"
   Set-QuietHost

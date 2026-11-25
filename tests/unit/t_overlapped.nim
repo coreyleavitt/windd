@@ -10,7 +10,7 @@
 import std/[options, os, osproc, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, shape, stop, win32, win32file, win32io, wincodes]
-import ../support/[rawoff, scratch, teststop]
+import ../support/[rawoff, scratch, spawn, teststop]
 
 const
   MiB = 1 shl 20
@@ -149,8 +149,8 @@ suite "the depth a real open allows (RFC-0003 s15)":
     check plain.isOk
     if plain.isOk: check plain.get.maxDepth.isNone
     let (_, rc) = execCmdEx("compact /c \"" & path & "\"")
-    if rc != 0:
-      skip()
+    if rc != 0 and not inContainer():
+      skip()      # outside the container the scratch volume may not compress
     else:
       let comp = openSourceFile(path, path, stop = noStop())
       check comp.isOk

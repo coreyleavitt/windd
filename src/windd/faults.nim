@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, counter, endpoint, identity, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32handle, win32io
+import alignedbuf, counter, endpoint, identity, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32handle, win32io, win32port
 
 {.push raises: [].}
 
@@ -34,6 +34,7 @@ type
     fStall = ".stall."        ## an open (either side's) waits (stallMs) first, announcing it: a pre-copy phase a test can interrupt, with no blocked call to cancel
     fBlockUnit = ".blockunit." ## the sector-size query, after the handle exists (a target is already created), blocks in a synchronous Win32 call only CancelSynchronousIo ends; its error is the query's
     fHang = ".hang."            ## every read stays pending until cancelled (a source that never answers)
+    fNoSkip = ".noskip."        ## the handle cannot take FILE_SKIP_COMPLETION_PORT_ON_SUCCESS: it is associated in always-dequeue mode (either side's spelling)
     fBlockOpen = ".blockopen."  ## the target's open blocks in a synchronous Win32 call nothing completes; only CancelSynchronousIo ends it, and its error is the open's
 
     fSwap = ".swap."            ## immediately before the target's data open (once) the file at the target is moved aside to <spelling>.swapped (if there is one) and a new one holding "THEIRS" put in its place: an existing target changes identity, an absent one appears
@@ -52,7 +53,7 @@ func allMarkers(): array[Fault, string] =
 const
   markers* = allMarkers()
     ## Every marker, derived from the enum, for tests that must cover all.
-  runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang, fIndexDefect, fOverflowDefect}
+  runtimeFaults = {fMidFail, fIoRef, fFlushFail, fHang, fNoSkip, fIndexDefect, fOverflowDefect}
   stallBoundMs = 60000
   swapContent* = "THEIRS"
 
@@ -136,6 +137,14 @@ proc withFaults*(ep: Endpoint): Endpoint =
 method newIo*(e: FaultEndpoint; q: Completions): Result[Io, WinddError] =
   ## A ".hang." source's record of a queue is a plain record: `pend` counts its
   ## never-issued read, and only cancel releases it (`post`).
+  if fNoSkip in e.faults and q of Win32Completions:
+    # The handle is associated on the first record made for it, under the
+    # queue's requested mode; ask for the fallback for exactly that call.
+    let wq = Win32Completions(q)
+    wq.forceMode(mrAlwaysDequeue)
+    result = e.inner.newIo(q)
+    wq.forceMode(mrAuto)
+    return
   if fHang notin e.faults:
     return e.inner.newIo(q)
   Result[Io, WinddError].ok(newRecord(q))

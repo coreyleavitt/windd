@@ -176,3 +176,5 @@ Trend (in-scope Medium or above per round, and how many were in the previous rou
 - Round 4 checkpoint (Corey, 2026-11-25): fix R4-1..R4-5, certify, then round 5 is verify-only (each round-4 fix does what it claims); close at the floor if it holds. Plan: Q bench host-only (R4-1, R4-7 catch line); M Nim (R4-2, R4-3, R4-4, R4-5, with R4-6 dead bufferedNotice and R4-7 copied: Option[Shaped]).
 
 - Round 4 fixes landed 2071511..c0db0a7; dev.ps1 rules 289/289 at c0db0a7. R4-8 stays open as a Low.
+- Main 4ac8c6b is CERTIFIED (20.9 min, WINDD_TEST_TIMEOUT_SEC=900).
+- Round 5 (verify-only, per the round 4 checkpoint): delta 549d798..4ac8c6b; each round-4 fix checked for doing what it claims and for any defect it introduced.

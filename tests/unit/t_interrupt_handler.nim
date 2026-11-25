@@ -316,16 +316,19 @@ suite "the handler's wait for the main thread (L4, F45)":
     release(addr p)
     check p.result.load() == 1
 
-  test "CTRL_CLOSE_EVENT released by the main thread returns at once, not at the bound":
+  test "CTRL_CLOSE_EVENT keeps holding after the main thread is done, to the bound":
     initInterrupt(ownThreadHandle())
     var p: Press
+    let t0 = getTickCount64()
     pressAsync(addr p, CTRL_CLOSE_EVENT)
     check waitAny([stopSignal().waitable], boundMs) == 0
     check waitForSingleObject(waitable(p.done), 300) == WAIT_TIMEOUT    # held while unfinished
-    let t0 = getTickCount64()
     interruptDone()
-    check waitForSingleObject(waitable(p.done), boundMs) == WAIT_OBJECT_0
-    check getTickCount64() - t0 < 1000                        # well under 4.5 s
+    # Done does not release it: main's own exit must end the process first.
+    check waitForSingleObject(waitable(p.done), 1500) == WAIT_TIMEOUT
+    check waitForSingleObject(waitable(p.done), 8000) == WAIT_OBJECT_0
+    let took = getTickCount64() - t0
+    check took >= 4000 and took < 8000
     joinThread(p.thread)
     discard closeHandle(p.done)
     check p.result.load() == 1

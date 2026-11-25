@@ -63,7 +63,9 @@ const closeWaitMs = 4500'u32
   ## so the wait stays below that. The other events wait without a bound. The
   ## wait is what the handler holds back: on return the system ends the process
   ## at once, so a flush that runs past this bound is cut by the system, not
-  ## completed (the guarantee is "the flush if it finishes in time").
+  ## completed (the guarantee is "the flush if it finishes in time"). The
+  ## handler holds for the whole bound even after the main thread is done, so
+  ## that main's exit 4 ends the process before the system's own code can.
 
 const cancelPeriodMs = 50'u32
   ## How often a press that is waiting for the main thread repeats its cancel.
@@ -137,6 +139,13 @@ proc handleCtrl*(ctrlType: DWORD): bool =
         if waitForSingleObject(waitable(borrow(state.finished)), cancelPeriodMs) != WAIT_TIMEOUT: break
         if ctrlType == CTRL_CLOSE_EVENT and
            getTickCount64() - started >= uint64(closeWaitMs): break
+      # A close does not return when the copy is done: on return the system
+      # ends the process with STATUS_CONTROL_C_EXIT, racing main's own exit 4.
+      # The handler keeps holding, with no lock held, so main's exit ends the
+      # process with windd's code; returning at the bound is the backstop.
+      if ctrlType == CTRL_CLOSE_EVENT:
+        let spent = getTickCount64() - started
+        if spent < uint64(closeWaitMs): sleepMs(DWORD(uint64(closeWaitMs) - spent))
       true
     else:
       false

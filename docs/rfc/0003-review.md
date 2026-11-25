@@ -127,3 +127,27 @@ Round 2 fix plan (mandate: through Medium): A copyphase (R2-1, R2-2, R2-3, with 
 - Round 2 fixes landed a437ef9..4612226. A fix-induced defect: ad2bd81 made endpoint import stop (impure), breaking the purity rows for six pure-module tests; found by the C agent's baseline rules run, fixed 645cd6f, d2a595e (SignalId in stopkind); dev.ps1 rules 289/289 at 4612226. R2-12, R2-15, R2-17, R2-20 to R2-23 stay open as Lows.
 - Main 530086a is CERTIFIED (100 test files, rules sweep, 23.3 min, WINDD_TEST_TIMEOUT_SEC=900).
 - Round 3: delta a437ef9..530086a, judged against the surface. Reviewers: correctness, tests and bench, security, design, liveness.
+
+## Round 3 (delta a437ef9..530086a)
+
+No Critical or High. Every Medium is in a round-2 fix.
+
+| # | Severity | Status | Lens | Finding | Where |
+|---|---|---|---|---|---|
+| R3-1 | Medium | open | design | Removing the Transfer variant lost "a direct window has no target reads": targetReads and how.staging are independent; mergeCount/targetRead no longer assert. | plan.nim:53-63, pipeline.nim:175-177,384 |
+| R3-2 | Medium | open | design | Started holds its Io and the issuer asserts pending == counted, which pend/stDone already guarantee by construction; an Io ref per Started costs an ORC retain/release on the hot path for one identity compare. | endpoint.nim:249-257 |
+| R3-3 | Medium | open | design | CopyEnv.silent and notify are documented as the one place that silences, but bufferedNotice, skipWarning, emptyTargetNote and the summary still test status themselves. | copyphase.nim:114-116, cli.nim:215,245,350 |
+| R3-4 | Medium | open | design | Session keeps plan and dst beside shaped, which carries them; steps calls shaped.get four times; timedCopy uses shaped.dst and cleanup s.dst. | devicewrite.nim:258,311-357 |
+| R3-5 | Medium | open | liveness, tests | The quiet record misses: the gate steps and s10 (Invoke-Step directly), noise during the last cell (no check after it), and under -Quiesce a re-apply between cells is not recorded, so a cell that ran noisy still passes. | session.ps1:387-409,468,497 |
+| R3-6 | Medium | open | tests | compare_selftest "a pid without a start time is refused" is vacuous: Get-BadRecord sets OwnerPid on an object without it and throws before the validator; ticks-without-pid is untested. | compare_selftest.ps1:~302 |
+| R3-7 | Low | open | design | Cmd.window is read only by pipesim. | pipeline.nim:81,336 |
+| R3-8 | Low | open | security | The owner check blocks -RestoreHost while the owner window sits at its final pause after a failed restore; the printed retry advice is wrong then. [int] cast on OwnerPid outside the try. | session.ps1:157,188,601 |
+| R3-9 | Low | open | correctness | A queue bound to a non-nil signal rejects a louder test stop; reachable only from tests. | engine.nim:78 |
+| R3-10 | Low | open | design | isViewOf states "quieter" in a comment, not a type; bound+signal is one Option. Shaped0's distinct body is acceptable. counted vs state is a real distinction (no change). | stopkind.nim:23-31, copyphase.nim |
+| R3-11 | Low | open | liveness | The louder-stop rejection and the nil-view branch are proven only with test queues; the shielded verify (RFC-0004's) has no product producer yet; Setback.created unread on the device path; a failed StartTime read counts as a dead owner; Test-SummaryElapsed runs on s11 only. | engine.nim:77, cli.nim:360, session.ps1:187 |
+
+Refuted: correctness "the power reason may not be the user's spelling": openinfo.nim:85 defines Facts.spelling as "the operand as the user gave it" (the design reviewer confirmed it).
+
+Trend: round 1, 19 Medium; round 2, 10 Medium (1 fix-induced defect, the purity break); round 3, 6 Medium, all in round-2 fixes.
+
+Round 3 fix plan: N1 plan and records (R3-1, R3-2, R3-7); N2 copyphase and device session (R3-3, R3-4), serialized on the container; P bench, host-only, in parallel (R3-5, R3-6, R3-8).

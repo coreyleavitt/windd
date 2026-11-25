@@ -44,6 +44,7 @@ type Interrupt = object
   kind: Atomic[StopKind]   # stored before the flag; a close escalates an interrupt
   handling: Atomic[bool]   # a press is being handled; the next one is the override
   rounds: Atomic[int]      # passes the handler has made through {check region, cancel}
+  closeWait: Atomic[uint32]  # the bound a close holds to, ms; closeWaitMs unless a test sets it
   stopEvent: Owned[EventHandle]    # manual-reset, set by the handler beside the flag
   finished: Owned[EventHandle]     # manual-reset, set when the main thread is done
   mainThread: Owned[ThreadHandle]  # a real handle to the thread to cancel, for CancelSynchronousIo
@@ -79,6 +80,16 @@ proc stopSignal*(): StopSignal =
            addr state.kind)
 
 when defined(winddUnitHooks):
+  proc closeWaitDefaultMs*(): uint32 = closeWaitMs
+    ## Exists only with -d:winddUnitHooks. The bound a close holds to unless a
+    ## test shortens it: what the product uses.
+
+  proc setCloseWaitMs*(ms: uint32) =
+    ## Exists only with -d:winddUnitHooks. Shortens the bound a close holds to,
+    ## for the current `initInterrupt` (which resets it to closeWaitMs), so a
+    ## test need not sleep out the product's 4.5 s.
+    state.closeWait.store(ms)
+
   proc cancelRounds*(): int =
     ## Exists only with -d:winddUnitHooks. How many times the handler has decided
     ## whether to cancel (and cancelled, when the main thread was in the region)
@@ -123,6 +134,7 @@ proc handleCtrl*(ctrlType: DWORD): bool =
       # flag and the event are all the press does; the main thread sees them
       # at the region's close.
       let started = getTickCount64()
+      let closeBound = uint64(state.closeWait.load())
       while true:
         locked(state.region):
           if state.region.mayCancel and held(state.mainThread):
@@ -138,14 +150,14 @@ proc handleCtrl*(ctrlType: DWORD): bool =
         if not held(state.finished): break
         if waitForSingleObject(waitable(borrow(state.finished)), cancelPeriodMs) != WAIT_TIMEOUT: break
         if ctrlType == CTRL_CLOSE_EVENT and
-           getTickCount64() - started >= uint64(closeWaitMs): break
+           getTickCount64() - started >= closeBound: break
       # A close does not return when the copy is done: on return the system
       # ends the process with STATUS_CONTROL_C_EXIT, racing main's own exit 4.
       # The handler keeps holding, with no lock held, so main's exit ends the
       # process with windd's code; returning at the bound is the backstop.
       if ctrlType == CTRL_CLOSE_EVENT:
         let spent = getTickCount64() - started
-        if spent < uint64(closeWaitMs): sleepMs(DWORD(uint64(closeWaitMs) - spent))
+        if spent < closeBound: sleepMs(DWORD(closeBound - spent))
       true
     else:
       false
@@ -173,6 +185,7 @@ proc initInterrupt*(target: ThreadHandle): Result[void, Cause] {.discardable.} =
   state.kind.store(skNone)
   state.handling.store(false)
   state.rounds.store(0)
+  state.closeWait.store(closeWaitMs)
   result = Result[void, Cause].ok()
   adoptInto(state.finished, createEventW(nil, 1, 0, nil), result)
   adoptInto(state.stopEvent, createEventW(nil, 1, 0, nil), result)

@@ -297,27 +297,35 @@ suite "the press repeats its cancel (R4a, F89)":
 
   test "CTRL_CLOSE_EVENT stops waiting for the main thread after the bound, and is handled":
     initInterrupt(ownThreadHandle())
+    setCloseWaitMs(1000)
     var p: Press
     let t0 = getTickCount64()
     pressAsync(addr p, CTRL_CLOSE_EVENT)
     check waitForSingleObject(waitable(p.done), 8000) == WAIT_OBJECT_0   # bounded, though never released
     let took = getTickCount64() - t0
-    check took >= 4000 and took < 8000
+    check took >= 900 and took < 4000
     check p.result.load() == 1
     release(addr p)
 
 suite "the handler's wait for the main thread (L4, F45)":
+  test "the product's close bound is 4.5 s, below the system's five":
+    check closeWaitDefaultMs() == 4500'u32
+    initInterrupt(ownThreadHandle())
+    interruptDone()
+
   test "CTRL_C_EVENT has no bound: it is still held past the CTRL_CLOSE bound":
     initInterrupt(ownThreadHandle())
+    setCloseWaitMs(1000)
     var p: Press
     pressAsync(addr p, CTRL_C_EVENT)
-    # 5.5 s is past closeWaitMs (4.5 s); only the finished event releases it.
-    check waitForSingleObject(waitable(p.done), 5500) == WAIT_TIMEOUT
+    # 2.5 s is past the shortened close bound (1 s); only the finished event releases it.
+    check waitForSingleObject(waitable(p.done), 2500) == WAIT_TIMEOUT
     release(addr p)
     check p.result.load() == 1
 
   test "CTRL_CLOSE_EVENT keeps holding after the main thread is done, to the bound":
     initInterrupt(ownThreadHandle())
+    setCloseWaitMs(2000)
     var p: Press
     let t0 = getTickCount64()
     pressAsync(addr p, CTRL_CLOSE_EVENT)
@@ -325,10 +333,10 @@ suite "the handler's wait for the main thread (L4, F45)":
     check waitForSingleObject(waitable(p.done), 300) == WAIT_TIMEOUT    # held while unfinished
     interruptDone()
     # Done does not release it: main's own exit must end the process first.
-    check waitForSingleObject(waitable(p.done), 1500) == WAIT_TIMEOUT
+    check waitForSingleObject(waitable(p.done), 1000) == WAIT_TIMEOUT
     check waitForSingleObject(waitable(p.done), 8000) == WAIT_OBJECT_0
     let took = getTickCount64() - t0
-    check took >= 4000 and took < 8000
+    check took >= 1900 and took < 5000
     joinThread(p.thread)
     discard closeHandle(p.done)
     check p.result.load() == 1
@@ -354,6 +362,7 @@ suite "the stop's kind and waker (RFC-0003 D-stop-kind, D-waker)":
     for kind in [CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_BREAK_EVENT]:
       for round in 1 .. 50:
         initInterrupt(ownThreadHandle())
+        setCloseWaitMs(20)   # 50 close rounds: the product bound would sleep each out
         check stopSignal().kind == skNone
         var spy: Spy
         createThread(spy.thread, spyMain, addr spy)
@@ -404,6 +413,7 @@ suite "the stop's kind and waker (RFC-0003 D-stop-kind, D-waker)":
 
   test "a close during a Ctrl+C escalates the kind and waits closeWaitMs, not terminating":
     initInterrupt(ownThreadHandle())
+    setCloseWaitMs(1000)
     var first, close: Press
     pressAsync(addr first, CTRL_C_EVENT)
     check waitAny([stopSignal().waitable], boundMs) == 0
@@ -412,7 +422,7 @@ suite "the stop's kind and waker (RFC-0003 D-stop-kind, D-waker)":
     pressAsync(addr close, CTRL_CLOSE_EVENT)
     check waitForSingleObject(waitable(close.done), 8000) == WAIT_OBJECT_0
     let took = getTickCount64() - t0
-    check took >= 4000 and took < 8000            # waited as a close does
+    check took >= 900 and took < 4000             # waited as a close does
     check close.result.load() == 1                # handled, not terminated
     check stopSignal().kind == skClose
     check waitForSingleObject(waitable(first.done), 0) == WAIT_TIMEOUT   # the Ctrl+C is still held
@@ -424,6 +434,7 @@ suite "the stop's kind and waker (RFC-0003 D-stop-kind, D-waker)":
 
   test "a second close, or a Ctrl+C after a close, is still the override":
     initInterrupt(ownThreadHandle())
+    setCloseWaitMs(500)
     var first, again, c: Press
     pressAsync(addr first, CTRL_CLOSE_EVENT)
     check waitAny([stopSignal().waitable], boundMs) == 0

@@ -253,9 +253,9 @@ proc realPorts*(): RunPorts =
 type
   Session = object
     ## What the steps leave for the finally: how far they got, and what they hold.
-    dst: Ended[rDst]
+    dst: Ended[rDst]    ## the write handle's owner, from the open to the close
     spelling: string
-    plan: CopyPlan      ## what step 3 resolved, for the verify after the copy
+    shaped: Option[Shaped]  ## what step 3 resolved (the plan the verify after the copy reads); none before it
     held: Held          ## nothing until the lock verdict was vHeld; `release` of nothing is nothing
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
@@ -308,8 +308,9 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   # (as the allocator's refusal does) ends the session before any lock or write.
   let shaped = resolveShape(env, job.plan, job.queueDepth, job.src, s.dst)
   if shaped.isErr: return err(shaped.error)
-  s.plan = shaped.get.plan
-  announce(env, shaped.get)
+  let sh = shaped.get
+  s.shaped = some(sh)
+  announce(env, sh)
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held. A set
@@ -354,7 +355,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   if stop.stopped: return err(Setback(kind: sbStopped))
   env.enter phDuringCopy
   s.copied = true
-  let timed = timedCopy(env, shaped.get, job.obs, job.began)
+  let timed = timedCopy(env, sh, job.obs, job.began)
   s.fin.outcome = timed.outcome
   s.fin.copyNs = timed.copyNs
   env.enter phAfterDeviceCopy
@@ -380,7 +381,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; afterFlush: AfterFlush; env: C
         tr.emit TraceEvent(kind: teFlush, flushRole: rDst, flushNs: s.fin.flushNs)
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
-        afterFlush(s.dst, s.plan, s.fin.outcome, env.q)
+        afterFlush(s.dst, s.shaped.get.plan, s.fin.outcome, env.q)
       if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)

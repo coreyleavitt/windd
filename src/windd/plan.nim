@@ -361,11 +361,11 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
   ok(p)
 
 func skipWarning*(skipOperand, srcSpelling: string; srcOff: Pos[rSrc];
-                  srcLen: Extent; quiet: bool): Option[string] =
+                  srcLen: Extent): Option[string] =
   ## The warning for a skip that lands past the end of a source of known
   ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip
   ## lands past the end of a seekable input, not when it lands exactly at the
-  ## end, and not under status=none (`quiet`). The wording is windd's own.
-  if quiet or not srcLen.pastEnd(srcOff): return none(string)
+  ## end. The wording is windd's own.
+  if not srcLen.pastEnd(srcOff): return none(string)
   some("windd: " & skipOperand & " (" & $srcOff & " bytes) is past the end of the source " &
        srcSpelling & " (" & $srcLen.heldBytes & " bytes); nothing was copied")

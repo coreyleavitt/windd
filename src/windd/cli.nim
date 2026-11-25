@@ -8,7 +8,7 @@ include "warnings.inc"
 
 import std/[monotimes, options, os, times]
 import elevation, errors, setback, wide, win32error
-import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nobuf, nullendpoint, operands, output, plan, probe,
+import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
        win32inventory, win32io, win32system
 
@@ -198,7 +198,8 @@ func indeterminate(target: Landing; eof: EofPolicy): bool =
   target == lnDevice or (target == lnFile and eof == eofKeep)
 
 proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError]; target: Landing;
-                stop: StopSignal; notices: string; elapsed: Duration): int =
+                stop: StopSignal; env: CopyEnv; buffered: openArray[OpenInfo];
+                elapsed: Duration): int =
   ## The copy's error, the exit code and the statistics (`elapsed` is the rate's
   ## time: the copy call and the final flush, on either target). The flush's error was
   ## already printed by whoever flushed. Interrupted: the engine has already
@@ -212,7 +213,7 @@ proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
     complain(oe, if oe.role == rSrc: a.src else: a.dst)
   of ekEnded, ekStopped: discard
   let code = exitCode(copyClass(outcome.ending, flushErr))
-  if a.status != some(stNone): emit(sErr, notices)
+  for i in buffered: env.notifyBuffered i
   # Safety notices are not informational: they print under every status=, as the error does.
   emit(sErr, endingNotices(outcome, stop.kind, indeterminate(target, a.eof), a.src, a.dst))
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), elapsed, a.status))
@@ -229,7 +230,6 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
   let ops = spelled(a.src, a.dst)
   let src = srcEnd.endpoint
   let dst = dstEnd.endpoint
-  let notices = bufferedNotice(src.facts) & bufferedNotice(dst.facts)
 
   # Resolve: the planner makes every refusal (identity, capability, geometry,
   # same file and overlap) and one slot that does not fit the budget is the
@@ -241,9 +241,7 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
     return report(f, rDst, ops,
                   if f.kind == sbRefused and f.created: emptyTargetNote(ops[rDst]) else: "")
   announce(env, shaped.get)
-  let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
-                       a.status == some(stNone))
-  if sw.isSome: emit(sErr, sw.get & "\n")
+  env.notifySkip("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length)
 
   # Copy. The meter's clock starts with the copy's (timedCopy tells it when).
   var r = startRunning(env.ports.now)
@@ -270,7 +268,7 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
       flushErr = some(fl.error)
     else:
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst, flushNs: flushNs)
-  reportCopy(a, outcome, flushErr, if dst.facts.kind == ekFile: lnFile else: lnOther, stop, notices,
+  reportCopy(a, outcome, flushErr, if dst.facts.kind == ekFile: lnFile else: lnOther, stop, env, [src.facts, dst.facts],
              initDuration(nanoseconds = timed.copyNs + flushNs))
 
 # ---- a disk or volume target (RFC-0002 s9c, s13a) -----------------------------
@@ -346,9 +344,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   if confirmed.isErr: return int(confirmed.error)
   if stop.stopped: return stoppedBeforeCopy(a.dst, false)
   let src = srcEnd.endpoint
-  let sw = skipWarning("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length,
-                       a.status == some(stNone))
-  if sw.isSome: emit(sErr, sw.get & "\n")
+  env.notifySkip("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length)
 
   var r = startRunning(env.ports.now)
   # The session's own blocking calls are its cancellable regions, and it advances
@@ -375,7 +371,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   if f.updateFailed.isSome:      # a fault, like the flush error: under every status=
     say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.diskNumber, f))
   traceDrained(tr, f.outcome)
-  reportCopy(a, f.outcome, f.flush, lnDevice, stop, bufferedNotice(src.facts),
+  reportCopy(a, f.outcome, f.flush, lnDevice, stop, env, [src.facts],
              initDuration(nanoseconds = f.elapsedNs))
 
 proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: RunPorts): int =

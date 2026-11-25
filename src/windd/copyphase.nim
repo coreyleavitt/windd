@@ -17,20 +17,23 @@ include "warnings.inc"
 import std/[monotimes, options, times]
 import vendor/results
 from pipeline import arenaBytes
-import wincodes, alignedbuf, endpoint, engine, errors, inventory, output, plan, setback, shape, stop, trace,
+import nobuf, openinfo, wincodes, alignedbuf, endpoint, engine, errors, inventory, output, plan, setback, shape, stop, trace,
        tracewriter, win32error, win32own, writecheck
 
 {.push raises: [].}
 
 type
-  NoteKind* = enum nkCut, nkLocked
+  NoteKind* = enum nkCut, nkLocked, nkBuffered, nkSkipPast
 
   Note* = object
-    ## A stderr notice as data: a cut of the shape asked for, or the volumes a
-    ## device copy locked and dismounted. The sink renders it (`line`).
+    ## A stderr notice of the copy as data: a cut of the shape asked for, the
+    ## volumes a device copy locked and dismounted, an endpoint opened buffered,
+    ## or a skip past the end of the source. The sink renders it (`line`).
     case kind*: NoteKind
     of nkCut: cut*: Reduction
     of nkLocked: volumes*: VolumeSet
+    of nkBuffered: opened*: OpenInfo
+    of nkSkipPast: skipLine*: string   ## plan.nim's `skipWarning`
 
   Notice* = proc (n: Note) {.nimcall, raises: [].}
     ## Where a stderr notice goes: the sink renders the `Note` (`line`).
@@ -51,6 +54,8 @@ func line*(n: Note): string =
   case n.kind
   of nkCut: notice(n.cut)
   of nkLocked: lockedLine(n.volumes)
+  of nkBuffered: bufferedLine(n.opened.role, n.opened.spelling, n.opened.bufferedWhy)
+  of nkSkipPast: n.skipLine
 
 proc sayErr*(n: Note) = say(sErr, line(n))
 
@@ -79,7 +84,7 @@ type
     phase*: ptr Phase
     budget*: int64
     ports*: CopyPorts
-    silent*: bool      ## status=none: the cut and lock notices are not printed
+    silent*: bool      ## status=none: no notice of the copy (a `Note`) is printed
 
   ShapedBody = object
     src: Ended[rSrc]
@@ -112,8 +117,21 @@ proc enter*(env: CopyEnv; p: Phase) =
   env.phase[] = p
 
 proc notify*(env: CopyEnv; n: Note) =
-  ## A notice to the sink, unless status=none: the one place that silences.
+  ## A notice of the copy to the sink, unless status=none: the one place that
+  ## silences a `Note`. What status=none does not govern is not a `Note`: the
+  ## summary (output.render, by status), the error and safety lines, and a
+  ## setback's empty-target note, which print under every status=.
   if not env.silent: env.ports.notice(n)
+
+proc notifyBuffered*(env: CopyEnv; i: OpenInfo) =
+  ## The buffered-open notice for an endpoint, when it opened buffered.
+  if i.buffered: env.notify Note(kind: nkBuffered, opened: i)
+
+proc notifySkip*(env: CopyEnv; skipOperand, srcSpelling: string; srcOff: Pos[rSrc];
+                 srcLen: Extent) =
+  ## The skip-past-the-end warning, when the skip lands past the source's end.
+  let w = skipWarning(skipOperand, srcSpelling, srcOff, srcLen)
+  if w.isSome: env.notify Note(kind: nkSkipPast, skipLine: w.get)
 
 proc resolveShape*(env: CopyEnv; req: PlanRequest; queueDepth: Option[Depth];
                    srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]): Result[Shaped, Setback] =

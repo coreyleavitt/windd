@@ -138,7 +138,7 @@ proc planVectors(): seq[Vector] =
   # A refusal after the open created the target says so (F109).
   result.add refused("same-file-created", base, side(rSrc), side(rDst), created = true)
   result.add ("warning-skip-past-end",
-              skipWarning("skip=10", "in.bin", Pos[rSrc](5120), knownExtent(4096), false).get & "\n")
+              skipWarning("skip=10", "in.bin", Pos[rSrc](5120), knownExtent(4096)).get & "\n")
 
 proc operandsVectors(): seq[Vector] =
   proc text(args: openArray[string]): string =

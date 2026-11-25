@@ -374,9 +374,9 @@ try {
   Check 'write record: an existing record is replaced' ((ConvertFrom-QuiesceRecordJson (Get-Content -Raw -LiteralPath $wp)).PSObject.Properties.Name -contains 'OwnerPid') False
   Check 'write record: no temp file is left after a replace' @(Get-ChildItem -LiteralPath $wdir).Count 1
   # A failure at the swap itself (the record held open with no sharing) must
-  # leave the record byte-identical and no temp file behind. A plain
-  # Set-Content to the target, or a Replace whose backup is then deleted,
-  # would not hold this.
+  # throw and leave the record byte-identical and no temp file behind. This
+  # guards the property; it does not reproduce R5-1, whose failure was the
+  # second rename of File.Replace and has no trigger a selftest can inject.
   $held = [System.IO.File]::ReadAllBytes($wp)
   $fs = [System.IO.File]::Open($wp, 'Open', 'Read', 'None')
   try { $swap = Outcome { Write-QuiesceRecord -Path $wp -Record $own } }

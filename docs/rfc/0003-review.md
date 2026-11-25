@@ -2,7 +2,7 @@
 type    = "review"
 id      = "0003-review"
 title   = "RFC-0003 throughput — code review ledger"
-state   = "pending"
+state   = "floor"
 profile = "rfc-flow@6"
 +++
 
@@ -186,3 +186,15 @@ Trend (in-scope Medium or above per round, and how many were in the previous rou
 | R5-1 | Medium | fixed | verify | R4-1's claim did not hold: File.Replace is two renames (original to backup, temp to target); a failure at the second left the record only in the backup, which the finally then deleted, and a kill between them left no record. The selftest had no swap-failure case. | Compare.psm1 Write-QuiesceRecord; fixed fa6512c (File.Move with overwrite, one MoveFileEx rename; selftest holds the record open with no sharing and checks a failed swap leaves it byte-identical and no temp behind. That case also passes on the old code, whose first rename fails under the lock; the second-rename failure has no injectable trigger, so the fix rests on removing the two-step path) |
 
 R4-2 to R4-7 verified (the Nim verifier: every claim holds, no defect introduced; compose allocates nothing per window; printed order unchanged on both paths; the status=none test would fail if notify did not silence; every .get guarded). R4-1's validation-before-write, both callers, error propagation (a failed initial write stops the session before any host change) and the kept-no-owner message verified.
+
+R5-1's fix verified (fa6512c): one MoveFileEx rename with replace, no backup, the finally removes only the temp, both callers propagate, a failed first write stops the session before any host change.
+
+| # | Severity | Status | Lens | Finding | Where |
+|---|---|---|---|---|---|
+| R5-2 | Low | open | bench | session.ps1 has no `#Requires -Version 7`; under Windows PowerShell 5.1 the three-argument File.Move overload is missing and the write throws (no damage to the record). | bench/session.ps1 |
+| R5-3 | Low | fixed | tests | The swap-failure selftest comment claimed it discriminates the old File.Replace; it guards the property only. Comment corrected. | tests/host/compare_selftest.ps1 |
+
+## Close
+
+Round 5 (verify-only) reached the floor: 0 Critical/High/Medium inside the surface. Mediums per round: 19/10/6/5/1, the round-5 one a defect in a round-4 fix, fixed and verified. The open Lows (round 1's L rows not fixed, the open R2/R3 Lows, R4-8, R5-2) stay deferred; none is load-bearing.
+

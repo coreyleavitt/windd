@@ -1,7 +1,7 @@
 # RFC-0003 throughput — handoff
 
-- **Stage:** 3.5 wiring audit on the done-now slices (s1-s21, s26); state `in-progress`, `wiring` unproven
-- **Resume:** the wiring audit is closed: every W1-W13 fix landed, certify passed at 1bed414 and the W1 session ran there (session-20261124-130121): the three gates and 10 of 12 cells PASS, and both file-to-stick cells are inconclusive, with no fail. `wiring` is proven (quipu audit, 2026-11-24). Next: /code-review of the done-now slices (note for it: the device path's summary rate excludes the final flush, the file path's includes it). s22-s25 still wait on t-fast-drive; Corey owns t-s12-disk0-null, t-s20-file-to-stick (inconclusive again 2026-11-24, 0.920/0.991) and t-s19-depth2.
+- **Stage:** 4 code review closed at the floor (round 5, verify-only); state `in-progress`, `wiring` proven, `review` floor
+- **Resume:** the /code-review of the done-now slices (surface cbf1917..ad9ff08) is at the floor: five rounds, Mediums 19/10/6/5/1, all fixed; round 4 certified at 4ac8c6b; ledger docs/rfc/0003-review.md (open Lows deferred). Next: s22-s25 when t-fast-drive (a non-system drive) arrives, then a re-run of the bench session elevated with the stick to exercise the new bench paths (Invoke-Measured, the restore record writer); under -Quiesce a gate or s10 step can abort on a noisy host check. Corey owns t-s12-disk0-null, t-s20-file-to-stick and t-s19-depth2.
 
 ## State
 

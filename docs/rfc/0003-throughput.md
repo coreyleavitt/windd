@@ -5,7 +5,7 @@ title      = "RFC-0003 — Throughput: overlapped I/O pipeline, transfer size an
 state      = "in-progress"
 profile    = "rfc-flow@6"
 wiring     = "proven"
-review     = "pending"
+review     = "floor"
 size       = "l"
 value      = "med"
 blocked_by = ["0001", "0007"]
@@ -573,6 +573,16 @@ at = "ad9ff08bb06abd15dfa8fabb6f3b4473861e92f5"
 owner = "corey"
 date = 2026-11-24
 reason = "RFC-0003 code review opens: slices s1-s21 and s26 landed and wiring proven at 1bed414 (W1-W13); surface cbf1917..ad9ff08"
+ledger = "0003-review"
+
+[[audit]]
+id = "review-2"
+closes = "review"
+verdict = "floor"
+at = "97664f61c900404060616d6f1590aaf26f4e6132"
+owner = "corey"
+date = 2026-11-25
+reason = "round 5 verify-only, 0 C/H/M; round-4 head certified at 4ac8c6b, R5-1 fixed and verified at fa6512c"
 ledger = "0003-review"
 +++
 

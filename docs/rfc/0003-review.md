@@ -89,3 +89,37 @@ reviewer's evidence; nothing was refuted.
 - Round 1 fix plan: bench F1-F5 and factorial F6-F7 as two host-only worktree agents in parallel; the Nim fixes serialized one container build at a time: F13, then F12+F11, F14, F15+F16, F17, F8+F10, F9; F18 (RFC text) last, after the code it describes.
 - Round 1 fixes landed ad9ff08..aae2ab7: F1-F5 39ceb72; F6-F7 3238007, a7cdb8f; F13 ae33b30; F12+F11 c63d901; F14 b0d2dbe; F15+F16 28c8158; F17 2481616; F8+F10 b651089; F18 e1e6c4f; F19 f863697; F9 0889192 (test), fdee133 (the close exit-code race it found), aae2ab7 (the close bound a test seam: t_interrupt_handler 251 s back to 10.7 s). A certify of 292cd0d failed only on t_compile_rules overrunning the flat 300 s (Defender real-time back on: the tests stage took 33 min against 17 at 1bed414, the time in compiles). Main aae2ab7 is CERTIFIED (WINDD_TEST_TIMEOUT_SEC=900; 100 test files, rules sweep; 120 min wall including a host sleep).
 - Round 2: delta ad9ff08..aae2ab7, judged against the surface. Reviewers: src correctness of the delta, tests and bench, security, design and ergonomics, liveness.
+
+## Round 2 (delta ad9ff08..aae2ab7)
+
+Five reviewers: correctness, tests and bench, security, design, liveness. No Critical or High.
+
+| # | Severity | Status | Lens | Finding | Where |
+|---|---|---|---|---|---|
+| R2-1 | Medium | open | design | CopyPorts.alloc defaults to nil; only runCopy resolves it, and timedCopy passes the nil over copy's own default: any other CopyEnv builder calls a nil proc. | copyphase.nim, engine.nim:69,78 |
+| R2-2 | Medium | open | design | Shaped does not carry the endpoints it was resolved against; resolveShape and timedCopy take them separately; silent and reason are rebuilt at each call site. | copyphase.nim, cli.nim, devicewrite.nim |
+| R2-3 | Medium | open | design | Notice is a pre-rendered string with a hidden no-trailing-newline contract; cutNotices is dead. | copyphase.nim announce, shape.nim:146 |
+| R2-4 | Medium | open | design | Started is not tied to the record start was called on, and pend-then-stDone leaks the count; both caught only by the engine's global outstanding assert. counted duplicates state with no agreement check; audit has two callers. | endpoint.nim, engine.nim:145, win32io.nim collect |
+| R2-5 | Medium | open | design | Io.q never-nil is convention: attach is exported and rebinds silently; Io() is constructible anywhere. | endpoint.nim attach |
+| R2-6 | Medium | open | design | The queue is bound to its stop at creation but copy takes any stop: a louder stop than the queue's leaves reap blocked (the F14 hang relocated); the pairing is unchecked. | engine.nim copy, win32io.nim:134 |
+| R2-7 | Medium | open | design | Composition duplicates eight Transfer fields beside the retained compose(Transfer) overload; dstOff is never read; Cmd.buf and how.len give the window length twice. | plan.nim:61-67, pipeline.nim |
+| R2-8 | Medium | open | liveness | The device-path summary elapsed (copy + flush) is proven only by t_device_write_session's fakes; no windd.exe run checks the rendered summary against the trace's done and flush ns. | cli.nim:380-381, devicewrite.nim:363,380 |
+| R2-9 | Medium | open | liveness | Without -Quiesce the quiet verdict is one snapshot at start: a host that turns noisy mid-session still ends SESSION: PASS. | session.ps1:356,368-377,519 |
+| R2-10 | Medium | open | tests | factorial.ps1 -DryRun on a host with Defender on always ends INCOMPLETE, exit 1: DefenderSeen reads True on off rows the dry run never changed. | factorial.ps1:168,222,266-279 |
+| R2-11 | Low | open | security | The restore record is replayed elevated with only field-name validation; values reach Set-ItemProperty / Remove-Item / Set-Service. Same-user write access to it also gives write access to session.ps1, so it adds no capability; type and value validation is cheap. | Compare.psm1:370-378, session.ps1:131-182 |
+| R2-12 | Low | open | security | Identity fallback ser+size can match a twin stick with a generic serial; recheck windows span the timed write. | Compare.psm1 Get-DiskIdentityKey |
+| R2-13 | Low | open | correctness | done is emitted while the power request is still held (was after its release). | copyphase.nim timedCopy |
+| R2-14 | Low | open | correctness | .noskip. with .hang. gives the hang source a Win32Io. | faults.nim newIo |
+| R2-15 | Low | open | tests | The identity recheck after Clear-Disk fails closed if the stick's UniqueId derives from the partition table. | compare.ps1:142-153, session.ps1:449,464 |
+| R2-16 | Low | open | tests | t_interrupt_handler "keeps holding" has ~700 ms margin at a 2 s bound. | t_interrupt_handler.nim |
+| R2-17 | Low | open | tests | Extent growth is not capped to the device; scratch check counts the old file. | compare.ps1:472-482 |
+| R2-18 | Low | open | tests | Restore-Host deletes the record when Defender still reads off; a second session window replays the record under a running -Quiesce session. | session.ps1:158-183,475 |
+| R2-19 | Low | open | tests | t_noskip asserts the unforced side skips with no inContainer guard. | t_noskip.nim:29-31 |
+| R2-20 | Low | open | tests | t_console_close cleanup skipped when a helper raises. | t_console_close.nim |
+| R2-21 | Low | open | liveness | The flush line's ns= has no product reader, and is emitted only on success while flushNs is summed regardless. | trace.nim:191 |
+| R2-22 | Low | open | liveness | No real-exe proof of the close-hold backstop (bound elapsed, handler returns); postWake/forceMode are test-only public surface. | interrupt.nim:155-158, win32io.nim:141,146 |
+| R2-23 | Low | open | design | Setback.created set by resolveShape but cli re-reads its local; runCopy duplicates the hasRegion assert; RunPorts lives in devicewrite; phase is a raw ptr in a copyable object; closeWaitDefaultMs exists to read a const. | cli.nim, devicewrite.nim, copyphase.nim, interrupt.nim |
+
+Verified correct this round: count discipline across pend/reap/collect/audit and the refused and tombstone paths; the ForeignCall probe; elapsed on both paths; resolveShape's refusal order before any lock (RFC-0002 ordering intact); waker lifetime under the region lock; OVERLAPPED lifetime; .noskip. absent from release; every stick write rechecks identity; block bootstrap units, pairing and quantile indices; growth keeps one extent for both tools, interleaved.
+
+Round 2 fix plan (mandate: through Medium): A copyphase (R2-1, R2-2, R2-3, with R2-13 and R2-23's created); B records and queue (R2-4, R2-5, R2-6); C plan (R2-7); D bench, host-only (R2-9, R2-10, with R2-11, R2-18); E tests (R2-8, with R2-16, R2-19). A, B, C, E serialized on the container; D in parallel.

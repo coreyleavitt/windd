@@ -126,6 +126,25 @@ suite "fallback, seam exe":
     removeFile(src)
     removeFile(dst)
 
+  test "status=none silences the buffered notice; every other status prints it":
+    let src = scratch("s.nobuf.bin")
+    let dst = scratch("d.out")
+    let data = pattern(size)
+    writeFile(src, data)
+    let silent = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K", "status=none"])
+    check silent.code == 0
+    check readFile(dst) == data
+    check silent.noticeLines.len == 0
+    silent.checkBuffered("src", true)       # the fallback happened; only the notice is silent
+    removeFile(dst)
+    for status in ["noxfer", "progress"]:
+      let r = run(seamExe, ["if=" & src, "of=" & dst, "--transfer-size=64K", "status=" & status])
+      check r.code == 0
+      check readFile(dst) == data
+      check r.noticeLines == @[notice("source", src)]
+      removeFile(dst)
+    removeFile(src)
+
   test "target refused at open: only the target is buffered":
     let src = scratch("s.bin")
     let dst = scratch("d.nobuf.out")

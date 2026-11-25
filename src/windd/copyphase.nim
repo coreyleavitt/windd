@@ -33,7 +33,11 @@ type
     of nkCut: cut*: Reduction
     of nkLocked: volumes*: VolumeSet
     of nkBuffered: opened*: OpenInfo
-    of nkSkipPast: skipLine*: string   ## plan.nim's `skipWarning`
+    of nkSkipPast:
+      skipOperand*: string      ## `skip=N` as the user spelled it
+      skipSource*: string       ## the source as the user spelled it
+      skipOffset*: Pos[rSrc]    ## where the skip lands
+      skipLength*: Extent       ## the source's length
 
   Notice* = proc (n: Note) {.nimcall, raises: [].}
     ## Where a stderr notice goes: the sink renders the `Note` (`line`).
@@ -55,7 +59,10 @@ func line*(n: Note): string =
   of nkCut: notice(n.cut)
   of nkLocked: lockedLine(n.volumes)
   of nkBuffered: bufferedLine(n.opened.role, n.opened.spelling, n.opened.bufferedWhy)
-  of nkSkipPast: n.skipLine
+  of nkSkipPast:
+    # The wording is windd's own; the condition is plan.nim's `skipPastEnd`.
+    "windd: " & n.skipOperand & " (" & $n.skipOffset & " bytes) is past the end of the source " &
+      n.skipSource & " (" & $n.skipLength.heldBytes & " bytes); nothing was copied"
 
 proc sayErr*(n: Note) = say(sErr, line(n))
 
@@ -118,9 +125,15 @@ proc enter*(env: CopyEnv; p: Phase) =
 
 proc notify*(env: CopyEnv; n: Note) =
   ## A notice of the copy to the sink, unless status=none: the one place that
-  ## silences a `Note`. What status=none does not govern is not a `Note`: the
-  ## summary (output.render, by status), the error and safety lines, and a
-  ## setback's empty-target note, which print under every status=.
+  ## silences a `Note`. Every other stderr write is not a `Note` and decides for
+  ## itself. By status: the summary (summary.render: nothing under none, no
+  ## transfer line under noxfer), the progress meter (cli's `observer`: only
+  ## under progress) and the --yes prompt block (guard.promptToStderr: not
+  ## under none; the guard's text, with its own tested predicate)
+  ## Under every status: errors and setbacks (`complain`,
+  ## `report`) with a setback's empty-target note, the flush error, the
+  ## update-failed line, the ending notices (summary.endingNotices), the
+  ## interrupted-before-copy line, and the usage and Ctrl+C set-up errors.
   if not env.silent: env.ports.notice(n)
 
 proc notifyBuffered*(env: CopyEnv; i: OpenInfo) =
@@ -130,8 +143,9 @@ proc notifyBuffered*(env: CopyEnv; i: OpenInfo) =
 proc notifySkip*(env: CopyEnv; skipOperand, srcSpelling: string; srcOff: Pos[rSrc];
                  srcLen: Extent) =
   ## The skip-past-the-end warning, when the skip lands past the source's end.
-  let w = skipWarning(skipOperand, srcSpelling, srcOff, srcLen)
-  if w.isSome: env.notify Note(kind: nkSkipPast, skipLine: w.get)
+  if skipPastEnd(srcOff, srcLen):
+    env.notify Note(kind: nkSkipPast, skipOperand: skipOperand, skipSource: srcSpelling,
+                    skipOffset: srcOff, skipLength: srcLen)
 
 proc resolveShape*(env: CopyEnv; req: PlanRequest; queueDepth: Option[Depth];
                    srcEnd: Ended[rSrc]; dstEnd: Ended[rDst]): Result[Shaped, Setback] =

@@ -121,16 +121,13 @@ suite "maxTransfer with a shifted source":
     let p = plan(PlanRequest(srcOff: Pos[rSrc](17), transferSize: 1 shl 20), wide.info, dst.info).get
     check p.transfer == 512
 
-suite "skip past the end warning (s25)":
-  test "warns only when the skip lands past the end":
+suite "skip past the end (s25)":
+  test "a skip is past the end only when it lands beyond it":
     let len = knownExtent(40960)
-    let w = skipWarning("skip=1000", "in.bin", Pos[rSrc](1024000), len)
-    check w.isSome
-    check w.get == "windd: skip=1000 (1024000 bytes) is past the end of the source " &
-                   "in.bin (40960 bytes); nothing was copied"
-    check skipWarning("skip=40", "in.bin", Pos[rSrc](40960), len).isNone      # exactly at the end
-    check skipWarning("skip=5", "in.bin", Pos[rSrc](5120), len).isNone
-    check skipWarning("skip=1000", "in.bin", Pos[rSrc](1024000), unboundedExtent).isNone
+    check skipPastEnd(Pos[rSrc](1024000), len)
+    check not skipPastEnd(Pos[rSrc](40960), len)      # exactly at the end
+    check not skipPastEnd(Pos[rSrc](5120), len)
+    check not skipPastEnd(Pos[rSrc](1024000), unboundedExtent)
 
 suite "the bridges between the spaces":
   let s = Pos[rSrc](4096)

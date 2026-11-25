@@ -3,6 +3,7 @@
 import std/[os, strutils, unittest]
 import vendor/results
 import windd/[alignedbuf, endpoint, errors, faults, nobuf, stop, win32file, win32io]
+from windd/copyphase import Note, line, nkBuffered
 import ../support/[hookcodes, rawoff, scratch, teststop]
 
 suite "fallback rule":
@@ -54,11 +55,8 @@ suite "the endpoint describes its own buffered fallback (F59)":
     let i = f.facts
     check i.buffered
     check i.bufferedWhy.len > 0
-    check bufferedNotice(i) ==
-      bufferedLine(rSrc, f.spelling, i.bufferedWhy) & "\n"
-
-  test "an unbuffered endpoint has no notice":
-    check bufferedNotice(OpenInfo(role: rDst, spelling: "x")) == ""
+    check line(Note(kind: nkBuffered, opened: i)) ==
+      bufferedLine(rSrc, f.spelling, i.bufferedWhy)
 
 suite "an injected transfer error settles the record (F61)":
   test "finish is idempotent: the injected error is the record's result":

@@ -343,12 +343,8 @@ func plan*(r: PlanRequest; src, dst: EndpointInfo): Result[CopyPlan, Refusal] =
     return err(aboutSide(Why(kind: wNoTargetRead), rDst))
   ok(p)
 
-func skipWarning*(skipOperand, srcSpelling: string; srcOff: Pos[rSrc];
-                  srcLen: Extent): Option[string] =
-  ## The warning for a skip that lands past the end of a source of known
-  ## length. Condition after GNU coreutils 9.5 src/dd.c: warn when the skip
-  ## lands past the end of a seekable input, not when it lands exactly at the
-  ## end. The wording is windd's own.
-  if not srcLen.pastEnd(srcOff): return none(string)
-  some("windd: " & skipOperand & " (" & $srcOff & " bytes) is past the end of the source " &
-       srcSpelling & " (" & $srcLen.heldBytes & " bytes); nothing was copied")
+func skipPastEnd*(srcOff: Pos[rSrc]; srcLen: Extent): bool =
+  ## Whether a skip lands past the end of a source of known length. Condition
+  ## after GNU coreutils 9.5 src/dd.c: past the end of a seekable input, not
+  ## exactly at the end. The notice that says so is copyphase's (`line`).
+  srcLen.pastEnd(srcOff)

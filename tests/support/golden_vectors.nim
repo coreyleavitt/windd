@@ -18,6 +18,7 @@ import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, operands, printable, setback,
               outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, wide, win32, win32error]
 import windd/cli {.all.}
+from windd/copyphase import Note, line, nkSkipPast
 import windd/engine {.all.}
 import windd/nullendpoint
 import windd/faults
@@ -138,7 +139,8 @@ proc planVectors(): seq[Vector] =
   # A refusal after the open created the target says so (F109).
   result.add refused("same-file-created", base, side(rSrc), side(rDst), created = true)
   result.add ("warning-skip-past-end",
-              skipWarning("skip=10", "in.bin", Pos[rSrc](5120), knownExtent(4096)).get & "\n")
+              line(Note(kind: nkSkipPast, skipOperand: "skip=10", skipSource: "in.bin",
+                        skipOffset: Pos[rSrc](5120), skipLength: knownExtent(4096))) & "\n")
 
 proc operandsVectors(): seq[Vector] =
   proc text(args: openArray[string]): string =

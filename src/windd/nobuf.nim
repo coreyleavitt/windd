@@ -31,10 +31,3 @@ proc bufferedLine*(role: Role; spelling, reason: string): string =
   ## The text of the notice, without its line terminator.
   "windd: " & roleNoun[role] & " " & spelling &
     " was opened buffered (the filesystem refused unbuffered I/O: " & reason & ")"
-
-proc bufferedNotice*(i: OpenInfo): string =
-  ## The notice for an endpoint, from what it says of itself: its line and
-  ## newline when it was opened buffered, else nothing. A decorator shares the
-  ## facts it decorates, so the notice survives the decoration.
-  if i.buffered: bufferedLine(i.role, i.spelling, i.bufferedWhy) & "\n"
-  else: ""

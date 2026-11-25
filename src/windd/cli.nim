@@ -197,23 +197,24 @@ func indeterminate(target: Landing; eof: EofPolicy): bool =
   ## truncated (`notrunc`).
   target == lnDevice or (target == lnFile and eof == eofKeep)
 
-proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError]; target: Landing;
-                stop: StopSignal; env: CopyEnv; buffered: openArray[OpenInfo];
-                elapsed: Duration): int =
-  ## The copy's error, the exit code and the statistics (`elapsed` is the rate's
-  ## time: the copy call and the final flush, on either target). The flush's error was
-  ## already printed by whoever flushed. Interrupted: the engine has already
-  ## finalised EOF by the final-length rule; a failure (exit 3) wins over the
-  ## interrupt. GNU prints the statistics after a mid-copy error too, after the
-  ## message.
+proc complainCopy(a: CopyOperands; outcome: Outcome; target: Landing) =
+  ## The copy's error, when it ended in one. GNU prints the statistics after a
+  ## mid-copy error too, after the message (`reportCopy`).
   case outcome.ending.kind
   of ekFailed:
     let oe = withWriteHint(outcome.ending.error, target == lnDevice and outcome.ending.error.role == rDst,
                            outcome.bytesOut == 0)
     complain(oe, if oe.role == rSrc: a.src else: a.dst)
   of ekEnded, ekStopped: discard
+
+proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError]; target: Landing;
+                stop: StopSignal; elapsed: Duration): int =
+  ## The exit code and the statistics (`elapsed` is the rate's time: the copy
+  ## call and the final flush, on either target). The flush's error was already
+  ## printed by whoever flushed, the copy's by `complainCopy`. Interrupted: the
+  ## engine has already finalised EOF by the final-length rule; a failure
+  ## (exit 3) wins over the interrupt.
   let code = exitCode(copyClass(outcome.ending, flushErr))
-  for i in buffered: env.notifyBuffered i
   # Safety notices are not informational: they print under every status=, as the error does.
   emit(sErr, endingNotices(outcome, stop.kind, indeterminate(target, a.eof), a.src, a.dst))
   emit(sErr, render(outcome, int(a.ibs), int(a.obs), elapsed, a.status))
@@ -268,8 +269,11 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
       flushErr = some(fl.error)
     else:
       tr.emit TraceEvent(kind: teFlush, flushRole: rDst, flushNs: flushNs)
-  reportCopy(a, outcome, flushErr, if dst.facts.kind == ekFile: lnFile else: lnOther, stop, env, [src.facts, dst.facts],
-             initDuration(nanoseconds = timed.copyNs + flushNs))
+  let landing = if dst.facts.kind == ekFile: lnFile else: lnOther
+  complainCopy(a, outcome, landing)
+  env.notifyBuffered src.facts
+  env.notifyBuffered dst.facts
+  reportCopy(a, outcome, flushErr, landing, stop, initDuration(nanoseconds = timed.copyNs + flushNs))
 
 # ---- a disk or volume target (RFC-0002 s9c, s13a) -----------------------------
 
@@ -371,8 +375,9 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   if f.updateFailed.isSome:      # a fault, like the flush error: under every status=
     say(sErr, "windd: " & updateFailedLine(confirmed.get.clearance.diskNumber, f))
   traceDrained(tr, f.outcome)
-  reportCopy(a, f.outcome, f.flush, lnDevice, stop, env, [src.facts],
-             initDuration(nanoseconds = f.elapsedNs))
+  complainCopy(a, f.outcome, lnDevice)
+  env.notifyBuffered src.facts
+  reportCopy(a, f.outcome, f.flush, lnDevice, stop, initDuration(nanoseconds = f.elapsedNs))
 
 proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: RunPorts): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once

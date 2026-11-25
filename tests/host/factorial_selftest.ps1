@@ -100,7 +100,8 @@ Check 'unverified (blank DefenderSeen) is not a mismatch' @(Get-DefenderMismatch
 $mmd = New-FactorialReport -Rows $mis -Title 'Mis' -Sources 'canned'
 Check 'report: excluded rows counted' ($mmd -match 'excluded: 2 runs') True
 Check 'report: interval count and no adjustment stated' ($mmd -match '\d+ intervals are reported' -and $mmd -match 'unadjusted') True
-Check 'report: unit stated' ($mmd -match 'sub-blocks') True
+Check 'report: coarse-interval caveat stated' ($mmd.Contains('adjusted interval cannot be wider')) True
+Check 'report: unit stated'($mmd -match 'sub-blocks') True
 Check 'report: adjusted column' ($mmd.Contains('adjusted')) True
 
 # ---- an incomplete run ----

@@ -12,7 +12,7 @@ proc walked(p: CopyPlan): tuple[targetRead, stage: bool] =
     of sDirect: discard
     of sStaged:
       result.stage = true
-      if t.targetReads.len > 0: result.targetRead = true
+      if t.how.targetReads.len > 0: result.targetRead = true
 
 suite "scheduleNeeds agrees with the walk":
   test "every plan on a grid of units, offsets, lengths, old lengths and transfers":

@@ -106,7 +106,7 @@ proc predict(c: Case; p: CopyPlan): Expect =
       inc srcReads
       if c.stop == skInSrcRead and srcReads == c.stopAt: stopUp = true
     if staged:
-      for r in t.targetReads:
+      for r in t.how.targetReads:
         let off = int64(t.dstOff) + int64(r.at)
         if hits(c.dstFail, off, r.len):
           return result.failed(opRead, rDst, off, wCode33)
@@ -118,7 +118,7 @@ proc predict(c: Case; p: CopyPlan): Expect =
     if srcErr:
       return result.failed(opRead, rSrc, int64(t.srcOff), wCode33)
     let got = clamp(int64(c.srcLen) - int64(t.srcOff), 0'i64, int64(t.srcLen))
-    if got < int64(t.how.srcSkip + t.how.payload):
+    if got < int64(t.how.srcSkipOf + t.how.payload):
       return result.failed(opRead, rSrc, int64(t.srcOff), wSrcShort)
     if hits(c.dstFail, int64(t.dstOff), t.len):
       return result.failed(opWrite, rDst, int64(t.dstOff), wCode33)
@@ -163,9 +163,9 @@ proc signature(c: Case; p: CopyPlan; x: Expect) =
   for t in transfers(p):
     if t.how.staging == sStaged:
       staged = 1
-      if t.targetReads.len == 1 and t.how.headMerge > 0 and t.how.tailMerge > 0: shared = 1
-    if t.how.headMerge > 0: head = 1
-    if t.how.tailMerge > 0: tail = 1
+      if t.how.targetReads.len == 1 and t.how.headMergeOf > 0 and t.how.tailMergeOf > 0: shared = 1
+    if t.how.headMergeOf > 0: head = 1
+    if t.how.tailMergeOf > 0: tail = 1
   let fault = if x.kind != ekFailed: 0 else: 1 + ord(x.why) * 4 + ord(x.op) * 2 + ord(x.role)
   let bucket = if x.windows <= 2: x.windows elif x.windows <= 4: 3 elif x.windows <= 8: 4 else: 5
   let features = [ord(x.kind), fault, ord(c.stop), staged, head, tail, shared, bucket,

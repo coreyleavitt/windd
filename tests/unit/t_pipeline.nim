@@ -567,7 +567,7 @@ suite "pipeline: a same-file copy with the target behind the source":
         for i in 0 ..< t.srcLen: window[i] = stage[i]
         compose(t.how, window, newSeq[byte](0))
       of sStaged:
-        for r in t.targetReads:
+        for r in t.how.targetReads:
           for i in 0 ..< r.len:
             if int(t.dstOff) + r.at + i < result.len: window[r.at + i] = result[int(t.dstOff) + r.at + i]
         compose(t.how, window, stage)

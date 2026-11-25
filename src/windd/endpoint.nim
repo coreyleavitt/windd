@@ -36,12 +36,12 @@ type
     ## What `start` returns, for the one record it was called on: settled inside
     ## start (`stDone(io)`: finish returns at once) or issued and pending (the
     ## record's queue releases it when it completes). Neither has a bare name:
-    ## `pend(io)` and `stDone(io)` are the only ways to make one, and each names
-    ## its record, so the issuers below check the answer is for the record they
-    ## started and agrees with its count (another record's answer, or "pending"
-    ## without the count, stops at the call that misused it, not in a global tally).
+    ## `pend(io)` and `stDone(io)` are the only ways to make one, and each
+    ## checks its record's state and count as it makes the answer. It holds no
+    ## record (no reference count on the hot path): the issuers below check the
+    ## answer against the record they started, so "pending" without the count
+    ## stops at the call that misused it, not in a global tally.
     pending: bool
-    io: Io
 
   IoState* = enum
     ioIdle      ## made by newIo, never started
@@ -234,7 +234,7 @@ proc stDone*(io: Io): Started {.raises: [], gcsafe.} =
   ## The transfer settled inside `start` (or completed at issue, `finish` reading
   ## the count): the record is not in its queue's count.
   doAssert not io.counted, "stDone on a record its queue holds pended"
-  Started(pending: false, io: io)
+  Started(pending: false)
 
 func isPending*(s: Started): bool = s.pending
 func isDone*(s: Started): bool = not s.pending
@@ -247,13 +247,15 @@ proc pend*(io: Io): Started {.raises: [], gcsafe.} =
   doAssert io.state in {ioPending, ioSettled}, "pend on a record this start did not arm"
   io.counted = true
   inc io.q.outstanding
-  Started(pending: true, io: io)
+  Started(pending: true)
 
 proc started(s: Started; io: Io): Started {.inline, raises: [], gcsafe.} =
-  ## What an issuer hands back: the answer must be for `io` and agree with its
-  ## count (pending is counted, done is not), checked where `start` returned.
-  doAssert s.io == io, "start answered for a different record"
+  ## What an issuer hands back: the answer must agree with `io`'s count
+  ## (pending is counted, done is not) and a pending one with its state,
+  ## checked where `start` returned.
   doAssert s.pending == io.counted, "start's answer and the record's count disagree"
+  doAssert not s.pending or io.state in {ioPending, ioSettled},
+    "start answered pending for a record in no pended state"
   s
 
 proc reap*(q: Completions; into: var openArray[Io]): int {.raises: [], gcsafe.} =

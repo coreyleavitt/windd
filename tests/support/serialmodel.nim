@@ -99,7 +99,7 @@ func serialModel*(p: CopyPlan; src: openArray[byte]; dst: seq[byte];
       if s.stop == ssInSrcRead and srcReads == s.stopAt: stopUp = true
     var failed = false
     if t.how.staging == sStaged:
-      for r in t.targetReads:
+      for r in t.how.targetReads:
         let off = int64(t.dstOff) + int64(r.at)
         if hits(s.dstFail, off, r.len):
           result.fail(opRead, rDst, off, mwFault)
@@ -117,21 +117,21 @@ func serialModel*(p: CopyPlan; src: openArray[byte]; dst: seq[byte];
       result.fail(opRead, rSrc, int64(t.srcOff), mwFault)
       break
     let held = clamp(int64(src.len) - int64(t.srcOff), 0'i64, int64(t.srcLen))
-    if held < int64(t.how.srcSkip + t.how.payload):
+    if held < int64(t.how.srcSkipOf + t.how.payload):
       result.fail(opRead, rSrc, int64(t.srcOff), mwSrcShort)
       break
     result.bytesIn += t.how.payload
 
     # The window: kept target bytes, the payload, zeros elsewhere.
     var window = newSeq[byte](t.len)
-    for i in 0 ..< t.how.headMerge:
+    for i in 0 ..< t.how.headMergeOf:
       window[i] = result.target[int(t.dstOff) + i]
-    let tailAt = t.how.dstSkip + t.how.payload
-    for i in 0 ..< t.how.tailMerge:
+    let tailAt = t.how.dstSkipOf + t.how.payload
+    for i in 0 ..< t.how.tailMergeOf:
       window[tailAt + i] = result.target[int(t.dstOff) + tailAt + i]
-    let from0 = int(rebase(p.srcOff, p.dstOff, t.dstOff + t.how.dstSkip))
+    let from0 = int(rebase(p.srcOff, p.dstOff, t.dstOff + t.how.dstSkipOf))
     for i in 0 ..< t.how.payload:
-      window[t.how.dstSkip + i] = src[from0 + i]
+      window[t.how.dstSkipOf + i] = src[from0 + i]
 
     result.issued.add (off: int64(t.dstOff), len: t.len)
     if hits(s.dstFail, int64(t.dstOff), t.len):

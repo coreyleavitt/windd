@@ -68,17 +68,17 @@ func byteAt(s: openArray[byte]; i: int64): byte =
 func mergeReads(t: Transfer): seq[TargetRead] =
   case t.how.staging
   of sDirect: @[]
-  of sStaged: t.targetReads
+  of sStaged: t.how.targetReads
 
 proc expectedWindow*(p: CopyPlan; t: Transfer; src, base: openArray[byte]): seq[byte] =
   ## What the window's write must carry: the target's kept bytes, the payload,
   ## zeros elsewhere.
   result = newSeq[byte](t.len)
-  for i in 0 ..< t.how.headMerge: result[i] = byteAt(base, int64(t.dstOff) + int64(i))
-  let tailAt = t.how.dstSkip + t.how.payload
-  for i in 0 ..< t.how.tailMerge: result[tailAt + i] = byteAt(base, int64(t.dstOff) + int64(tailAt + i))
-  let from0 = int64(rebase(p.srcOff, p.dstOff, t.dstOff + int64(t.how.dstSkip)))
-  for i in 0 ..< t.how.payload: result[t.how.dstSkip + i] = byteAt(src, from0 + int64(i))
+  for i in 0 ..< t.how.headMergeOf: result[i] = byteAt(base, int64(t.dstOff) + int64(i))
+  let tailAt = t.how.dstSkipOf + t.how.payload
+  for i in 0 ..< t.how.tailMergeOf: result[tailAt + i] = byteAt(base, int64(t.dstOff) + int64(tailAt + i))
+  let from0 = int64(rebase(p.srcOff, p.dstOff, t.dstOff + int64(t.how.dstSkipOf)))
+  for i in 0 ..< t.how.payload: result[t.how.dstSkipOf + i] = byteAt(src, from0 + int64(i))
 
 proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpts;
                choose: proc (n: int): int; ctx: string): SimResult =
@@ -99,6 +99,7 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
   var srcDone = newSeq[bool](ws.len)
   var mergesDone = newSeq[int](ws.len)
   var mergeIssued = newSeq[array[2, bool]](ws.len)
+  var winOfRec = newSeq[int](recs.src)   # the window each source record last read
   var composed = newSeq[bool](ws.len)
   var writeOk = newSeq[bool](ws.len)
   var readsIssued, writesIssued, filled, confirmed, composedTo, order = 0
@@ -150,7 +151,7 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       if not bad:
         case pd.kind
         of cRead:
-          if r.get < ws[pd.win].how.srcSkip + ws[pd.win].how.payload: bad = not pd.cancelAsked
+          if r.get < ws[pd.win].how.srcSkipOf + ws[pd.win].how.payload: bad = not pd.cancelAsked
           elif not pd.cancelAsked: srcDone[pd.win] = true
         of cMergeRead:
           if r.get < mergeReads(ws[pd.win])[pd.merge].need: bad = not pd.cancelAsked
@@ -212,6 +213,7 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       req c.srcOff == ws[k].srcOff and c.buf.len == ws[k].srcLen, "source reads out of plan order"
       req readsIssued - confirmed < int(o.shape.slots), "more windows open than the ring has slots"
       inc readsIssued
+      winOfRec[int(c.rec)] = k
       issue(c, int64(c.srcOff), k, 0)
     of cMergeRead:
       let k = windowOf(int64(c.dstOff))
@@ -228,8 +230,8 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       req not halted, "a compose after the stop"
       let t = c.how
       req (c.stage.len == 0) == (t.staging == sDirect), "the stage span disagrees with the composition"
-      let k = windowOf(int64(c.window))
       req side(x, c.rec) == rSrc, "a compose names its source record"
+      let k = winOfRec[int(c.rec)]
       req srcDone[k] and mergesDone[k] == mergeReads(ws[k]).len, "a compose before its join is whole"
       req not composed[k], "a window composed twice"
       req c.buf.len == ws[k].len, "a compose over less than the window"
@@ -273,7 +275,7 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       req c.dstOff == ws[k].dstOff and c.buf.len == ws[k].how.payload, "filled taps out of plan order"
       if not o.sameFile:
         let want = expectedWindow(p, ws[k], srcData, base)
-        req arena[c.buf.at ..< c.buf.at + c.buf.len] == want[ws[k].how.dstSkip ..< ws[k].how.dstSkip + ws[k].how.payload],
+        req arena[c.buf.at ..< c.buf.at + c.buf.len] == want[ws[k].how.dstSkipOf ..< ws[k].how.dstSkipOf + ws[k].how.payload],
             "the filled tap's payload is not the source's"
       inc filled
     of cConfirmed:
@@ -283,7 +285,7 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       req c.dstOff == ws[k].dstOff and c.buf.len == ws[k].how.payload, "confirmed taps out of plan order"
       if not o.sameFile:
         let want = expectedWindow(p, ws[k], srcData, base)
-        req arena[c.buf.at ..< c.buf.at + c.buf.len] == want[ws[k].how.dstSkip ..< ws[k].how.dstSkip + ws[k].how.payload],
+        req arena[c.buf.at ..< c.buf.at + c.buf.len] == want[ws[k].how.dstSkipOf ..< ws[k].how.dstSkipOf + ws[k].how.payload],
             "the confirmed tap's buffer was reused before the tap"
       inc confirmed
 

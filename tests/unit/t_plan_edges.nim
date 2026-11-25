@@ -24,13 +24,13 @@ suite "plan fields":
                           transferSize: 1024, eof: eofKeep)
     let ts = all(plan(req, src.info, dst.info).get)
     check ts.len == 2
-    check (ts[0].dstOff, ts[0].len, ts[0].srcOff, ts[0].srcLen, ts[0].how.srcSkip) ==
+    check (ts[0].dstOff, ts[0].len, ts[0].srcOff, ts[0].srcLen, ts[0].how.srcSkipOf) ==
           (Pos[rDst](512), 1024, Pos[rSrc](0), 1024, 17)
-    check (ts[0].how.dstSkip, ts[0].how.headMerge, ts[0].how.tailMerge, ts[0].how.payload) ==
+    check (ts[0].how.dstSkipOf, ts[0].how.headMergeOf, ts[0].how.tailMergeOf, ts[0].how.payload) ==
           (188, 188, 0, 836)
-    check (ts[1].dstOff, ts[1].len, ts[1].srcOff, ts[1].srcLen, ts[1].how.srcSkip) ==
+    check (ts[1].dstOff, ts[1].len, ts[1].srcOff, ts[1].srcLen, ts[1].how.srcSkipOf) ==
           (Pos[rDst](1536), 512, Pos[rSrc](512), 512, 341)
-    check (ts[1].how.dstSkip, ts[1].how.headMerge, ts[1].how.tailMerge, ts[1].how.payload) ==
+    check (ts[1].how.dstSkipOf, ts[1].how.headMergeOf, ts[1].how.tailMergeOf, ts[1].how.payload) ==
           (0, 0, 348, 164)
 
   test "a source longer than any real one is clamped, so offset arithmetic at the largest offset cannot overflow":
@@ -60,7 +60,7 @@ suite "plan fields":
                              transferSize: 1024), src.info, dst.info).get
     check p.eof == eofTruncate
     check p.oldLen == Pos[rDst](4096)
-    for t in transfers(p): check t.how.tailMerge == 0
+    for t in transfers(p): check t.how.tailMergeOf == 0
     let n = plan(PlanRequest(dstOff: Pos[rDst](700), eof: eofKeep, count: some(1'i64), transferSize: anyTransfer),
                  src.info, dst.info).get
     check n.eof == eofKeep
@@ -169,18 +169,18 @@ suite "staging is the old four-field predicate, and target reads imply it":
                                    oldLen: Pos[rDst](oldLen), unit: Unit(unit),
                                    transfer: unit * mult, eof: eof, srcEnd: unboundedExtent)
                   for t in transfers(p):
-                    let skewed = t.how.srcSkip != 0 or t.how.dstSkip != 0 or
-                                 t.how.headMerge > 0 or t.how.tailMerge > 0
+                    let skewed = t.how.srcSkipOf != 0 or t.how.dstSkipOf != 0 or
+                                 t.how.headMergeOf > 0 or t.how.tailMergeOf > 0
                     check (t.how.staging == sStaged) == skewed
                     case t.how.staging
                     of sDirect: inc direct
                     of sStaged:
                       inc staged
-                      if t.targetReads.len > 0:
+                      if t.how.targetReads.len > 0:
                         inc withReads
-                        check t.how.headMerge > 0 or t.how.tailMerge > 0
+                        check t.how.headMergeOf > 0 or t.how.tailMergeOf > 0
                       else:
-                        check t.how.headMerge == 0 and t.how.tailMerge == 0
+                        check t.how.headMergeOf == 0 and t.how.tailMergeOf == 0
     check staged > 0 and direct > 0 and withReads > 0
 
   test "the eof policy alone decides the cut: eofTruncate at dstOff, even for nothing to copy":

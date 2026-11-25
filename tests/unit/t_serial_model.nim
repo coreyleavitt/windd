@@ -20,8 +20,8 @@ const
 type Key = tuple[dstOff: int64, len, srcLen, srcSkip, dstSkip, headMerge, tailMerge, payload: int, srcOff: int64, staged: bool, reads: seq[TargetRead]]
 
 func key(t: Transfer): Key =
-  let reads = if t.how.staging == sStaged: t.targetReads else: @[]
-  (int64(t.dstOff), t.len, t.srcLen, t.how.srcSkip, t.how.dstSkip, t.how.headMerge, t.how.tailMerge, t.how.payload,
+  let reads = if t.how.staging == sStaged: t.how.targetReads else: @[]
+  (int64(t.dstOff), t.len, t.srcLen, t.how.srcSkipOf, t.how.dstSkipOf, t.how.headMergeOf, t.how.tailMergeOf, t.how.payload,
    int64(t.srcOff), t.how.staging == sStaged, reads)
 
 proc cursorWalk(p: CopyPlan): seq[Key] =

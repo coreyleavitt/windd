@@ -10,8 +10,8 @@
 ##
 ## Rules of the interface:
 ##  - A transfer that settled inside `start` (Mem, Null, an error at issue, end
-##    of file) returns stDone; one that pended returns stPending, through `pend`,
-##    and its queue releases it.
+##    of file) returns stDone; one that pended returns what `pend` returns, and
+##    its queue releases it.
 ##  - `finish` is idempotent once the record is settled: it returns the same
 ##    result until the record is started again.
 ##  - A decorator never subclasses Io. It returns `inner.newIo(q)` and keeps any
@@ -32,9 +32,13 @@ export results, errors, identity, ioresult, openinfo
 type
   IoKind* = enum ioRead, ioWrite
 
-  Started* = enum
-    stDone      ## settled inside start: finish returns at once
-    stPending   ## issued; the record's queue releases it when it completes
+  Started* {.requiresInit.} = object
+    ## What `start` returns: settled inside start (`stDone`: finish returns at
+    ## once) or issued and pending (the record's queue releases it when it
+    ## completes). The pending value has no exported name: `pend` is the only
+    ## way to make one, and it counts the record outstanding in its queue as it
+    ## does, so an endpoint cannot answer "pending" without the count being taken.
+    pending: bool
 
   IoState* = enum
     ioIdle      ## made by newIo, never started
@@ -56,7 +60,8 @@ type
 
   Completions* = ref object of RootObj
     ## The port (Windows) or a fake (tests): where pended records complete.
-    ## `outstanding` is base state that only `pend` and `reap` move. A record made
+    ## `outstanding` is private state that only `pend` (up) and `reap` (down, for
+    ## every record an implementation's `collect` returns) move. A record made
     ## by `newIo(e, q)` belongs to it, and no `finish` waits (RFC-0003 D-io-states).
     outstanding: int
 
@@ -70,8 +75,9 @@ type
     buf: ptr UncheckedArray[byte]   # into an AlignedBuf the caller owns; valid until finish
     kind: IoKind
     state: IoState
-    q: Completions                  # nil only for a foreign record (the open's probe)
-    tag: int32                      # the shell's id, opaque here
+    q: Completions                  # the queue it belongs to, fixed at construction; never nil
+    counted: bool                   # `pend` took its count and no reap has returned it
+    tag: int32                    # the shell's id, opaque here
     res: Result[int, WinddError]    # valid once state == ioSettled
 
   Endpoint* = ref object of RootObj
@@ -157,10 +163,11 @@ method enroll*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
   ## fakes' track it; the default keeps nothing.
   discard
 
-method reap*(q: Completions; into: var openArray[Io]): int {.base, raises: [], gcsafe.} =
-  ## Blocks until a record completes or a wake; marks the batch completed
-  ## (`markCompleted`) and returns its size, 0 on a wake with nothing.
-  doAssert false, "this queue does not implement reap"
+method collect*(q: Completions; into: var openArray[Io]): int {.base, raises: [], gcsafe.} =
+  ## An implementation's part of a reap: blocks until a record completes or a wake
+  ## and returns the records it released in `into`, 0 on a wake with nothing. It
+  ## does not count them: `reap` does, for whatever this returns.
+  doAssert false, "this queue does not implement collect"
   0
 
 method post*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
@@ -175,27 +182,56 @@ method close*(q: Completions) {.base, raises: [], gcsafe.} =
   ## Once, at the composition root, with nothing outstanding.
   doAssert q.outstanding == 0, "closing a queue with records outstanding"
 
-proc attach*(io: Io; q: Completions): Io {.raises: [], gcsafe.} =
-  ## What every `newIo(e, q)` does with its record: it belongs to `q`.
+proc attach*[T: Io](io: T; q: Completions): T {.raises: [], gcsafe.} =
+  ## The last step of a record's constructor, never called on a record that is in
+  ## use: it belongs to `q`, fixed for its life. A constructor is one expression
+  ## ending here (`newRecord`, `newWin32Io`), so no record without a queue is seen.
   io.q = q
   q.enroll(io)
   io
 
-proc pend*(io: Io): Started {.raises: [], gcsafe.} =
-  ## The one way any layer says stPending for a queue's record: it is counted
-  ## outstanding in its queue until a `reap` releases it. A queue-less record
-  ## (the foreign open probe) returns a bare stPending and never comes here.
-  doAssert io.q != nil, "pend on a record made without a queue"
-  inc io.q.outstanding
-  stPending
+method audit*(q: Completions) {.base, raises: [], gcsafe.} =
+  ## An implementation's check of its own state, run by `reap` after the batch is
+  ## released, so a Defect it raises leaves every record it returned released.
+  discard
 
-proc markCompleted*(q: Completions; io: Io) {.raises: [], gcsafe.} =
-  ## What a `reap` does to each record of its batch: the kernel let go of the
-  ## buffer, so the queue stops counting it. Only `finish` writes the result.
-  doAssert io.q == q, "a completion on a queue that does not own the record"
-  doAssert q.outstanding > 0, "a completion with nothing outstanding"
-  dec q.outstanding
-  io.state = ioCompleted
+proc newRecord*(q: Completions): Io {.raises: [], gcsafe.} =
+  ## A plain record of `q`: the kernel-visible state of a decorator's or a fake's.
+  Io().attach(q)
+
+const stDone* = Started(pending: false)
+
+func isPending*(s: Started): bool = s.pending
+func isDone*(s: Started): bool = not s.pending
+
+proc pend*(io: Io): Started {.raises: [], gcsafe.} =
+  ## The one way any layer says "pending": the record is counted outstanding in
+  ## its queue until a `reap` returns it.
+  doAssert not io.counted, "pend on a record already pended"
+  io.counted = true
+  inc io.q.outstanding
+  Started(pending: true)
+
+proc reap*(q: Completions; into: var openArray[Io]): int {.raises: [], gcsafe.} =
+  ## Blocks until a record completes or a wake; returns the batch size, 0 on a wake
+  ## with nothing. The count is released here, for every record `collect` returned,
+  ## so no queue implementation can forget it. Only `finish` writes the result.
+  result = q.collect(into)
+  for i in 0 ..< result:
+    let io = into[i]
+    doAssert io.q == q, "a completion on a queue that does not own the record"
+    doAssert io.counted, "a completion for a record that was never pended"
+    io.counted = false
+    dec q.outstanding
+    io.state = ioCompleted
+  q.audit()
+
+proc settleAndPost*(io: Io; r: IoResult) {.raises: [], gcsafe.} =
+  ## A pended record whose transfer never existed (a hang's, cancelled): settle it
+  ## with `r` and release it to its queue, whose next reap returns it.
+  doAssert io.counted, "releasing a record that is not pended"
+  io.settle(r)
+  io.q.post(io)
 
 proc drain*(q: Completions) {.raises: [], gcsafe.} =
   ## Reap until nothing is outstanding; never reaps with none outstanding.
@@ -209,7 +245,7 @@ method newIo*(e: Endpoint; q: Completions): Result[Io, WinddError] {.base, raise
   ## any I/O. A decorator returns its inner's
   ## (RFC-0001's rule), so Mem and Null, which never pend, need no override.
   if e.inner != nil: return e.inner.newIo(q)
-  Result[Io, WinddError].ok(Io().attach(q))
+  Result[Io, WinddError].ok(newRecord(q))
 
 method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base, raises: [], gcsafe.} =
   if e.inner != nil: return e.inner.start(io, rq)

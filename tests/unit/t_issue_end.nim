@@ -16,8 +16,8 @@ suite "an endpoint is minted as its own end":
     let src = newManualEndpoint(512, rSrc, some(4096'i64)).asEnd(rSrc)
     let dst = newManualEndpoint(512, rDst, some(4096'i64)).asEnd(rDst)
     let q = newScriptedCompletions()
-    check src.issueRead(src.endpoint.newIo(q).get, Pos[rSrc](0), 512, buf) == stPending
-    check dst.issueWrite(dst.endpoint.newIo(q).get, Pos[rDst](0), 512, buf) == stPending
+    check src.issueRead(src.endpoint.newIo(q).get, Pos[rSrc](0), 512, buf).isPending
+    check dst.issueWrite(dst.endpoint.newIo(q).get, Pos[rDst](0), 512, buf).isPending
     check q.outstanding == 2
 
   test "the minted end hands back the same endpoint":

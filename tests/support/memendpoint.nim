@@ -111,14 +111,14 @@ method start*(e: MemEndpoint; io: Io; rq: Xfer): Started =
   if io.kind == ioWrite: inc e.writeStarts
   inc e.flying
   e.peak = max(e.peak, e.flying)
-  if e.pends and e.late and io.queue != nil:
+  if e.pends and e.late:
     # Nothing is done yet: a read's buffer is undefined and a write has not landed
     # until the record is reaped and finished.
     result = io.pend()
     io.queue.post(io)
     return
   let r = transfer(e, io)
-  if e.pends and io.queue != nil:
+  if e.pends:
     io.settle(r)
     io.arm(rq)                      # the settled result stays; the record is pending until a reap releases it
     result = io.pend()

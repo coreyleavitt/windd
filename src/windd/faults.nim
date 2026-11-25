@@ -138,7 +138,7 @@ method newIo*(e: FaultEndpoint; q: Completions): Result[Io, WinddError] =
   ## never-issued read, and only cancel releases it (`post`).
   if fHang notin e.faults:
     return e.inner.newIo(q)
-  Result[Io, WinddError].ok(Io().attach(q))
+  Result[Io, WinddError].ok(newRecord(q))
 
 method start*(e: FaultEndpoint; io: Io; rq: Xfer): Started =
   if fHang in e.faults:
@@ -154,9 +154,8 @@ method cancel*(e: FaultEndpoint; io: Io) =
       # No finish follows on a queue (the backstop completes, never finishes), so
       # the cancel is what says the drain reached this slot.
       faultTrace "hang", "cancelled"
-      io.settle(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
-                                       e.spelling)))
-      io.queue.post(io)
+      io.settleAndPost(IoResult.err(inContext(errOperationAborted, opRead, e.role, io.off,
+                                              e.spelling)))
     return
   e.inner.cancel(io)
 

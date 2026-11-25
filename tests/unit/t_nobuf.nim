@@ -75,7 +75,7 @@ suite "an injected transfer error settles the record (F61)":
     let q = qr.get
     let io = d.newIo(q).get
     let buf = newAlignedBuf(unit).get
-    if d.rawStart(io, ioRead, (int64(unit)), unit, buf.data) == stPending:
+    if d.rawStart(io, ioRead, (int64(unit)), unit, buf.data).isPending:
       var batch: array[1, Io]
       check q.reap(batch) == 1
     let first = d.finish(io)

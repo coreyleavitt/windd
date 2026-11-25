@@ -299,20 +299,22 @@ proc issueProbe(h: WinFileHandle; kind: IoKind; role: Role; spelling: string; un
   ## The probe's one transfer, waited for on `stop`: a transfer the stop cancelled
   ## is the stop, and one that completed, before the stop or despite its cancel,
   ## is its result. A failure is the filesystem's refusal.
-  ## Its record is foreign (RFC-0003 s8): a tagged hEvent, so it posts no packet.
-  let iop = newForeignIo(role, spelling)
-  if iop.isErr: return failed(fatal(iop.error))
-  let io = iop.get
+  ## Its call is foreign (RFC-0003 s8): a tagged hEvent, so it posts no packet.
+  var made = foreignCall()
+  if made.isErr:
+    return failed(fatal(inContext(made.error, opAlloc, role, 0, spelling, "creating the transfer event")))
+  var f = move(made.get)
   # Decided before any I/O, so a refused write probe leaves nothing behind.
   let refused = hooks.refuseProbe(spelling)
   if refused.isOk:
     let ph = if kind == ioWrite: h else: hooks.probeHandle(spelling, h)
-    let op = overlappedOp(ph, io)
+    let op = foreignOp(ph, f)
     var waited = Answer[void].ok()
+    var issued = Win32Code(0)
     settling(op, kind == ioRead,
-             startWin32Io(ph, role, spelling, io, probeXfer(kind, int(unit), buf)) == stPending):
+             (issued = issueForeign(ph, f, kind, buf, int(unit)); issued == errIoPending)):
       waited = awaitOrStop(op, stop)
-    let r = finishWin32Io(ph, role, spelling, io)
+    let r = foreignResult(ph, f, kind, issued, role, spelling)
     if r.isErr:
       if waited.isErr or stop.aborted(r.error.cause):
         return err(Stopped())

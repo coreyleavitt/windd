@@ -1,5 +1,5 @@
 ## An endpoint whose transfers stay pending until the test says otherwise: a
-## test fixture, never linked into the exe. `start` returns stPending, counted in
+## test fixture, never linked into the exe. `start` returns what `pend` returns, counted in
 ## the record's queue; `complete(io, n)` posts the record to its queue, so a test
 ## chooses the completion order (a Scripted queue) and drives reap / finish against
 ## it. `cancel` completes a pending record the way CancelIoEx does, with

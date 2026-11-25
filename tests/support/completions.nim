@@ -58,7 +58,7 @@ proc takeWake(q: FakeCompletions): bool =
   result = q.woken
   q.woken = false
 
-method reap*(q: InlineCompletions; into: var openArray[Io]): int =
+method collect*(q: InlineCompletions; into: var openArray[Io]): int =
   doAssert false, "reap on an inline queue: nothing ever pends"
   0
 
@@ -72,7 +72,7 @@ proc script*(q: ScriptedCompletions; ios: openArray[Io]) =
 method post*(q: ScriptedCompletions; io: Io) =
   q.ready.add io
 
-method reap*(q: ScriptedCompletions; into: var openArray[Io]): int =
+method collect*(q: ScriptedCompletions; into: var openArray[Io]): int =
   if q.beforeReap != nil:
     let hook = q.beforeReap
     q.beforeReap = nil
@@ -87,7 +87,6 @@ method reap*(q: ScriptedCompletions; into: var openArray[Io]): int =
       into[result] = io
       inc result
     if result > 0:
-      for i in 0 ..< result: q.markCompleted(into[i])
       return
     if q.takeWake(): return 0
     doAssert false, "reap would block for good: the scripted head is not posted and no wake is pending"
@@ -95,7 +94,7 @@ method reap*(q: ScriptedCompletions; into: var openArray[Io]): int =
 method post*(q: DeferredCompletions; io: Io) =
   q.held.add io
 
-method reap*(q: DeferredCompletions; into: var openArray[Io]): int =
+method collect*(q: DeferredCompletions; into: var openArray[Io]): int =
   # The submission happens here: whatever was posted is issued now.
   q.issued += q.held.len
   let limit = if q.batchMax > 0: min(q.batchMax, into.len) else: into.len
@@ -106,7 +105,6 @@ method reap*(q: DeferredCompletions; into: var openArray[Io]): int =
     q.held.delete k
     inc result
   if result > 0:
-    for i in 0 ..< result: q.markCompleted(into[i])
     return
   if q.takeWake(): return 0
   doAssert false, "reap would block for good: nothing issued and no wake is pending"

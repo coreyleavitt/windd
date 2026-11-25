@@ -25,7 +25,7 @@ proc newRecorder(spelling: string): Recorder =
 
 method newIo(e: Recorder; q: Completions): Result[Io, WinddError] =
   e.log.add "newIoQ"
-  Result[Io, WinddError].ok(Io().attach(q))
+  Result[Io, WinddError].ok(newRecord(q))
 
 method start(e: Recorder; io: Io; rq: Xfer): Started =
   e.log.add "start"
@@ -64,7 +64,7 @@ proc callEvery(d: Endpoint) =
   ## Every method of the interface, once.
   let io = d.newIo(newInlineCompletions()).get
   let buf = newAlignedBuf(512).get
-  check d.rawStart(io, ioRead, 0, 512, buf.data) == stDone
+  check d.rawStart(io, ioRead, 0, 512, buf.data).isDone
   discard d.finish(io)
   d.cancel(io)
   check d.setEof(0).isOk
@@ -113,7 +113,7 @@ suite "a decorator forwards by construction (F81, F98)":
     let q = newScriptedCompletions()
     let io = d.newIo(q).get
     let buf = newAlignedBuf(512).get
-    check d.rawStart(io, ioRead, 0, 512, buf.data) == stPending
+    check d.rawStart(io, ioRead, 0, 512, buf.data).isPending
     check io.state == ioPending
     check q.outstanding == 1
     d.cancel(io)                     # the abort is the outcome the cancel releases
@@ -138,7 +138,7 @@ suite "a decorator forwards by construction (F81, F98)":
     var batch: array[1, Io]
     for off in [0'i64, 512]:
       let io = d.newIo(q).get
-      check d.rawStart(io, ioWrite, off, 512, buf.data) == stPending
+      check d.rawStart(io, ioWrite, off, 512, buf.data).isPending
       q.post(io)
       check q.reap(batch) == 1
       check io.state == ioCompleted

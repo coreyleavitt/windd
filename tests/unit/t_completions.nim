@@ -26,7 +26,7 @@ proc started(e: Endpoint; q: Completions; n: int): seq[Io] =
   ## `n` records of `q`, each started (at offset i * 512).
   for i in 0 ..< n:
     let io = e.newIo(q).get
-    doAssert e.rawStart(io, ioRead, int64(i) * 512, 512, nil) == stPending
+    doAssert e.rawStart(io, ioRead, int64(i) * 512, 512, nil).isPending
     result.add io
 
 proc reapAll(q: Completions; n: int): seq[Io] =
@@ -40,7 +40,7 @@ suite "an inline queue":
     let mem = newMemEndpoint(newSeq[byte](512), 512, role = rDst)
     let io = mem.newIo(q).get
     check io.queue == Completions(q)
-    check mem.rawStart(io, ioRead, 0, 0, nil) == stDone
+    check mem.rawStart(io, ioRead, 0, 0, nil).isDone
     check q.outstanding == 0
     check io.state == ioSettled
     check mem.finish(io).get == 0
@@ -169,8 +169,10 @@ suite "a queue that pends":
     expect AssertionDefect:
       q.close()
 
-  test "pend on a record made without a queue is a Defect":
-    let io = Io()
+  test "pend on a record already pended is a Defect":
+    let q = newScriptedCompletions()
+    let io = newManualEndpoint().newIo(q).get
+    discard io.pend()
     expect AssertionDefect:
       discard io.pend()
 
@@ -184,7 +186,7 @@ suite "decorators":
     let q = newScriptedCompletions()
     let d = withFaults(newStub("src.hang.bin"))
     let io = d.newIo(q).get
-    check d.rawStart(io, ioRead, 0, 512, nil) == stPending
+    check d.rawStart(io, ioRead, 0, 512, nil).isPending
     check q.outstanding == 1                          # pend counted it, though nothing was issued
     try:                                              # a Defect unwinds the copy ...
       doAssert false, "a Defect in the loop"
@@ -214,7 +216,7 @@ suite "decorators":
     let q = quietQueue().get
     let d = withFaults(newStub("src.hang.bin"))
     let io = d.newIo(q).get
-    check d.rawStart(io, ioRead, 0, 512, nil) == stPending
+    check d.rawStart(io, ioRead, 0, 512, nil).isPending
     check q.outstanding == 1
     d.cancel(io)
     q.drain()

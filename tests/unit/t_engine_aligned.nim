@@ -58,8 +58,8 @@ suite "MemEndpoint enforces unbuffered rules":
     let b2 = newAlignedBuf(8192).get
     let io1 = e.newIo(inline).get
     let io2 = e.newIo(inline).get
-    check e.rawStart(io1, ioRead, 4096, 4096, b1.data) == stDone
-    check e.rawStart(io2, ioRead, 8192, 8192, b2.data) == stDone
+    check e.rawStart(io1, ioRead, 4096, 4096, b1.data).isDone
+    check e.rawStart(io2, ioRead, 8192, 8192, b2.data).isDone
     check io1.state == ioSettled and io2.state == ioSettled
     check e.finish(io2).get == 8192
     check e.finish(io1).get == 4096
@@ -380,7 +380,7 @@ suite "endpoint interface is total (F14)":
     check f.isErr
     check f.error.op == opFlush
     let io = e.newIo(inline).get
-    check e.rawStart(io, ioWrite, 0, 512, nil) == stDone
+    check e.rawStart(io, ioWrite, 0, 512, nil).isDone
     let r = e.finish(io)
     check r.isErr
     check r.error.op == opWrite

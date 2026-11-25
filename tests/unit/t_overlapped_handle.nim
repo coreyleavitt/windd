@@ -34,7 +34,7 @@ proc roundTrip(f: Endpoint; q: Win32Completions; buf: AlignedBuf; kind: IoKind;
                off: int64): int =
   ## One transfer through the Io interface, on the endpoint's queue: -1 on failure.
   let io = f.newIo(q).get
-  if f.rawStart(io, kind, off, int(f.geo.unit), buf.data) == stPending:
+  if f.rawStart(io, kind, off, int(f.geo.unit), buf.data).isPending:
     var batch: array[1, Io]
     doAssert q.reap(batch) == 1
   let r = f.finish(io)
@@ -100,7 +100,7 @@ suite "synchronous calls on a handle attached to a completion port":
       let unit = int(dst.geo.unit)
       let buf = newAlignedBuf(unit).get
       let io = dst.newIo(q).get
-      if dst.rawStart(io, ioWrite, 0, unit, buf.data) == stPending:
+      if dst.rawStart(io, ioWrite, 0, unit, buf.data).isPending:
         var batch: array[4, Io]
         check q.reap(batch) == 1
       check dst.finish(io).get == unit

@@ -131,7 +131,7 @@ suite "N overlapped records on one handle":
   test "a read at the end settles inside start: stDone, ok(0)":
     let r = rig(path)
     let st = r.src.rawStart(r.ios[0], ioRead, (int64(fileMiB) * MiB), MiB, r.bufs[0].data)
-    check st == stDone
+    check st.isDone
     check r.ios[0].state == ioSettled
     let got = r.src.finish(r.ios[0])
     check got.isOk
@@ -249,7 +249,7 @@ suite "records of the Win32 completion queue":
     check e.mode == cmSkip
     check q.tableSize == 1
     var buf: array[512, byte]
-    check e.go(io, 0, 512, buf) == stDone
+    check e.go(io, 0, 512, buf).isDone
     check q.outstanding == 0
     check e.finish(io).get == 512
     q.drain()                                  # nothing outstanding: no dequeue
@@ -264,7 +264,7 @@ suite "records of the Win32 completion queue":
     let io = e.newIo(q).get
     check e.mode == cmAlwaysDequeue
     var buf: array[512, byte]
-    check e.go(io, 0, 512, buf) == stPending
+    check e.go(io, 0, 512, buf).isPending
     check q.outstanding == 1
     let got = q.reapOne()
     check got.len == 1 and got[0] == io
@@ -281,7 +281,7 @@ suite "records of the Win32 completion queue":
     let (e, c) = pipeEnd()
     let io = e.newIo(q).get
     var buf: array[512, byte]
-    check e.go(io, 0, 512, buf) == stPending
+    check e.go(io, 0, 512, buf).isPending
     check q.outstanding == 1
     c.send(5)
     let got = q.reapOne()
@@ -297,7 +297,7 @@ suite "records of the Win32 completion queue":
     c.send(100)
     let io = e.newIo(q).get
     var buf: array[512, byte]
-    check e.go(io, 0, 10, buf) == stPending
+    check e.go(io, 0, 10, buf).isPending
     check q.reapOne().len == 1
     let r = e.finish(io)
     check r.isErr
@@ -312,7 +312,7 @@ suite "records of the Win32 completion queue":
       let e = bufferedFile()
       let io = e.newIo(q).get
       var buf: array[512, byte]
-      check e.go(io, 8192, 512, buf) == stDone
+      check e.go(io, 8192, 512, buf).isDone
       check io.state == ioSettled
       check e.finish(io).get == 0
       check q.outstanding == 0
@@ -341,7 +341,7 @@ suite "records of the Win32 completion queue":
     discard c
     let io = e.newIo(q).get
     io.arm(rawXfer(ioRead, 0, 512, nil))
-    check settleRefused(rSrc, "pipe", io, errAccessDenied, uint(uint32(STATUS_PENDING))) == stDone
+    check settleRefused(rSrc, "pipe", Win32Io(io), errAccessDenied, uint(uint32(STATUS_PENDING))).isDone
     check io.state == ioSettled
     check io.res.isErr
     check q.tombstones == 0
@@ -357,7 +357,7 @@ suite "records of the Win32 completion queue":
     let io = e.newIo(q).get
     io.arm(rawXfer(ioRead, 0, 512, nil))
     let old = addr Win32Io(io).box.ov
-    check settleRefused(rSrc, "pipe", io, errMoreData, uint(uint32(STATUS_BUFFER_OVERFLOW))) == stDone
+    check settleRefused(rSrc, "pipe", Win32Io(io), errMoreData, uint(uint32(STATUS_BUFFER_OVERFLOW))).isDone
     check io.state == ioSettled
     check io.res.isErr
     check q.tombstones == 1
@@ -383,7 +383,7 @@ suite "records of the Win32 completion queue":
     let (e, c) = pipeEnd()
     let io = e.newIo(q).get
     var buf: array[512, byte]
-    check e.go(io, 0, 512, buf) == stPending
+    check e.go(io, 0, 512, buf).isPending
     var stranger: Overlapped
     check win32port.post(q.portHandle, keyKernel, addr stranger).isOk
     c.send(1)
@@ -399,7 +399,7 @@ suite "records of the Win32 completion queue":
     var ios: seq[Io]
     for i in 0 ..< 3:
       ios.add e.newIo(q).get
-      check e.go(ios[i], 0, 1, bufs[i]) == stPending
+      check e.go(ios[i], 0, 1, bufs[i]).isPending
     check q.outstanding == 3
     c.send(3)
     q.drain()

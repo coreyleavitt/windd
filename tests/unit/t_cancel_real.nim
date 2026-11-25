@@ -58,7 +58,7 @@ suite "the real Win32 cancel":
   test "cancel aborts a pending read with 995, and the record is reusable":
     var p: Pipe
     check p.openPipe(r"\\.\pipe\windd-r2a-cancel")
-    check p.startRead() == stPending
+    check p.startRead().isPending
     check p.q.outstanding == 1
     p.e.cancel(p.io)
     p.reapOne()                         # the abort's packet releases the record
@@ -67,7 +67,7 @@ suite "the real Win32 cancel":
     check r.isErr
     if r.isErr: check r.error.cause.code == cancelled
     # The same record starts again and completes normally.
-    check p.startRead() == stPending
+    check p.startRead().isPending
     p.poke()
     p.reapOne()
     let again = p.e.finish(p.io)
@@ -78,16 +78,18 @@ suite "the real Win32 cancel":
 
 suite "cancel and waitAny are total":
   test "cancel on a handle CancelIoEx rejects returns without raising":
-    let io = newWin32Io()
+    let q = quietQueue().get
+    let io = newWin32Io(q, cmNone)
     io.arm(rawXfer(ioRead, 0, 512, nil))         # pending, as far as the record knows
     cancelWin32Io(WinFileHandle(invalidHandleValue), io)
     check io.state == ioPending         # cancel never settles; finish does
+    q.close()
 
   test "a refused cancel leaves a real transfer running; finish then settles it":
     var p: Pipe
     check p.openPipe(r"\\.\pipe\windd-l5-refusedcancel")
-    check p.startRead() == stPending
-    cancelWin32Io(WinFileHandle(invalidHandleValue), p.io)       # CancelIoEx rejects the handle
+    check p.startRead().isPending
+    cancelWin32Io(WinFileHandle(invalidHandleValue), Win32Io(p.io))       # CancelIoEx rejects the handle
     check p.io.state == ioPending                 # the cancel settled nothing
     check p.q.outstanding == 1                    # and aborted nothing
     p.poke()

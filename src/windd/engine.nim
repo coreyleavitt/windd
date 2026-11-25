@@ -121,11 +121,11 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
         case c.kind
         of CmdKind.cRead:
           let io = ios[int(c.rec)]
-          if source.issueRead(io, c.srcOff, c.buf.len, arena.view(c.buf, unit)) == stDone:
+          if source.issueRead(io, c.srcOff, c.buf.len, arena.view(c.buf, unit)).isDone:
             pipe.feed(sEnd, io)
         of CmdKind.cMergeRead:
           let io = ios[int(c.rec)]
-          if target.issueMergeRead(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)) == stDone:
+          if target.issueMergeRead(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)).isDone:
             pipe.feed(dEnd, io)
         of CmdKind.cCompose:
           let t = pipe.transfer(c.rec)
@@ -137,7 +137,7 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
             compose(t, w.toOpenArray(0, t.len - 1), w.toOpenArray(0, -1))
         of CmdKind.cWrite:
           let io = ios[int(c.rec)]
-          if target.issueWrite(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)) == stDone:
+          if target.issueWrite(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)).isDone:
             pipe.feed(dEnd, io)
         of CmdKind.cCancel:
           (if pipe.side(c.rec) == rSrc: sEnd else: dEnd).cancel(ios[int(c.rec)])

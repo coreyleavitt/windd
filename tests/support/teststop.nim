@@ -60,3 +60,7 @@ proc quietStop*(): StopSignal =
 proc quietQueue*(): Result[Win32Completions, WinddError] =
   ## A queue bound to a `quietStop`: the queue the product builds, with no stop behind it.
   newWin32Completions(quietStop())
+
+proc queueOn*(s: StopSignal): Result[Win32Completions, WinddError] =
+  ## A queue bound to `s`: the signal a copy on it may poll, and the quieter views of it.
+  newWin32Completions(s)

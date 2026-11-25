@@ -248,9 +248,10 @@ suite "copy polls only the stop its queue wakes on":
   test "the queue's own signal, and a quieter view of it, are accepted":
     for quiet in [false, true]:
       let (src, dst, p) = smallCopy()
-      let q = quietQueue().get
+      let ts = newTestStop()
+      let q = queueOn(ts.sig).get
       let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(),
-                   if quiet: noStop() else: q.stopOf)
+                   if quiet: noStop() else: ts.sig)
       check o.ending.kind == ekEnded
       q.close()
 

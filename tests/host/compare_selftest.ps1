@@ -338,7 +338,24 @@ Check 'owner: same pid and start time is alive' (Test-RecordOwnerAlive -Record $
 Check 'owner: no such process is not alive' (Test-RecordOwnerAlive -Record $ob -ProcessStartTicks $null) False
 Check 'owner: a reused pid (another start time) is not alive' (Test-RecordOwnerAlive -Record $ob -ProcessStartTicks 638000000000000001) False
 Check 'owner: a record with no owner is never owned' (Test-RecordOwnerAlive -Record $back -ProcessStartTicks 638000000000000000) False
-Check 'restore record: a pid without a start time is refused' (Outcome { ConvertFrom-QuiesceRecordJson (Get-BadRecord 'OwnerPid' 7) }) threw
+function Get-Without([string] $field) {
+  $o = ConvertTo-QuiesceRecordJson $own | ConvertFrom-Json
+  $o.PSObject.Properties.Remove($field)
+  $o | ConvertTo-Json
+}
+function ThrowText([scriptblock] $b) { try { & $b | Out-Null; 'did not throw' } catch { $_.Exception.Message } }
+# built from the record with both owner fields, so each case reaches the validator;
+# the message names the both-or-neither guard: without it a pid alone would fail on
+# the missing ticks with another message, and ticks alone would pass
+Check 'restore record: the source record has both owner fields' ((Get-Without 'OwnerPid' | ConvertFrom-Json).PSObject.Properties.Name -contains 'OwnerStartTicks' -and (Get-Without 'OwnerStartTicks' | ConvertFrom-Json).PSObject.Properties.Name -contains 'OwnerPid') True
+Check 'restore record: a pid without a start time is refused by the pairing guard' ((ThrowText { ConvertFrom-QuiesceRecordJson (Get-Without 'OwnerStartTicks') }) -like '*but not both*') True
+Check 'restore record: a start time without a pid is refused by the pairing guard' ((ThrowText { ConvertFrom-QuiesceRecordJson (Get-Without 'OwnerPid') }) -like '*but not both*') True
+Check 'restore record: an owner pid beyond int range is refused' (Outcome { $o = (ConvertTo-QuiesceRecordJson $own | ConvertFrom-Json); $o.OwnerPid = [int64]2147483648; ConvertFrom-QuiesceRecordJson ($o | ConvertTo-Json) }) threw
+Check 'restore record: the largest int owner pid is accepted' (Outcome { $o = (ConvertTo-QuiesceRecordJson $own | ConvertFrom-Json); $o.OwnerPid = [int]::MaxValue; ConvertFrom-QuiesceRecordJson ($o | ConvertTo-Json) }) ok
+$dropped = ConvertFrom-QuiesceRecordJson (ConvertTo-QuiesceRecordJson (Remove-RecordOwner $own))
+Check 'owner dropped: the record has no owner fields' (($dropped.PSObject.Properties.Name -contains 'OwnerPid') -or ($dropped.PSObject.Properties.Name -contains 'OwnerStartTicks')) False
+Check 'owner dropped: it is never owned, even by a process with the old start time' (Test-RecordOwnerAlive -Record $dropped -ProcessStartTicks 638000000000000000) False
+Check 'owner dropped: the rest of the record survives' "$($dropped.SearchStart)/$($dropped.PolicyValue)/$($dropped.PolicyKeyWas)" 'Manual/0/True'
 Check 'restore record: an owner pid of 0 is refused' (Outcome { $o = (ConvertTo-QuiesceRecordJson $own | ConvertFrom-Json); $o.OwnerPid = 0; ConvertFrom-QuiesceRecordJson ($o | ConvertTo-Json) }) threw
 
 # ---- R2-9: the quiet state is the whole session's, not one snapshot ----
@@ -348,6 +365,19 @@ Check 'quiet state: a later quiet check does not clear noisy' (Merge-QuietState 
 Check 'quiet state: an override stays an override' (Merge-QuietState -Current noisy-override -Warnings 'on battery power') noisy-override
 $mq = 'quiet'; foreach ($w in @(@(), @('a Defender scan is running'), @())) { $mq = Merge-QuietState -Current $mq -Warnings $w }
 Check 'quiet state: noise in the middle of a session fails its verdict' (Get-SessionVerdict -Mismatches 0 -Version v -QuietState $mq).Line 'SESSION: FAIL host not quiet windd v'
+
+# ---- R3-5: every measured step's check records; -Quiesce records a re-apply ----
+$ca = Get-QuietCheckAction -Current quiet -Warnings @('Windows Search is running') -Quiesce $true
+Check 'quiet check: -Quiesce with noise re-applies' $ca.Reapply True
+Check 'quiet check: -Quiesce with noise records noisy (the step before ran noisy)' $ca.State noisy
+$ca = Get-QuietCheckAction -Current quiet -Warnings @() -Quiesce $true
+Check 'quiet check: -Quiesce on a quiet host neither re-applies nor records' "$($ca.Reapply)/$($ca.State)" 'False/quiet'
+$ca = Get-QuietCheckAction -Current quiet -Warnings @('on battery power') -Quiesce $false
+Check 'quiet check: without -Quiesce noise records and never re-applies' "$($ca.Reapply)/$($ca.State)" 'False/noisy'
+$ca = Get-QuietCheckAction -Current noisy-override -Warnings @('on battery power') -Quiesce $true
+Check 'quiet check: an override stays an override' $ca.State noisy-override
+$qs = 'quiet'; foreach ($w in @(@(), @(), @('a Defender scan is running'))) { $qs = (Get-QuietCheckAction -Current $qs -Warnings $w -Quiesce $true).State }
+Check 'quiet check: noise at the last check (after the last step) fails the verdict' (Get-SessionVerdict -Mismatches 0 -Version v -QuietState $qs).Line 'SESSION: FAIL host not quiet windd v'
 
 # ---- F5: a noisy host never reads as a plain PASS ----
 $sv = Get-SessionVerdict -Mismatches 0 -Aborted '' -Version v -QuietState quiet

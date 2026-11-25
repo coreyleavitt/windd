@@ -384,31 +384,33 @@ $compare = Join-Path $PSScriptRoot 'compare.ps1'
 # the stick-to-file figures' baseline: the stick's file-to-stick/stick-to-file medians
 # recorded 2026-11-23 were about 9.7 MB/s (RFC-0003 t-stick task); a figure, not a verdict
 $stickFigureBaseline = 9.7
-function Assert-StillQuiet([string] $Name) {
-  # Every cell boundary checks the host again. Without -Quiesce the check only
-  # records: a noisy host makes the session's quiet state noisy (its verdict FAIL),
-  # since the start-of-session snapshot says nothing of the hours after it.
-  # With -Quiesce a host Windows has made noisy again gets the settings once
-  # more; still noisy, the session's steps end here.
+function Assert-StillQuiet([string] $Name, [switch] $RecordOnly) {
+  # Every measured step checks the host again (Invoke-Measured; nothing measured
+  # calls Invoke-Step directly). A noisy check makes the session's quiet state
+  # noisy (its verdict FAIL), with or without -Quiesce: the start-of-session
+  # snapshot says nothing of the hours after it. With -Quiesce noise also gets
+  # the settings once more; still noisy, the session's steps end here.
+  # -RecordOnly (the check after the last step) never re-applies or throws.
   $w = @((Get-Quiesce).Warnings)
-  if (-not $Quiesce) {
-    if ($w.Count -gt 0) {
-      Write-Log "WARNING host not quiet before '$Name': $($w -join '; ')"
-      if ($script:quietState -eq 'quiet') { Write-Log "the session's verdict will be FAIL: the host was not quiet before '$Name'" }
-    }
-    $script:quietState = Merge-QuietState -Current $script:quietState -Warnings $w
-    return
+  $act = Get-QuietCheckAction -Current $script:quietState -Warnings $w -Quiesce ([bool]$Quiesce -and -not $RecordOnly)
+  if ($w.Count -gt 0) {
+    if ($script:quietState -eq 'quiet') { Write-Log "the session's verdict will be FAIL: the host was not quiet at '$Name'" }
+    Write-Log "WARNING host not quiet at '$Name': $($w -join '; ')"
   }
-  if ($w.Count -eq 0) { return }
+  $script:quietState = $act.State
+  if (-not $act.Reapply) { return }
   Write-QuiesceLog "before '$Name': not quiet ($($w -join '; ')); re-applying"
   Set-QuietHost
   $w = @((Get-Quiesce).Warnings)
   if ($w.Count -gt 0) { throw "host not quiet before '$Name' after re-applying -Quiesce: $($w -join '; ')" }
 }
-function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArgs) {
+function Invoke-Measured([string] $Name, [string] $Expect, [string[]] $Command) {
   Assert-StillQuiet $Name
+  Invoke-Step $Name $Expect $Command
+}
+function Invoke-Compare([string] $Name, [string] $Expect, [string[]] $CompareArgs) {
   $cmd = @('pwsh', '-NoProfile', '-File', $compare) + $CompareArgs
-  $r = Invoke-Step $Name $Expect $cmd
+  $r = Invoke-Measured $Name $Expect $cmd
   # keep each run's own record beside the transcript
   foreach ($l in $r.Lines) {
     if ($l -match '^wrote (?<csv>.+\.csv) and (?<md>.+\.md)$') {
@@ -465,7 +467,7 @@ foreach ($gateScript in @(
     @{ Name = 'device_e2e'; Marker = 'DEVICE-E2E: PASS' },
     @{ Name = 'device_write_e2e'; Marker = 'DEVICE-WRITE-E2E: PASS' },
     @{ Name = 'awake_e2e'; Marker = 'AWAKE-E2E: PASS' })) {
-  $null = Invoke-Step "gate: $($gateScript.Name)" $gateScript.Marker @('pwsh', '-NoProfile', '-File', (Join-Path $repo "tests\host\$($gateScript.Name).ps1"))
+  $null = Invoke-Measured "gate: $($gateScript.Name)" $gateScript.Marker @('pwsh', '-NoProfile', '-File', (Join-Path $repo "tests\host\$($gateScript.Name).ps1"))
 }
 }
 if ($Only -contains 's10') {
@@ -494,8 +496,10 @@ Assert-StickIdentity
 # parseopt takes a long option's value after = or :, never as the next word
 $probeCmd = @($probe, "--disk=$stickNo", "--repeats=$Repeats", "--cancel-after-ms=$CancelAfterMs")
 foreach ($v in $probeVolumes) { $probeCmd += "--volume=$v" }
-$cancel = Invoke-Step 's10 CancelIoEx latency, 16 MiB write on the stick' 'recorded' $probeCmd
+$cancel = Invoke-Measured 's10 CancelIoEx latency, 16 MiB write on the stick' 'recorded' $probeCmd
 }
+# the last measured step is checked too: noise during it counts
+Assert-StillQuiet 'the end of the session' -RecordOnly
 } catch {
   $aborted = $_.Exception.Message
   Write-Log ''
@@ -503,7 +507,13 @@ $cancel = Invoke-Step 's10 CancelIoEx latency, 16 MiB write on the stick' 'recor
 } finally {
   if ($orig) {
     if (Restore-Host $orig) { Remove-Item -LiteralPath $restorePath -Force -ErrorAction SilentlyContinue }
-    else { Write-QuiesceLog "the restore record $restorePath is kept: run bench\session.ps1 -RestoreHost after fixing the above" }
+    else {
+      # This session is done with the record: it names no owner, so -RestoreHost
+      # in another window (while this one sits at its final pause) may replay it.
+      try { ConvertTo-QuiesceRecordJson (Remove-RecordOwner $orig) | Set-Content -LiteralPath $restorePath -Encoding utf8 }
+      catch { Write-QuiesceLog "could not drop this session as the record's owner: $($_.Exception.Message); end this window before -RestoreHost" }
+      Write-QuiesceLog "the restore record $restorePath is kept (no owner): run bench\session.ps1 -RestoreHost after fixing the above"
+    }
   }
 }
 

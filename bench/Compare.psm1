@@ -397,7 +397,7 @@ function ConvertFrom-QuiesceRecordJson {
   $hasPid = $r.PSObject.Properties['OwnerPid']; $hasTicks = $r.PSObject.Properties['OwnerStartTicks']
   if ([bool]$hasPid -ne [bool]$hasTicks) { throw 'the quiesce restore record has one of OwnerPid and OwnerStartTicks but not both' }
   if ($hasPid) {
-    if (-not (($r.OwnerPid -is [int] -or $r.OwnerPid -is [long]) -and $r.OwnerPid -gt 0)) { throw "the quiesce restore record: OwnerPid must be a positive integer, not '$($r.OwnerPid)'" }
+    if (-not (($r.OwnerPid -is [int] -or $r.OwnerPid -is [long]) -and $r.OwnerPid -gt 0 -and $r.OwnerPid -le [int]::MaxValue)) { throw "the quiesce restore record: OwnerPid must be a positive integer that fits an int, not '$($r.OwnerPid)'" }
     if (-not (($r.OwnerStartTicks -is [int] -or $r.OwnerStartTicks -is [long]) -and $r.OwnerStartTicks -gt 0)) { throw "the quiesce restore record: OwnerStartTicks must be a positive integer, not '$($r.OwnerStartTicks)'" }
   }
   $r
@@ -414,6 +414,28 @@ function Test-RecordOwnerAlive {
   if (-not $Record.PSObject.Properties['OwnerPid']) { return $false }
   if ($null -eq $ProcessStartTicks) { return $false }
   [int64]$ProcessStartTicks -eq [int64]$Record.OwnerStartTicks
+}
+
+function Remove-RecordOwner {
+  # The record without its owner fields: what a session leaves behind when its
+  # own restore failed, so no other window reads it as a running session's.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] $Record)
+  $Record | Select-Object -Property * -ExcludeProperty OwnerPid, OwnerStartTicks
+}
+
+function Get-QuietCheckAction {
+  # What one check of the host does to the session. Every measured step runs
+  # this before it. State: the session's quiet state after the check (any
+  # noise merges to noisy, under -Quiesce too: the step before it ran on a
+  # noisy host). Reapply: under -Quiesce, noise gets the settings once more.
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][ValidateSet('quiet', 'noisy', 'noisy-override')][string] $Current,
+        [string[]] $Warnings = @(), [bool] $Quiesce = $false)
+  [pscustomobject]@{
+    State   = Merge-QuietState -Current $Current -Warnings $Warnings
+    Reapply = ($Quiesce -and @($Warnings).Count -gt 0)
+  }
 }
 
 function Merge-QuietState {
@@ -449,4 +471,5 @@ Export-ModuleMember -Function Test-WinddRunShape, Test-StepExpectation, Get-Sess
   ConvertFrom-DiskSpdXml, Test-WinddVersion, Get-QuiesceWarning, Test-WriteTargetDisk,
   Test-ScratchSpace, Get-FigureSummary, Test-DefaultCopyGrid, ConvertTo-StartupType,
   Get-DiskIdentityKey, Test-DiskIdentity, Get-TimedRunAction, Get-SearchQuietPlan, Get-SearchRestorePlan,
-  ConvertTo-QuiesceRecordJson, ConvertFrom-QuiesceRecordJson, Test-RecordOwnerAlive, Merge-QuietState
+  ConvertTo-QuiesceRecordJson, ConvertFrom-QuiesceRecordJson, Test-RecordOwnerAlive, Merge-QuietState,
+  Remove-RecordOwner, Get-QuietCheckAction

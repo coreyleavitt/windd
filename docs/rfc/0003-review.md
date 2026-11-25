@@ -125,3 +125,5 @@ Verified correct this round: count discipline across pend/reap/collect/audit and
 Round 2 fix plan (mandate: through Medium): A copyphase (R2-1, R2-2, R2-3, with R2-13 and R2-23's created); B records and queue (R2-4, R2-5, R2-6); C plan (R2-7); D bench, host-only (R2-9, R2-10, with R2-11, R2-18); E tests (R2-8, with R2-16, R2-19). A, B, C, E serialized on the container; D in parallel.
 
 - Round 2 fixes landed a437ef9..4612226. A fix-induced defect: ad2bd81 made endpoint import stop (impure), breaking the purity rows for six pure-module tests; found by the C agent's baseline rules run, fixed 645cd6f, d2a595e (SignalId in stopkind); dev.ps1 rules 289/289 at 4612226. R2-12, R2-15, R2-17, R2-20 to R2-23 stay open as Lows.
+- Main 530086a is CERTIFIED (100 test files, rules sweep, 23.3 min, WINDD_TEST_TIMEOUT_SEC=900).
+- Round 3: delta a437ef9..530086a, judged against the surface. Reviewers: correctness, tests and bench, security, design, liveness.

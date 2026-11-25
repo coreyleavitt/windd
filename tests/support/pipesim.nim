@@ -210,7 +210,6 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       let k = readsIssued
       req k < ws.len, "a read past the plan's end"
       req c.srcOff == ws[k].srcOff and c.buf.len == ws[k].srcLen, "source reads out of plan order"
-      req transfer(x, c.rec).dstOff == ws[k].dstOff, "transfer(rec) is not the read's window"
       req readsIssued - confirmed < int(o.shape.slots), "more windows open than the ring has slots"
       inc readsIssued
       issue(c, int64(c.srcOff), k, 0)
@@ -227,7 +226,8 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       issue(c, int64(c.dstOff), k, m)
     of cCompose:
       req not halted, "a compose after the stop"
-      let t = transfer(x, c.rec)
+      let t = c.how
+      req (c.stage.len == 0) == (t.staging == sDirect), "the stage span disagrees with the composition"
       let k = windowOf(int64(t.dstOff))
       req side(x, c.rec) == rSrc, "a compose names its source record"
       req srcDone[k] and mergesDone[k] == mergeReads(ws[k]).len, "a compose before its join is whole"
@@ -238,7 +238,7 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
             "a compose over a buffer a pending transfer holds"
       var window = arena[c.buf.at ..< c.buf.at + c.buf.len]
       let stage = if c.stage.len > 0: arena[c.stage.at ..< c.stage.at + c.stage.len] else: @[]
-      compose(t, window, stage)
+      compose(c.how, window, stage)
       for i in 0 ..< window.len: arena[c.buf.at + i] = window[i]
       if not o.sameFile:
         req window == expectedWindow(p, ws[k], srcData, base), "a composed window differs from the serial one"
@@ -248,7 +248,6 @@ proc simulate*(p: CopyPlan; srcData, dst0: seq[byte]; resizable: bool; o: SimOpt
       let k = writesIssued
       req k < ws.len, "a write past the plan's end"
       req c.dstOff == ws[k].dstOff and c.buf.len == ws[k].len, "writes out of plan order"
-      req transfer(x, c.rec).dstOff == ws[k].dstOff, "transfer(rec) is not the write's window"
       req composedTo > k, "write k before the joins 0..k"
       if not o.sameFile:
         req arena[c.buf.at ..< c.buf.at + c.buf.len] == expectedWindow(p, ws[k], srcData, base),

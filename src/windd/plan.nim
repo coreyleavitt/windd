@@ -58,6 +58,14 @@ type
       targetReads*: seq[TargetRead]  # none, one, or two (one when head and tail
                                      # share a unit), issued before compose
 
+  Composition* = object
+    ## What `compose` needs of a Transfer, by value and without the target-read
+    ## list: a command carries one, so the shell never asks the pipeline for the
+    ## Transfer afterwards. `dstOff` names the window.
+    staging*: Staging
+    dstOff*: Pos[rDst]
+    len*, srcSkip*, dstSkip*, headMerge*, tailMerge*, payload*: int
+
   CopyPlan* = object
     srcOff*: Pos[rSrc]
     dstOff*: Pos[rDst]
@@ -189,26 +197,36 @@ func zeroed(window: var openArray[byte]; at, n: int) =
   doAssert at >= 0 and n >= 0 and at <= window.len - n
   if n > 0: zeroMem(addr window[at], n)
 
-func compose*(t: Transfer; window: var openArray[byte]; stage: openArray[byte]) =
+func composition*(t: Transfer): Composition =
+  Composition(staging: t.staging, dstOff: t.dstOff, len: t.len, srcSkip: t.srcSkip,
+              dstSkip: t.dstSkip, headMerge: t.headMerge, tailMerge: t.tailMerge,
+              payload: t.payload)
+
+func compose*(c: Composition; window: var openArray[byte]; stage: openArray[byte]) =
   ## Builds the write window once the reads are in. `window` holds the
   ## target merge reads at their offsets (or, for an unstaged transfer, the
-  ## source read itself); `stage` holds the source read. Kept bytes stay,
-  ## the payload lands at dstSkip, every other byte is zero, so nothing in
-  ## the window is stale and bytes the source read did not return are zero.
-  ## `windowAt` makes every offset below fit a window of `t.len` bytes and a
-  ## stage of `t.srcLen`; the checks hold that at the write, so a Transfer
-  ## built by hand that broke it stops the process instead of corrupting memory.
-  case t.staging
+  ## source read itself); `stage` holds the source read (empty when unstaged).
+  ## Kept bytes stay, the payload lands at dstSkip, every other byte is zero,
+  ## so nothing in the window is stale and bytes the source read did not return
+  ## are zero. `windowAt` makes every offset below fit a window of `c.len` bytes
+  ## and a stage of `srcLen`; the checks hold that at the write, so a
+  ## Composition built by hand that broke it stops the process instead of
+  ## corrupting memory.
+  case c.staging
   of sDirect:
-    window.zeroed(t.payload, t.len - t.payload)
+    window.zeroed(c.payload, c.len - c.payload)
   of sStaged:
-    window.zeroed(t.headMerge, t.dstSkip - t.headMerge)
-    doAssert t.payload >= 0 and t.dstSkip <= window.len - t.payload and
-             t.srcSkip <= stage.len - t.payload
-    if t.payload > 0:
-      copyMem(addr window[t.dstSkip], unsafeAddr stage[t.srcSkip], t.payload)
-    let after = t.dstSkip + t.payload
-    window.zeroed(after + t.tailMerge, t.len - after - t.tailMerge)
+    window.zeroed(c.headMerge, c.dstSkip - c.headMerge)
+    doAssert c.payload >= 0 and c.dstSkip <= window.len - c.payload and
+             c.srcSkip <= stage.len - c.payload
+    if c.payload > 0:
+      copyMem(addr window[c.dstSkip], unsafeAddr stage[c.srcSkip], c.payload)
+    let after = c.dstSkip + c.payload
+    window.zeroed(after + c.tailMerge, c.len - after - c.tailMerge)
+
+func compose*(t: Transfer; window: var openArray[byte]; stage: openArray[byte]) =
+  ## `compose` of the transfer's composition.
+  compose(composition(t), window, stage)
 
 type CopySpan* = object
   ## What a request moves, derived once from the request and the two sides'

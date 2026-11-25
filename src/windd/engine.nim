@@ -19,10 +19,11 @@
 ##
 ## Stopping. After a stop the pipeline starts nothing more: an issued write
 ## completes, an in-flight read is cancelled and reaped; settling as cancelled
-## (or completing despite the cancel) is a stop, not an error. A read that
-## settles with any other error is that error, never hidden by the stop; a read
-## that fails on its own with ERROR_OPERATION_ABORTED, with no stop, is an
-## ordinary error. After an interrupt the target holds exactly the confirmed prefix
+## (or completing despite the cancel) is a stop, not an error. A transfer that
+## settles with any other error after the stop is not the failure (D-error-key:
+## an error fed after the halt goes to `Outcome.later`) and the copy ends
+## stopped; a failure fed before the stop is the ending. A read that fails on
+## its own with ERROR_OPERATION_ABORTED, with no stop, is an ordinary error. After an interrupt the target holds exactly the confirmed prefix
 ## (D-error-key); after a console close (skClose) writes are cancelled too, so
 ## the bytes beyond bytesOut are indeterminate (pipeline.nim halt).
 
@@ -128,13 +129,8 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
           if target.issueMergeRead(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)).isDone:
             pipe.feed(dEnd, io)
         of CmdKind.cCompose:
-          let t = pipe.transfer(c.rec)
-          let w = arena.view(c.buf, unit)
-          if t.staging == sStaged:
-            compose(t, w.toOpenArray(0, t.len - 1),
-                    arena.view(c.stage, unit).toOpenArray(0, t.srcLen - 1))
-          else:
-            compose(t, w.toOpenArray(0, t.len - 1), w.toOpenArray(0, -1))
+          compose(c.how, arena.view(c.buf, unit).toOpenArray(0, c.buf.len - 1),
+                  arena.view(c.stage, unit).toOpenArray(0, c.stage.len - 1))
         of CmdKind.cWrite:
           let io = ios[int(c.rec)]
           if target.issueWrite(io, c.dstOff, c.buf.len, arena.view(c.buf, unit)).isDone:
@@ -149,8 +145,9 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
       doAssert q.outstanding == pipe.inFlight, "the queue and the pipeline disagree on what is pending"
       if pipe.inFlight == 0: break
       let n = q.reap(batch)
-      # Before the batch is fed (the s11 trap): a read the handler aborted in
-      # this batch is the stop's doing, not a failure.
+      # Before the batch is fed (the s11 trap): a stop that arrived while the
+      # batch was reaped halts first, so a read its cancel aborted is the
+      # stop's doing, not a failure.
       stopCheck()
       for i in 0 ..< n:
         pipe.feed(if pipe.side(Rec(batch[i].tag)) == rSrc: sEnd else: dEnd, batch[i])

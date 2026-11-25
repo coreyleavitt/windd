@@ -65,7 +65,7 @@ type
   CmdKind* = enum
     cRead       ## issue a source read of `buf` at `srcOff` on `rec`
     cMergeRead  ## issue a read of the target's kept sectors into `buf` at `dstOff` on `rec`
-    cCompose    ## `compose(transfer(x, rec), buf, stage)`: no I/O, no completion
+    cCompose    ## `compose(how, buf, stage)`: no I/O, no completion
     cWrite      ## issue a write of `buf` at `dstOff` on `rec`
     cCancel     ## cancel the transfer pending on `rec`; its completion still comes
     cFilled     ## tap: the payload `buf`, bound for `dstOff`, is read and composed
@@ -77,7 +77,9 @@ type
     case kind*: CmdKind
     of cRead: srcOff*: Pos[rSrc]
     of cMergeRead, cWrite, cFilled, cConfirmed: dstOff*: Pos[rDst]
-    of cCompose: stage*: Span   ## the source read's bytes; empty for a direct transfer
+    of cCompose:
+      how*: Composition  ## the window's composition, by value
+      stage*: Span       ## the source read's bytes; empty for a direct transfer
     of cCancel: discard
 
   KeyPhase = enum
@@ -158,11 +160,6 @@ func side*(x: Pipeline; r: Rec): Role =
   ## Which endpoint the record belongs to.
   doAssert int(r) >= 0 and int(r) < x.recs.len
   if int(r) < int(x.shape.readDepth): rSrc else: rDst
-
-func transfer*(x: Pipeline; r: Rec): lent Transfer =
-  ## The transfer the record last served: valid from the command that named
-  ## the record until the next call of `next`.
-  x.slots[x.recs[int(r)].slot].t
 
 func inFlight*(x: Pipeline): int =
   ## Transfers issued whose completion has not been fed.
@@ -337,10 +334,11 @@ func next*(x: var Pipeline; c: var Cmd): bool =
         let sr = x.slots[si].srcRec
         x.recs[sr].held = false
         dec x.srcHeld
-        let stage = if x.slots[si].t.staging == sStaged: x.stageSpan(sr, x.slots[si].t.srcLen)
-                    else: Span(at: 0, len: 0)
+        let stage = case x.slots[si].t.staging
+                    of sStaged: x.stageSpan(sr, x.slots[si].t.srcLen)
+                    of sDirect: Span(at: 0, len: 0)
         c = Cmd(kind: cCompose, rec: Rec(int32(sr)), buf: x.windowSpan(si, 0, x.slots[si].t.len),
-                stage: stage)
+                how: composition(x.slots[si].t), stage: stage)
         return true
 
   # 4. The filled tap, in plan order.

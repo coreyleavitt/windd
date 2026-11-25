@@ -77,6 +77,7 @@ type PtySession* = object
   pid*: uint32
   hProcess, hPC: pointer
   closed: bool
+  pcClosed: bool         ## ClosePseudoConsole was already called (ptyCloseConsole)
 
 type Pty* = object
   ok*: bool              ## created, exited by itself within the timeout, closed cleanly
@@ -172,7 +173,9 @@ proc ptyFinish*(s: var PtySession): Pty =
   else:
     result.ok = true
   result.code = int(code)
-  ClosePseudoConsole(s.hPC)
+  if not s.pcClosed:
+    s.pcClosed = true
+    ClosePseudoConsole(s.hPC)
   # The reader ends at EOF, which ClosePseudoConsole produces. Bounded: if it
   # does not end, cancel its blocked read; if it still does not end, say so and
   # leave it (it holds no resource a later session needs, and is reported).
@@ -191,6 +194,20 @@ proc ptyFinish*(s: var PtySession): Pty =
     inputWrite = nil
   result.raw = ptyOutput()
   discard CloseHandle(s.hProcess)
+
+proc ptyCloseConsole*(s: var PtySession; ms: uint32): tuple[exited: bool, code: int] =
+  ## Close the pseudo console while the child may still be running: the system
+  ## sends the attached processes CTRL_CLOSE_EVENT. Then wait up to `ms` for the
+  ## child to exit by itself and report its exit code (-1 when it did not exit
+  ## in time; ptyFinish then kills it). The reader keeps draining the output pipe
+  ## meanwhile, which ClosePseudoConsole needs to return. Call ptyFinish after.
+  if s.pcClosed: return (false, -1)
+  s.pcClosed = true
+  ClosePseudoConsole(s.hPC)
+  result.exited = WaitForSingleObject(s.hProcess, ms) == 0
+  var code: uint32
+  discard GetExitCodeProcess(s.hProcess, addr code)
+  result.code = if result.exited: int(code) else: -1
 
 proc runInPty*(cmdline: string; cols, rows: int; timeoutMs: uint32 = 60000): Pty =
   ## Start, wait for the child to exit by itself, tear down.

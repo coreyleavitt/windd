@@ -171,11 +171,6 @@ method retire*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
   ## The copy's end: the record leaves the table.
   discard
 
-method wakesOnStop*(q: Completions): bool {.base, raises: [], gcsafe.} =
-  ## True for a queue a stop must wake through a waker on the signal's region
-  ## (a real port, D-waker); the fakes are reaped by the test itself.
-  false
-
 method close*(q: Completions) {.base, raises: [], gcsafe.} =
   ## Once, at the composition root, with nothing outstanding.
   doAssert q.outstanding == 0, "closing a queue with records outstanding"

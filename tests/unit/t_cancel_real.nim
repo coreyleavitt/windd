@@ -8,7 +8,7 @@
 import std/unittest
 import vendor/results
 import windd/[endpoint, stopwait, wide, win32, win32io, win32own, wincodes]
-import ../support/rawoff
+import ../support/[rawoff, teststop]
 
 const
   cancelled = errOperationAborted
@@ -32,7 +32,7 @@ proc openPipe(p: var Pipe; name: string): bool =
   var c = adopt(createFile(unsafeAddr wname[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS))
   if c.isErr: return false
   p.client = move(c.get)
-  let q = newWin32Completions()
+  let q = quietQueue()
   if q.isErr: return false
   p.q = q.get
   let io = p.e.newIo(p.q)

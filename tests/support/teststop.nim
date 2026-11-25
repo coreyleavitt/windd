@@ -5,7 +5,7 @@
 
 import std/atomics
 import vendor/results
-import windd/[stop, win32, win32io, win32own]
+import windd/[errors, stop, win32, win32io, win32own]
 
 const FSCTL_REQUEST_OPLOCK* = ctlCode(dtFileSystem, 0x90, imBuffered, caAny)
   ## Pends on a granted oplock until another open breaks it.
@@ -49,12 +49,14 @@ proc staleWake*(t: TestStop) =
   ## is, when the next reap finds it.
   locked(t.region): wake(t.region)
 
-proc wakeOnce*(q: Win32Completions) =
-  ## One wake through the product's own poster: the queue is armed on a stop of
-  ## its own, the region's waker runs (what the console handler does, through
-  ## wakePost and its posted flag), and the queue is disarmed again. The next
-  ## `reap` on `q` returns 0 with nothing ready.
-  let t = newTestStop(withWake = false)
-  q.arm(t.sig)
-  t.staleWake()
-  q.disarm(t.sig)
+proc quietStop*(): StopSignal =
+  ## A signal with a region that nothing ever triggers, for a queue a test builds
+  ## but does not stop. Its TestStop is kept for the process (a signal holds the
+  ## addresses of its fields).
+  let t = newTestStop()
+  GC_ref(t)
+  t.sig
+
+proc quietQueue*(): Result[Win32Completions, WinddError] =
+  ## A queue bound to a `quietStop`: the queue the product builds, with no stop behind it.
+  newWin32Completions(quietStop())

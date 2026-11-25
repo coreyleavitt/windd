@@ -55,7 +55,7 @@ suite "an inline queue":
       discard q.reap(batch)
 
 proc wake(q: Completions) =
-  if q of FakeCompletions: wake(FakeCompletions(q)) else: wakeOnce(Win32Completions(q))
+  if q of FakeCompletions: wake(FakeCompletions(q)) else: Win32Completions(q).postWake()
 proc tableSize(q: Completions): int =
   if q of FakeCompletions: tableSize(FakeCompletions(q)) else: tableSize(Win32Completions(q))
 proc closed(q: Completions): bool =
@@ -71,7 +71,7 @@ template overArms(body: untyped) =
         case arm
         of "scripted": Completions(newScriptedCompletions(batchMax = 3))
         of "deferred": Completions(newDeferredCompletions())
-        else: Completions(newWin32Completions().get)
+        else: Completions(quietQueue().get)
       let e {.inject.} = newManualEndpoint()
       body
 
@@ -211,7 +211,7 @@ suite "decorators":
     check d.finish(ios[0]).get == 256                 # idempotent once settled
 
   test "over the port, a decorator-pended record is released by the cancel's post":
-    let q = newWin32Completions().get
+    let q = quietQueue().get
     let d = withFaults(newStub("src.hang.bin"))
     let io = d.newIo(q).get
     check d.rawStart(io, ioRead, 0, 512, nil) == stPending

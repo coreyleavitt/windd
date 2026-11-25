@@ -67,11 +67,9 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
            q: Completions; taps: Taps; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
   ## `shape` is the depths and the ring, `q` the queue the records belong to
-  ## (the caller closes it). `stop` is polled before every command; with a real
-  ## port the signal must carry a region, because the cli arms the queue's waker
-  ## on it (s12).
-  doAssert not q.wakesOnStop or stop.hasRegion,
-           "a real queue needs a stop signal with a region for its waker"
+  ## (the caller closes it). `stop` is polled before every command. A real queue
+  ## is bound to its own stop at creation (its waker), so `stop` here may be a
+  ## different, quieter signal.
   let unit = int(p.unit)
   let sEnd = source.endpoint
   let dEnd = target.endpoint

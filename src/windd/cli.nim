@@ -395,18 +395,15 @@ proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: RunPorts):
   # call at a time (see blocking). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
   let stop = stopSignal()       # the run's one stop signal
-  # The session port of this copy: created here for a copy command only, armed so a
-  # stop wakes its reap, and closed last, after every flush and set-end.
-  let made = newQueue(a.dst)
+  # The session port of this copy: created here for a copy command only, bound to
+  # the stop so a stop wakes its reap, and closed last, after every flush and set-end.
+  doAssert stop.hasRegion, "the run's stop signal carries a region for the port's waker"
+  let made = newQueue(a.dst, stop)
   if made.isErr:
     complain(made.error, a.dst)
     return exitCode(failureClass(made.error))
   let q = made.get
-  doAssert stop.hasRegion, "the run's stop signal carries a region for the port's waker"
-  q.arm(stop)
-  defer:
-    q.disarm(stop)
-    q.close()
+  defer: q.close()                # clears the waker, then closes the port
   # The allocator is a seam on every path: a caller's own is used as given; the
   # product's depends on the target (the seam build's fault allocator).
   var copyPorts = ports.copy

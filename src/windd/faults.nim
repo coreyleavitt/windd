@@ -257,10 +257,10 @@ proc faultAlloc*(dst: string): BufAlloc =
     return proc (size: int): AllocResult = AllocResult.err(systemCause(errNotEnoughMemory))
   newAlignedBuf
 
-proc faultQueue*(dst: string): Result[Win32Completions, WinddError] =
+proc faultQueue*(dst: string; stop: StopSignal): Result[Win32Completions, WinddError] =
   ## The session's completion port, failing as CreateIoCompletionPort does when
   ## the target's spelling says so (RFC-0003 s12).
   if fPortFail in parseFaults(dst):
     return Result[Win32Completions, WinddError].err(
       inContext(systemCause(errNotEnoughMemory), opAlloc, rSrc, 0, "", "creating the completion port"))
-  newWin32Completions()
+  newWin32Completions(stop)

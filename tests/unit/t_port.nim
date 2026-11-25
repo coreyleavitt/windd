@@ -207,11 +207,12 @@ suite "characterization of inline statuses (D-inline-status)":
 # mistaken for a stop.
 
 import std/atomics
-import windd/[endpoint, stop, win32io]
+import windd/[endpoint, seam, stop, win32io]
 import ../support/teststop
 
-proc newQueue(): Win32Completions =
-  let q = newWin32Completions()
+proc newQueue(ts: TestStop): Win32Completions =
+  ## Bound to the test's stop at creation, as the product's is: no arm to forget.
+  let q = newWin32Completions(ts.sig)
   require q.isOk
   q.get
 
@@ -243,9 +244,8 @@ proc finish(ts: TestStop; r: var Reaper; ms = 5000'u32): bool =
 
 suite "the stop's waker on a real port (D-waker)":
   test "a thread blocked in reap wakes on TestStop.trigger and reap returns 0":
-    let q = newQueue()
     let ts = newTestStop()
-    q.arm(ts.sig)
+    let q = newQueue(ts)
     var r: Reaper
     startReaper(q, r)
     sleep(100)
@@ -254,13 +254,11 @@ suite "the stop's waker on a real port (D-waker)":
     check finish(ts, r)
     check r.got.load() == 1                       # reap returned 0
     check ts.sig.stopped
-    q.disarm(ts.sig)
     q.close()
 
   test "a wake under shielded(stop, quiet) is discarded: the quiet signal sees no stop":
-    let q = newQueue()
     let ts = newTestStop()
-    q.arm(ts.sig)
+    let q = newQueue(ts)
     ts.sig.shielded(quiet):
       var r: Reaper
       startReaper(q, r)
@@ -270,13 +268,11 @@ suite "the stop's waker on a real port (D-waker)":
       check r.got.load() == 1
       check not quiet.stopped
       check quiet.kind == skNone
-    q.disarm(ts.sig)
     q.close()
 
   test "a stale wake (no stop set) makes reap return 0 and nothing else":
-    let q = newQueue()
     let ts = newTestStop()
-    q.arm(ts.sig)
+    let q = newQueue(ts)
     ts.staleWake()
     var r: Reaper
     startReaper(q, r)
@@ -284,7 +280,6 @@ suite "the stop's waker on a real port (D-waker)":
     check r.got.load() == 1
     check not ts.sig.stopped
     check ts.sig.kind == skNone
-    q.disarm(ts.sig)
     q.close()
 
   test "repeated wakes keep one packet queued until it is reaped":
@@ -304,11 +299,32 @@ suite "the stop's waker on a real port (D-waker)":
     check reap(port, es, 0).get == 1
     freeWakeCell(cell)
 
-  test "a close while armed is a Defect; disarming first closes cleanly":
-    let q = newQueue()
+  test "a queue the product's seam builds wakes a blocked reap with no arm call":
     let ts = newTestStop()
-    q.arm(ts.sig)
+    let made = newQueue("out.bin", ts.sig)
+    require made.isOk
+    let q = made.get
+    var r: Reaper
+    startReaper(q, r)
+    sleep(100)
+    check r.got.load() == 0                       # blocked
+    ts.trigger()
+    check finish(ts, r)
+    check r.got.load() == 1
+    check ts.sig.stopped
+    q.close()
+
+  test "close clears the waker under the lock: a stop after close wakes nothing, and a second close is a no-op":
+    let ts = newTestStop()
+    let q = newQueue(ts)
+    q.close()
+    ts.trigger()                                  # the region's waker is gone: no post to a freed cell
+    q.close()
+    check q.closed
+
+  test "a signal carries one queue's waker: a second queue on it is a Defect":
+    let ts = newTestStop()
+    let q = newQueue(ts)
     expect AssertionDefect:
-      q.close()
-    q.disarm(ts.sig)
+      discard newWin32Completions(ts.sig)
     q.close()

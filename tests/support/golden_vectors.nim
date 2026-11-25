@@ -22,7 +22,7 @@ import windd/engine {.all.}
 import windd/nullendpoint
 import windd/faults
 import windd/win32file {.all.}
-import completions, window, rawoff, scratch
+import completions, window, rawoff, scratch, teststop
 
 type Vector* = tuple[name, text: string]
 
@@ -249,7 +249,7 @@ proc codedVectors(): seq[Vector] =
   doAssert unit.isErr
   result.add ("error-open-unusable-sector-size", complained(unit.error, "out.bin"))
   result.add ("error-alloc-failure", complained(allocFailure(1048576, systemCause(errNotEnoughMemory)), ""))
-  let noPort = faultQueue("out.portfail.bin")
+  let noPort = faultQueue("out.portfail.bin", quietStop())
   doAssert noPort.isErr
   result.add ("error-port-failure", complained(noPort.error, "out.portfail.bin"))
   var bytes: array[1024, byte]

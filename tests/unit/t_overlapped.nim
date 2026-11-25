@@ -45,7 +45,7 @@ type Rig = object
   bufs: seq[AlignedBuf]
 
 proc rig(path: string): Rig =
-  let q = newWin32Completions()
+  let q = quietQueue()
   doAssert q.isOk
   result.q = q.get
   result.src = openSourceFile(path, path, stop = noStop()).get
@@ -186,7 +186,7 @@ const deleteOnClose = OpenFlags(0x04000000'u32)   # FILE_FLAG_DELETE_ON_CLOSE
 var qSerial = 0
 
 proc newQ(): Win32Completions =
-  let q = newWin32Completions()
+  let q = quietQueue()
   require q.isOk
   q.get
 
@@ -271,7 +271,7 @@ suite "records of the Win32 completion queue":
     check q.outstanding == 0
     doAssert io.state == ioCompleted
     check e.finish(io).get == 512
-    q.wakeOnce()
+    q.postWake()
     check q.reapOne().len == 0                 # no second packet for the same transfer
     check q.outstanding == 0
     q.close()
@@ -366,7 +366,7 @@ suite "records of the Win32 completion queue":
     check pointer(Win32Io(io).box.ov.hEvent) == nil          # a data record has no event
     check q.outstanding == 0
     check win32port.post(q.portHandle, keyKernel, old).isOk   # the packet arrives late
-    q.wakeOnce()
+    q.postWake()
     check q.reapOne().len == 0                               # discarded, not a Defect
     check q.tombstones == 0
     q.close()

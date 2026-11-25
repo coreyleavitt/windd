@@ -26,7 +26,7 @@ proc openDst(path, spelling: string): Result[Win32File, WinddError] =
   if r.isOk: ok(r.get) else: err(r.error.err)
 
 proc newQ(): Win32Completions =
-  let q = newWin32Completions()
+  let q = quietQueue()
   doAssert q.isOk
   q.get
 
@@ -92,7 +92,7 @@ suite "synchronous calls on a handle attached to a completion port":
   # returns on a wake alone proves none came.
   for want in [mrAuto, mrAlwaysDequeue]:
     test "final EOF and flush after a pipeline write, mode " & $want:
-      let qr = newWin32Completions()
+      let qr = quietQueue()
       require qr.isOk
       let q = qr.get
       q.forceMode(want)
@@ -107,7 +107,7 @@ suite "synchronous calls on a handle attached to a completion port":
       q.retire(io)
       check dst.setEof(int64(unit)).isOk
       check dst.flush().isOk
-      q.wakeOnce()
+      q.postWake()
       var batch: array[4, Io]
       check q.reap(batch) == 0
       check q.outstanding == 0

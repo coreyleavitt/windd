@@ -131,30 +131,28 @@ type
     stray: bool                 # a packet the table never held: a Defect once nothing is outstanding
     closed: bool
     cell: ptr WakeCell          # the waker's env: the posted flag, outside the ORC heap
-    armed: bool                 # a region holds the waker: clear it before close
+    stop: StopSignal            # the signal whose region holds the waker until `close`
 
-proc newWin32Completions*(): Result[Win32Completions, WinddError] =
-  ## The session's port. Failing to create one is an open-class failure (exit 2).
+proc newWin32Completions*(stop: StopSignal): Result[Win32Completions, WinddError] =
+  ## The session's port, bound to `stop`: its waker is registered on the signal's
+  ## region here and cleared by `close`, so a stop wakes this queue's `reap` for
+  ## exactly the queue's life and no caller orders arm and disarm. The signal needs
+  ## a region and carries one waker (one queue per session). Failing to create the
+  ## port is an open-class failure (exit 2).
+  doAssert stop.hasRegion, "a completion queue needs a stop signal with a region for its waker"
   var p = newPort()
   if p.isErr:
     return Result[Win32Completions, WinddError].err(
       inContext(p.error, opAlloc, rSrc, 0, "", "creating the completion port"))
-  let q = Win32Completions(port: move(p.get))
+  let q = Win32Completions(port: move(p.get), stop: stop)
   q.cell = newWakeCell(borrow(q.port))
+  stop.setWaker(wakeEnv(q.cell), wakePost)
   Result[Win32Completions, WinddError].ok(q)
 
-proc arm*(q: Win32Completions; stop: StopSignal) =
-  ## The stop's handler wakes this queue's `reap` (D-waker). Once per queue; the
-  ## caller `disarm`s before `close`.
-  doAssert not q.armed and not q.closed, "arm: already armed, or closed"
-  stop.setWaker(wakeEnv(q.cell), wakePost)
-  q.armed = true
-
-proc disarm*(q: Win32Completions; stop: StopSignal) =
-  ## Under the region's lock, so no wake is running when it returns.
-  if q.armed:
-    stop.clearWaker()
-    q.armed = false
+proc postWake*(q: Win32Completions) =
+  ## One wake through the product's own poster, as the stop's handler makes it
+  ## (test seam: a stale wake the next `reap` finds).
+  wakePost(wakeEnv(q.cell))
 
 proc forceMode*(q: Win32Completions; want: ModeRequest) =
   ## Test seam: the next handle attached to `q` is associated under `want`
@@ -216,11 +214,9 @@ method reap*(q: Win32Completions; into: var openArray[Io]): int {.raises: [], gc
       "a completion packet for an OVERLAPPED the record table does not hold"
     if result > 0 or woke: return
 
-method wakesOnStop*(q: Win32Completions): bool {.raises: [], gcsafe.} = true
-
 method close*(q: Win32Completions) {.raises: [], gcsafe.} =
-  doAssert not q.closed, "closed twice"
-  doAssert not q.armed, "closed while the stop's waker still names it"
+  if q.closed: return
+  q.stop.clearWaker()              # under the region's lock: no wake is running past this
   procCall close(Completions(q))
   q.tombs.clear()
   q.table.clear()

@@ -155,3 +155,20 @@ Round 3 fix plan: N1 plan and records (R3-1, R3-2, R3-7); N2 copyphase and devic
 - Round 3 fixes landed 3432888..d4710ec; dev.ps1 rules 289/289 at both Nim fix commits. R3-9, R3-10, R3-11 stay open as Lows.
 - Main 08648d5 is CERTIFIED (22.5 min, WINDD_TEST_TIMEOUT_SEC=900).
 - Round 4 (checkpoint): delta 3432888..08648d5, judged against the surface. Reviewers: correctness, tests and bench, security, design, liveness.
+
+## Round 4 (checkpoint; delta 3432888..08648d5)
+
+No Critical or High. Every Medium is in a round-3 fix. No reachable Defect: field checks are on in release (nim.cfg:19-20) and every staged-only read is guarded; printed output is byte-identical at every status level; the RFC-0002 guard order is intact.
+
+| # | Severity | Status | Lens | Finding | Where |
+|---|---|---|---|---|---|
+| R4-1 | Medium | open | security | After a failed restore, the record is rewritten in place (Set-Content truncates, then writes) while the host may still be quiet; a kill or write failure leaves the only copy of the prior state empty or partial, and the next run refuses it. | session.ps1:513 |
+| R4-2 | Medium | open | design, correctness | R3-1 put targetReads (a seq) in Composition, so every staged cCompose copies a seq compose never reads: one heap allocation per staged window on the hot path, and Cmd is no longer flat. The reads are scheduling data; they belong on Transfer. | plan.nim:44-58, pipeline.nim:343 |
+| R4-3 | Medium | open | design | notify's documented exception list is inexact: the prompt block tests status itself and the update-failed line prints under every status; neither is listed. | copyphase.nim:119-123, cli.nim:300,371 |
+| R4-4 | Medium | open | design | nkSkipPast carries plan.nim's pre-rendered text while the other Note kinds carry data; notifyBuffered fires from reportCopy after the copy (now nine parameters, mixing notices into the statistics) instead of from announce with the cuts. | copyphase.nim:36, cli.nim:216 |
+| R4-5 | Medium | open | liveness | The buffered notice's silence under status=none has no test through windd.exe (only the skip warning's, t_operands:230-232); notifyBuffered and notifySkip have no unit test. | copyphase.nim:124, t_nobuf_fallback.nim |
+| R4-6 | Low | open | design, liveness | nobuf.bufferedNotice has no src caller; headMergeOf, tailMergeOf, readsOf are test-only public surface. | nobuf.nim:35, plan.nim:208-224 |
+| R4-7 | Low | open | design | s.shaped.get in the shielded cleanup is safe only by step order; copied: Option[Shaped] would remove the .get. started repeats pend's state assert. The catch at session.ps1:514 is followed by a "kept (no owner)" line even when the rewrite failed. | devicewrite.nim:384, endpoint.nim:253, session.ps1:515 |
+| R4-8 | Low | open | tests, liveness | pipesim's sameFile mode binds a compose to its window by record only; the device path's skip silencing and the ownerless-record replay have no run-level proof. | pipesim.nim:234, cli.nim:347 |
+
+Trend (in-scope Medium or above per round, and how many were in the previous round's own fixes): round 1, 19 Medium, 0 C/H after verification; round 2, 10 Medium, all residuals or defects of round-1 fixes; round 3, 6 Medium, all in round-2 fixes; round 4, 5 Medium, all in round-3 fixes. No Critical or High since round 1; the remaining findings are shape refinements of the fixes themselves, plus one bench durability defect (R4-1).

@@ -80,30 +80,29 @@
 ## file-object-scoped locks.
 ##
 ## Seams, nimcall procs as win32lock's `LockPort`. The copy-general ones
-## (clock, power request, buffer allocator) are `CopyPorts`, which a file copy
+## (clock, power request, notice, buffer allocator) are copyphase.nim's `CopyPorts`, which a file copy
 ## takes as the session does; the device-only ones are `DevicePorts` (a test
 ## builds either; the product's is `realPorts()`): `DeviceOpener` is the
 ## write handle and what is asked of it (open, pin, extent, the handle itself
 ## for the lock, device number, flush, update, close), `DiskReads` the disk's
 ## pin and its volumes by number, `LockPort` is win32lock's own, `HolderWalk` is
-## the handle-table walk (holders.nim's `findHolders` in the product), and
-## `Notice` is the stderr line. What one run asks is a `WriteJob`. The real
+## the handle-table walk (holders.nim's `findHolders` in the product).
+## What one run asks is a `WriteJob`. The real
 ## device opener opens `\\.\PhysicalDriveN` for the disk of
 ## the plan, or `\\?\Volume{G}` for its volume; its handle ops take the endpoint
 ## it returned and no other.
 
 include "warnings.inc"
 
-import std/[monotimes, options, strutils, times]
+import std/options
 import vendor/results
-from pipeline import arenaBytes
-import wide, wincodes, alignedbuf, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
-       inventory, openplan, operands, output, plan, refusal, setback, shape, spelling, stop, trace,
-       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock, win32own
+import copyphase, devdesc, devquery, elevation, endpoint, engine, errors, guard, holders, holderwords,
+       inventory, openplan, operands, plan, refusal, setback, shape, spelling, stop, trace,
+       tracewriter, writecheck, win32, win32device, win32error, win32inventory, win32io, win32lock
 
 {.push raises: [].}
 
-export writecheck
+export writecheck, copyphase
 
 type
   AfterFlush* = proc (dst: Ended[rDst]; p: CopyPlan; outcome: Outcome;
@@ -113,19 +112,6 @@ type
     ## and the copy came to (the outcome says). `q` is the session's queue, to
     ## which the disk handle is attached: a second copy (the verify read) runs on
     ## it. Its result is RFC-0004's to carry.
-
-  Notice* = proc (line: string) {.nimcall, raises: [].}
-    ## Where the one stderr line of the session goes.
-
-  Clock* = proc (): MonoTime {.nimcall, raises: [], gcsafe.}
-    ## The monotonic clock the copy's timing reads (a test substitutes its own).
-
-  HoldAwake* = proc (reason: string): Awake {.nimcall, raises: [].}
-    ## win32own's `holdAwake`: the power request held across the copy alone.
-
-  CopyBegan* = proc () {.closure, raises: [], gcsafe.}
-    ## Called as the copy begins (the power request held and traced), so the
-    ## caller's progress meter counts the copy's time and not the session's.
 
   HolderWalk* = proc (devices: openArray[string]; stop: StopSignal;
                       skipPid: uint32): HoldersReport {.nimcall, raises: [].}
@@ -164,26 +150,14 @@ type
     volumesOn*: proc (disk: int): Result[seq[VolumeInfo], ListFailure] {.nimcall, raises: [].}
       ## The volumes with an extent on the disk, with their GUID paths and extents.
 
-  CopyPorts* = object
-    ## The seams every copy takes, to a file or to a device: the monotonic
-    ## clock, the power request held across the copy, and the engine's buffer
-    ## allocator. `alloc` nil is the product's choice, which depends on the
-    ## target (`seam.allocatorFor`) and is made by the one that knows it (cli's
-    ## runCopy); a supplied one is used as given, on every path.
-    now*: Clock = getMonoTime
-    hold*: HoldAwake = holdAwake
-    alloc*: BufAlloc
-
   DevicePorts* = object
     ## What only the device session substitutes: `opener` is the write handle,
     ## `disks` the by-number reads, `locks` win32lock's port, `holders` the walk
-    ## a busy-exhausted lock is answered with, `notice` the stderr line, and
-    ## `elevated` the token question the write-open's policy hint asks.
+    ## a busy-exhausted lock is answered with, and `elevated` the token question the write-open's policy hint asks.
     opener*: DeviceOpener
     disks*: DiskReads
     locks*: LockPort
     holders*: HolderWalk
-    notice*: Notice
     elevated*: Elevated
 
   RunPorts* = object
@@ -191,19 +165,6 @@ type
     ## the product's.
     copy*: CopyPorts
     device*: DevicePorts
-
-  CopyEnv* = object
-    ## What every copy of a run runs in, whatever its target: the stop, the
-    ## trace, the session's queue, the caller's `Phase` (a pointer to the
-    ## caller's variable, which outlives the run and survives a Defect that
-    ## unwinds through it; advance it with `enter`), the bytes the buffers may
-    ## take (cli: `memoryBudget`) and the copy-general seams.
-    stop*: StopSignal
-    tr*: Tracer
-    q*: Completions
-    phase*: ptr Phase
-    budget*: int64
-    ports*: CopyPorts
 
   WriteJob* = object
     ## What one run asks for, as data. `spelling` is what the user typed for the
@@ -219,7 +180,7 @@ type
     src*: Ended[rSrc]
     obs*: Observer
     afterFlush*: AfterFlush
-    began*: CopyBegan            ## called as the copy begins; nil: nothing
+    began*: CopyBegan            ## called as the copy begins, with the clock's first reading; nil: nothing
 
 # ---- the Win32 opener ---------------------------------------------------------
 
@@ -276,8 +237,6 @@ proc realClose(dst: Ended[rDst]) =
   ## releases the handle it held. The endpoint stays, with no handle.
   OverlappedEndpoint(dst.endpoint).releaseHandle()
 
-proc sayErr(line: string) = say(sErr, line)
-
 proc realPorts*(): RunPorts =
   ## The Win32 ports: the write handle, the disk reads, the lock port, the
   ## handle-table walk, stderr, the real clock and power request. The
@@ -289,7 +248,7 @@ proc realPorts*(): RunPorts =
                            deviceNumber: realDeviceNumber, flush: realFlush, update: realUpdate,
                            close: realClose),
       disks: DiskReads(pinOf: readDiskPinOf, volumesOn: realVolumesOn),
-      locks: realPort, holders: findHolders, notice: sayErr, elevated: processIsElevated))
+      locks: realPort, holders: findHolders, elevated: processIsElevated))
 
 # ---- the session ---------------------------------------------------------------
 
@@ -298,15 +257,10 @@ type
     ## What the steps leave for the finally: how far they got, and what they hold.
     dst: Ended[rDst]
     spelling: string
-    plan: CopyPlan
-    shape: Shape        ## what step 3 fitted: the depths and ring the copy runs at
+    shaped: Shaped      ## what step 3 resolved: the plan, and the depths and ring the copy runs at
     held: Held          ## nothing until the lock verdict was vHeld; `release` of nothing is nothing
     copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
     fin: Finished
-
-proc enter*(env: CopyEnv; p: Phase) =
-  ## Advance the caller's `Phase`.
-  env.phase[] = p
 
 proc setupFailure(s: Session; stop: StopSignal; context: string; c: Cause): Setback =
   ## A query of the write handle that failed: a set-up failure (opOpen, exit 2)
@@ -354,20 +308,10 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   # 3. The plan, with the size refusal, before any lock; then the shape the
   # budget allows. One slot that does not fit is the allocation failure, which
   # (as the allocator's refusal does) ends the session before any lock or write.
-  let tuned = tune(job.queueDepth, job.src.endpoint.maxDepth, s.dst.endpoint.maxDepth)
-  let planned = plan(job.plan, job.src.endpoint.info, s.dst.endpoint.info)
-  if planned.isErr: return err(Setback(kind: sbRefused, refusal: planned.error))
-  s.plan = planned.get
-  let fitted = fit(tuned, s.plan, env.budget)
-  if not fitted.fits:
-    return err(Setback(kind: sbFailed, err: allocFailure(int(fitted.need),
-                                                         systemCause(errNotEnoughMemory),
-                                                         fitRemedy)))
-  s.shape = fitted.shape
-  tr.emit pipelineXfer(s.plan.transfer, int(s.shape.readDepth), int(s.shape.writeDepth),
-                       int(s.shape.slots), prDevice, asked = job.queueDepth)
-  if job.status != some(stNone):
-    for cut in fitted.cuts: dev.notice(notice(cut).strip(leading = false))
+  let shaped = resolveShape(env, job.plan, job.queueDepth, job.src, s.dst)
+  if shaped.isErr: return err(shaped.error)
+  s.shaped = shaped.get
+  announce(env, s.shaped, job.status == some(stNone))
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
   # in its order; a failure or a stop has already given back what it held. A set
@@ -394,7 +338,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   let dn = asked(s, stop, "reading the device number of the write handle",
                  dev.opener.deviceNumber(s.dst, stop))
   # The enumeration is stop-less and synchronous: outside the region, as cli's
-  # copyToFile keeps its copy. Its own failure under the stop is the stop, and a
+  # cli's copyToFile keeps its copy. Its own failure under the stop is the stop, and a
   # stop that arrived meanwhile is seen here.
   let now = dev.disks.volumesOn(dn)
   if now.isErr: return err(setupFailure(s, stop, now.error.step, now.error.cause))
@@ -405,7 +349,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   # 6. The one line.
   if job.status != some(stNone):
     let line = lockedLine(c.clearance.volumes)
-    if line.len > 0: dev.notice(line)
+    if line.len > 0: env.ports.notice(line)
 
   # 7. The copy. From here the finally flushes, verifies and updates, and a
   # Defect is a Defect during the copy. A stop seen here ends the session before
@@ -413,22 +357,10 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   if stop.stopped: return err(Setback(kind: sbStopped))
   env.enter phDuringCopy
   s.copied = true
-  block:
-    # RFC-0003 s26: a power request held across the copy alone, as cli.nim's
-    # copyToFile holds it; its owner clears and closes it on every way out.
-    # The copy's clock starts once the request is held and traced: the done
-    # line's ns, and the summary's rate (`Finished.copyNs`), time the copy call.
-    let awake = env.ports.hold("windd: copying to " & job.spelling)
-    tr.emit TraceEvent(kind: teAwake, awakeOk: awake.ok, awakeStep: awake.step,
-                       awakeCode: awake.code)
-    if job.began != nil: job.began()
-    let began = env.ports.now()
-    s.fin.outcome = copy(s.plan, job.src, s.dst, s.shape, env.q, onConfirmed(job.obs), stop,
-                         env.ports.alloc)
-    s.fin.copyNs = (env.ports.now() - began).inNanoseconds
-  tr.emit TraceEvent(kind: teDone, doneIn: s.fin.outcome.bytesIn, doneOut: s.fin.outcome.bytesOut,
-                     doneNs: s.fin.copyNs,
-                     srcMode: job.src.endpoint.mode, dstMode: s.dst.endpoint.mode)
+  let timed = timedCopy(env, s.shaped, job.src, s.dst, "windd: copying to " & job.spelling,
+                        job.obs, job.began)
+  s.fin.outcome = timed.outcome
+  s.fin.copyNs = timed.copyNs
   env.enter phAfterDeviceCopy
   ok()
 
@@ -443,14 +375,16 @@ proc cleanup(s: var Session; ct: ClearanceTarget; afterFlush: AfterFlush; env: C
   let tr = env.tr
   shielded(stop, quiet):
     if s.copied:
+      let t0 = env.ports.now()
       let fl = dev.flush(s.dst)
+      s.fin.flushNs = sinceNs(env, t0)
       if fl.isErr:
         s.fin.flush = some(inContext(fl.error, opFlush, rDst, 0, s.spelling))
       else:
-        tr.emit TraceEvent(kind: teFlush, flushRole: rDst)
+        tr.emit TraceEvent(kind: teFlush, flushRole: rDst, flushNs: s.fin.flushNs)
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
-        afterFlush(s.dst, s.plan, s.fin.outcome, env.q)
+        afterFlush(s.dst, s.shaped.plan, s.fin.outcome, env.q)
       if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)

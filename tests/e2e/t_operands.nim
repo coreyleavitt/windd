@@ -433,7 +433,7 @@ suite "flags and flush":
     for conv in ["conv=fsync", "conv=fdatasync", "conv=fsync,fdatasync"]:
       let r = run(@["if=" & sp, "of=" & dp, conv])
       check r.code == 0
-      check r.linesOf("flush") == @["flush role=dst"]
+      check r.linesOf("flush").mapIt(it.split(" ns=")[0]) == @["flush role=dst"]
     check run(@["if=" & sp, "of=" & dp]).linesOf("flush").len == 0
     removeFile(sp)
     removeFile(dp)
@@ -445,7 +445,7 @@ suite "flags and flush":
     let r = run(@["if=" & sp, "of=" & dp, "--transfer-size=64K", "conv=fsync"],
                 program = seamExe)
     check r.code == 3
-    check r.linesOf("flush") == @["flush role=dst"]
+    check r.linesOf("flush").mapIt(it.split(" ns=")[0]) == @["flush role=dst"]
     removeFile(sp)
     removeFile(dp)
 
@@ -466,7 +466,7 @@ suite "flags and flush":
     let plain = scratch("plain.bin")
     let ok = run(@["if=" & sp, "of=" & plain, "conv=fsync"], program = seamExe)
     check ok.code == 0
-    check ok.linesOf("flush") == @["flush role=dst"]
+    check ok.linesOf("flush").mapIt(it.split(" ns=")[0]) == @["flush role=dst"]
     removeFile(sp)
     removeFile(dp)
     removeFile(plain)
@@ -476,7 +476,7 @@ suite "flags and flush":
     writeFile(sp, pattern(4 * K))
     let r = run(@["if=" & sp, "of=nul", "conv=fsync"])
     check r.code == 0
-    check r.linesOf("flush") == @["flush role=dst"]
+    check r.linesOf("flush").mapIt(it.split(" ns=")[0]) == @["flush role=dst"]
     removeFile(sp)
 
 suite "refusals":

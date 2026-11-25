@@ -54,6 +54,7 @@ type
     second: bool              ## the disk has a second volume, F.: a set of two
     busyOn: string            ## lockCode applies to this device only ("": every volume)
     clock: bool               ## a fake clock, which the power request advances by five seconds
+    flushStepNs: int64        ## what the fake flush advances the fake clock by
 
 const
   ntDevA = "\\Device\\HarddiskVolume5"   # the confirmed volume's NT device (tests/support/confirmed.nim)
@@ -150,8 +151,12 @@ proc fakeVolumesOn(disk: int): Result[seq[VolumeInfo], ListFailure] =
     vols.add VolumeInfo(guidPath: g, extents: @[(disk: disk, off: off, len: confirmedExtent.len)])
   ok(vols)
 
+var fakeNs = 0'i64                # the fake clock's reading, advanced by the fake power request and flush
+
 proc fakeFlush(dst: Ended[rDst]): Result[void, Cause] =
   log.add "flush"
+  {.cast(gcsafe).}:
+    fakeNs += sc.flushStepNs
   doAssert not sc.flushDefect, "a bug in the flush"
   if sc.flushCode != 0: return err(code(sc.flushCode))
   ok()
@@ -217,7 +222,6 @@ proc refusingAlloc(size: int): AllocResult {.raises: [], gcsafe.} =
 const
   awakeNs = 5_000_000_000'i64     # what the fake power request costs on the fake clock
 
-var fakeNs = 0'i64                # the fake clock's reading, advanced only by the fake power request
 let fakeBase = getMonoTime()
 
 proc fakeNow(): MonoTime {.nimcall, raises: [], gcsafe.} =
@@ -231,7 +235,7 @@ proc fakeHold(reason: string): Awake {.nimcall, raises: [].} =
 
 const fakePorts = DevicePorts(opener: fakeOpener,
                                disks: DiskReads(pinOf: fakePinOfDisk, volumesOn: fakeVolumesOn),
-                               locks: fakePort, holders: fakeWalk, notice: fakeNotice,
+                               locks: fakePort, holders: fakeWalk,
                                elevated: fakeElevated)
 
 {.pop.}
@@ -250,6 +254,7 @@ proc reset() =
 type Run = object
   res: Result[Finished, Setback]
   trace: seq[string]
+  flushNs: seq[int64]       ## the ns of each flush line
   src: seq[byte]
 
 proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
@@ -268,6 +273,7 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
   for (e, b) in [(Endpoint(src), sc.srcBuffered), (Endpoint(target), sc.dstBuffered)]:
     var oi = e.facts
     oi.buffered = b
+    if e.role == rDst: oi.kind = ekDisk
     e.init(oi)
   let tracePath = scratchPath("s8b", "trace.txt")
   removeFile(tracePath)
@@ -299,7 +305,8 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
                      src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
   let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
                         else: confirmedDisk(3, sc.second)
-  var copyPorts = CopyPorts(alloc: if sc.refuseAlloc: refusingAlloc else: newAlignedBuf)
+  var copyPorts = CopyPorts(alloc: if sc.refuseAlloc: refusingAlloc else: newAlignedBuf,
+                            notice: fakeNotice)
   if sc.clock:
     fakeNs = 0
     copyPorts.now = fakeNow
@@ -310,7 +317,14 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
-    result.trace = readFile(tracePath).splitLines.filterIt(it.len > 0)
+    for l in readFile(tracePath).splitLines.filterIt(it.len > 0):
+      # The flush line's own time is a field of the run, so the sequences below
+      # state the flush line by its role alone.
+      if l.startsWith("flush role=dst ns="):
+        result.flushNs.add parseBiggestInt(l["flush role=dst ns=".len .. ^1])
+        result.trace.add "flush role=dst"
+      else:
+        result.trace.add l
 
 const
   opened = "open disk 3 rw disk:3"
@@ -402,6 +416,25 @@ suite "the device write session":
     check parseTraceLine(d[0]).get("ns") == "0"
     check r.res.get.copyNs == 0
     check fakeNs == awakeNs
+
+  test "the summary's time is the copy plus the flush: the flush line's ns is the flush alone, the done line's the copy alone":
+    sc.clock = true
+    sc.flushStepNs = 3_000_000
+    let r = run()
+    let f = finished(r)
+    check f.copyNs == 0
+    check f.flushNs == 3_000_000
+    check f.elapsedNs == 3_000_000
+    check parseTraceLine(r.trace.filterIt(it.startsWith("done "))[0]).get("ns") == "0"
+    check r.flushNs == @[3_000_000'i64]
+
+  test "a failed flush is still timed into the summary's time, and has no flush line":
+    sc.clock = true
+    sc.flushStepNs = 2_000_000
+    sc.flushCode = 1117
+    let r = run()
+    check finished(r).elapsedNs == 2_000_000
+    check r.flushNs.len == 0
 
   test "an endpoint that cannot run deep cuts the asked depth: the notice, the fitted shape reaches the copy":
     sc.askDepth = some(Depth(4))

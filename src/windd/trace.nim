@@ -73,6 +73,7 @@ type
       srcMode*, dstMode*: CompletionMode
     of teFlush:
       flushRole*: Role
+      flushNs*: int64            ## the flush call's own nanoseconds
     of teFault:
       fault*: string   ## the seam fault's name, e.g. `hang`
       state*: string   ## what it announces, e.g. `pending`
@@ -187,7 +188,7 @@ func render*(ev: TraceEvent): string =
     # The closing line: its first word is not `xfer`, which the host scripts count.
     "done bytesIn=" & $ev.doneIn & " bytesOut=" & $ev.doneOut & " ns=" & $ev.doneNs &
       " srcmode=" & $ev.srcMode & " dstmode=" & $ev.dstMode
-  of teFlush: "flush role=" & $ev.flushRole
+  of teFlush: "flush role=" & $ev.flushRole & " ns=" & $ev.flushNs
   of teFault:
     # A seam's announcement, which a test waits on instead of sleeping.
     "fault " & ev.fault & " " & ev.state

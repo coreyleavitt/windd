@@ -5,4 +5,4 @@ open role=dst endpoint=* kind=null unit=512 maxxfer=9223372036854775807 mode=* a
 xfer size=1048576 rdepth=8 wdepth=8 asked=none slots=17 exec=pipeline prep=null
 awake ok
 done bytesIn=262144 bytesOut=262144 ns=* srcmode=skip dstmode=none
-flush role=dst
+flush role=dst ns=*

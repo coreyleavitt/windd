@@ -46,7 +46,7 @@ suite "enum strings are the trace words":
   test "every Role prints its trace word and has a prose noun":
     for r in Role:
       check $r == roleWords[r]
-      check render(TraceEvent(kind: teFlush, flushRole: r)) == "flush role=" & roleWords[r]
+      check render(TraceEvent(kind: teFlush, flushRole: r)) == "flush role=" & roleWords[r] & " ns=0"
     check roleNoun == ["source", "target"]
   test "every IdSource prints the id word of the open line":
     for s in IdSource:
@@ -144,7 +144,7 @@ suite "the other events":
     check x.get("slots") == "3"
     check x.get("exec") == "pipeline"
     check x.get("prep") == "extend"
-    check render(TraceEvent(kind: teFlush, flushRole: rDst)) == "flush role=dst"
+    check render(TraceEvent(kind: teFlush, flushRole: rDst)) == "flush role=dst ns=0"
     check render(TraceEvent(kind: teFault, fault: "hang", state: "pending")) ==
       "fault hang pending"
     check render(TraceEvent(kind: teFault, fault: "overflowdefect",

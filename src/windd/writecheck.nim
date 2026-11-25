@@ -21,7 +21,12 @@ type
     outcome*: Outcome
     flush*: Option[WinddError]
     updateFailed*: Option[Cause]
-    copyNs*: int64    ## nanoseconds of the copy call alone: the summary's rate, as the done line's ns
+    copyNs*: int64    ## nanoseconds of the copy call alone: the done line's ns
+    flushNs*: int64   ## nanoseconds of the final flush, whether or not it succeeded
+
+func elapsedNs*(f: Finished): int64 =
+  ## The summary's time and its rate's: the copy call plus the final flush.
+  f.copyNs + f.flushNs
 
 func stillConfirmed*(now: openArray[VolumeInfo]; c: Clearance): bool =
   ## Whether the volumes enumerated once the locks are held are the ones

@@ -17,7 +17,7 @@ suite "tracer":
     t.close()
     let lines = readFile(p).splitLines
     check lines.len == 3 and lines[2] == ""
-    check lines[0] == "flush role=dst"
+    check lines[0] == "flush role=dst ns=0"
     check parseTraceLine(lines[1]).event == "xfer"
     check parseTraceLine(lines[1]).get("size") == "512"
     removeFile(p)

@@ -137,6 +137,10 @@ proc withFaults*(ep: Endpoint): Endpoint =
 method newIo*(e: FaultEndpoint; q: Completions): Result[Io, WinddError] =
   ## A ".hang." source's record of a queue is a plain record: `pend` counts its
   ## never-issued read, and only cancel releases it (`post`).
+  if fHang in e.faults:
+    # Checked before .noskip.: a hang never issues, so it has no handle whose
+    # completion mode could differ (R2-14).
+    return Result[Io, WinddError].ok(newRecord(q))
   if fNoSkip in e.faults and q of Win32Completions:
     # The handle is associated on the first record made for it, under the
     # queue's requested mode; ask for the fallback for exactly that call.
@@ -145,9 +149,7 @@ method newIo*(e: FaultEndpoint; q: Completions): Result[Io, WinddError] =
     result = e.inner.newIo(q)
     wq.forceMode(mrAuto)
     return
-  if fHang notin e.faults:
-    return e.inner.newIo(q)
-  Result[Io, WinddError].ok(newRecord(q))
+  e.inner.newIo(q)
 
 method start*(e: FaultEndpoint; io: Io; rq: Xfer): Started =
   if fHang in e.faults:

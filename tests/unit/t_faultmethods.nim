@@ -7,8 +7,8 @@
 
 import std/unittest
 import vendor/results
-import windd/[alignedbuf, endpoint, faults]
-import ../support/[completions, rawoff]
+import windd/[alignedbuf, endpoint, faults, win32io]
+import ../support/[completions, rawoff, teststop]
 
 type
   Recorder = ref object of Endpoint
@@ -31,7 +31,7 @@ method start(e: Recorder; io: Io; rq: Xfer): Started =
   e.log.add "start"
   io.arm(rq)
   io.settle(IoResult.ok(rq.len))
-  stDone
+  stDone(io)
 
 method finish(e: Recorder; io: Io): Result[int, WinddError] =
   e.log.add "finish"
@@ -125,6 +125,20 @@ suite "a decorator forwards by construction (F81, F98)":
     check d.setEof(0).isOk
     check d.flush().isOk
     check inner.log == @["setEof", "flush"]
+
+  test ".hang. with .noskip. on a port queue still gives the source its plain record (R2-14)":
+    let inner = newRecorder("m.hang.noskip.bin")
+    let d = withFaults(inner)
+    let q = quietQueue().get
+    let io = d.newIo(q).get
+    check inner.log.len == 0         # the inner endpoint was never asked for a handle's record
+    check not (io of Win32Io)
+    let buf = newAlignedBuf(512).get
+    check d.rawStart(io, ioRead, 0, 512, buf.data).isPending
+    d.cancel(io)
+    q.drain()
+    check q.outstanding == 0
+    q.close()
 
   test "an injected fault lands on a record the queue reaped, not only on an inline one":
     let inner = Pender()

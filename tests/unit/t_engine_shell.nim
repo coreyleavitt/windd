@@ -231,6 +231,29 @@ suite "a Defect leaves every record completed":
       check q.outstanding == 0
       q.close()
 
+# ---- the stop and the queue (R2-6) --------------------------------------------
+
+suite "copy polls only the stop its queue wakes on":
+  proc smallCopy(): tuple[src, dst: MemEndpoint, p: CopyPlan] = manyWindows()
+
+  test "a louder stop than the queue's is a Defect before any I/O":
+    let (src, dst, p) = smallCopy()
+    let q = quietQueue().get
+    let ts = newTestStop()
+    expect AssertionDefect:
+      discard copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(), ts.sig)
+    check dst.writeLog.len == 0
+    q.close()
+
+  test "the queue's own signal, and a quieter view of it, are accepted":
+    for quiet in [false, true]:
+      let (src, dst, p) = smallCopy()
+      let q = quietQueue().get
+      let o = copy(p, src.asEnd(rSrc), dst.asEnd(rDst), shapeOf(3), q, Taps(),
+                   if quiet: noStop() else: q.signal)
+      check o.ending.kind == ekEnded
+      q.close()
+
 # ---- the stop that lands in reap ----------------------------------------------
 
 proc pressOnReap(q: ScriptedCompletions; ts: TestStop) =

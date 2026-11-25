@@ -95,6 +95,13 @@ proc initStop*(flag: ptr Atomic[bool]; wake: Waitable = Waitable(nil);
   doAssert flag != nil, "initStop: a stop signal needs its flag"
   StopSignal(flag: flag, wake: wake, region: region, kindOf: kind)
 
+proc isViewOf*(view, base: StopSignal): bool =
+  ## Whether `view` can be up only when `base` is: `base` itself, or a quieter
+  ## signal (`noStop`, what `shielded` binds) that is never up. A different
+  ## signal with a flag of its own is louder, and a wait woken by `base` alone
+  ## would not end when it comes up.
+  view.flag == nil or view.flag == base.flag
+
 proc hasRegion*(s: StopSignal): bool =
   ## Whether a handler can cancel for this signal: what a real queue's waker needs.
   s.region != nil

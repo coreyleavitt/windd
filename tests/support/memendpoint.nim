@@ -125,7 +125,7 @@ method start*(e: MemEndpoint; io: Io; rq: Xfer): Started =
     io.queue.post(io)
   else:
     io.settle(r)
-    result = stDone
+    result = stDone(io)
 
 method finish*(e: MemEndpoint; io: Io): Result[int, WinddError] {.raises: [], gcsafe.} =
   ## A late record does its transfer here, at the point its completion is consumed.

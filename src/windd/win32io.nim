@@ -50,7 +50,7 @@ type
     stray: bool                 # a packet the table never held: a Defect once nothing is outstanding
     closed: bool
     cell: ptr WakeCell          # the waker's env: the posted flag, outside the ORC heap
-    stop: StopSignal            # the signal whose region holds the waker until `close`
+    stop: StopSignal            # the signal whose region holds the waker until `close` (also the base's `signal`)
 
 proc ovp(w: Win32Io): ptr Overlapped {.inline.} = addr w.box.ov
 
@@ -134,6 +134,7 @@ proc newWin32Completions*(stop: StopSignal): Result[Win32Completions, WinddError
     return Result[Win32Completions, WinddError].err(
       inContext(p.error, opAlloc, rSrc, 0, "", "creating the completion port"))
   let q = Win32Completions(port: move(p.get), stop: stop)
+  q.bindSignal(stop)
   q.cell = newWakeCell(borrow(q.port))
   stop.setWaker(wakeEnv(q.cell), wakePost)
   Result[Win32Completions, WinddError].ok(q)
@@ -178,6 +179,7 @@ method collect*(q: Win32Completions; into: var openArray[Io]): int {.raises: [],
   var es: array[reapBatch, OverlappedEntry]
   let room = min(es.len, into.len)
   var woke = false
+  var strayNow = false
   while true:
     let got = win32port.reap(borrow(q.port), es.toOpenArray(0, room - 1), INFINITE)
     doAssert got.isOk, "dequeuing from the completion port failed"
@@ -196,12 +198,14 @@ method collect*(q: Win32Completions; into: var openArray[Io]): int {.raises: [],
           inc result
         else:
           q.stray = true
+          strayNow = true
       else:
         q.stray = true
-    # With records in hand the check is `audit`'s, after `reap` releases them.
-    if result == 0:
-      q.audit()
-    if result > 0 or woke: return
+        strayNow = true
+    # A batch that held a stray and nothing else returns empty: `reap`'s audit
+    # (the one caller) then decides whether it is a Defect (nothing outstanding)
+    # or a stale packet to wait past, instead of blocking here with nothing owed.
+    if result > 0 or woke or strayNow: return
 
 method audit*(q: Win32Completions) {.raises: [], gcsafe.} =
   doAssert not (q.stray and q.outstanding == 0),
@@ -276,7 +280,7 @@ proc settleRefused*(role: Role; spelling: string; io: Win32Io;
   io.settle(refusedResult(io.kind, code, role, io.off, spelling))
   if internal != uint(uint32(STATUS_PENDING)):
     io.wq.tombstone(io)
-  stDone
+  stDone(io)
 
 proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Win32Io;
                    rq: Xfer): Started =
@@ -287,7 +291,7 @@ proc startWin32Io*(h: WinFileHandle; role: Role; spelling: string; io: Win32Io;
     # Completed at issue. In skip mode no packet follows; in always-dequeue mode
     # one does, and the record pends for it.
     if io.mode == cmAlwaysDequeue: return io.pend()
-    return stDone                    # finish reads the count
+    return stDone(io)                  # finish reads the count
   if code == errIoPending: return io.pend()
   settleRefused(role, spelling, io, code, ovp(io).internal)
 

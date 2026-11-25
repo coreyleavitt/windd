@@ -7,7 +7,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[endpoint, faults, win32io]
+import windd/[endpoint, faults, units, win32io]
 import ../support/[completions, manualendpoint, memendpoint, rawoff, teststop]
 
 type
@@ -172,6 +172,7 @@ suite "a queue that pends":
   test "pend on a record already pended is a Defect":
     let q = newScriptedCompletions()
     let io = newManualEndpoint().newIo(q).get
+    io.arm(rawXfer(ioRead, 0, 512, nil))
     discard io.pend()
     expect AssertionDefect:
       discard io.pend()
@@ -224,3 +225,46 @@ suite "decorators":
     check d.finish(io).isErr
     q.retire(io)
     q.close()
+
+type
+  Misuser = ref object of Endpoint
+    ## Answers `start` wrongly on purpose: `mode` picks how.
+    mode: int
+    other: Io
+
+method start(e: Misuser; io: Io; rq: Xfer): Started =
+  io.arm(rq)
+  case e.mode
+  of 0:                              # pends, then claims it settled
+    discard io.pend()
+    result = stDone(io)
+  of 1:                              # answers with another record's pend
+    e.other.arm(rq)
+    result = e.other.pend()
+  else:                              # a second pend on the same start
+    discard io.pend()
+    result = io.pend()
+
+suite "misusing Started is caught at the call (R2-4)":
+  proc misuse(mode: int) =
+    let q = newScriptedCompletions()
+    let e = Misuser(mode: mode)
+    e.init(OpenInfo(role: rSrc, geo: Geometry(unit: Unit(512), maxTransfer: unlimited),
+                    caps: {cRead}))
+    let io = e.newIo(q).get
+    e.other = e.newIo(q).get
+    discard issueRead(e.asEnd(rSrc), io, Pos[rSrc](0), 512, nil)
+
+  test "pend then stDone is a Defect at stDone":
+    expect AssertionDefect: misuse(0)
+
+  test "another record's pend is a Defect at the issuer":
+    expect AssertionDefect: misuse(1)
+
+  test "pending a record twice is a Defect at the second pend":
+    expect AssertionDefect: misuse(2)
+
+  test "a record attaches to a queue once":
+    let q = newScriptedCompletions()
+    let io = newRecord(q)
+    expect AssertionDefect: discard io.attach(q)

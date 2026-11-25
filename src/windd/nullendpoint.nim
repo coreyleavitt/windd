@@ -38,7 +38,7 @@ proc checkRules(e: Endpoint; io: Io): Result[int, WinddError] =
 method start*(e: NullEndpoint; io: Io; rq: Xfer): Started =
   io.arm(rq)
   io.settle(checkRules(e, io))
-  stDone
+  stDone(io)
 
 method flush*(e: NullEndpoint): Result[void, WinddError] =
   ok()

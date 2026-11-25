@@ -68,9 +68,14 @@ proc copy*(p: CopyPlan; source: Ended[rSrc]; target: Ended[rDst]; shape: Shape;
            q: Completions; taps: Taps; stop: StopSignal;
            alloc: BufAlloc = newAlignedBuf): Outcome =
   ## `shape` is the depths and the ring, `q` the queue the records belong to
-  ## (the caller closes it). `stop` is polled before every command. A real queue
-  ## is bound to its own stop at creation (its waker), so `stop` here may be a
-  ## different, quieter signal.
+  ## (the caller closes it). `stop` is polled before every command. A queue whose
+  ## reap blocks is bound to its own stop at creation (its waker), so `stop` here
+  ## must be that signal or a quieter view of it (RFC-0004's shielded verify): a
+  ## louder one could be up while `reap` sleeps, the hang a wake exists to end.
+  ## That pairing is checked before any I/O; a queue never bound (the fakes)
+  ## never sleeps, so any stop is safe on it.
+  doAssert not q.bound or stop.isViewOf(q.signal),
+    "copy polls a stop the queue's reap is not woken by"
   let unit = int(p.unit)
   let sEnd = source.endpoint
   let dEnd = target.endpoint

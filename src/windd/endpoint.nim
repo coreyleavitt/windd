@@ -24,7 +24,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import errors, identity, ioresult, openinfo, shape, win32types
+import errors, identity, ioresult, openinfo, shape, stop, win32types
 
 {.push raises: [].}
 export results, errors, identity, ioresult, openinfo
@@ -33,12 +33,15 @@ type
   IoKind* = enum ioRead, ioWrite
 
   Started* {.requiresInit.} = object
-    ## What `start` returns: settled inside start (`stDone`: finish returns at
-    ## once) or issued and pending (the record's queue releases it when it
-    ## completes). The pending value has no exported name: `pend` is the only
-    ## way to make one, and it counts the record outstanding in its queue as it
-    ## does, so an endpoint cannot answer "pending" without the count being taken.
+    ## What `start` returns, for the one record it was called on: settled inside
+    ## start (`stDone(io)`: finish returns at once) or issued and pending (the
+    ## record's queue releases it when it completes). Neither has a bare name:
+    ## `pend(io)` and `stDone(io)` are the only ways to make one, and each names
+    ## its record, so the issuers below check the answer is for the record they
+    ## started and agrees with its count (another record's answer, or "pending"
+    ## without the count, stops at the call that misused it, not in a global tally).
     pending: bool
+    io: Io
 
   IoState* = enum
     ioIdle      ## made by newIo, never started
@@ -63,7 +66,14 @@ type
     ## `outstanding` is private state that only `pend` (up) and `reap` (down, for
     ## every record an implementation's `collect` returns) move. A record made
     ## by `newIo(e, q)` belongs to it, and no `finish` waits (RFC-0003 D-io-states).
+    ## `signal` is the stop that wakes a blocked `reap`: a queue whose reap can
+    ## block (the port) is bound to it at creation (`bindSignal`) and `copy` polls
+    ## only that signal or a quieter view of it (`isViewOf`), so no louder stop can
+    ## be up while `reap` sleeps. A queue never bound completes without waiting
+    ## (the fakes), so any stop is safe on it.
     outstanding: int
+    signal: StopSignal
+    bound: bool
 
   Io* = ref object of RootObj
     ## One transfer record, re-armed by every start. The caller owns `buf` and
@@ -76,7 +86,11 @@ type
     kind: IoKind
     state: IoState
     q: Completions                  # the queue it belongs to, fixed at construction; never nil
-    counted: bool                   # `pend` took its count and no reap has returned it
+    counted: bool                   # the queue holds its count: `pend` took it, no reap has returned it.
+                                    # Not `state`: a hang's never-issued record is counted while
+                                    # ioPending and, once cancelled, while ioSettled (posted,
+                                    # awaiting its reap). `pend` and `reap` assert the states a
+                                    # count may be taken and released in.
     tag: int32                    # the shell's id, opaque here
     res: Result[int, WinddError]    # valid once state == ioSettled
 
@@ -143,9 +157,20 @@ proc tagged*(io: Io; tag: int32): Io {.discardable.} =
 
 func outstanding*(q: Completions): int = q.outstanding
 
+proc bindSignal*(q: Completions; s: StopSignal) =
+  ## The queue's reap is woken by `s`: once, at creation.
+  doAssert not q.bound, "a queue is bound to its stop once"
+  q.signal = s
+  q.bound = true
+
+func signal*(q: Completions): StopSignal = q.signal
+func bound*(q: Completions): bool = q.bound
+
 proc arm*(io: Io; rq: Xfer) {.raises: [], gcsafe.} =
   ## What every start does first: the record describes the new transfer and is
   ## pending until something settles it.
+  doAssert io.q != nil, "a transfer record with no queue"
+  doAssert not io.counted, "start on a record its queue still holds"
   io.kind = rq.kind
   io.off = rq.off
   io.len = rq.len
@@ -165,8 +190,9 @@ method enroll*(q: Completions; io: Io) {.base, raises: [], gcsafe.} =
 
 method collect*(q: Completions; into: var openArray[Io]): int {.base, raises: [], gcsafe.} =
   ## An implementation's part of a reap: blocks until a record completes or a wake
-  ## and returns the records it released in `into`, 0 on a wake with nothing. It
-  ## does not count them: `reap` does, for whatever this returns.
+  ## and returns the records it released in `into`, 0 on a wake with nothing (or
+  ## a batch that held nothing for the caller). It neither counts nor audits:
+  ## `reap` does both, for whatever this returns.
   doAssert false, "this queue does not implement collect"
   0
 
@@ -183,23 +209,32 @@ method close*(q: Completions) {.base, raises: [], gcsafe.} =
   doAssert q.outstanding == 0, "closing a queue with records outstanding"
 
 proc attach*[T: Io](io: T; q: Completions): T {.raises: [], gcsafe.} =
-  ## The last step of a record's constructor, never called on a record that is in
-  ## use: it belongs to `q`, fixed for its life. A constructor is one expression
-  ## ending here (`newRecord`, `newWin32Io`), so no record without a queue is seen.
+  ## The last step of a record's constructor: it belongs to `q`, fixed for its
+  ## life, so a record already attached is a Defect. A constructor is one
+  ## expression ending here (`newRecord`, `newWin32Io`). Nim cannot forbid `Io()`
+  ## outside this module, so a record that skipped it is caught at its first
+  ## `arm` or `pend`, which refuse a record with no queue.
+  doAssert io.q == nil, "attach on a record that already belongs to a queue"
   io.q = q
   q.enroll(io)
   io
 
 method audit*(q: Completions) {.base, raises: [], gcsafe.} =
-  ## An implementation's check of its own state, run by `reap` after the batch is
-  ## released, so a Defect it raises leaves every record it returned released.
+  ## An implementation's check of its own state. Its one caller is `reap`, after
+  ## the batch is released, so a Defect it raises leaves every record it returned
+  ## released; `collect` returns on a batch that held nothing for the caller
+  ## rather than auditing itself and waiting again.
   discard
 
 proc newRecord*(q: Completions): Io {.raises: [], gcsafe.} =
   ## A plain record of `q`: the kernel-visible state of a decorator's or a fake's.
   Io().attach(q)
 
-const stDone* = Started(pending: false)
+proc stDone*(io: Io): Started {.raises: [], gcsafe.} =
+  ## The transfer settled inside `start` (or completed at issue, `finish` reading
+  ## the count): the record is not in its queue's count.
+  doAssert not io.counted, "stDone on a record its queue holds pended"
+  Started(pending: false, io: io)
 
 func isPending*(s: Started): bool = s.pending
 func isDone*(s: Started): bool = not s.pending
@@ -207,10 +242,19 @@ func isDone*(s: Started): bool = not s.pending
 proc pend*(io: Io): Started {.raises: [], gcsafe.} =
   ## The one way any layer says "pending": the record is counted outstanding in
   ## its queue until a `reap` returns it.
+  doAssert io.q != nil, "pend on a record with no queue"
   doAssert not io.counted, "pend on a record already pended"
+  doAssert io.state in {ioPending, ioSettled}, "pend on a record this start did not arm"
   io.counted = true
   inc io.q.outstanding
-  Started(pending: true)
+  Started(pending: true, io: io)
+
+proc started(s: Started; io: Io): Started {.inline, raises: [], gcsafe.} =
+  ## What an issuer hands back: the answer must be for `io` and agree with its
+  ## count (pending is counted, done is not), checked where `start` returned.
+  doAssert s.io == io, "start answered for a different record"
+  doAssert s.pending == io.counted, "start's answer and the record's count disagree"
+  s
 
 proc reap*(q: Completions; into: var openArray[Io]): int {.raises: [], gcsafe.} =
   ## Blocks until a record completes or a wake; returns the batch size, 0 on a wake
@@ -221,6 +265,7 @@ proc reap*(q: Completions; into: var openArray[Io]): int {.raises: [], gcsafe.} 
     let io = into[i]
     doAssert io.q == q, "a completion on a queue that does not own the record"
     doAssert io.counted, "a completion for a record that was never pended"
+    doAssert io.state in {ioPending, ioSettled}, "a completion for a record in no pended state"
     io.counted = false
     dec q.outstanding
     io.state = ioCompleted
@@ -253,7 +298,7 @@ method start*(e: Endpoint; io: Io; rq: Xfer): Started {.base, raises: [], gcsafe
   io.settle(IoResult.err(WinddError(op: (if rq.kind == ioRead: opRead else: opWrite),
                                     role: e.role, at: rq.off,
                                     cause: ownCause("transfers: " & notImplemented))))
-  stDone
+  stDone(io)
 
 method finish*(e: Endpoint; io: Io): Result[int, WinddError] {.base, raises: [], gcsafe.} =
   if e.inner != nil: return e.inner.finish(io)
@@ -320,15 +365,15 @@ func endpoint*[R: static Role](e: Ended[R]): Endpoint = e.e
 
 proc issueRead*(src: Ended[rSrc]; io: Io; off: Pos[rSrc]; len: int;
                 buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  src.endpoint.start(io, xfer(ioRead, int64(off), len, buf))
+  src.endpoint.start(io, xfer(ioRead, int64(off), len, buf)).started(io)
 
 proc issueMergeRead*(dst: Ended[rDst]; io: Io; off: Pos[rDst]; len: int;
                      buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  dst.endpoint.start(io, xfer(ioRead, int64(off), len, buf))
+  dst.endpoint.start(io, xfer(ioRead, int64(off), len, buf)).started(io)
 
 proc issueWrite*(dst: Ended[rDst]; io: Io; off: Pos[rDst]; len: int;
                  buf: ptr UncheckedArray[byte]): Started {.inline.} =
-  dst.endpoint.start(io, xfer(ioWrite, int64(off), len, buf))
+  dst.endpoint.start(io, xfer(ioWrite, int64(off), len, buf)).started(io)
 
 type
   SetEndOp = range[opSetEof .. opTruncate]

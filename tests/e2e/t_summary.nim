@@ -220,3 +220,35 @@ suite "endings at depth, reported (RFC-0003 s18)":
     check r.errLines.anyIt(it.contains("more error") and it.contains("reading source " & sp))
     removeFile(sp)
     removeFile(dp)
+
+# ---- R2-8: the summary's elapsed is the copy plus the flush -------------------
+
+proc secondsOf(summary: string): float =
+  ## The "X s" of the transfer line ("%g": six significant digits).
+  var m: array[1, string]
+  doAssert summary.find(re"copied, ([0-9.e+-]+) s,", m) >= 0, "no transfer line in: " & summary
+  parseFloat(m[0])
+
+suite "summary elapsed through windd.exe (R2-8)":
+  test "conv=fsync: the summary's seconds equal the trace's done ns plus flush ns":
+    let sp = scratch("el-src.bin")
+    let dp = scratch("el-dst.bin")
+    let traceFile = scratch("el-trace.txt")
+    writeFile(sp, bytesOf(8 * 64 * 1024 + 5))
+    let r = runWindd(exe, @["if=" & sp, "of=" & dp, "bs=64K", "conv=fsync"],
+                     env = {"WINDD_TRACE": traceFile})
+    let trace = readTrace(traceFile)
+    check r.code == 0
+    let d = trace.filterIt(it.startsWith("done "))
+    let f = trace.filterIt(it.startsWith("flush "))
+    check d.len == 1
+    check f.len == 1
+    if d.len == 1 and f.len == 1:
+      let copyS = parseBiggestInt(field(d[0], "ns")).float / 1e9
+      let total = (parseBiggestInt(field(d[0], "ns")) + parseBiggestInt(field(f[0], "ns"))).float / 1e9
+      let shown = secondsOf(r.err)
+      # "%g" keeps six significant digits: half a unit of the last one, with slack.
+      check abs(shown - total) <= total * 1e-5 + 1e-9
+      check shown >= copyS - 1e-9
+    removeFile(sp)
+    removeFile(dp)

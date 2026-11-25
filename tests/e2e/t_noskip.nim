@@ -40,7 +40,14 @@ suite "always-dequeue forced by the seam":
         let d = trace.filterIt(it.startsWith("done "))
         check d.len == 1
         if d.len == 1:
-          check field(d[0], "srcmode") == srcMode
-          check field(d[0], "dstmode") == dstMode
+          # The forced side is the seam's doing everywhere. The unforced side takes
+          # skip only where the volume allows it (the container's; a developer's
+          # ReFS or exFAT scratch volume may not), so outside it reports (R2-19).
+          for (side, got, want) in [("src", field(d[0], "srcmode"), srcMode),
+                                    ("dst", field(d[0], "dstmode"), dstMode)]:
+            if want == "skip" and not inContainer():
+              if got != want: echo "note: unforced ", side, " mode is ", got, ", not skip (outside the container)"
+            else:
+              check got == want
         removeFile(sp)
         removeFile(dp)

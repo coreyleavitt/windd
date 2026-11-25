@@ -172,6 +172,20 @@ function Test-PipelinedDeviceCopy($run) {
     (Get-TraceLine $run 'flush role=dst').Count -eq 1
 }
 
+# R2-8: the summary's elapsed is the copy plus the flush. The transfer line's
+# seconds ("%g", six significant digits) against the trace's done ns plus flush
+# ns, to that rounding; $run.StdErr holds the summary.
+function Test-SummaryElapsed($run) {
+  $d = Get-TraceLine $run 'done '
+  $f = Get-TraceLine $run 'flush role=dst'
+  if ($d.Count -ne 1 -or $f.Count -ne 1) { return $false }
+  if ("$($run.StdErr)" -notmatch 'copied, (?<s>[0-9.eE+-]+) s,') { return $false }
+  $shown = [double]::Parse($Matches.s, [Globalization.CultureInfo]::InvariantCulture)
+  $copyNs = [double] (Get-Field $d[0] 'ns')
+  $total = ($copyNs + [double] (Get-Field $f[0] 'ns')) / 1e9
+  [math]::Abs($shown - $total) -le ($total * 1e-5 + 1e-9) -and $shown -ge ($copyNs / 1e9 - 1e-9)
+}
+
 # `Type <token> to write volume V on disk N:` (s13a: V is a letter such as E:, or
 # the GUID path when the volume has no letter) from an output; $null when absent.
 function Get-VolumePromptToken([string] $text) {
@@ -421,6 +435,7 @@ try {
 
   Vector 's11: exit 0' ($r.Code -eq 0) $detail
   Vector 's11: nothing on stdout' ($r.StdOut.Trim().Length -eq 0) "stdout=$($r.StdOut.Trim())"
+  Vector 's11: the summary elapsed is the trace done ns plus flush ns (R2-8)' (Test-SummaryElapsed $r) $detail
   Vector 's11: exec=pipeline, the disk handle attached after the volumes were locked, flushed, no stray packet' `
     (Test-PipelinedDeviceCopy $r) $detail
   $lockedRe = if ($letter) { "locked and dismounted $([regex]::Escape($letter)) on disk $tn" }

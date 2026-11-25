@@ -178,3 +178,11 @@ Trend (in-scope Medium or above per round, and how many were in the previous rou
 - Round 4 fixes landed 2071511..c0db0a7; dev.ps1 rules 289/289 at c0db0a7. R4-8 stays open as a Low.
 - Main 4ac8c6b is CERTIFIED (20.9 min, WINDD_TEST_TIMEOUT_SEC=900).
 - Round 5 (verify-only, per the round 4 checkpoint): delta 549d798..4ac8c6b; each round-4 fix checked for doing what it claims and for any defect it introduced.
+
+## Round 5 (verify-only; delta 549d798..4ac8c6b)
+
+| # | Severity | Status | Lens | Finding | Where |
+|---|---|---|---|---|---|
+| R5-1 | Medium | fixed | verify | R4-1's claim did not hold: File.Replace is two renames (original to backup, temp to target); a failure at the second left the record only in the backup, which the finally then deleted, and a kill between them left no record. The selftest had no swap-failure case. | Compare.psm1 Write-QuiesceRecord; fixed fa6512c (File.Move with overwrite, one MoveFileEx rename; selftest holds the record open with no sharing and checks a failed swap leaves it byte-identical and no temp behind. That case also passes on the old code, whose first rename fails under the lock; the second-rename failure has no injectable trigger, so the fix rests on removing the two-step path) |
+
+R4-2 to R4-7 verified (the Nim verifier: every claim holds, no defect introduced; compose allocates nothing per window; printed order unchanged on both paths; the status=none test would fail if notify did not silence; every .get guarded). R4-1's validation-before-write, both callers, error propagation (a failed initial write stops the session before any host change) and the kept-no-owner message verified.

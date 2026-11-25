@@ -255,9 +255,9 @@ type
     ## What the steps leave for the finally: how far they got, and what they hold.
     dst: Ended[rDst]    ## the write handle's owner, from the open to the close
     spelling: string
-    shaped: Option[Shaped]  ## what step 3 resolved (the plan the verify after the copy reads); none before it
     held: Held          ## nothing until the lock verdict was vHeld; `release` of nothing is nothing
-    copied: bool        ## step 7 was entered: the finally flushes, verifies and updates
+    copied: Option[Shaped]  ## set as step 7 is entered, to what step 3 resolved: the finally
+                        ## flushes, verifies (the plan the verify reads) and updates; none before it
     fin: Finished
 
 proc setupFailure(s: Session; stop: StopSignal; context: string; c: Cause): Setback =
@@ -309,7 +309,6 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   let shaped = resolveShape(env, job.plan, job.queueDepth, job.src, s.dst)
   if shaped.isErr: return err(shaped.error)
   let sh = shaped.get
-  s.shaped = some(sh)
   announce(env, sh)
 
   # 4. The locks. Whatever the verdict, every event the adapter made is traced,
@@ -354,7 +353,7 @@ proc steps(s: var Session; c: Confirmed; job: WriteJob; env: CopyEnv;
   # any byte: nothing was written.
   if stop.stopped: return err(Setback(kind: sbStopped))
   env.enter phDuringCopy
-  s.copied = true
+  s.copied = some(sh)
   let timed = timedCopy(env, sh, job.obs, job.began)
   s.fin.outcome = timed.outcome
   s.fin.copyNs = timed.copyNs
@@ -371,7 +370,8 @@ proc cleanup(s: var Session; ct: ClearanceTarget; afterFlush: AfterFlush; env: C
   let stop = env.stop
   let tr = env.tr
   shielded(stop, quiet):
-    if s.copied:
+    let copied = s.copied
+    if copied.isSome:
       let t0 = env.ports.now()
       let fl = dev.flush(s.dst)
       s.fin.flushNs = sinceNs(env, t0)
@@ -381,7 +381,7 @@ proc cleanup(s: var Session; ct: ClearanceTarget; afterFlush: AfterFlush; env: C
         tr.emit TraceEvent(kind: teFlush, flushRole: rDst, flushNs: s.fin.flushNs)
       if afterFlush != nil:
         tr.emit TraceEvent(kind: teVerify)
-        afterFlush(s.dst, s.shaped.get.plan, s.fin.outcome, env.q)
+        afterFlush(s.dst, copied.get.plan, s.fin.outcome, env.q)
       if ct.kind == tkDisk:
         let up = dev.update(s.dst)
         if up.isErr: s.fin.updateFailed = some(up.error)

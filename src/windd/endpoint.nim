@@ -252,10 +252,8 @@ proc pend*(io: Io): Started {.raises: [], gcsafe.} =
 proc started(s: Started; io: Io): Started {.inline, raises: [], gcsafe.} =
   ## What an issuer hands back: the answer must agree with `io`'s count
   ## (pending is counted, done is not) and a pending one with its state,
-  ## checked where `start` returned.
+  ## checked where `start` returned (`pend` asserts the pended state itself).
   doAssert s.pending == io.counted, "start's answer and the record's count disagree"
-  doAssert not s.pending or io.state in {ioPending, ioSettled},
-    "start answered pending for a record in no pended state"
   s
 
 proc reap*(q: Completions; into: var openArray[Io]): int {.raises: [], gcsafe.} =

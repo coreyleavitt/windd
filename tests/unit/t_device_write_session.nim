@@ -49,6 +49,7 @@ type
     report: HoldersReport     ## what the holder walk answers (s14)
     askDepth: Option[Depth]   ## --queue-depth
     budget: int64             ## the buffer budget (0: memoryBudget)
+    refuseAlloc: bool         ## the supplied allocator refuses every request
     srcBuffered, dstBuffered: bool  ## the endpoint opened buffered: its maxDepth is 1
     second: bool              ## the disk has a second volume, F.: a set of two
     busyOn: string            ## lockCode applies to this device only ("": every volume)
@@ -210,6 +211,9 @@ proc fakeWalk(devices: openArray[string]; stop: StopSignal; skipPid: uint32): Ho
 
 proc fakeElevated(): bool {.nimcall, raises: [].} = true
 
+proc refusingAlloc(size: int): AllocResult {.raises: [], gcsafe.} =
+  AllocResult.err(systemCause(errNotEnoughMemory))
+
 const
   awakeNs = 5_000_000_000'i64     # what the fake power request costs on the fake clock
 
@@ -225,10 +229,10 @@ proc fakeHold(reason: string): Awake {.nimcall, raises: [].} =
     fakeNs += awakeNs
   Awake(ok: true)
 
-const fakePorts = SessionPorts(device: fakeOpener,
+const fakePorts = DevicePorts(opener: fakeOpener,
                                disks: DiskReads(pinOf: fakePinOfDisk, volumesOn: fakeVolumesOn),
                                locks: fakePort, holders: fakeWalk, notice: fakeNotice,
-                               alloc: newAlignedBuf, elevated: fakeElevated)
+                               elevated: fakeElevated)
 
 {.pop.}
 
@@ -291,16 +295,18 @@ proc run(srcBytes = diskBytes; withHook = false; status = none(Status)): Run =
           second.add "bytes=" & $o2.bytesOut & " ended=" & $(o2.ending.kind == ekEnded)
         second.add "table=" & $queue.tableSize
   let job = WriteJob(spelling: if sc.volumeTarget: "vol:E" else: "disk:3", plan: req, status: status,
-                     queueDepth: sc.askDepth, budget: (if sc.budget == 0: memoryBudget else: sc.budget),
+                     queueDepth: sc.askDepth,
                      src: src.asEnd(rSrc), obs: obs, afterFlush: hook)
   let confirmedTarget = if sc.volumeTarget: confirmedVolumeTarget(3)
                         else: confirmedDisk(3, sc.second)
-  var ports = fakePorts
+  var copyPorts = CopyPorts(alloc: if sc.refuseAlloc: refusingAlloc else: newAlignedBuf)
   if sc.clock:
     fakeNs = 0
-    ports.now = fakeNow
-    ports.hold = fakeHold
-  result.res = writeSession(confirmedTarget, job, ts.sig, tr, lastPhase, queue, ports)
+    copyPorts.now = fakeNow
+    copyPorts.hold = fakeHold
+  let env = CopyEnv(stop: ts.sig, tr: tr, q: queue, phase: addr lastPhase,
+                    budget: (if sc.budget == 0: memoryBudget else: sc.budget), ports: copyPorts)
+  result.res = writeSession(confirmedTarget, job, env, fakePorts)
   writeHandle = Owned[WinFileHandle]()   # the lent handle closes with the session's
   tr.close()
   if fileExists(tracePath):
@@ -451,6 +457,14 @@ suite "the device write session":
     check log == @[opened, "pin", "close"]
     check log.filterIt(it.startsWith("vopen") or it.startsWith("lock") or it.startsWith("write")).len == 0
     check r.trace.len == 1
+
+  test "the supplied allocator is the one the copy uses: a refusal is the allocation failure":
+    sc.refuseAlloc = true
+    let r = finished(run())
+    check r.outcome.ending.kind == ekFailed
+    check r.outcome.ending.error.op == opAlloc
+    check r.outcome.bytesOut == 0
+    check target.writeLog.len == 0
 
   test "status=none prints no line; the rest is the same":
     let r = run(status = some(stNone))

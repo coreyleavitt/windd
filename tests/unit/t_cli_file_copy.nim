@@ -12,7 +12,8 @@
 ## output call reads the handle afresh.
 
 import std/[monotimes, os, sequtils, strutils, times, unittest]
-import windd/[cli, devicewrite, errors, interrupt, shape, win32own]
+import windd/[alignedbuf, cli, devicewrite, errors, interrupt, shape, wide, win32own]
+import vendor/results
 import ../support/scratch
 
 {.push stdcall, dynlib: "kernel32.dll".}
@@ -46,7 +47,7 @@ type Run = object
   trace: seq[string]
   phase: Phase
 
-proc run(args: seq[string]; budget = memoryBudget; fake = false): Run =
+proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc = nil): Run =
   let src = scratchPath("w5", "src.bin")
   let dst = scratchPath("w5", "dst.bin")
   let traceFile = scratchPath("w5", "trace.txt")
@@ -56,10 +57,11 @@ proc run(args: seq[string]; budget = memoryBudget; fake = false): Run =
   removeFile(traceFile)
   putEnv("WINDD_TRACE", traceFile)
   var ports = realPorts()
+  ports.copy.alloc = alloc
   if fake:
     fakeNs = 0
-    ports.now = fakeNow
-    ports.hold = fakeHold
+    ports.copy.now = fakeNow
+    ports.copy.hold = fakeHold
   let f = open(errFile, fmWrite)
   let saved = GetStdHandle(stdErrorHandle)
   doAssert SetStdHandle(stdErrorHandle, cast[pointer](getOsFileHandle(f))) != 0
@@ -120,3 +122,16 @@ suite "a file copy's done line":
     check d.len == 1
     check d[0].contains(" ns=0 ")
     check fakeNs == awakeNs
+
+var asked = 0
+
+suite "a file copy's allocator":
+  test "the supplied allocator is the one the copy uses: a refusal is the allocation failure":
+    proc refusing(size: int): AllocResult {.closure, raises: [], gcsafe.} =
+      {.cast(gcsafe).}: inc asked
+      AllocResult.err(systemCause(errNotEnoughMemory))
+    let r = run(@[], alloc = refusing)
+    check asked == 1
+    check r.code == 2
+    check "windd: allocating the transfer buffers: " in r.err
+    check "bytes requested" in r.err

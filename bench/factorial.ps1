@@ -42,7 +42,7 @@
 # end; a nonzero count means the run's battery rows are suspect.
 #
 # Host changes and their restore. Windows Search is stopped for the run and
-# started again at the end; Defender real-time is toggled by Set-MpPreference
+# started again at the end if it was running before; Defender real-time is toggled by Set-MpPreference
 # and is turned back on in the finally, whatever the ending. Defender may keep
 # reporting real-time off for some minutes after that (see docs\perf\README.md).
 #
@@ -230,7 +230,12 @@ function Invoke-SubBlock([string] $power, [bool] $defOn, [int] $sub) {
 
 Write-Log "factorial $(Get-Date -Format s)  $((& $windd --version) -join ' ')  seed $seed  rounds $Rounds  order $PowerOrder  dry $([bool]$DryRun)"
 Write-Log "scheme: $(powercfg /getactivescheme)"
-if (-not $DryRun) { Stop-Service WSearch -ErrorAction SilentlyContinue }
+$runError = ''
+$wsearchWasRunning = $false
+if (-not $DryRun) {
+  $wsearchWasRunning = (Get-Service WSearch -ErrorAction SilentlyContinue).Status -eq 'Running'
+  Stop-Service WSearch -ErrorAction SilentlyContinue
+}
 $powers = if ($PowerOrder -eq 'battery-first') { @('battery', 'ac') } else { @('ac', 'battery') }
 if ($PowerBlocks -ne 'both') { $powers = @($PowerBlocks) }
 $startTime = Get-Date
@@ -244,15 +249,31 @@ try {
     foreach ($defOn in @($true, $false, $false, $true)) { $sub++; Invoke-SubBlock $power $defOn $sub }
   }
 } catch {
-  Write-Log "error: $_"
+  $runError = "$_"
+  Write-Log "error: $runError"
 } finally {
   try { Set-Rt $true; Write-Log 'Defender real-time is back ON.' } catch { Write-Log "could not turn Defender back on: $_" }
-  if (-not $DryRun) { Start-Service WSearch -ErrorAction SilentlyContinue }
+  if ($wsearchWasRunning) { Start-Service WSearch -ErrorAction SilentlyContinue }
   [void][Awake]::SetThreadExecutionState([Awake]::Continuous)
   $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 506, 507; StartTime = $startTime } -ErrorAction SilentlyContinue)
   Write-Log "standby events during the run: $($ev.Count)$(if ($ev) { ' (' + (($ev | Sort-Object TimeCreated | ForEach-Object { "$($_.Id)@$($_.TimeCreated.ToString('T'))" }) -join ', ') + ') - the battery rows are suspect' })"
   Write-Log "DONE  csv: $csv"
 }
+$exitCode = 0
+if ($runError) { $exitCode = 1 }
 if (Test-Path -LiteralPath $csv) {
-  try { Write-Report @(Import-Csv -LiteralPath $csv) @($csv) } catch { Write-Log "report failed: $_" }
+  try {
+    $allRows = @(Import-Csv -LiteralPath $csv)
+    # a run that ended early, or that left a cell short, is marked at the top of its report
+    $short = @(Get-ShortCells -Rows $allRows -Rounds $Rounds -Powers $powers)
+    $why = $runError
+    if (-not $why -and $short.Count) { $why = "$($short.Count) cells are short of the design's runs" }
+    if ($why) { $exitCode = 1 }
+    New-FactorialReport -Rows $allRows -Title "Factorial bench report $stamp" -Sources @($csv) `
+      -Incomplete $why -ExpectedRounds $Rounds -ExpectedPowers $powers | Set-Content -LiteralPath $reportPath -Encoding utf8
+    Write-Host "report: $reportPath"
+  } catch { Write-Log "report failed: $_"; $exitCode = 1 }
+} elseif ($runError) {
+  Write-Log 'no rows were written'
 }
+if ($exitCode -ne 0) { [Console]::Error.WriteLine("factorial: the run is INCOMPLETE ($runError); see $log"); exit $exitCode }

@@ -42,6 +42,77 @@ $refused = 'ok'
 try { Get-BootstrapDiffCi -A 1 -B 2 | Out-Null } catch { $refused = 'threw' }
 Check 'one value per sample is refused' $refused threw
 
+# ---- percentile indexes: exact, 0-based ----
+Check 'quantile index: lower, B=4000' (Get-QuantileIndex -Q 0.025 -Resamples 4000) 100
+Check 'quantile index: upper, B=4000' (Get-QuantileIndex -Q 0.975 -Resamples 4000) 3899
+Check 'quantile index: upper, B=40' (Get-QuantileIndex -Q 0.975 -Resamples 40) 38
+Check 'quantile index: clamped low' (Get-QuantileIndex -Q 0.0001 -Resamples 40) 0
+Check 'quantile index: clamped high' (Get-QuantileIndex -Q 0.9999 -Resamples 40) 39
+
+# ---- the cluster (block) bootstrap ----
+# two blocks per side that drift apart: the interval must reflect the block
+# means, not the eight runs as if independent
+$blkA = @(, [double[]](100, 101, 99, 100)) + @(, [double[]](120, 121, 119, 120))
+$blkB = @(, [double[]](100, 101, 99, 100)) + @(, [double[]](100, 101, 99, 100))
+$cl = Get-ClusterBootstrapDiffCi -A $blkA -B $blkB
+$iid = Get-BootstrapDiffCi -A (100, 101, 99, 100, 120, 121, 119, 120) -B (100, 101, 99, 100, 100, 101, 99, 100)
+Check 'cluster: difference is the pooled mean difference' $cl.Diff 10
+Check 'cluster: wider than the iid interval when blocks drift' (($cl.Hi - $cl.Lo) -gt ($iid.Hi - $iid.Lo)) True
+Check 'cluster: unit is stated' $cl.N '2 vs 2 blocks'
+$blkC = @(, [double[]](90, 91, 89, 90)) + @(, [double[]](110, 111, 109, 110))
+$pa = Get-ClusterBootstrapDiffCi -A $blkA -B $blkC -Paired
+Check 'paired: a shared block drift cancels (Lo = Hi = 10)' "$($pa.Lo) $($pa.Hi)" '10 10'
+$upa = Get-ClusterBootstrapDiffCi -A $blkA -B $blkC
+Check 'unpaired: the same drift does not cancel' ($upa.Hi - $upa.Lo -gt 0) True
+Check 'adjusted interval is no narrower' (($cl.AdjHi - $cl.AdjLo) -ge ($cl.Hi - $cl.Lo)) True
+$one = 'ok'
+try { Get-ClusterBootstrapDiffCi -A @(, [double[]](1, 2)) -B $blkB | Out-Null } catch { $one = 'threw' }
+Check 'one block per side is refused' $one threw
+$cs1 = Get-ClusterBootstrapDiffCi -A $blkA -B $blkB -Seed 3
+$cs2 = Get-ClusterBootstrapDiffCi -A $blkA -B $blkB -Seed 3
+Check 'cluster: same seed, same interval' "$($cs1.Lo) $($cs1.Hi)" "$($cs2.Lo) $($cs2.Hi)"
+
+# ---- blocked rows: effects resample sub-blocks; DefenderSeen is honoured ----
+# per power: sub-blocks 1 and 4 Defender on, 2 and 3 off; block drift +20 in
+# sub-block 4 and 3, the same for both tools (so windd - diskspd is exactly 10)
+$brows = foreach ($p in 'ac', 'battery') { foreach ($sb in 1..4) {
+    $d = if ($sb -in 1, 4) { 'on' } else { 'off' }
+    $drift = if ($sb -ge 3) { 20 } else { 0 }
+    foreach ($t in 'windd', 'diskspd') { foreach ($f in 'cpu0', 'float') { foreach ($r in 1..2) {
+          [pscustomobject]@{ Power = $p; Defender = $d; DefenderSeen = $(if ($d -eq 'on') { 'True' } else { 'False' }); SubBlock = "$sb"; Round = "$r"
+            Position = "$r"; Tool = $t; Affinity = $f; Mbps = "$(5000 + $drift + $(if ($t -eq 'windd') { 10 } else { 0 }) + $r)" }
+        } } } } }
+$bfx = @(Get-SimpleEffects -Rows $brows)
+$e = $bfx | Where-Object { $_.Family -eq 'windd - diskspd' -and $_.Label -eq 'float, Defender on, ac' }
+Check 'blocked: windd - diskspd is 10 with a degenerate paired interval' "$($e.Diff) $($e.Lo) $($e.Hi)" '10 10 10'
+Check 'blocked: n is runs' $e.N '4 vs 4'
+Check 'blocked: blocks are the unit' $e.Blocks '2 vs 2'
+$e = $bfx | Where-Object { $_.Family -eq 'Defender on - off' -and $_.Label -eq 'windd, float, ac' }
+Check 'blocked: Defender on - off is not degenerate (blocks differ)' ($e.Hi -gt $e.Lo) True
+$mis = @($brows | ForEach-Object { $_.PSObject.Copy() })
+foreach ($m in $mis) { if ($m.Power -eq 'ac' -and $m.SubBlock -eq '1' -and $m.Tool -eq 'windd' -and $m.Affinity -eq 'float') { $m.DefenderSeen = 'False' } }
+Check 'mismatch: counted' @(Get-DefenderMismatch -Rows $mis).Count 2
+$mc = Get-FactorialCells -Rows $mis | Where-Object { $_.Power -eq 'ac' -and $_.Defender -eq 'on' -and $_.Tool -eq 'windd' -and $_.Affinity -eq 'float' }
+Check 'mismatch: excluded from its cell (4 runs become 2)' $mc.N 2
+$unk = @($brows | ForEach-Object { $_.PSObject.Copy() })
+foreach ($m in $unk) { $m.DefenderSeen = '' }
+Check 'unverified (blank DefenderSeen) is not a mismatch' @(Get-DefenderMismatch -Rows $unk).Count 0
+$mmd = New-FactorialReport -Rows $mis -Title 'Mis' -Sources 'canned'
+Check 'report: excluded rows counted' ($mmd -match 'excluded: 2 runs') True
+Check 'report: interval count and no adjustment stated' ($mmd -match '\d+ intervals are reported' -and $mmd -match 'unadjusted') True
+Check 'report: unit stated' ($mmd -match 'sub-blocks') True
+Check 'report: adjusted column' ($mmd.Contains('adjusted')) True
+
+# ---- an incomplete run ----
+$short = @(Get-ShortCells -Rows $brows -Rounds 2 -Powers 'ac', 'battery')
+Check 'complete design: no short cells' $short.Count 0
+$partial = @($brows | Where-Object { -not ($_.Power -eq 'battery' -and $_.SubBlock -eq '4') })
+$short = @(Get-ShortCells -Rows $partial -Rounds 2 -Powers 'ac', 'battery')
+Check 'partial design: the battery on cells are short' ($short.Count -eq 4 -and $short[0].Contains('battery') -and $short[0].Contains('2 of 4')) True
+$inc = New-FactorialReport -Rows $partial -Title 'Inc' -Incomplete 'boom'
+Check 'incomplete report: marked at the top' ($inc -match '(?s)^# Inc\r?\n\r?\nINCOMPLETE') True
+Check 'incomplete report: error named' ($inc.Contains('boom')) True
+
 # ---- the report, over a full 2x2x2x2 design with known cell means ----
 # base 5000; battery -300; Defender on -20; float +100 on ac and +10 on battery;
 # no tool effect. Four values per cell around the mean, one per position.
@@ -74,9 +145,10 @@ Check 'report: a cell row' ($md.Contains('| battery | on | windd | float | 4 | 4
 foreach ($fam in 'battery - ac', 'Defender on - off', 'float - cpu0', 'windd - diskspd') {
   Check "report: section $fam" ($md.Contains("## Simple effects: $fam")) True
 }
-Check 'report: an effect row' ($md.Contains('| diskspd, cpu0, Defender on | 4 vs 4 | -300 |')) True
+Check 'report: an effect row' ($md.Contains('| diskspd, cpu0, Defender on | 4 vs 4 | 4 vs 4 | -300 |')) True
 Check 'report: position section' ($md.Contains('## Position in the round')) True
-Check 'report: source line' ($md.Contains('- source: canned')) True
+Check 'report: 32 intervals stated for the full design' ($md.Contains('32 intervals are reported')) True
+Check 'report: source line'($md.Contains('- source: canned')) True
 
 if ($failures -gt 0) { Write-Host "FACTORIAL-SELFTEST: FAIL ($failures)"; exit 1 }
 Write-Host 'FACTORIAL-SELFTEST: PASS'

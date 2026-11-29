@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0009"
 title      = "RFC-0009 — Elevation: fail fast with the command that works, then obtain the token once and keep the user's console"
-state      = "seed"
+state      = "draft"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"
@@ -52,15 +52,24 @@ state = "pending"
 gate  = "tests/unit/t_golden.nim"
 body  = "operands: `--no-elevate` (a flag) makes an unelevated device run take s1's refusal instead of relaunching: for scripts that would rather fail than prompt. help.nim: one line under the device section (`an unelevated run asks once, through the UAC dialog, and continues in this window; --no-elevate refuses instead`), the exit-2 doc line gains `an elevation the user declined`; the help golden regenerates and the slice says so. The hidden mode is not in help: it is spelled in this RFC and in relaunchargs.nim's doc comment. docs: this RFC's facts table records s2's and s4's outcomes; the handoff carries the UAC dialog text for the unsigned exe and the sudo-state oracle unelevated_errors.ps1 uses. Needs: s5. Gate: tests/unit/t_golden.nim."
 
+[[decision]]
+id       = "D-elevation-path"
+title    = "An unelevated device run relaunches windd elevated through runas, hidden, and the child attaches to the user's console (elevation-path.C)"
+resolves = ["elevation-path"]
+state    = "accepted"
+body     = "Corey, 2026-11-28, after the s2 spike (8b1f367). Facts a to e held under ConPTY, conhost and Windows Terminal: the hidden runas child FreeConsoles, AttachConsoles to the medium-IL parent, reads a line, writes, reports the width, takes a real Ctrl+C (exit 4) while the parent's TRUE-returning handler survives to read the code, pulls a redirected stderr by DuplicateHandle, and a declined dialog returns 1223. WINDD_TRACE is not inherited through runas, so s3 passes the env facts by value as specified. B (the handle broker) is not needed; s3 to s5 proceed as written."
+
 [[item]]
 id       = "elevation-path"
 title    = "How does an unelevated windd get an elevated token for a device run: a registered COM elevation-moniker server, a self-relaunch that attaches to the parent's console, a self-relaunched handle broker over a pipe, or the moniker as the broker's transport?"
 question = "Windows fixes a token at process creation, so the elevated work happens in a second process. The baseline (s1) tells the user which command to run. Beyond it: A registers windd.exe in HKLM as an out-of-process COM server and binds `Elevation:Administrator!new:{CLSID}`; B relaunches windd.exe elevated through ShellExecuteEx `runas` in a hidden `--broker` mode that opens and locks the device, re-runs the guard, and DuplicateHandles the write handle into the unelevated parent, which keeps the console and does the copy; C relaunches the same way but the elevated child attaches to the parent's console (FreeConsole, AttachConsole), pulls the parent's redirected std handles, and runs the whole device session itself, which is how sudo for Windows's inline mode and gsudo's attached mode work; D is A's launch with B's pipe and handle passing. Which one, and what must be true for it?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "elevation-path.C"
 lean     = "The evidence runs against the COM lean, and also against the broker as first choice. A costs an HKLM registration pinned to the exe's path at registration time, so a portable exe cannot keep it; an admin install step and an uninstall; an AppID with an access ACL; COM by hand in Nim (class factory, -Embedding, lifetime); a persistent elevation entry point any medium-IL process can bind to later, prompting the user with windd's friendly name over an `Unknown publisher` line; and it does not give the elevated side a console, so the prompt, the progress and Ctrl+C still need a channel of their own. Handle passing through COM needs a MIDL proxy/stub DLL. B is sound on the sources (the access check is at the open; every control code windd issues is FILE_ANY_ACCESS, checked against the handle; the Vista write block is volume state; a high-IL process may duplicate into a medium-IL one) but costs a wire protocol, a validated pipe, and a split of devicewrite at the copy, to keep the console in the parent. C keeps the console in the parent for about a tenth of that: it is the mechanism Microsoft ships in sudo for Windows and gsudo ships in attached mode, the child is the same windd running the same cli with the same args in the same console, and nothing in RFC-0002's chain moves. C's one unsettled fact is that AttachConsole works from a high-IL process onto a medium-IL process's console, which two shipped tools rely on and no Microsoft page states either way; s2 measures it under conhost, Windows Terminal and ConPTY before a line of relaunch.nim is written. If it fails, B is the fallback and its spike (duplicated device handles at medium IL) is the next slice. What C gives up against B: the copy runs elevated (as it does from an elevated prompt today), and a redirected std handle must be pulled from the parent rather than inherited. What every inline design shares, A included once it has a console: a medium-IL process in the session could drive the console the elevated windd reads from; windd reads one line there, the token, and `--yes` reads none, and a medium process already gains the same by `runas windd --yes` itself, so the UAC consent is the gate in every option, and C shows the real command line in the dialog's details, which A cannot. D adds A's registration to B for a friendlier dialog title; the registration is the cost that decided against A, so D is not recommended."
+choice = "elevation-path.C"
+reason = "Corey, 2026-11-28, after the s2 spike (8b1f367): an elevated runas child attaches to the medium-IL parent's console under ConPTY, conhost and Windows Terminal; reads, writes, width, Ctrl+C (exit 4, parent survives), a pulled redirected stderr and a declined dialog (1223) all hold. See Facts to probe, s2 outcome."
 
 [[option]]
 id    = "elevation-path.A"

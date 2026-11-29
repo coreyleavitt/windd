@@ -3,7 +3,7 @@
 
 import std/[options, os, sets, strutils, unittest]
 import vendor/results
-import windd/[errors, help, operands, plan, probetypes, progress, refusal, shape, trace]
+import windd/[errors, help, operands, plan, probetypes, progress, refusal, shape, trace, uac]
 
 const
   KiB = 1024'i64
@@ -26,9 +26,9 @@ proc `==`(a, b: CopyPolicy): bool =
 
 proc `==`(a, b: CopyOperands): bool =
   (a.src, a.dst, a.ibs, a.obs, a.skipGiven, a.srcOff, a.dstOff, a.count, a.eof,
-   a.transferSize, a.queueDepth, a.status, a.allowFixed, a.yes) ==
+   a.transferSize, a.queueDepth, a.status, a.allowFixed, a.yes, a.elevate) ==
     (b.src, b.dst, b.ibs, b.obs, b.skipGiven, b.srcOff, b.dstOff, b.count, b.eof,
-     b.transferSize, b.queueDepth, b.status, b.allowFixed, b.yes) and a.policy == b.policy
+     b.transferSize, b.queueDepth, b.status, b.allowFixed, b.yes, b.elevate) and a.policy == b.policy
 
 proc okOf(extra: varargs[string]): CopyOperands =
   let r = parse(copyArgs(extra))
@@ -197,6 +197,15 @@ suite "accepted operands":
     check okOf("--yes").yes
     check not okOf("--yes").allowFixed
     check okOf("--yes", "--allow-fixed", "--yes").yes
+
+  test "--no-elevate is a switch: epAsk by default, epDeny with it, repeated is accepted":
+    check okOf().elevate == epAsk
+    check okOf("--no-elevate").elevate == epDeny
+    check okOf("--no-elevate", "--yes", "--no-elevate").elevate == epDeny
+    check okOf("--yes").elevate == epAsk
+
+  test "--no-elevate takes no value":
+    check errOf(copyArgs("--no-elevate=1")).msg == "unrecognized option '--no-elevate=1'"
 
   test "with a file target both switches are accepted and change nothing else":
     let plain = okOf()
@@ -647,20 +656,22 @@ suite "operand tables (RFC-0007 s18a)":
       "usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]\n" &
       "             [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]\n" &
       "             [--transfer-size=N] [--queue-depth=N] [--allow-fixed] [--yes]\n" &
+      "             [--no-elevate]\n" &
       "       windd list\n" &
       "       windd --help | --version"
 
-  test "every operand and switch has a row, and the help lines are the 32 the help lists":
+  test "every operand and switch has a row, and the help lines are the 33 the help lists":
     check ord(high(Operand)) + 1 == 12
-    check ord(high(Switch)) + 1 == 6
-    check acceptedOperands.len == 32
+    check ord(high(Switch)) + 1 == 7
+    check acceptedOperands.len == 33
     check acceptedOperands[0].name == "if=SOURCE"
     check acceptedOperands[8].name == "iflag=skip_bytes"
     check acceptedOperands[26].name == "--transfer-size=N"
     check acceptedOperands[27].name == "--queue-depth=N"
     check acceptedOperands[28].name == "--allow-fixed"
     check acceptedOperands[29].name == "--yes"
-    check acceptedOperands[31].name == "--version"
+    check acceptedOperands[30].name == "--no-elevate"
+    check acceptedOperands[32].name == "--version"
 
   test "every operand the help lists is accepted by the parser":
     ## Was an e2e test (27 spawns, each asserting exit 0 for `if= of= <example>`).
@@ -675,7 +686,7 @@ suite "operand tables (RFC-0007 s18a)":
       if r.isErr:
         rejected.add d.example & ": " & r.error.msg
     check rejected == newSeq[string]()
-    check tried == 30
+    check tried == 31
     # Each row's own example is among those tried: a row dropped from the
     # iteration is seen here, not only in the count.
     var seen = initHashSet[string]()

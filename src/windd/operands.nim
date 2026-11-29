@@ -15,7 +15,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import plan, probetypes, refusal, shape
+import plan, probetypes, refusal, shape, uac
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -53,7 +53,7 @@ type
   Switch* = enum
     ## Every option spelled with `--`. The parse takes a `case` over it and
     ## `switchRows` is indexed by it, so a new switch needs both.
-    swTransferSize = "--transfer-size", swQueueDepth = "--queue-depth", swAllowFixed = "--allow-fixed", swYes = "--yes", swHelp = "--help", swVersion = "--version"
+    swTransferSize = "--transfer-size", swQueueDepth = "--queue-depth", swAllowFixed = "--allow-fixed", swYes = "--yes", swNoElevate = "--no-elevate", swHelp = "--help", swVersion = "--version"
 
   SupportKind* = enum supported, planned, outOfScope
   Support* = object
@@ -99,6 +99,7 @@ type
     policy*: CopyPolicy
     status*: Option[Status]        # none: the operand was not given
     allowFixed*, yes*: bool        # --allow-fixed / --yes: read for a device target only (RFC-0002 s9c)
+    elevate*: ElevatePolicy        # --no-elevate: epDeny; else epAsk (RFC-0009 s1c-i; read by s3c-parent)
 
   Operands* = object
     case action*: Action
@@ -326,6 +327,8 @@ const switchRows*: array[Switch, SwitchRow] = [
                           text: "device targets: allow a fixed (non-removable) disk"),
   swYes: SwitchRow(usage: "[--yes]", name: "--yes", example: "--yes",
                    text: "device targets: write without asking for the typed confirmation"),
+  swNoElevate: SwitchRow(usage: "[--no-elevate]", name: "--no-elevate", example: "--no-elevate",
+                         text: "never ask for elevation: an unelevated device run is denied with the command that works"),
   swHelp: SwitchRow(name: "--help", example: "--help", text: "show this text"),
   swVersion: SwitchRow(name: "--version", example: "--version", text: "show the version")]
 
@@ -475,6 +478,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
   var conv: set[Conv] = {}
   var status = none(Status)
   var allowFixed, yes = false
+  var elevate = epAsk
 
   for arg in args:
     let eq = arg.find('=')
@@ -497,6 +501,7 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
       of swVersion: return ok(Operands(action: aVersion))
       of swAllowFixed: allowFixed = true
       of swYes: yes = true
+      of swNoElevate: elevate = epDeny
       of swQueueDepth:
         let n = parseNumber(name, val, 1)
         if n.isErr: return err(n.error)
@@ -600,7 +605,8 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     srcOff: Pos[rSrc](so.get), dstOff: Pos[rDst](dof.get), count: bytes,
     eof: if cvNotrunc in conv: eofKeep else: eofTruncate, transferSize: TransferSize(ts),
     queueDepth: queueDepth,
-    policy: pol, status: status, allowFixed: allowFixed, yes: yes)))
+    policy: pol, status: status, allowFixed: allowFixed, yes: yes,
+    elevate: elevate)))
 
 func toPlanRequest*(c: CopyOperands): PlanRequest =
   ## The plan's view of a resolved copy.

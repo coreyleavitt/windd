@@ -2,5 +2,6 @@ windd: missing if= (reading standard input is planned: RFC-0006, streams and ima
 usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]
              [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]
              [--transfer-size=N] [--queue-depth=N] [--allow-fixed] [--yes]
+             [--no-elevate]
        windd list
        windd --help | --version

@@ -1,6 +1,7 @@
 usage: windd if=<source> of=<target> [bs=N] [ibs=N] [obs=N] [count=N] [skip=N]
              [seek=N] [iflag=FLAGS] [oflag=FLAGS] [conv=CONVS] [status=LEVEL]
              [--transfer-size=N] [--queue-depth=N] [--allow-fixed] [--yes]
+             [--no-elevate]
        windd list
        windd --help | --version
 
@@ -35,6 +36,7 @@ Operands:
   --queue-depth=N      reads and writes in flight per side, 1 to 64 (default 8, 256 MiB of buffers)
   --allow-fixed        device targets: allow a fixed (non-removable) disk
   --yes                device targets: write without asking for the typed confirmation
+  --no-elevate         never ask for elevation: an unelevated device run is denied with the command that works
   --help               show this text
   --version            show the version
 

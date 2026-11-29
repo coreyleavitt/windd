@@ -19,10 +19,10 @@ body  = "Settled facts a to e before relaunch.nim was written. The spike is a st
 
 [[slice]]
 id    = "s1-probe"
-title = "Probe, host: the facts the verdict and the relaunch lean on that no spike has measured: the sudo registry and its Policies key, a no-desktop runas, a Zone.Identifier-tagged exe, runas on the UAC-off runner, the child's parent and job, the parameter limit, consent focus"
+title = "Probe, host: the facts the verdict and the relaunch lean on that no spike has measured: the sudo registry and its Policies key, a no-desktop runas, a Zone.Identifier-tagged exe, runas on the UAC-off runner, the child's parent and job, the parameter limit, consent focus, an over-the-shoulder attach"
 state = "pending"
 gate  = "bench/relaunch_spike.ps1"
-body  = "Small, no product code. bench/relaunch_spike.ps1 (s2's parent) gains a `-Probe` mode and a `-Runner` mode; bench/attachspike.nim gains the lines the probes need in its log. Facts, each naming what it moves: g (the Sudo `Enabled` value and the Policies key: whether Policies overrides it or caps it; read only, on the dev host; fixes s1a's sudoStateOf vectors); i (`runas` from an OpenSSH session and from a non-interactive scheduled task: what ShellExecuteExW returns and whether any dialog or desktop exists; operator, by ssh into the dev host and `schtasks`; the interactive pre-check makes the product independent of the answer, so this only records it); j (MOTW: a copy of attachspike.exe tagged with a Zone.Identifier stream, ZoneId=3, started by `runas`: whether a security-warning or SmartScreen dialog is added; if so s3b passes SEE_MASK_NOZONECHECKS, the image already running); l (the child logs its own parent pid from NtQueryInformationProcess ProcessBasicInformation, which must be the caller's, so appinfo parents the `runas` child to the caller, and whether it is in the caller's process group or job via IsProcessInJob; moves the parent check in adoptParent and the waiter's stop channel); m (lpParameters at the 32767 UTF-16 unit limit: the length at which ShellExecuteExW fails and with which code; fixes the refusal threshold in s3a); n (hwnd = GetConsoleWindow() in SHELLEXECUTEINFOW: whether the consent prompt comes to the foreground under Windows Terminal and conhost or stays a flashing button; operator); f (`runas` on the windows-2025 runner, elevated with UAC off: a host.yml workflow_dispatch step runs the script's `-Runner` mode, which accepts an elevated shell, uses its own marker, and asserts the child starts with no dialog and attaches; one dispatch, CI being dispatch-only; the script is under bench/, so host.yml gains a step and no exact-set entry). Results are recorded in the facts table. Needs: s2. Gate: bench/relaunch_spike.ps1."
+body  = "Small, no product code. bench/relaunch_spike.ps1 (s2's parent) gains a `-Probe` mode and a `-Runner` mode; bench/attachspike.nim gains the lines the probes need in its log. Facts, each naming what it moves: g (the Sudo `Enabled` value and the Policies key: whether Policies overrides it or caps it; read only, on the dev host; fixes s1a's sudoStateOf vectors); o (over the shoulder: from a local standard-user account, approved with the dev host's administrator credentials, the child enables SeDebugPrivilege, opens its parent for PROCESS_DUP_HANDLE and SYNCHRONIZE, attaches, and reads the parent's SID by OpenProcessToken; operator; fixes s3b's adoption order); i (`runas` from an OpenSSH session and from a non-interactive scheduled task: what ShellExecuteExW returns and whether any dialog or desktop exists; operator, by ssh into the dev host and `schtasks`; the interactive pre-check makes the product independent of the answer, so this only records it); j (MOTW: a copy of attachspike.exe tagged with a Zone.Identifier stream, ZoneId=3, started by `runas`: whether a security-warning or SmartScreen dialog is added; if so s3b passes SEE_MASK_NOZONECHECKS, the image already running); l (the child logs its own parent pid from NtQueryInformationProcess ProcessBasicInformation, which must be the caller's, so appinfo parents the `runas` child to the caller, and whether it is in the caller's process group or job via IsProcessInJob; moves the parent check in adoptParent and the waiter's stop channel); m (lpParameters at the 32767 UTF-16 unit limit: the length at which ShellExecuteExW fails and with which code; fixes the refusal threshold in s3a); n (hwnd = GetConsoleWindow() in SHELLEXECUTEINFOW: whether the consent prompt comes to the foreground under Windows Terminal and conhost or stays a flashing button; operator); f (`runas` on the windows-2025 runner, elevated with UAC off: a host.yml workflow_dispatch step runs the script's `-Runner` mode, which accepts an elevated shell, uses its own marker, and asserts the child starts with no dialog and attaches; one dispatch, CI being dispatch-only; the script is under bench/, so host.yml gains a step and no exact-set entry). Results are recorded in the facts table. Needs: s2. Gate: bench/relaunch_spike.ps1."
 
 [[slice]]
 id    = "s1a"
@@ -122,7 +122,7 @@ cost  = "A wire protocol (a pure framing module), a pipe with mutual validation 
 id    = "elevation-path.C"
 of    = "elevation-path"
 title = "Self-relaunch, attached: ShellExecuteEx `runas` starts windd.exe hidden in `--elevated` mode with the parent's pid, std handle values, cwd and env facts on its command line; the child FreeConsoles, AttachConsoles to the parent's console, duplicates the parent's redirected handles into itself, and runs the same cli; the parent waits, ignores Ctrl+C, and exits with the child's code (sudo inline's and gsudo attached mode's mechanism, inside windd)"
-cost  = "AttachConsole from high to medium IL is undocumented either way and relied on by two shipped tools (s2 measured it under conhost, Windows Terminal and ConPTY); the copy runs elevated, as from an elevated prompt; a redirected std handle is pulled from the parent by value (console handles cannot cross, attach replaces them); cwd and the two env facts are passed explicitly because `runas` does not inherit WINDD_TRACE (s2); a hidden second windd.exe during a device run; the parent is a waiter whose Ctrl+C handler returns TRUE, an exception to the per-call region rule that the RFC states; the WINDD_TRACE file is written by the child with the parent's path. Over-the-shoulder is not decided here: per item over-the-shoulder."
+cost  = "AttachConsole from high to medium IL is undocumented either way and relied on by two shipped tools (s2 measured it under conhost, Windows Terminal and ConPTY); the copy runs elevated, as from an elevated prompt; a redirected std handle is pulled from the parent by value (console handles cannot cross, attach replaces them); cwd and the two env facts are passed explicitly because `runas` does not inherit WINDD_TRACE (s2); a hidden second windd.exe during a device run; the parent is a waiter whose Ctrl+C handler returns TRUE, an exception to the per-call region rule that the RFC states; the WINDD_TRACE file is written by the child with the parent's path. Over-the-shoulder is supported (D-over-the-shoulder)."
 
 [[option]]
 id    = "elevation-path.D"
@@ -224,15 +224,24 @@ id    = "elevation-path.c15"
 of    = "elevation-path"
 text  = "Windows Terminal refuses mixed-elevation tabs for the same reason sudo documents: `any other medium-integrity process could possibly inject input into it or scrape output from it. That's the sole reason we've been given by the windows security team`. Every inline design here (A once it has a console, B, C, D) accepts that exposure; windd's is one line of input, the confirmation token, and none under --yes."
 basis = "told"
+[[decision]]
+id       = "D-over-the-shoulder"
+title    = "A relaunch approved with another user's credentials is supported: the child enables SeDebugPrivilege before opening its parent, compares user SIDs, and says once which user it runs as (over-the-shoulder.A)"
+resolves = ["over-the-shoulder"]
+state    = "accepted"
+body     = "Corey chose A from the start (2026-11-28, opening round 2). The standard user on a managed machine is the common corporate case, and refusing it would leave that user on today's path. What makes A safe is already in the design: the parent passes every path by value and absolutised, mapped and subst drives as UNC (B5), the trace path and progress interval cross by value (Ambient), so nothing depends on the administrator's profile, environment or drive map. The new surface is SeDebugPrivilege enabled in the elevated child before the parent open (the holder walk enables it in the same process anyway), one stderr note and one trace field, and an operator case in DoD 4."
+
 [[item]]
 id       = "over-the-shoulder"
 title    = "What does the relaunch do when the user who approves the dialog is not the user who ran windd (a standard user typing an administrator's credentials)?"
 question = "A standard user (no administrator token) who starts windd gets a credential prompt, not a consent prompt, and the elevated child then runs as a different user. Three things differ. OpenProcess on the parent for PROCESS_DUP_HANDLE needs SeDebugPrivilege enabled in the child, because the parent belongs to another user. Mapped drives and the profile (the environment, %TEMP%, the registry hive) are the administrator's, not the user's. Files the child creates are owned by the administrator. The relaunch as designed attaches by pid and works in that case by accident, which is not a decision. Support it, or refuse it by comparing SIDs as sudo for Windows does?"
-state    = "open"
+state    = "resolved"
 owner    = "corey"
 kind     = "design"
 recommendation = "over-the-shoulder.B"
 lean     = "sudo for Windows refuses it for the same reasons; one tested identity; the failure is words, not a half-working run; A can be added later without changing the wire."
+choice = "over-the-shoulder.A"
+reason = "Corey chose A from the start: the managed-machine standard user is the common case; paths and ambient facts already cross by value, so the new surface is SeDebug in the child, one note and one trace field (D-over-the-shoulder)"
 
 [[option]]
 id    = "over-the-shoulder.A"
@@ -302,8 +311,8 @@ complete, so nothing here waits on it.
 
 It does not sign the exe, ship an installer, or change what an elevated run
 does: an elevated run never relaunches and its output is byte-identical. A
-standard user typing an administrator's credentials is not decided here: it
-is the open fork `over-the-shoulder`.
+standard user typing an administrator's credentials is supported: the child
+runs as that administrator and says so (D-over-the-shoulder).
 
 ## Gating
 
@@ -343,6 +352,7 @@ trace and Ctrl+C unchanged.** An elevated run is unchanged, byte for byte.
 | Ctrl+C is the child's through one handler in one mode: the parent's handler returns TRUE for CTRL_C and CTRL_BREAK and sets the stop event, the event is a stop source for the child and never a second press, and a dead parent stops the child in order | s3b, s4 | `Yielded {.requiresInit.}` minted by `yieldStop()`; interrupt.nim's waiter mode; adoptParent's SYNCHRONIZE handle on the parent | t_relaunch_wait; t_compile_rules (the requiresInit mutation); device_write_e2e.ps1 (Ctrl+C at the prompt and mid-copy exit 4 in both) |
 | One dialog per run; a declined dialog, a failed launch and a result-less end are exit 2 with words, not a new exit-code arm | s1a, s3b, s4 | `declinedSetback` and `refusalSetback` are sbFailed with op opOpen; `childEnd` translates; errors.exitCode is unchanged | t_relaunch_wait (a launcher that reports 1223, one that fails, a crash status) |
 | The hidden entry runs only what its header says and attaches only to its own parent: the parent pid is the child's own parent pid, the creation time matches, the image is the same file | s3a, s3b | `decode` refuses any other shape; `adoptParent` checks the pid, the creation time and file identity (identity.nim) | t_relaunch_args; t_cli_install (usage rows through a fake adopter) |
+| A relaunch approved with another user's credentials runs and says so once: one stderr note naming the user, `user=other` in the first trace line; a same-user relaunch prints no note | s3b, s4 | `adoptParent` enables SeDebugPrivilege before the parent open and compares TokenUser SIDs into `Adopted` | t_relaunch_self (same user: no note, `user=same`); the operator run (DoD 4, over the shoulder) |
 
 Test/CI only: the `Launcher` seam and the elevation port's fakes (the seam
 exe answers `tkLimited` from a test marker); there is no switch that forces a
@@ -381,7 +391,10 @@ From a worktree at the certified sha:
    publisher line and details text recorded); the token typed in the same
    console; byte-exact readback; Ctrl+C at the prompt and mid-copy (exit 4,
    a clean trace tail); a declined dialog (exit 2 with s1's words); stderr
-   redirected to a file; a path on a mapped drive (fact k). A bench script
+   redirected to a file; a path on a mapped drive (fact k); and over the
+   shoulder, a standard user's shell approved with an administrator's
+   credentials (fact o): the copy lands byte-exact, the stderr note names the
+   administrator, the trace line says `user=other`. A bench script
    prints the table; bench/relaunch_spike.ps1 is the template. The operator
    run covers what CI cannot, the IL crossing and consent; CI (the seam exe,
    fact f) covers the plumbing; neither stands in for the other.
@@ -658,13 +671,27 @@ job (which would change what a console event reaches).
 - **`adoptParent(r): Result[Adopted, AdoptFailure]`**, with `Adopted
   {.requiresInit.}` the evidence runCli needs and `AdoptFailure` naming the
   step and the Win32 error. A redirected stderr is pulled before FreeConsole,
-  so a failure can still be written. The parent check: the parent pid is the
+  so a failure can still be written. Before opening the parent the child
+  enables SeDebugPrivilege on its own token (best effort; the holder walk
+  enables it in the same process anyway), because over the shoulder the
+  parent belongs to another user and PROCESS_DUP_HANDLE needs it
+  (D-over-the-shoulder). The parent check: the parent pid is the
   child's own parent pid (ProcessBasicInformation; fact l probes that appinfo
   parents the `runas` child to the caller) and the creation time matches
   `Relaunch`'s; images are compared by file identity (identity.nim), not path
   strings. The parent handle is held in an Owned (win32own.nim). The std
   handles are stale after AttachConsole (s2 outcome), so each sdConsole
   stream is reopened as CONIN$ or CONOUT$ and SetStdHandle'd.
+- **Over the shoulder** (D-over-the-shoulder). `Adopted` carries whether the
+  child's TokenUser SID equals the parent's (OpenProcessToken on the parent
+  handle). When it differs, the child writes one stderr line before anything
+  else, `windd: running as <DOMAIN\user> (approved over the shoulder); files
+  it creates belong to that user`, and its first trace line carries
+  `user=other`. Nothing else changes: every path already crossed by value and
+  absolutised, mapped and subst drives as UNC, and Ambient carries the trace
+  path and interval, so the administrator's profile, environment and drive
+  map are never consulted. A same-user relaunch prints no note and its trace
+  line carries `user=same`.
 - **The child's result.** The child reports an adoption failure by a reserved
   exit code encoding the step. The parent, the only process with a console at
   that point, translates it with `func childEnd(raw: uint32): ChildEnd`
@@ -834,9 +861,12 @@ windd reads one line there, and none under `--yes`. The elevated prompt the
 user would otherwise have opened is a high-IL console that medium processes
 cannot drive, so a user who cares more about that than about one dialog has
 `--no-elevate` and the words. A standard user typing an administrator's
-credentials makes the child run as another user; that is not decided here,
-and the design text says **per item over-the-shoulder**: the fork carries the
-SeDebug, identity and drive questions.
+credentials makes the child run as another user; that is supported
+(D-over-the-shoulder): SeDebugPrivilege is enabled in the child before the
+parent open, the child names the user it runs as, and no path depends on the
+administrator's logon session. sudo for Windows refuses this case by SID;
+windd accepts the extra surface so the managed-machine standard user is not
+left on the old path.
 
 **Mark of the web.** A downloaded windd.exe carries a Zone.Identifier
 stream. Whether `runas` of such an unsigned exe adds a security-warning or
@@ -977,6 +1007,7 @@ ledger checks.
 | l | The `runas` child's parent pid (ProcessBasicInformation) is the caller's, and whether the child is in the caller's process group or job | the parent check compares the creation time and image only; the stop channel assumes nothing about the group | s1-probe |
 | m | ShellExecuteExW's lpParameters limit: the length at which it fails, and with which code | refuse at 32767 UTF-16 units with words | s1-probe |
 | n | With hwnd = GetConsoleWindow(), the consent prompt comes to the foreground under Windows Terminal and conhost | the one stderr line of B2 says it may be a flashing button | s1-probe (operator) |
+| o | Over the shoulder: the elevated child of a standard user, approved with an administrator's credentials, opens the parent for PROCESS_DUP_HANDLE and SYNCHRONIZE once SeDebugPrivilege is enabled, AttachConsole succeeds across the two users, and OpenProcessToken on the parent reads its SID | the over-the-shoulder case refuses with words naming the step (the AdoptFailure path), and D-over-the-shoulder is reopened | s1-probe (a local standard-user account) |
 
 Fact h (an unelevated GENERIC_READ open of a CD-ROM or DVD device succeeds)
 is removed. It existed to carve a CD-ROM exception out of a predicate over
@@ -1064,8 +1095,7 @@ through-the-relaunch pipe vector.
 
 Signing windd.exe; an installer or a Program Files layout; a COM server of
 any kind unless the fork is reopened for A or D; a pipe or handle broker
-unless it is reopened for B or D; deciding over-the-shoulder elevation (the
-open fork `over-the-shoulder`); running the holder walk unelevated; a
+unless it is reopened for B or D; running the holder walk unelevated; a
 `--elevate` operand with values, or any operand or environment switch that
 forces a relaunch; changing what an elevated run prints; Windows 10's and
 Server's lack of sudo for Windows (the words are the fallback there, and the

@@ -30,13 +30,13 @@
 
 | Slice | Gate | Needs | State |
 |---|---|---|---|
-| s2 | bench/relaunch_spike.ps1 | | pending (complete in substance; mark done in the first /tdd commit) |
+| s2 | bench/relaunch_spike.ps1 | | done |
 | s1-probe-wire | bench/relaunch_spike.ps1 -Probe wire | s2 | pending, dev host and operator |
 | s1-probe-env | bench/relaunch_spike.ps1 -Probe env | s2 | pending, dev host and operator |
 | s1-probe-o | bench/relaunch_spike.ps1 -Probe o | s2 | pending, needs a local standard-user account |
 | s1-probe-ct | bench/relaunch_spike.ps1 -Container | s2 | pending, container, record only |
 | s1-probe-runner | bench/relaunch_spike.ps1 -Runner | s2 | pending, a host.yml dispatch |
-| s1a-i | tests/unit/t_elevation_hint.nim | | pending, pure (first /tdd slice) |
+| s1a-i | tests/unit/t_elevation_hint.nim | | done |
 | s1a-ii | tests/unit/t_sudo_advice.nim | s1a-i | pending, pure |
 | s1b-0 | tests/unit/t_cli_install.nim | | pending, refactor under green |
 | s1b-i-a | tests/unit/t_low2_win32.nim | s1a-i | pending, under green |
@@ -72,4 +72,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s1a-i`. The first commit sets `0009/state` to in-progress and s2 to done.
+`/tdd docs/rfc/0009-elevation.md s1a-ii`.

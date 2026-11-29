@@ -9,7 +9,9 @@ tags | plan.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | admit.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | admit.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | refusal.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | uac.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | refusal.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
+tags | uac.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | probetypes.nim | - | push | raise | can raise an unlisted exception: ref IOError
 tags | probetypes.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | openinfo.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -111,6 +113,7 @@ tags | writecheck.nim | - | push | getenv | can have an unlisted effect: ReadEnv
 effect | plan.nim | - | push | effect | can have side effects
 effect | admit.nim | - | push | effect | can have side effects
 effect | refusal.nim | - | push | effect | can have side effects
+effect | uac.nim | - | push | effect | can have side effects
 effect | probetypes.nim | - | push | effect | can have side effects
 effect | openinfo.nim | - | push | effect | can have side effects
 effect | operands.nim | - | push | effect | can have side effects
@@ -151,6 +154,7 @@ global | plan.nim | - | push | global | accesses global state
 poison | plan.nim | winddPure | pure | import | impure import in a pure module
 poison | admit.nim | winddPure | pure | import | impure import in a pure module
 poison | refusal.nim | winddPure | pure | import | impure import in a pure module
+poison | uac.nim | winddPure | pure | import | impure import in a pure module
 poison | probetypes.nim | winddPure | pure | import | impure import in a pure module
 poison | openinfo.nim | winddPure | pure | import | impure import in a pure module
 poison | operands.nim | winddPure | pure | import | impure import in a pure module
@@ -218,8 +222,11 @@ strict | admit.nim | - | strict:strictDefs | strict | [Uninit]
 strict | admit.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | admit.nim | - | strict:strictFuncs | strict | can have side effects
 strict | refusal.nim | - | strict:strictDefs | strict | [Uninit]
+strict | uac.nim | - | strict:strictDefs | strict | [Uninit]
 strict | refusal.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
+strict | uac.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | refusal.nim | - | strict:strictFuncs | strict | can have side effects
+strict | uac.nim | - | strict:strictFuncs | strict | can have side effects
 strict | probetypes.nim | - | strict:strictDefs | strict | [Uninit]
 strict | probetypes.nim | - | strict:strictCaseObjects | strict | field access outside of valid case branch
 strict | probetypes.nim | - | strict:strictFuncs | strict | can have side effects

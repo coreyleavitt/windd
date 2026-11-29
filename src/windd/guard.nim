@@ -429,6 +429,11 @@ func fold(s: string): string =
   for w in s.splitWhitespace: parts.add w
   parts.join(" ").toLowerAscii
 
+func answerable*(yes, stdinConsole: bool): bool =
+  ## Whether the confirmation can be answered: --yes waives it, otherwise it is
+  ## typed on a console stdin.
+  yes or stdinConsole
+
 func answer*(c: Clearance; yes: bool; typed: Option[string]): Result[Confirmed, Refusal] =
   ## --yes confirms. Otherwise `typed` is the console's line: none (no console)
   ## is `wNoTerminal`; some(s) must fold to the token's fold, else `wNotConfirmed`

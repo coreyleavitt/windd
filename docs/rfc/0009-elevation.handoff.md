@@ -37,7 +37,7 @@
 | s1-probe-ct | bench/relaunch_spike.ps1 -Container | s2 | pending, container, record only |
 | s1-probe-runner | bench/relaunch_spike.ps1 -Runner | s2 | pending, a host.yml dispatch |
 | s1a-i | tests/unit/t_elevation_hint.nim | | done |
-| s1a-ii | tests/unit/t_sudo_advice.nim | s1a-i | pending, pure |
+| s1a-ii | tests/unit/t_sudo_advice.nim | s1a-i | done |
 | s1b-0 | tests/unit/t_cli_install.nim | | pending, refactor under green |
 | s1b-i-a | tests/unit/t_low2_win32.nim | s1a-i | pending, under green |
 | s1b-i-b | tests/unit/t_cli_install.nim | s1a-i, s1b-0, s1b-i-a | pending, under green |
@@ -72,4 +72,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s1a-ii`.
+`/tdd docs/rfc/0009-elevation.md s1b-0`.

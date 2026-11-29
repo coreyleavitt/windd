@@ -299,3 +299,28 @@ suite "the lock schedule in help":
 
   test "the exit text does not repeat the lock schedule as a literal":
     check "15 s" notin exitDoc[ecOpen]
+
+suite "a multi-line hint (RFC-0009 B7)":
+  test "the first line follows the code; each further line is its own line, indented two spaces":
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "disk:2",
+                       cause: ownCause("needs administrator rights"),
+                       hint: "elevation is turned off for this run\nrun: sudo windd if=a of=disk:2\nthen retry")
+    check $e == "opening target disk:2: needs administrator rights; " &
+                "elevation is turned off for this run\n" &
+                "  run: sudo windd if=a of=disk:2\n" &
+                "  then retry"
+
+  test "no trailing newline, and a one-line hint renders as it always did":
+    let one = WinddError(op: opOpen, role: rSrc, endpoint: "x",
+                         cause: win32Cause(Win32Code(5), "Access is denied"), hint: elevationHint)
+    check $one == "opening source x: Access is denied (error 5); run from an elevated prompt"
+    let two = WinddError(op: opOpen, role: rSrc, endpoint: "x",
+                         cause: ownCause("c"), hint: "a\nb")
+    check not ($two).endsWith("\n")
+
+  test "a denial opens the target with windd's own words and no code":
+    let e = WinddError(op: opOpen, role: rDst, endpoint: "disk:2",
+                       cause: ownCause("needs administrator rights"),
+                       hint: "elevation is turned off for this run")
+    check $e == "opening target disk:2: needs administrator rights; " &
+                "elevation is turned off for this run"

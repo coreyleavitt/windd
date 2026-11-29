@@ -294,6 +294,9 @@ func `$`*(e: WinddError): string =
   ## The one rendering, called by the CLI: operation, role, endpoint, the
   ## offset where one applies, then the reason and the code. The transfer
   ## buffers belong to neither endpoint, so an allocation names none.
+  ## A hint of one line follows the code after "; ". A hint of several lines
+  ## (separated by "\n") puts its first line there; each further line is its own
+  ## stderr line, indented two spaces, and the text ends with no newline.
   result = case e.op
     of opOpen: "opening"
     of opRead: "reading"
@@ -314,4 +317,7 @@ func `$`*(e: WinddError): string =
   if stated.len > 0:
     result.add ": " & stated
   if e.hint.len > 0:
-    result.add "; " & e.hint
+    let lines = e.hint.splitLines
+    result.add "; " & lines[0]
+    for i in 1 ..< lines.len:
+      result.add "\n  " & lines[i]

@@ -15,11 +15,6 @@ import stop, wide, win32
 
 type Stream* = enum sOut, sErr
 
-const
-  stdOutputHandle = 0xFFFFFFF5'u32    # STD_OUTPUT_HANDLE, (DWORD)-11
-  stdErrorHandle = 0xFFFFFFF4'u32     # STD_ERROR_HANDLE, (DWORD)-12
-  stdInputHandle = 0xFFFFFFF6'u32     # STD_INPUT_HANDLE, (DWORD)-10
-
 proc writeAllBytes(h: StdHandle; p: pointer; len: int) =
   var done = 0
   while done < len:
@@ -50,7 +45,7 @@ proc writeAllConsole(h: StdHandle; w: openArray[uint16]; len: int) =
 proc emit*(s: Stream; text: string) =
   ## Writes text exactly as given, as one call.
   if text.len == 0: return
-  let h = getStdHandle(if s == sOut: stdOutputHandle else: stdErrorHandle)
+  let h = getStdHandle(if s == sOut: STD_OUTPUT_HANDLE else: STD_ERROR_HANDLE)
   if pointer(h) == nil or pointer(h) == invalidHandleValue: return
   var mode: DWORD
   if getConsoleMode(h, addr mode) != 0:
@@ -63,7 +58,7 @@ proc emit*(s: Stream; text: string) =
 proc consoleWidth*(s: Stream): int =
   ## Columns of the console window behind the stream, or 0 when it is not a
   ## console (a file or a pipe).
-  let h = getStdHandle(if s == sOut: stdOutputHandle else: stdErrorHandle)
+  let h = getStdHandle(if s == sOut: STD_OUTPUT_HANDLE else: STD_ERROR_HANDLE)
   if pointer(h) == nil or pointer(h) == invalidHandleValue: return 0
   var mode: DWORD
   if getConsoleMode(h, addr mode) == 0: return 0
@@ -100,7 +95,7 @@ proc readAnswer*(stop: StopSignal): Answer[Option[string]] =
   ## stop when one is set (a press cancels the read: Ctrl+C aborts it, and the
   ## handler's CancelSynchronousIo reaches the console driver), else some("").
   ## One blocking call: run it as the cancellable region of a `blocking` step.
-  let h = getStdHandle(stdInputHandle)
+  let h = getStdHandle(STD_INPUT_HANDLE)
   if pointer(h) == nil or pointer(h) == invalidHandleValue: return ok(none(string))
   var mode: DWORD
   if getConsoleMode(h, addr mode) == 0: return ok(none(string))

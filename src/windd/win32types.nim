@@ -534,6 +534,12 @@ const
   UOI_FLAGS* = 1'i32               # GetUserObjectInformation's nIndex for USEROBJECTFLAGS
   WSF_VISIBLE* = 0x1'u32           # USEROBJECTFLAGS.dwFlags, a window station that shows
 
+const
+  # GetStdHandle's nStdHandle, the (DWORD) casts of -10, -11 and -12.
+  STD_INPUT_HANDLE* = 0xFFFFFFF6'u32
+  STD_OUTPUT_HANDLE* = 0xFFFFFFF5'u32
+  STD_ERROR_HANDLE* = 0xFFFFFFF4'u32
+
 const DUPLICATE_SAME_ACCESS* = 0x2'u32
 
 type

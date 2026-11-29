@@ -10,7 +10,7 @@ import windd/[output, stop, win32]
 
 proc stdinIsConsole(): bool =
   var mode: DWORD
-  getConsoleMode(getStdHandle(0xFFFFFFF6'u32), addr mode) != 0
+  getConsoleMode(getStdHandle(STD_INPUT_HANDLE), addr mode) != 0
 
 suite "the console reader":
   test "stdin that is not a console reads none":

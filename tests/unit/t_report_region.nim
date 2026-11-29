@@ -36,7 +36,6 @@ proc PeekNamedPipe(h: WinFileHandle; buf: pointer; size: uint32; read: ptr uint3
 
 const
   boundMs = 10000
-  stdErrorHandle = 0xFFFFFFF4'u32
   pipeQuota = 4096
 
 type
@@ -83,8 +82,8 @@ proc pressDuringReport(args: seq[string]): Report =
   doAssert pointer(server) != invalidHandleValue
   let client = createFile(unsafeAddr name[0], GENERIC_WRITE, NO_SHARE, OPEN_EXISTING, NO_FLAGS)
   doAssert pointer(client) != invalidHandleValue
-  let savedErr = pointer(getStdHandle(stdErrorHandle))
-  doAssert SetStdHandle(stdErrorHandle, pointer(client)) != 0
+  let savedErr = pointer(getStdHandle(STD_ERROR_HANDLE))
+  doAssert SetStdHandle(STD_ERROR_HANDLE, pointer(client)) != 0
   var w: Worker
   w.args = args
   w.ready = createEventW(nil, 1, 0, nil)
@@ -139,7 +138,7 @@ proc pressDuringReport(args: seq[string]): Report =
   joinThread(press)
   if result.finished: joinThread(w.thread)
   result.code = w.code.load()
-  discard SetStdHandle(stdErrorHandle, savedErr)
+  discard SetStdHandle(STD_ERROR_HANDLE, savedErr)
   for h in [client, server]: discard closeHandle(h)
   for ev in [w.ready, w.go, w.done]: discard closeHandle(ev)
 

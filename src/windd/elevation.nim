@@ -10,10 +10,6 @@ import errors, uac, win32, win32error, win32own
 
 {.push raises: [].}
 
-const
-  stdInputHandle = 0xFFFFFFF6'u32     # STD_INPUT_HANDLE, (DWORD)-10
-  stdErrorHandle = 0xFFFFFFF4'u32     # STD_ERROR_HANDLE, (DWORD)-12
-
 proc openQueryToken(): TokenHandle =
   ## This process's token, or NULL if it cannot be opened: OpenProcessToken
   ## reports failure by its BOOL, and the out value is not trusted then.
@@ -56,9 +52,9 @@ proc standing*(): Standing =
   var sessionId: DWORD
   if processIdToSessionId(currentProcessId(), addr sessionId) == 0:
     sessionId = 0     # unknown: not a desktop session
-  let stdinCon = isConsole(stdInputHandle)
+  let stdinCon = isConsole(STD_INPUT_HANDLE)
   Standing(token: processTokenState(),
-           session: sessionOf(stdinCon, isConsole(stdErrorHandle), sessionId,
+           session: sessionOf(stdinCon, isConsole(STD_ERROR_HANDLE), sessionId,
                               windowStationVisible()),
            stdinConsole: stdinCon)
 

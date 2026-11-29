@@ -8,7 +8,7 @@ include "warnings.inc"
 
 import std/[monotimes, options, os, times]
 import elevation, errors, setback, wide, win32error
-import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, probe,
+import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, ports, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
        win32inventory, win32io, win32system
 
@@ -120,7 +120,7 @@ type Admitted = object
   route: DstRoute
   probed: Probed    ## the target's probe: for a disk, its device number and pin
 
-proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; tr: Tracer; stop: StopSignal
+proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; probe: ProbePort; tr: Tracer; stop: StopSignal
                    ): Result[Admitted, Reported] =
   ## The pre-copy phase's first half: probe and admit both operands. Each
   ## blocking call is its own cancellable region (`blocking`: a stop aborts
@@ -379,7 +379,18 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   env.notifyBuffered src.facts
   reportCopy(a, f.outcome, f.flush, lnDevice, stop, initDuration(nanoseconds = f.elapsedNs))
 
-proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: RunPorts): int =
+type Run* = object
+  ## What one run is given, as one value: `realRun()` is the product's, and a
+  ## test replaces a field.
+  budget*: int64     ## the bytes the copy's buffers may take
+  ports*: RunPorts   ## the copy seams (clock, power request and allocator, for both
+                     ## kinds of target alike), the device session's own, the probe,
+                     ## and the Ctrl+C setup
+
+proc realRun*(): Run =
+  Run(budget: memoryBudget, ports: realPorts())
+
+proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   let tr = tracerFromEnv()      # WINDD_TRACE is read here, once
   defer: tr.close()
   let pol = a.policy
@@ -406,31 +417,27 @@ proc runCopy(a: CopyOperands; phase: var Phase; budget: int64; ports: RunPorts):
   # The allocator is a seam on every path: the ports' own (the product's by
   # default, or a caller's), under the seam build's fault allocator, which
   # replaces it only when the target's spelling asks.
-  var copyPorts = ports.copy
+  var copyPorts = run.ports.copy
   copyPorts.alloc = allocatorFor(a.dst, copyPorts.alloc)
-  let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: budget, ports: copyPorts,
+  let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: run.budget, ports: copyPorts,
                     silent: a.status == some(stNone))
-  let adm = admitOperands(a, ss.get, ds.get, tr, stop)
+  let adm = admitOperands(a, ss.get, ds.get, run.ports.probe, tr, stop)
   if adm.isErr: return int(adm.error)
   let src = openSourceStep(a, adm.get, ss.get, pol, tr, stop)
   if src.isErr: return int(src.error)
   let route = adm.get.route
   case route.kind
   of dsDevice:
-    writeDevice(a, adm.get.probed, route.target, src.get, env, ports.device)
+    writeDevice(a, adm.get.probed, route.target, src.get, env, run.ports.device)
   of dsStream:
     let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
     copyToFile(a, src.get, dst.get, env)
 
-proc runCli*(args: seq[string]; phase: var Phase;
-             installStop: proc (): Result[void, Cause] = installInterrupt;
-             budget: int64 = memoryBudget; ports: RunPorts = realPorts()): int =
-  ## `budget` (the bytes the copy's buffers may take) and `ports` (the copy
-  ## seams: clock, power request and allocator, for both kinds of target alike,
-  ## and the device session's own) are what a test substitutes.
-  ## `installStop` sets up Ctrl+C handling, or says what stopped it. Only a copy needs it: --help, --version and `list`
+proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
+  ## `run` is what a test substitutes: the budget and the ports.
+  ## `run.ports.installStop` sets up Ctrl+C handling, or says what stopped it. Only a copy needs it: --help, --version and `list`
   ## neither start work a stop could cut short nor leave a target to finish,
   ## so they run, and take the system's default Ctrl+C, even where it fails.
   ## `phase` is the caller's, advanced here: it survives a Defect that unwinds
@@ -455,9 +462,9 @@ proc runCli*(args: seq[string]; phase: var Phase;
     listDisks()
   of aCopy:
     phase = phBeforeCopy
-    let installed = installStop()
+    let installed = run.ports.installStop()
     if installed.isErr:
       # A run that cannot be stopped does not start: nothing has been touched.
       say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", installed.error))
       return exitCode(ecOpen)
-    runCopy(a.copy, phase, budget, ports)
+    runCopy(a.copy, phase, run)

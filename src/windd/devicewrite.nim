@@ -82,7 +82,7 @@
 ## Seams, nimcall procs as win32lock's `LockPort`. The copy-general ones
 ## (clock, power request, notice, buffer allocator) are copyphase.nim's `CopyPorts`, which a file copy
 ## takes as the session does; the device-only ones are `DevicePorts` (a test
-## builds either; the product's is `realPorts()`): `DeviceOpener` is the
+## builds either; the product's is `realDevicePorts()`): `DeviceOpener` is the
 ## write handle and what is asked of it (open, pin, extent, the handle itself
 ## for the lock, device number, flush, update, close), `DiskReads` the disk's
 ## pin and its volumes by number, `LockPort` is win32lock's own, `HolderWalk` is
@@ -160,12 +160,6 @@ type
     holders*: HolderWalk
     elevated*: Elevated
 
-  RunPorts* = object
-    ## Everything a run substitutes in a test, as one value: `realPorts()` is
-    ## the product's.
-    copy*: CopyPorts
-    device*: DevicePorts
-
   WriteJob* = object
     ## What one run asks for, as data. `spelling` is what the user typed for the
     ## target (the errors and the `open` trace line); `writeThrough` is
@@ -235,18 +229,15 @@ proc realClose(dst: Ended[rDst]) =
   ## releases the handle it held. The endpoint stays, with no handle.
   OverlappedEndpoint(dst.endpoint).releaseHandle()
 
-proc realPorts*(): RunPorts =
-  ## The Win32 ports: the write handle, the disk reads, the lock port, the
-  ## handle-table walk, stderr, the real clock and power request. The
-  ## allocator is left to the target (`CopyPorts.alloc`).
-  RunPorts(
-    copy: CopyPorts(),
-    device: DevicePorts(
-      opener: DeviceOpener(open: realOpen, pin: realPin, extent: realExtent, handle: realHandle,
-                           deviceNumber: realDeviceNumber, flush: realFlush, update: realUpdate,
-                           close: realClose),
-      disks: DiskReads(pinOf: readDiskPinOf, volumesOn: realVolumesOn),
-      locks: realPort, holders: findHolders, elevated: processIsElevated))
+proc realDevicePorts*(): DevicePorts =
+  ## The Win32 device ports: the write handle, the disk reads, the lock port
+  ## and the handle-table walk (ports.nim's `realPorts` builds the run's from it).
+  DevicePorts(
+    opener: DeviceOpener(open: realOpen, pin: realPin, extent: realExtent, handle: realHandle,
+                         deviceNumber: realDeviceNumber, flush: realFlush, update: realUpdate,
+                         close: realClose),
+    disks: DiskReads(pinOf: readDiskPinOf, volumesOn: realVolumesOn),
+    locks: realPort, holders: findHolders, elevated: processIsElevated)
 
 # ---- the session ---------------------------------------------------------------
 

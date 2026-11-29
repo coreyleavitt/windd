@@ -13,6 +13,10 @@ import vendor/results
 import windd/[cli, errors, interrupt, stop, stopwait, win32]
 
 proc installed(): Result[void, Cause] = ok()
+
+proc quietRun(): Run =
+  result = realRun()
+  result.ports.installStop = installed
   ## The test set the interrupt up itself (initInterrupt); runCli installs none.
 
 type Press = object
@@ -40,7 +44,7 @@ suite "a device target under a stop exits 4, like any target":
       doAssert waitAny([stopSignal().waitable], 5000) == 0
       check stopSignal().stopped
       var phase = phNoCopy
-      let code = runCli(@["if=" & src, "of=" & target], phase, installed)
+      let code = runCli(@["if=" & src, "of=" & target], phase, quietRun())
       interruptDone()
       joinThread(p.thread)
       check code == 4
@@ -48,7 +52,7 @@ suite "a device target under a stop exits 4, like any target":
     test "of=" & target & " with no stop exits " & $verdict:
       initInterrupt(ownThreadHandle())
       var phase = phNoCopy
-      let code = runCli(@["if=" & src, "of=" & target], phase, installed)
+      let code = runCli(@["if=" & src, "of=" & target], phase, quietRun())
       interruptDone()
       check code == verdict
 

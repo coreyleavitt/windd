@@ -12,7 +12,7 @@
 ## output call reads the handle afresh.
 
 import std/[monotimes, os, sequtils, strutils, times, unittest]
-import windd/[alignedbuf, cli, devicewrite, errors, interrupt, shape, wide, win32own]
+import windd/[alignedbuf, cli, errors, shape, wide, win32own]
 import vendor/results
 import ../support/scratch
 
@@ -56,17 +56,18 @@ proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc
   removeFile(dst)
   removeFile(traceFile)
   putEnv("WINDD_TRACE", traceFile)
-  var ports = realPorts()
-  if alloc != nil: ports.copy.alloc = alloc
+  var run = realRun()
+  run.budget = budget
+  if alloc != nil: run.ports.copy.alloc = alloc
   if fake:
     fakeNs = 0
-    ports.copy.now = fakeNow
-    ports.copy.hold = fakeHold
+    run.ports.copy.now = fakeNow
+    run.ports.copy.hold = fakeHold
   let f = open(errFile, fmWrite)
   let saved = GetStdHandle(stdErrorHandle)
   doAssert SetStdHandle(stdErrorHandle, cast[pointer](getOsFileHandle(f))) != 0
   result.phase = phNoCopy
-  result.code = runCli(@["if=" & src, "of=" & dst] & args, result.phase, installInterrupt, budget, ports)
+  result.code = runCli(@["if=" & src, "of=" & dst] & args, result.phase, run)
   discard SetStdHandle(stdErrorHandle, saved)
   close(f)
   delEnv("WINDD_TRACE")

@@ -102,6 +102,7 @@ raises | win32port.nim | - | push | raise | can raise an unlisted exception: ref
 raises | win32lock.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | copyphase.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | devicewrite.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | ports.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | listdisks.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | holders.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | holderwords.nim | - | push | raise | can raise an unlisted exception: ref IOError

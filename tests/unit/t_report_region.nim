@@ -22,6 +22,10 @@ import windd/[cli, errors, interrupt, wide, win32]
 import ../support/scratch
 
 proc installed(): Result[void, Cause] = ok()
+
+proc quietRun(): Run =
+  result = realRun()
+  result.ports.installStop = installed
   ## The test drives the handler itself (handleCtrl); runCli installs none.
 
 {.push stdcall, dynlib: "kernel32.dll".}
@@ -56,7 +60,7 @@ proc workerMain(w: ptr Worker) {.thread.} =
   doAssert waitForSingleObject(waitable(w.go), boundMs.uint32) == WAIT_OBJECT_0
   {.cast(gcsafe).}:
     var phase = phNoCopy
-    w.code.store(runCli(w.args, phase, installed))
+    w.code.store(runCli(w.args, phase, quietRun()))
   discard setEvent(w.done)
 
 proc pressMain() {.thread.} =

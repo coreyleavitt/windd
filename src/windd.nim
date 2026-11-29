@@ -16,7 +16,7 @@ when isMainModule:
   try:
     let args = commandLineArgs()
     if args.isOk:
-      code = runCli(args.get, phase)
+      code = runCli(args.get, phase, realRun())
     elif args.error.kind == afBadArgument:
       code = usageExit(args.error.position)
     else:

@@ -66,7 +66,9 @@ proc childMain*() =
   of "install-failure":
     proc failing(): Result[void, Cause] = err(systemCause(errAccessDenied))
     var phase = phNoCopy
-    discard runCli(@["if=in.bin", "of=out.bin"], phase, failing)
+    var run = realRun()
+    run.ports.installStop = failing
+    discard runCli(@["if=in.bin", "of=out.bin"], phase, run)
   else: quit "unknown golden child mode: " & mode, 99
   quit 0
 

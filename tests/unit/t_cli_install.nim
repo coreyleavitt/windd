@@ -7,7 +7,7 @@
 
 import std/[os, unittest]
 import vendor/results
-import windd/[cli, errors, win32error, wincodes]
+import windd/[cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, win32error, wincodes]
 
 var calls = 0
 var phase = phNoCopy
@@ -16,17 +16,22 @@ proc failing(): Result[void, Cause] =
   inc calls
   err(systemCause(errAccessDenied))
 
+proc runWith(install: proc (): Result[void, Cause] {.nimcall, raises: [].}): Run =
+  ## The product's run, with only the Ctrl+C setup replaced.
+  result = realRun()
+  result.ports.installStop = install
+
 suite "Ctrl+C handling is installed for a copy only":
   setup:
     calls = 0
 
   test "--help and --version never ask for it, and succeed when it would fail":
-    check runCli(@["--help"], phase, failing) == 0
-    check runCli(@["--version"], phase, failing) == 0
+    check runCli(@["--help"], phase, runWith(failing)) == 0
+    check runCli(@["--version"], phase, runWith(failing)) == 0
     check calls == 0
 
   test "list never asks for it":
-    discard runCli(@["list"], phase, failing)
+    discard runCli(@["list"], phase, runWith(failing))
     check calls == 0
 
   test "a copy that cannot install it exits 2 and creates nothing":
@@ -36,7 +41,23 @@ suite "Ctrl+C handling is installed for a copy only":
     let dst = dir / "dst.bin"
     writeFile(src, "data")
     removeFile(dst)
-    check runCli(@["if=" & src, "of=" & dst], phase, failing) == 2
+    check runCli(@["if=" & src, "of=" & dst], phase, runWith(failing)) == 2
     check calls == 1
     check not fileExists(dst)
     removeDir(dir)
+
+var probed: seq[Role]
+
+proc stoppedProbe(path: string; role: Role; stop: StopSignal; spec: SpecKind
+                  ): Result[Probed, Setback] =
+  probed.add role
+  err(Setback(kind: sbStopped))
+
+suite "the run's probe is a port":
+  test "the copy asks the run's probe port, not probe.nim, and its answer decides":
+    probed = @[]
+    var run = realRun()   # its installStop is the real one, which the copy asks for
+    run.ports.probe = stoppedProbe
+    check runCli(@["if=no-such-source.bin", "of=no-such-target.bin"], phase, run) == 4
+    interruptDone()
+    check probed == @[rSrc]

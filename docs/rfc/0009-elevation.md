@@ -69,7 +69,7 @@ body  = "Container only; no I/O. Fact g (the sudo registry state) is folded in h
 [[slice]]
 id    = "s1b-0"
 title = "Refactor under green: the run's ports and parameters move to ports.nim and one `Run` value, and the probe becomes a port"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_cli_install.nim"
 body  = "No behaviour change. `RunPorts` and `realPorts` move from devicewrite.nim into a new src/windd/ports.nim, so the device session never imports relaunch types; `DevicePorts` stays in devicewrite.nim, which exports a `realDevicePorts()` (the body realPorts builds inline today, devicewrite.nim:185-233) for ports.nim to call. `RunPorts` gains a `probe` port: probe.nim:115 is called directly today and `OpenHooks.refuseProbe` is a different probe (a fault hook), so the per-side admit of s1b-i-b has nothing to fake until this exists; the real port is probe.nim's proc. runCli's loose parameters (`installStop`, `budget`, `ports`; cli.nim:427-429) fold into one `Run` value in cli.nim (`installStop` becomes a `RunPorts` port), which later gains `ambient` (s3b-i) and `provenance` (s3c-child). The runCli callers pass a `Run`: t_cli_install, t_cli_file_copy.nim:69, t_device_target_stop.nim:43 and :51, t_report_region.nim:59 and tests/support/golden_vectors.nim:69 (tests/support/runcopy.nim is not one). rules.list: ports.nim is classified here (a raises row; Windows I/O). Every golden is byte-identical: t_golden and t_golden_trace run in this slice and name that. Needs: none. Runs: container. Gate: tests/unit/t_cli_install.nim, with t_golden and t_golden_trace unchanged."
 

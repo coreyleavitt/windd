@@ -658,6 +658,31 @@ ledger checks.
 | g | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo\Enabled` holds 0 to 3 as c8 reads from sudo's source, and the Policies key overrides it; the dev host and the runner report what Settings shows | the hint tests sudo.exe's presence only and names inline mode unconditionally | s1 |
 | h | An unelevated GENERIC_READ open of a CD-ROM or DVD device (`\\.\D:` on an optical drive, FILE_DEVICE_CD_ROM or DVD) succeeds, so a CD-ROM source must not be refused by s1 | `needsElevation` is true for every obStorageDevice and the exception is dropped | s1 |
 
+### s2 outcome (2026-11-28, Windows 11 26200, operator at the dialog)
+
+The spike is a standalone exe, bench/attachspike.nim (built by
+bench/build_attachspike.nim), not a `-d:winddSpike` build of windd: it makes
+the same calls in the same order, and keeping it out of src/windd keeps the
+product's rules rows unchanged. tests/host/relaunch_spike.ps1 is the
+medium-IL parent (pwsh with a C# body), run from an unelevated shell, so no
+demotion was needed. Each run's facts are logged by the child beside the exe.
+
+| Fact | ConPTY (ptyrun) | conhost | Windows Terminal |
+|---|---|---|---|
+| a: attach, write, ReadConsoleW, width | pass (200) | pass (120) | pass (180) |
+| b: Ctrl+C reaches the child (exit 4), parent survives and reads it | pass (ptyrun's GenerateConsoleCtrlEvent) | pass (a real keypress; the parent's handler also saw it and returned TRUE) | pass (keypress, as conhost) |
+| c: hidden launch, waitable handle; a declined dialog | pass, no console flash | declined: FALSE, GetLastError 1223 | pass |
+| d: a redirected stderr pulled by DuplicateHandle | pass: the child's stderr landed in the parent's file, its stdout on the console | not run (ConPTY covers the handle path) | not run |
+| e: cwd and env | lpDirectory honoured; WINDD_TRACE not inherited | same | same |
+
+Every fact holds under every host, so the evidence supports elevation-path.C.
+Fact e settles that the child must take WINDD_TRACE (and the progress
+interval) by value, as s3 already specifies; the cwd arrives through
+lpDirectory, and s3 passes it by value regardless. A UAC prompt raised by a
+process that is not the foreground window can come up only as a flashing
+taskbar button (two runs waited unanswered that way); s4's refusal text and
+the handoff should say to look there.
+
 ## Testing
 
 - **Container.** t_elevation_hint (s1: the predicate and the texts),

@@ -4,59 +4,72 @@
 
 ## Stage
 
-- rfc-flow stage 2 (/architect) is closed after round 2 with no open fork.
+- rfc-flow stage 2 (/architect) is closed after round 3 with no open fork; the state stays `ready`.
 - Next is stage 3, `/tdd`, slice by slice.
 
 ## Decisions
 
 - **D-elevation-path (C):** an unelevated device run relaunches windd through ShellExecuteExW `runas`, hidden. The child attaches to the user's console. The s2 spike measured this under ConPTY, conhost and Windows Terminal (see the RFC's "s2 outcome").
 - **D-over-the-shoulder (A):** a relaunch approved with another user's credentials is supported. The child enables SeDebugPrivilege before opening its parent, compares user SIDs three ways (same, other, unknown) and prints one neutral note. Corey chose A on 2026-11-28.
-  - Administrator protection (Windows 11) makes every elevation a different, system-managed account, so A is what keeps the relaunch working there (fact p).
+  - Administrator protection (Windows 11) is described as making every elevation a different, system-managed account, which A would keep working. This is unmeasured: fact p has no row yet (s1-probe-o, and the operator run where the host offers the feature).
 
 ## Review rounds
 
 - **Round 1 (6c468d6):** a single pure verdict; a hidden entry that cannot relaunch; relaunch only when interactive; a stop event and a parent-death stop; the Relaunch wire with the byte-exact user tail; Ambient passed by value; failures at exit 2; `--no-elevate`; the operator-run DoD. relaunch_spike.ps1 moved to bench/.
 - **Over-the-shoulder decided (709c0e6).**
-- **Round 2 (e995ae0):**
-  - Ctrl+C: `raiseStop` and `driveStop`, and the child's single watcher thread.
-  - Ports: Standing (token and session), need, sudo and launch, with seam markers in the parent only.
-  - Verdict: `evDenied(why)`; origin comes from the Attached evidence; `canAnswer` denies a run that has no way to confirm.
-  - Admits: a per-side admit result with a held tracer.
-  - Paths: operands are never rewritten; drive-relative and per-session-drive operands are denied in the parent.
-  - Exit codes: `ceKilled`; the attach-exit code layout.
-  - Operator run: s5c, the operator script and docs/release-checklist.md. DoD 5 dropped.
-  - Renames: adopt to attach, refuse to deny, relaunchargs to relaunchwire.
+- **Round 2 (e995ae0):** the stop factored into two halves with one watcher thread in the child; the Standing, sudo and launch ports with seam markers in the parent only; `evDenied(why)`; per-side admits; operands never rewritten; `ceKilled` and the attach-exit code layout; the operator script (s5c) and docs/release-checklist.md; DoD 5 dropped; renames adopt to attach, refuse to deny, relaunchargs to relaunchwire.
+- **Round 3:**
+  - Verdict: two pure functions, `recourse` and `elevation`, in uac.nim (renamed from an inflection of elevation.nim); needs are a `set[Role]`; the sudo texts and carriers move to sudoadvice.nim. Answerability left the verdict: an unanswerable target ends with the existing `wNoTerminal` refusal (exit 1) before any launch. `Elevated = proc(): bool` stays for list and inventory.
+  - Trace: no buffering tracer. A relaunchable run defers tracer creation until after the verdict; tracewriter.nim is unchanged. `elevate verdict=denied why=` lands with the fail-fast slice; a relaunched child's trace names its stop source (`stop via=`).
+  - Paths: typed pre-launch denials from a pure `launchable()` (too long, drive-relative, session drive, cwd mismatch, cwd too long). A per-session cwd crosses by QueryDosDevice prefix substitution, and a relative operand that the rewrite would re-point is denied.
+  - Stop channel: the yieldStop ordering argument, the launch on a worker thread so Ctrl+C ends a pending dialog (exit 4), the watcher's wait set, ownership and quit event, Defect guards off the main thread. The handler and watcher discipline is review, not a rules row; the getEnv row is dropped for the same reason.
+  - Over the shoulder: the parent's SID crosses on the wire (advisory); no OpenProcessToken on the parent, no account lookup, no bounded wait.
+  - Slices: 19 became 30 (see the table). Probes split by consumer; the operator record is durable under docs/rfc/0009-operator/ and s6 runs before s5c.
 
 ## Slices
 
 | Slice | Gate | Needs | State |
 |---|---|---|---|
-| s2 | bench/relaunch_spike.ps1 | | pending (complete in substance; mark done in the first /tdd commit, which moves the header to in-progress) |
-| s1-probe | bench/relaunch_spike.ps1 -Probe | s2 | pending, operator |
-| s1-probe-o | bench/relaunch_spike.ps1 -Probe | s2 | pending, needs a local standard-user account |
-| s1-probe-ci | bench/relaunch_spike.ps1 -Runner | s2 | pending, host.yml dispatch |
-| s1a | tests/unit/t_elevation_hint.nim | | pending, pure (first /tdd slice) |
+| s2 | bench/relaunch_spike.ps1 | | pending (complete in substance; mark done in the first /tdd commit) |
+| s1-probe-wire | bench/relaunch_spike.ps1 -Probe wire | s2 | pending, dev host and operator |
+| s1-probe-env | bench/relaunch_spike.ps1 -Probe env | s2 | pending, dev host and operator |
+| s1-probe-o | bench/relaunch_spike.ps1 -Probe o | s2 | pending, needs a local standard-user account |
+| s1-probe-ct | bench/relaunch_spike.ps1 -Container | s2 | pending, container, record only |
+| s1-probe-runner | bench/relaunch_spike.ps1 -Runner | s2 | pending, a host.yml dispatch |
+| s1a-i | tests/unit/t_elevation_hint.nim | | pending, pure (first /tdd slice) |
+| s1a-ii | tests/unit/t_sudo_advice.nim | s1a-i | pending, pure |
 | s1b-0 | tests/unit/t_cli_install.nim | | pending, refactor under green |
-| s1b-i | tests/unit/t_cli_install.nim | s1a, s1b-0 | pending |
-| s1b-ii | tests/host/unelevated_errors.ps1 | s1b-i | pending, host |
-| s1c | tests/unit/t_golden.nim | s1b-ii | pending |
-| s3a | t_relaunch_wire, t_relaunch_cmdline | s1-probe | pending |
-| s3b-i | tests/unit/t_golden.nim | s3a, s1b-0 | pending |
-| s3b-ii | tests/e2e/t_relaunch_self.nim | s3a, s3b-i, s1b-i, s1-probe-ci | pending |
-| s4a | tests/unit/t_relaunch_wait.nim | s3b-ii, s1-probe | pending |
-| s4b | tests/host/unelevated_errors.ps1 | s4a, s1-probe | pending, host |
-| s3e | tests/e2e/t_relaunch_self.nim | s3b-ii, s1-probe-o | pending |
-| s5a | tests/host/fixture_selftest.ps1 | | pending |
-| s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a, s1-probe-ci | pending |
-| s5c | bench/relaunch_operator.ps1 | s5b, s3e | pending, operator (Corey) |
-| s6 | tests/unit/t_golden.nim | s5c | pending |
+| s1b-i-a | tests/unit/t_low2_win32.nim | s1a-i | pending, under green |
+| s1b-i-b | tests/unit/t_cli_install.nim | s1a-i, s1b-0, s1b-i-a | pending, under green |
+| s1b-i-c | tests/unit/t_cli_install.nim | s1b-i-b, s1a-ii | pending, first property producer |
+| s1b-ii | tests/host/unelevated_errors.ps1 | s1b-i-c | pending, host |
+| s1c-i | tests/unit/t_golden.nim | s1b-i-c | pending |
+| s1c-ii | tests/host/unelevated_errors.ps1 | s1c-i, s1b-ii | pending, host |
+| s5a-i | tests/e2e/t_pty_std.nim | | pending |
+| s3a | tests/unit/t_relaunch_wire.nim (and t_relaunch_cmdline) | s1-probe-wire | pending |
+| s3b-i | tests/unit/t_golden.nim | s3a, s1b-i-c | pending |
+| s3b-sink | tests/e2e/t_golden_trace.nim | s3b-i | pending |
+| s3c-decl | tests/unit/t_low2_win32.nim | s1b-i-a | pending |
+| s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | pending |
+| s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | pending |
+| s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | pending, second property producer |
+| s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | pending |
+| s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | pending, host |
+| s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | pending |
+| s5a-ii | tests/host/fixture_selftest.ps1 | s5a-i | pending, host |
+| s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a-ii, s1-probe-runner, s1-probe-wire | pending, runner |
+| s6 | tests/unit/t_golden.nim | s5b, s3e, s4b | pending |
+| s5c | bench/relaunch_operator.ps1 | s6, s5b, s3e, s4b, s1-probe-o | pending, operator (Corey), last |
 
 ## Traps
 
-- **Interim wording:** from s1b-i until s3b-ii there is no launcher, so a denial reads "elevation is turned off for this run".
-- **Probes:** the probe slices need Corey at the UAC dialog. Launch elevated or unelevated runs myself and he approves; never ask first.
+- **Interim wording:** from s1b-i-c until s3c-parent there is no launcher, so every denial reads "elevation is turned off for this run".
+- **Host gate red window:** tests/host/unelevated_errors.ps1 is red between s1b-i-c and s1b-ii. Land them back to back and do not dispatch CI between them.
+- **Probes:** s1-probe-wire, s1-probe-env and s1-probe-o need Corey at the UAC dialog. Launch the runs myself and he approves; never ask first. s1-probe-runner is a host.yml dispatch with nobody at a dialog, and s1-probe-ct is a container run. The probes run in parallel with the product slices; s3a is the first slice that waits on one (s1-probe-wire).
+- **Fact p is unmeasured:** everything the RFC says about Administrator protection is from the feature's description until s1-probe-o or the operator run has a row for it.
+- **Operator record:** its one home is docs/rfc/0009-operator/<sha>-<host>.md, written by s5c. This doc only links it.
 - **Hub:** quipu's hub is often unreachable; `quipu warm --push` is best effort.
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s1a`. The first commit sets `0009/state` to in-progress and s2 to done.
+`/tdd docs/rfc/0009-elevation.md s1a-i`. The first commit sets `0009/state` to in-progress and s2 to done.

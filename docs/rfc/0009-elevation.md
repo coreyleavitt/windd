@@ -2,7 +2,7 @@
 type       = "rfc"
 id         = "0009"
 title      = "RFC-0009 — Elevation: fail fast with the command that works, then obtain the token once and keep the user's console"
-state      = "draft"
+state      = "ready"
 profile    = "rfc-flow@6"
 wiring     = "unproven"
 review     = "unreviewed"

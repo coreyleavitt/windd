@@ -19,73 +19,129 @@ body  = "Settled facts a to e before relaunch.nim was written. The spike is a st
 
 [[slice]]
 id    = "s1-probe"
-title = "Probe, host: the facts the verdict and the relaunch lean on that no spike has measured: the sudo registry and its Policies key, a no-desktop runas, a Zone.Identifier-tagged exe, runas on the UAC-off runner, the child's parent and job, the parameter limit, consent focus, an over-the-shoulder attach"
+title = "Probe, dev host and operator: the facts the relaunch leans on that no spike has measured: `runas` without a desktop, a Zone.Identifier-tagged exe, the child's parent and job, the parameter limit, consent focus, lpParameters byte-exactness, close delivery across the two processes, the same-user compare"
 state = "pending"
 gate  = "bench/relaunch_spike.ps1"
-body  = "Small, no product code. bench/relaunch_spike.ps1 (s2's parent) gains a `-Probe` mode and a `-Runner` mode; bench/attachspike.nim gains the lines the probes need in its log. Facts, each naming what it moves: g (the Sudo `Enabled` value and the Policies key: whether Policies overrides it or caps it; read only, on the dev host; fixes s1a's sudoStateOf vectors); o (over the shoulder: from a local standard-user account, approved with the dev host's administrator credentials, the child enables SeDebugPrivilege, opens its parent for PROCESS_DUP_HANDLE and SYNCHRONIZE, attaches, and reads the parent's SID by OpenProcessToken; operator; fixes s3b's adoption order); i (`runas` from an OpenSSH session and from a non-interactive scheduled task: what ShellExecuteExW returns and whether any dialog or desktop exists; operator, by ssh into the dev host and `schtasks`; the interactive pre-check makes the product independent of the answer, so this only records it); j (MOTW: a copy of attachspike.exe tagged with a Zone.Identifier stream, ZoneId=3, started by `runas`: whether a security-warning or SmartScreen dialog is added; if so s3b passes SEE_MASK_NOZONECHECKS, the image already running); l (the child logs its own parent pid from NtQueryInformationProcess ProcessBasicInformation, which must be the caller's, so appinfo parents the `runas` child to the caller, and whether it is in the caller's process group or job via IsProcessInJob; moves the parent check in adoptParent and the waiter's stop channel); m (lpParameters at the 32767 UTF-16 unit limit: the length at which ShellExecuteExW fails and with which code; fixes the refusal threshold in s3a); n (hwnd = GetConsoleWindow() in SHELLEXECUTEINFOW: whether the consent prompt comes to the foreground under Windows Terminal and conhost or stays a flashing button; operator); f (`runas` on the windows-2025 runner, elevated with UAC off: a host.yml workflow_dispatch step runs the script's `-Runner` mode, which accepts an elevated shell, uses its own marker, and asserts the child starts with no dialog and attaches; one dispatch, CI being dispatch-only; the script is under bench/, so host.yml gains a step and no exact-set entry). Results are recorded in the facts table. Needs: s2. Gate: bench/relaunch_spike.ps1."
+body  = "Small, no product code. bench/relaunch_spike.ps1 (s2's parent) gains a `-Probe` mode; bench/attachspike.nim gains the log lines the probes need. Facts, each naming what it moves: i (`runas` from an OpenSSH session and from a non-interactive scheduled task: what ShellExecuteExW returns and whether any dialog or desktop exists; by ssh into the dev host and `schtasks`; the product's pre-check makes it independent of the answer, so this records it and tells s4b whether a schtasks wrapper can drive the no-desktop vector); j (MOTW: a copy of attachspike.exe tagged with a Zone.Identifier stream, ZoneId=3, started by `runas`: whether a security-warning or SmartScreen dialog is added; if so s3b-ii passes SEE_MASK_NOZONECHECKS); l (the child logs its own parent pid from NtQueryInformationProcess ProcessBasicInformation, which must be the caller's, so appinfo parents the `runas` child to the caller, and whether it is in the caller's process group or job via IsProcessInJob; moves the parent check in attachToParent and s4a's stop channel); m (lpParameters at the 32767 UTF-16 unit limit, counted over the whole line with the quoted exe path: the length at which ShellExecuteExW fails and with which code; fixes the denial threshold in s3a); n (hwnd = GetConsoleWindow() in SHELLEXECUTEINFOW: whether the consent prompt comes to the foreground under Windows Terminal and conhost or stays a flashing button; operator); q (lpParameters arrive byte-exact through ShellExecuteExW: a probe line holding `%1`, `%*`, `%TEMP%`, a trailing backslash before a closing quote, a quoted argument with spaces and non-ASCII text; the child logs GetCommandLineW and the parent compares; it fixes whether tailAfterProgram needs any escaping before s3a's vectors are written); r (close delivery order across the two processes: closing the console window under conhost, closing a Windows Terminal tab, and ClosePseudoConsole, with the attached elevated child mid-copy: whether the attached child gets CTRL_CLOSE_EVENT, whether the unlock lands, whether any process outlives the other; fixes s4a's t_console_close relaunch vector); t (same user: the elevated child of a split-token administrator reads a TokenUser equal to its parent's, so the compare says `same` and prints no note). Every operator table records EnableLUA, ConsentPromptBehaviorAdmin, ConsentPromptBehaviorUser and PromptOnSecureDesktop beside the OS build and the terminal. Results go in the facts table. Needs: s2. Runs: dev host and operator. For s3b-ii and s4a. Gate: bench/relaunch_spike.ps1 -Probe."
+
+[[slice]]
+id    = "s1-probe-o"
+title = "Probe, standard-user account: over the shoulder, and Administrator protection"
+state = "pending"
+gate  = "bench/relaunch_spike.ps1"
+body  = "Operator, from a local standard-user account, with the dev host's administrator credentials for the dialog. o: the child enables SeDebugPrivilege, opens its parent for PROCESS_DUP_HANDLE and SYNCHRONIZE, attaches, and reads the parent's SID by OpenProcessToken; OpenProcessToken on another user's process may be denied even with SeDebugPrivilege enabled, so the probe records whether it is, which step fails, and what the child can still read (the compare is then `unknown`, never a failed attach). p: Administrator protection on build 26200 (whether the feature is available and how it is enabled, as the dev host offers it): the elevated child's TokenUser and TokenElevationType against the parent's (the feature runs every elevation as a system-managed shadow administrator with a different SID, so the compare says `other` for a user approving their own prompt), whether attach, the std-handle DuplicateHandle and the SeDebug open work, what sudoStateOf sees (the HKLM value and the exe), and the exact note text that results. Where the host does not offer the feature, fact p is recorded as not measured and the DoD 4 row as not available. Results go in the facts table. Needs: s2. Runs: a standard-user account and operator. For s3e. Gate: bench/relaunch_spike.ps1 -Probe."
+
+[[slice]]
+id    = "s1-probe-ci"
+title = "Probe, runner and container: `runas` on the UAC-off runner, and the session and window-station facts of the container and the runner"
+state = "pending"
+gate  = "bench/relaunch_spike.ps1"
+body  = "f: `runas` on the windows-2025 runner, elevated with UAC off: a host.yml workflow_dispatch step runs bench/relaunch_spike.ps1's `-Runner` mode, which accepts an elevated shell, uses its own marker, and asserts the child starts with no dialog and attaches; one dispatch, CI being dispatch-only; the script is under bench/, so host.yml gains a step and no exact-set entry. s (session facts): for a process in the Windows container under ConPTY, and for the runner's host-gate scripts (pwsh with redirected handles), the inputs of `sessionOf`: whether there is a console, GetConsoleMode on stdin and stderr, ProcessIdToSessionId, whether GetProcessWindowStation has WSF_VISIBLE, whether GetConsoleWindow is NULL; and which `Session` each lands in, because s3b-ii's container gate and s5b depend on the seam's `Standing` being what the real one would be. The container half is one run of attachspike.exe's session log line through dev.ps1. Results go in the facts table. Needs: s2. Runs: the runner (one dispatch) and the container. For s3b-ii and s5b. Gate: bench/relaunch_spike.ps1 -Runner."
 
 [[slice]]
 id    = "s1a"
-title = "Pure verdict and texts: elevate.nim (TokenState, ElevatePolicy, DeviceNeed, Elevation, elevation()), SudoState, sudoStateOf, remedy, and the refusal and decline carriers"
+title = "Pure verdict and texts: elevate.nim (Standing, Session, DeviceNeed, ElevatePolicy, Origin, Denied, ElevationVerdict, elevation()), SudoState, sudoStateOf, sudoAdvice, the denial and launch-failure words, and the deny and decline carriers"
 state = "pending"
 gate  = "tests/unit/t_elevation_hint.nim"
-body  = "Container only; no I/O. New module src/windd/elevate.nim (pure, classified here): `TokenState = enum tkElevated, tkLimited, tkUnknown`; `ElevatePolicy = enum epAsk, epRefuse, epNever`; `DeviceNeed = enum dnNone, dnNeeds, dnDeniedAtProbe`; `Elevation` an object variant `evProceed | evRefuse(about: Role)` (evRelaunch arrives in s3b); `func elevation(src, dst: DeviceNeed; token: TokenState; policy: ElevatePolicy; interactive: bool): Elevation` per section B1's truth table. Until s3b every row with a need and `tkLimited` is evRefuse; `policy` and `interactive` are in the signature from the start so that s3b changes rows and not callers. The two carriers are `func refusalSetback(about: Role; commandLine: string; sudo: SudoState): Setback` and `func declinedSetback(about: Role; commandLine: string; sudo: SudoState): Setback`, both sbFailed with op opOpen (section B6), so errors.exitCode gives 2 with no new arm. errors.nim gains `SudoState = enum ssAbsent, ssDisabled, ssNewWindow, ssInputClosed, ssInline`, the pure `sudoStateOf(exePresent: bool; policy, setting: Option[uint32]): SudoState` (vectors fixed by fact g, the Policies key included), and `remedy(s: SudoState; commandLine: string): string`, the single text of section B7; the rendering rule for a multi-line `WinddError.hint` is stated in errors.nim's doc comment and held by t_errors_render (first line after `; `, each further line its own stderr line indented two spaces, no trailing newline; a one-line hint renders as today). Tests: tests/unit/t_elevation_hint.nim gains the truth table over every combination of src need, dst need, token, policy and interactive; the sudoStateOf vectors; remedy over every SudoState with a command line that has no metacharacters, one that has `&`, `|` or `^`, and one invoked as `.\\windd.exe`; both carriers' exit class (2) and words; tests/unit/t_errors_render.nim the hint rule. rules.list: elevate.nim in the pure set (poison, tags, effect, strict) and a raises row; the existing t_elevation_hint stays in `pureTests`. Needs: s1-probe (fact g). Gate: tests/unit/t_elevation_hint.nim."
+body  = "Container only; no I/O; no other slice needed. Fact g (the sudo registry state) is folded in here and has no probe slice: sudo's own source (microsoft/sudo helpers.rs `get_allowed_mode`, read for c8) settles it, because the Policies value `HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Sudo\\Enabled` is a cap, not an override (the mode is the minimum of the setting and the policy, each clamped to 3; a policy of 0 is disabled by policy; an absent setting is disabled; an absent policy is 3; any other read failure of the policy is disabled by policy), and the dev host holds both keys with no `Enabled` value under either, so a registry probe would add nothing; the vectors are the source's own cases. New module src/windd/elevate.nim (pure, classified here): `TokenState = enum tkElevated, tkLimited, tkUnknown`; `Session = enum seInteractive, seNoConsole, seNoDesktop` with `func sessionOf(hasConsole, stdinCon, stderrCon: bool; sessionId: uint32; winstaVisible: bool): Session` (no console, or neither stdin nor stderr a console: seNoConsole; else session 0 or a window station that is not visible: seNoDesktop; else seInteractive); `Standing = object token: TokenState; session: Session`; `DeviceNeed = enum dnNone, dnNeeds`; `ElevatePolicy = enum epAsk, epRefuse`; `Origin = enum orUser, orRelaunched`; `Denied = enum dnySwitch, dnyNoConsole, dnyNoDesktop, dnyNoAnswer, dnyRelaunched`; `ElevationVerdict` an object variant `evProceed | evRelaunch | evDenied(about: Role, why: Denied)`; `func elevation(src, dst: DeviceNeed; at: Standing; policy: ElevatePolicy; origin: Origin; canAnswer: bool): ElevationVerdict` per section B1's truth table. dnDeniedAtProbe is dropped: no output depends on the difference between a need and a denied probe, which the admit result carries (s1b-i). Texts: `SudoState = enum ssAbsent, ssDisabled, ssPolicyOff, ssNewWindow, ssInputClosed, ssInline`; `RegRead = rrAbsent | rrValue(v: uint32) | rrFailed`; `sudoStateOf(exePresent: bool; policy, setting: RegRead): SudoState`; `sudoAdvice(s: SudoState; invocation: string): seq[string]` (the lines of section B7; `remedy` is renamed because errors.nim's allocFailure has a parameter of that name); `denialWords(why: Denied): string`; `launchFailureWords(code: uint32): string` (1223, 1260, 225, 8235 and other, section B6); the carriers `func deniedError(about: Role; why: Denied; s: SudoState; invocation: string): WinddError` and `func declinedError(about: Role; code: uint32; s: SudoState; invocation: string): WinddError`, both op opOpen with an oOwn cause or Win32 1223, so errors.exitCode gives 2 with no new arm; elevate.nim returns the error and cli wraps it into a Setback, because setback.nim imports stop, which imports win32, and a pure module may not import it. errors.nim gains only the rendering rule for a multi-line `WinddError.hint` (its doc comment, held by t_errors_render); `elevationHint` stays for `list` and the goldens that hold it (section B7). Tests: tests/unit/t_elevation_hint.nim gains the truth table over every combination of src need, dst need, token, session, policy, origin and canAnswer; sessionOf over each branch, including the `2>NUL` and `<NUL` shapes (a console, stdin and stderr both not consoles: seNoConsole) and session 0; the sudoStateOf vectors named above; sudoAdvice over every SudoState with a pasteable invocation, one holding `&`, `|`, `^` or a double quote, and one invoked as `.\\windd.exe`; denialWords for every Denied; launchFailureWords; both carriers' exit class (2) and words; tests/unit/t_errors_render.nim the hint rule and one vector for the opOpen rendering of a denial (`opening target disk:2: needs administrator rights; ...`). rules.list: elevate.nim in the pure set (poison, tags, effect, strict) and a raises row; t_elevation_hint stays in `pureTests`. Needs: none. Runs: container. Gate: tests/unit/t_elevation_hint.nim."
 
 [[slice]]
-id    = "s1b"
-title = "Fail fast, wired: the token query returns TokenState, the source access check, the verdict in cli.runCopy after both admits, the refusal with the command that works"
+id    = "s1b-0"
+title = "Refactor under green: the run's ports and parameters move to ports.nim and one `Run` value"
+state = "pending"
+gate  = "tests/unit/t_cli_install.nim"
+body  = "No behaviour change. `RunPorts` and `realPorts` (devicewrite.nim ~163 and ~238) move into a new src/windd/ports.nim, so the device session never imports relaunch types; `DevicePorts` stays in devicewrite.nim. runCli's loose parameters (`installStop`, `budget`, `ports`; cli.nim:427-429) fold into one `Run` value in cli.nim (`installStop` becomes a `RunPorts` port), which later gains `origin` (s1b-i) and `ambient` (s3b-i). tests/unit/t_cli_install.nim and tests/support/runcopy.nim, the callers, pass a `Run`. rules.list: ports.nim is classified here (a raises row; Windows I/O). Every golden is byte-identical: t_golden and t_golden_trace run in this slice and name that. Needs: none. Runs: container. Gate: tests/unit/t_cli_install.nim, with t_golden and t_golden_trace unchanged."
+
+[[slice]]
+id    = "s1b-i"
+title = "Fail fast, wired in the container: Standing and sudo state from the host, the per-side admit result, the held tracer, the verdict in cli.runCopy, the denial with the command that works"
+state = "pending"
+gate  = "tests/unit/t_cli_install.nim"
+body  = "The first producer of the load-bearing property: an unelevated device run ends before any open, listing or prompt with the command that works. src/windd/elevation.nim: the token query becomes `processTokenState(): TokenState` (a failed query is tkUnknown, which proceeds as today), a `standing()` over it and the session predicates (GetConsoleMode on stdin and stderr, as output.nim:56, :69 and :106 do, never GetFileType: NUL is a character device; ProcessIdToSessionId; GetUserObjectInformationW on GetProcessWindowStation with UOI_FLAGS and WSF_VISIBLE), `sudoState()` (RegGetValueW reads of the setting and the policy value in win32system's pattern, plus GetFileAttributesW on %SystemRoot%\\System32\\sudo.exe, into sudoStateOf), and `need`: a device target is dnNeeds when the token is tkLimited; a device source, when tkLimited, is measured by one GENERIC_READ open-and-close through the device open plan (openplan.devicePlan, openplan.nim:158) and error 5 is dnNeeds, any other result dnNone. The `Elevated = proc(): bool` seam and `DevicePorts.elevated` (devicewrite.nim:161, used at :414) retire in favour of the `standing` port, with one bool adapter, `elevatedOf(s: Standing): bool` (tkUnknown is true, as today), where the list and inventory consumers need a bool: win32inventory.nim's describeDisk (:111), diskNumbersFromSetup (:176), mapRefused (:325), enumerateVolumes (:343), volumesOn (:399) and enumerate (:422), elevation.nim's elevationHintFor, hintedOnDevice and withWriteHint, and their callers cli.nim:321, listdisks.nim:20 and devicewrite.nim:222 and :414; the tests that pass an `Elevated` proc (t_inventory_fallback, t_elevation_hint and any the slice's grep finds) pass a `Standing` port instead. src/windd/ports.nim: `ElevationPorts = object standing: proc(): Standing; need: proc(role: Role; spec: OpenSpec; probed: Probed): DeviceNeed; sudo: proc(): SudoState; launch: Launcher` (launch is nil until s3b-ii; a nil launcher makes cli pass epRefuse, whose denial words, `elevation is turned off for this run`, are true both for the switch and for a build with no relaunch yet). src/windd/tracewriter.nim: `newTracer(path, held = true)` buffers events as values and writes nothing; `release()` writes them and opens the file (the writer is already lazy, tracewriter.nim:95-104), `drop()` discards. src/windd/cli.nim: admitOperands returns, per side, an admit result: admitted(probed) or denied-on-a-device-spelling (a probe that failed with access denied where elevationHintApplies holds, errors.nim:208; today an admit failure returned at cli.nim:132 and :136, with tracedProbe, cli.nim:72, emitting only on success); a denied source does not end admission: the target is still probed and admitted, and conv=excl on a device is decided from isDeviceEndpoint(spec) when the target probe was denied; both outcomes are values, nothing is reported or emitted. runCopy computes the verdict after both admits: a side needs when it is a device and the `need` port says so, or its probe was denied on a device spelling; `canAnswer` is `--yes` or stdin a console; the reasons are Denied; origin is orUser until s3b-ii derives it. The tracer is created held at the top and released on evProceed and evDenied (a denial's trace is the probe lines of the sides that were admitted, none for a denied probe) and dropped on evRelaunch. A denial is wrapped into a Setback at the report layer, and `withAdvice(e, at, sudo, invocation)` substitutes sudoAdvice for errors.nim's bare `elevationHint` in the late backstop's hint; the sudo port is asked only on that path. `Ambient.invocation` (s3b-i) is, until then, the raw GetCommandLineW text. Goldens: no existing error golden moves (error-nt-access-denied-device.txt, list-unclipped.txt and list-wide.txt render values built with the constant, golden_vectors.nim:193 and :331, and do not pass the cli report layer); new goldens are added, one per Denied (error-denied-switch.txt and the others). Tests: t_cli_install gains rows through runCli with fake ElevationPorts: tkLimited with a need is denied with exit 2 and the Denied words; tkUnknown and tkElevated proceed; a denied source still probes the target; conv=excl on a device, an absent source and a nul source are refused first and never reach the verdict; the sudo port is not called on proceed; the held tracer is released on a denial and holds the probe lines of the admitted sides only. Modules of real change: elevation.nim, ports.nim, tracewriter.nim, cli.nim (plus the consumers' signatures). Needs: s1a, s1b-0. Runs: container. Gate: tests/unit/t_cli_install.nim, with t_golden and t_golden_trace."
+
+[[slice]]
+id    = "s1b-ii"
+title = "Fail fast, on the host: the demoted vectors take the verdict"
 state = "pending"
 gate  = "tests/host/unelevated_errors.ps1"
-body  = "The first producer of the load-bearing property: an unelevated device run ends before any open, listing or prompt with the command that works. src/windd/elevation.nim: the token query becomes `processTokenState(): TokenState` (a failed query is tkUnknown, which proceeds as today: a row of the truth table, not a comment), `sudoState(): SudoState` (one registry read of `HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo\\Enabled` and the Policies key as fact g records, plus GetFileAttributesW on %SystemRoot%\\System32\\sudo.exe, into sudoStateOf), and `sourceNeed(spelling)`: when the token is tkLimited and the source spells a device, one GENERIC_READ open-and-close is the access check and error 5 is dnNeeds (any other result is dnNone, the real open reports it); a source is measured, not predicted, so the CD-ROM exception and fact h are gone. src/windd/cli.nim: `RunPorts.elevation: ElevationPorts` with `token: proc(): TokenState` and `sudo: proc(): SudoState` (generalising the Elevated seam; s3b adds `launch`); admitOperands returns the two probe events as values and emits nothing; runCopy computes the verdict after both admits succeed (so conv=excl on a device, an absent source and a nul source are refused first and never reach it), a device target being dnNeeds always and a probe that failed with access denied on a device spelling (elevationHintApplies, cli.nim:45-53, the s20 volume vectors) being dnDeniedAtProbe, so `vol:X` and `disk:N` on one VHD behave alike; then opens the tracer and emits the probe events and reports the refusal setback. errors.nim: the late backstop's bare `elevationHint` (errors.nim:202) becomes remedy's text. t_cli_install gains rows driving runCopy with fake ElevationPorts (tkLimited refuses with the remedy words and exit 2; tkUnknown and tkElevated proceed). Host: tests/host/Demote.psm1 gains an env parameter so WINDD_TRACE reaches a demoted run; tests/host/unelevated_errors.ps1 gains a demoted `if=<file> of=disk:N` vector (exit 2, no disk block, two `probe` lines and no `open` in the trace, stderr naming the host's sudo state through the same registry value as its oracle) and rewrites the vectors at lines 86-89, which assert `opening source` and error 5 today and now assert the verdict's words and exit; the s20 volume vectors keep their words. help.nim's exit-2 line is untouched in this slice. Needs: s1a. Gate: tests/host/unelevated_errors.ps1."
+body  = "tests/host/Demote.psm1 gains an env parameter so WINDD_TRACE reaches a demoted run. tests/host/unelevated_errors.ps1: the `$hint` constant (line 44) is replaced by the oracle's strings (`administrator rights` and the sudo advice computed from the same registry values as the host's oracle, the minimum of the setting and the Policies value); the vectors that assert `opening source` or `opening target`, `(error 5)` and the old hint are rewritten to the verdict (exit 2, the deny words and the remedy, no `(error 5)`): lines 86-90 (the `disk:N` and `\\\\.\\PhysicalDriveN` source block), lines 138-141 (the volume source block: vol:X, `\\\\.\\X:`, `\\\\?\\Volume{GUID}`) and lines 178-181 (the volume target block); the `$hint` negatives at lines 98 and 149 (the elevated runs) and 209 (the S-denied file, which stays an `opening source` error 5 with no advice, because a file is not a device) re-point to the new advice words; the S-denied file block's other vectors (205-208) are unchanged; the header's mutation record (lines 14-27) is rewritten. New vectors: a demoted `if=<file> of=disk:N` (exit 2, no disk block, one `probe` line for the file source, no `open`, stderr naming the host's sudo advice), and a volume source whose probe is denied (exit 2 with the same words as the disk spelling, no `probe` line for the denied side), so `vol:X` and `disk:N` on one VHD behave alike. Until s1c, a demoted run is denied with `elevation is turned off for this run`, which the vectors do not assert (they assert `administrator rights` and the advice). Needs: s1b-i. Runs: elevated host (and the runner). Gate: tests/host/unelevated_errors.ps1."
 
 [[slice]]
 id    = "s1c"
-title = "`--no-elevate`: the switch, its help line and the golden, inert until the relaunch lands"
+title = "`--no-elevate`: the switch, the synopsis, the goldens, and the switch on every existing demoted copy"
 state = "pending"
 gate  = "tests/unit/t_golden.nim"
-body  = "A small slice before the relaunch so that the relaunch slice moves no help text and no operand table. src/windd/operands.nim: `--no-elevate` is a Switch (never takes a value), and CopyOperands carries `elevate: ElevatePolicy` (epAsk by default, epRefuse with the switch; not a third bool). cli.runCopy passes it to elevation(); with every unelevated device need already a refusal it changes nothing yet. src/windd/help.nim: one line under the device section, `--no-elevate  never ask for elevation: an unelevated device run refuses`; tests/golden's help golden regenerates and this slice says so (t_golden is the gate). tests/unit/t_operands.nim gains the switch rows (accepted, no value, last wins; completions via t_completions). The rules.list rows for operands.nim and help.nim are unchanged. Needs: s1a. Gate: tests/unit/t_golden.nim."
+body  = "A small slice before the relaunch so that the relaunch slices move no help text and no operand table. src/windd/operands.nim: `--no-elevate` is a Switch (never takes a value) whose switchRows entry has a usage token (`[--no-elevate]`, like `--yes`), and CopyOperands carries `elevate: ElevatePolicy` (epAsk by default, epRefuse with the switch). src/windd/help.nim: one line under the device section, `--no-elevate  never ask for elevation: an unelevated device run is denied with the command that works`. The synopsis is built from switchRows (operands.nim:341, :352), so the goldens that print it move: help.txt and the 20 refusal-operands goldens that begin `usage: windd` (21 files, listed by `grep -l '^usage: windd' tests/golden`; had the usage token been empty, operands.nim:344 would skip it and only help.txt would move). The slice regenerates them and says so. The demoted-copy vectors: tests/host/unelevated_errors.ps1's Invoke-Demoted copies at lines 82, 133, 173, 199 and 210 pass `--no-elevate` now, so no later slice raises a dialog from the host gate (ci_probe.ps1:71 and list_e2e.ps1:171 and :176 demote `whoami` and `list`, which never reach the verdict). tests/unit/t_operands.nim gains the switch rows (accepted, no value, last wins; completions via t_completions); t_cli_install a row that the switch gives epRefuse and the `dnySwitch` words. The rules.list rows for operands.nim and help.nim are unchanged. Needs: s1b-ii. Runs: container; unelevated_errors.ps1 on the host. Gate: tests/unit/t_golden.nim."
 
 [[slice]]
 id    = "s3a"
-title = "The wire, pure: relaunchargs.nim (Relaunch, StdSource, header, decode, tailAfterProgram, entryOf, childEnd) with path-quoting vectors read back through CommandLineToArgvW"
+title = "The wire, pure: relaunchwire.nim, ambient.nim, and a line splitter in wide.nim, with path and quoting vectors read back through CommandLineToArgvW"
 state = "pending"
-gate  = "tests/unit/t_relaunch_args.nim"
-body  = "New module src/windd/relaunchargs.nim (pure, classified here: the pure rules.list set plus a raises row): `Relaunch` (parent pid; parent creation time; per stream a `StdSource` variant `sdConsole | sdAbsent | sdParent(value: ParentHandle)` with `ParentHandle` a distinct uint; the stop-event handle value; cwd; trace path; progress interval as Option), `func header(r: Relaunch): string` giving the one `--elevated=<fields>` argument and the two quoted path arguments, `func decode(args: seq[string]): Result[(Relaunch, seq[string]), UsageError]` (a malformed hidden line is a usage error, never a Defect; the user's arguments are positional after the header, so `--` or `--elevated` as a user argument is no special case), `func tailAfterProgram(commandLine: string): string` (the raw GetCommandLineW text after the program token, byte for byte), `func entryOf(args: seq[string]): Entry` (`enUser | enElevated`, deciding before operands.parse), `func childEnd(raw: uint32): ChildEnd` (section B5: ceExited(class) derived from the ExitClass enum so later exit codes pass, ceNotAdopted(step), ceNoResult for any code outside the table), the reserved exit-code range for adoption failures with the `AdoptStep` enum, and `Ambient` (trace path and progress interval, read once at entry). The one quoting rule left is for the two paths (the trailing-backslash hazard), and the join refuses with words when the line exceeds the limit fact m records (32767 UTF-16 units). Tests: tests/unit/t_relaunch_args.nim (pure: round trip of every field including an absent trace path and progress interval; user arguments that are `--`, `--elevated`, empty, spaced, quoted; childEnd over 0..6, the reserved range, 0xC000013A, 259 and 0xC0000005; the over-length refusal) and one non-pure container test, tests/unit/t_relaunch_cmdline.nim, that feeds every header and path vector through wide.nim's argsFromArgv (CommandLineToArgvW) and compares, which is the proof that the quoting is the reader's. rules.list rows and the pureTests entry for relaunchargs. Needs: s1-probe (fact m), s1a. Gate: tests/unit/t_relaunch_args.nim."
+gate  = "tests/unit/t_relaunch_wire.nim"
+body  = "New module src/windd/relaunchwire.nim (pure, classified here: the pure rules.list set plus a raises row; renamed from relaunchwire.nim): `Relaunch` (parent: pid and creation time; std: per stream a `StdSource` variant `sdConsole | sdAbsent | sdParent(value: ParentHandle)` with `ParentHandle` a distinct uint; the stop handle value; the ambient), `func header(r: Relaunch): string` (the one `--elevated=<fields>` argument and the two quoted path arguments, cwd and trace path), `func entry(args: seq[string]): Result[Entry, UsageError]` with `Entry = enUser(args) | enElevated(relaunch, userArgs)` (the one parse: a malformed hidden line is a usage error, never a Defect; the user's arguments are positional after the header, so `--` or `--elevated` as a user argument is no special case), `func tailAfterProgram(commandLine: string): string` (the raw GetCommandLineW text after the program token, byte for byte), `func childEnd(raw: uint32): ChildEnd` (ceExited(class) derived from the ExitClass enum, ceKilled for 0xC000013A, ceNotAttached(step), ceNoResult for any other code), `AttachStep`, and `func attachExit(f: AttachFailure): uint32`, the inverse of childEnd for attach failures: `0xE000_0000 or (step shl 16) or (err and 0xFFFF)`, a customer-bit code that avoids 0xE06D7363 and 0xE0434352 (the C++ and CLR exception codes), with a compile-time assert that no ExitClass code (RFC-0004's 5 included) and no 0xC000013A falls in the range. New module src/windd/ambient.nim (a leaf, no Win32 import): `Ambient = object cwd, tracePath, invocation: string; progressInterval: Option[uint32]`, its pure constructor, and the one proc that reads the two environment variables; a rules.list poison row (getenv) holds every other src module off getEnv, so the three reads that exist today (tracewriter.nim:87, cli.nim:173, faults.nim:67) all go through it from s3b-i. The wire carries cwd, trace path and progress interval; `invocation` is derived, never crossed. Paths: the user's operands are never rewritten (the tail stays byte-exact); only the cwd and the trace path are absolutised. A path-bearing operand is held in one table in operands.nim (`if=` and `of=` today; RFC-0005 and RFC-0006 will add more) that s3b-ii reads. The one quoting rule left is for the two paths (the trailing-backslash hazard). The budget: the joined line, the quoted exe path, a space, the header and the tail, must fit 32767 UTF-16 units (fact m); over it, a WinddError (exit 2) with words. src/windd/wide.nim gains `argsFromLine(line: string): Result[seq[string], ArgsFailure]`, which splits a given line with CommandLineToArgvW (argsFromArgv, wide.nim:75, takes an ArgvPtr, and commandLineArgs, :94, reads only the process's own line, so a test has no way in today). Tests: tests/unit/t_relaunch_wire.nim (renamed from t_relaunch_args; pure, in pureTests: round trip of every field including an absent trace path and progress interval; user arguments that are `--`, `--elevated`, empty, spaced, quoted; tailAfterProgram over a plain line, a quoted program with trailing text (`\"a b\"c`), an unterminated quote, leading whitespace, tabs and an empty line; childEnd over 0..6, the attach range, 0xC000013A, 259 and 0xC0000005; attachExit round-tripped through childEnd for every step; the over-length denial; the compile-time range assert) and one non-pure container test, tests/unit/t_relaunch_cmdline.nim, that feeds every header and path vector through argsFromLine and compares, which is the proof that the quoting is the reader's. rules.list rows and the pureTests entry for relaunchwire and ambient. Needs: s1-probe (fact m, and fact q for the tail). Runs: container. Gates: tests/unit/t_relaunch_wire.nim and tests/unit/t_relaunch_cmdline.nim."
 
 [[slice]]
-id    = "s3b"
-title = "The relaunch, thin and end to end: relaunch.nim both halves, the waiter mode of the handler, the hidden entry, the evRelaunch arm, proved in the container by the seam exe relaunching itself"
+id    = "s3b-i"
+title = "Ambient by value: through runCli, the tracer, the progress meter, the seam and the dispatch, with no behaviour change"
+state = "pending"
+gate  = "tests/unit/t_golden.nim"
+body  = "`Run` gains `ambient`. src/windd/cli.nim: `runMain(args)` replaces the isMainModule dispatch's call into runCli, so there is one place that reads the environment (ambient.nim) and one `case entry(args)` (windd.nim keeps its try/except shell and exit-code mapping and calls runMain); in this slice entry is always enUser. The tracer is `newTracer(ambient.tracePath)`, the progress meter takes `ambient.progressInterval` (cli.nim:173), and faults.nim's WINDD_TRACE read (faults.nim:59-70, `appendToTrace`) goes: seam.nim's four procs (fileHooks, decorate, allocatorFor, newQueue) gain a `TraceSink` parameter that cli builds once from the Ambient (a sink that opens, appends and closes per line through tracewriter.openTrace, as appendToTrace does), and faults.nim passes it to `faultTrace`. `Ambient.invocation` is the raw GetCommandLineW text here. rules.list: the getenv poison row from s3a is enforced. Every golden is byte-identical: t_golden and t_golden_trace run in this slice and name that. Needs: s3a, s1b-0. Runs: container. Gate: tests/unit/t_golden.nim, with t_golden_trace byte-identical."
+
+[[slice]]
+id    = "s3b-ii"
+title = "The relaunch, thin and end to end: relaunch.nim (parent half), attach.nim (child half), the hidden entry, the evRelaunch arm, the `elevate` trace event, proved in the container by the seam exe relaunching itself"
 state = "pending"
 gate  = "tests/e2e/t_relaunch_self.nim"
-body  = "The elevated property producer, through the real binary. New src/windd/relaunch.nim (a raises row; Windows I/O): the parent half (capture the std handles, the parent's creation time by GetProcessTimes, the cwd, the trace path and progress interval; build the Relaunch; mint `yieldStop()`; print the one stderr line of section B2 when stderr is a console; ShellExecuteExW `runas` through a `Launcher` seam with hwnd = GetConsoleWindow(), SW_HIDE, SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI and SEE_MASK_NOZONECHECKS if fact j says so, CoInitializeEx first; a NULL hProcess on TRUE is a setup failure; wait; `childEnd`) and the child half `adoptParent(r): Result[Adopted, AdoptFailure]` (section B5: the parent opened with PROCESS_DUP_HANDLE, QUERY_LIMITED_INFORMATION and SYNCHRONIZE and held in an Owned; the parent pid is the child's own parent pid and the creation time matches; images compared by file identity, identity.nim; a redirected stderr pulled before FreeConsole; AttachConsole; CONIN$/CONOUT$ reopened and SetStdHandle'd for each sdConsole stream, the std handles being stale after attach (s2 outcome); DuplicateHandle for each sdParent value; SetCurrentDirectoryW; the stop event duplicated and the parent handle registered as stop sources; a parent already dead at adoption ends the child before it touches anything). src/windd/interrupt.nim: the waiter mode (section B4): an atomic set before ShellExecuteExW, minted as `Yielded {.requiresInit.}` by `yieldStop()`, the stop event, the non-console stop entry for parent death, and the event as a stop source that sets the flag only. src/windd/win32.nim and win32types.nim: importc for FreeConsole, AttachConsole, SetStdHandle, SetCurrentDirectoryW, ShellExecuteExW with a SHELLEXECUTEINFOW layout assert, GetProcessTimes, ProcessIdToSessionId, GetUserObjectInformationW (UOI_FLAGS, WSF_VISIBLE) and their constants. src/windd/cli.nim: `runMain(args, adopt: Adopter)` replaces the isMainModule dispatch so the container can drive it with a fake adopter; `ElevationPorts` gains `launch: Launcher`; `Ambient` is read once at entry and passed into runCli/runCopy, newTracer (tracewriter.nim:83-87), initProgress and the seam build (faults.nim:67; cli.nim:173), so no environment write exists in the child; runCopy's evRelaunch arm opens no tracer and no queue (newQueue and the waker move below the verdict) and returns the parent's code; elevate.nim gains evRelaunch and flips the epAsk-and-interactive rows. src/windd.nim: `case entryOf(args)`: enUser runs runCli(args, ambientFromEnv); enElevated runs adoptParent, then runCli(userArgs, ambient, policy = epNever); the hidden entry is not a Switch and is in neither help nor the synopsis. The seam exe (bin\\seam\\windd.exe, -d:winddNobufSeam, tools/container.ps1) answers tkLimited from a test marker through the elevation port and launches with a CreateProcessW Launcher, so it relaunches itself at the same integrity level. Container gate: tests/e2e/t_relaunch_self.nim, under conpty.nim, runs a file copy through the relaunch and asserts the copy lands byte-exact, a typed line reaches the child, redirected stderr lands in its file, the cwd and trace path arrive and the first trace line is `elevate via=relaunch parent=<pid>`, and the exit code mirrors. t_cli_install gains the hidden-entry rows through a fake adopter (a hidden entry with other operands or without its fields is usage; the hidden entry never calls the launcher, even with a tkLimited port). rules.list: relaunch.nim raises row; the `Adopted` and `Yielded` requiresInit mutations as for Clearance; interrupt.nim's waiter row; windd.nim's and cli.nim's exemption is unchanged. If relaunch.nim's two halves and the wiring outgrow one slice (more than about three modules of new code), split the parent half and the container e2e from the cli/windd.nim wiring and keep the e2e in the first. Needs: s1b, s1c, s3a, s2. Gate: tests/e2e/t_relaunch_self.nim."
+body  = "The elevated property producer, through the real binary, using the existing handler (both processes get Ctrl+C natively; the parent waits; s4a adds the stop channel). src/windd/relaunch.nim, the parent half (a raises row; Windows I/O): `proc relaunch(r: Relaunch; y: sink Yielded; launch: Launcher): ChildEnd`. It captures the std handles and their sources (sdConsole is GetConsoleMode succeeding, as output.nim does, never GetFileType: NUL is a character device), the parent's creation time by GetProcessTimes, the cwd (a UNC cwd carries the relative operands; a cwd on a mapped or subst drive crosses as its UNC or final path) and the absolutised trace path; prints the pre-launch notice (neutral: `windd: needs administrator rights; approve the elevation prompt`, to stderr when stderr is a console, else to CONOUT$ when stdin is a console, else not at all); calls ShellExecuteExW `runas` through the `Launcher` seam with hwnd = GetConsoleWindow(), SW_HIDE, SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI (and SEE_MASK_NOZONECHECKS if fact j says so), CoInitializeEx first (ole32, resolved on this path only); treats a NULL hProcess on TRUE as a setup failure; waits; childEnd. The parent half writes `elevate outcome=declined|failed code=N` on the declined and failed paths and `elevate verdict=denied why=...` on evDenied, through the held tracer. The launcher must not be called, and no click is spent, for: conv=excl on a device, an absent source, a nul source, a joined line over the limit, a drive-relative operand (`D:img`) and an operand on a per-session drive (mapped network, subst), the last two denied in the parent with words naming the UNC spelling, before the launch (a UNC operand authenticates as the elevated user, so the credentials of an explicit `net use /user:` do not cross: fact k). src/windd/attach.nim, the child half: `attachToParent(r): Result[Attached, AttachFailure]` (`Attached {.requiresInit.}`; section B5): ignore Ctrl+C with SetConsoleCtrlHandler(nil, TRUE) before AttachConsole; open the parent with PROCESS_DUP_HANDLE, QUERY_LIMITED_INFORMATION and SYNCHRONIZE into an Owned; the parent pid is the child's own parent pid and the creation time matches; the image is compared by file identity (QueryFullProcessImageNameW on the parent, win32.nim:209, then win32handle.queryIdentity, win32handle.nim:160); a redirected stderr is pulled before FreeConsole; AttachConsole; CONIN$ and CONOUT$ are reopened and SetStdHandle'd for each sdConsole stream; DuplicateHandle for each sdParent value; SetCurrentDirectoryW. It reuses holders.nim's enableDebugPrivilege (:157), which this slice exports. win32.nim and win32types.nim gain importc for what does not exist yet: FreeConsole, AttachConsole, SetStdHandle, SetCurrentDirectoryW, ShellExecuteExW (shell32, which win32.nim:336 already loads; SHELLEXECUTEINFOW layout assert), GetProcessTimes, GetExitCodeProcess, GetConsoleWindow, GetProcessWindowStation (s1b-i uses it first), GetUserObjectInformationW, ProcessIdToSessionId, NtQueryInformationProcess (ntdll), CoInitializeEx (ole32), GetDriveTypeW and QueryDosDeviceW (the per-session-drive check), and, for s3e, the TokenUser class constant, EqualSid, LookupAccountSidW and ConvertSidToStringSidW. Already declared: OpenProcess, DuplicateHandle, OpenProcessToken, GetTokenInformation (TokenElevationClass only), GetConsoleMode, GetFileAttributesW, RegGetValueW, QueryFullProcessImageNameW, GetCurrentDirectoryW, GetCommandLineW, WaitForSingleObject, SetConsoleCtrlHandler. CreateProcessW for the seam is declared in the seam's own module, not win32.nim. The priority class does not cross `runas` and is not carried. src/windd/cli.nim: the evRelaunch arm opens no tracer and no queue (the held tracer is dropped; newQueue and the waker move below the verdict) and returns the parent's code; `Origin` is derived from `Option[Attached]` (present iff relaunched), so the hidden entry is always orRelaunched and the verdict denies recursion with dnyRelaunched; runMain's `case entry(args)` sends enElevated through an `Attacher` seam, then runs the user's arguments with `Ambient.invocation` set to the image name and the user's tail, never the hidden header. src/windd/trace.nim (TraceEventKind, trace.nim:38) gains `teElevate`, rendered `elevate via=relaunch parent=<pid> user=same|other|unknown` (the child's first line; `user=` is `same` or `unknown` until s3e), `elevate outcome=declined|failed code=N` and `elevate verdict=denied why=<name>`; tests/support/trace_parse.nim and trace_vectors.nim gain the vectors. The seam: the marker lives in faults.nim under -d:winddNobufSeam (not winddUnitHooks; cancelRounds is the unit-only hook). A marker riding a FILE operand's name (`.limited.` for the standing, `.needs.` for a side's need, `.nodesk.` and `.nocons.` for the sessions) answers the `standing` and `need` ports, and only when the entry is enUser: the hidden entry is always built with the real ports, so the marker cannot reach the child, and a file copy relaunches in the container. The container launcher is CreateProcessW with hidden-console handling, bInheritHandles=FALSE, a scrubbed environment block and a different lpCurrentDirectory, so the cwd and the trace path arrive only through the wire, never by inheritance. The seam exe (bin\\seam\\windd.exe) is built by tools/container.ps1:98 after the `build` command exits at :90, so `dev.ps1 build` does not produce it today: this slice makes it produce it, and tests/host/WinddBuild.psm1 (:58-65, which checks ptyrun beside the exe) checks bin\\seam\\windd.exe too. Container gate: tests/e2e/t_relaunch_self.nim, under tests/e2e/conpty.nim, runs a file copy through the relaunch and asserts: the copy lands byte-exact; a typed line reaches the child; redirected stderr lands in its file; an sdParent stdin (from a file) and stdout (to a file) and an sdAbsent stream cross (the RFC-0006 `-` source note in Order: nothing more is claimed); `2>NUL` and `<NUL` land in seNoConsole and so in the denial, not a relaunch; the cwd and trace path arrive and the first trace line is `elevate via=relaunch parent=<pid> user=same`, with no stderr note; the pre-launch notice appears once on a console and is absent from a redirected stderr file; a forced attach failure gives exit 2 with the parent's words; one 32767-unit row; the exit code mirrors. t_cli_install gains the hidden-entry rows through a fake attacher (a hidden entry with other operands or without its fields is usage; the hidden entry never calls the launcher, even with a tkLimited port). rules.list: relaunch.nim and attach.nim raises rows; the `Attached` and `Yielded` requiresInit mutations as for Clearance. If the parent half and the child half outgrow one slice, split attach.nim and its e2e arm from relaunch.nim, keeping the e2e in the first. Needs: s3a, s3b-i, s1b-i, s1-probe-ci. Runs: container. Gate: tests/e2e/t_relaunch_self.nim."
 
 [[slice]]
-id    = "s4"
-title = "The failure paths and the stop channel: one vector per refusal path, the stop and parent-death rows, the adoption-failure translation, and the demoted host vectors"
+id    = "s4a"
+title = "The stop channel and the failure paths: raiseStop, driveStop, watchStops, yieldStop, the event, parent death, ceKilled, the attach-failure translation"
 state = "pending"
 gate  = "tests/unit/t_relaunch_wait.nim"
-body  = "tests/unit/t_relaunch_wait.nim, with a test Launcher (the product's is ShellExecuteExW; the test's starts the test exe in a `--elevated`-shaped child that exits with a chosen code, never starts, or is killed): the mirrored code; a code outside the table, a crash status and 0xC000013A (exit 2, `the elevated run ended without a result (code N)`); a reserved adoption code (exit 2, `the elevated run could not attach (step, error N)`); a launcher that reports 1223 (declinedSetback, exit 2, appending `elevate outcome=declined code=1223` to the trace) and one that fails (`outcome=failed`); a launcher that must not be called over every refusal knowable in the parent (conv=excl on a device, an absent source, a nul source: no UAC click is spent); a hidden-mode child that is not elevated takes s1's refusal with its own words; a press latched before the launch returns sets the event before the child adopts; the waiter's handler returns TRUE for CTRL_C and CTRL_BREAK and FALSE for CTRL_CLOSE; the event counts as a stop but never as a second press (a native press plus the event does not trip the hard-kill override, interrupt.nim:116-117); the parent handle signalling raises the ordinary stop (exit 4); a parent already dead at adoption ends the child before it touches anything; a joined line over the limit is refused with words. Host: from this slice on every existing demoted vector in tests/host/unelevated_errors.ps1 passes `--no-elevate` (a demoted run would otherwise reach the dialog), and the script says which vectors expect a relaunch: none runs unattended, because a demoted run on the runner has no dialog to click; the no-desktop refusal is a vector (a demoted run with no visible window station, started non-interactively by the script, takes s1's words); declined and launch-failed are the container's, through the fake launcher. Probe first: fact l for the stop channel and the parent check. Needs: s3b. Gate: tests/unit/t_relaunch_wait.nim and tests/host/unelevated_errors.ps1."
+body  = "src/windd/interrupt.nim is factored (section B4): `raiseStop(kind)` (idempotent: the kind, the flag and the event) and `driveStop(bound)` (the cancel and wake rounds until `finished`, interrupt.nim:136-153); `handleCtrl` (interrupt.nim:102) keeps the `handling` second-press override (:116) and calls both; a child-only `watchStops(sources)` runs one dedicated watcher thread, created with the stop sources and held by the 0007 handler-thread rule (a rules.list row), that on any signal calls raiseStop(skInterrupt) and driveStop(none) without touching `handling`, which makes `never a second press` structural. The sources are the duplicated parent stop event and the parent process handle (SYNCHRONIZE). Registration is after installStop and initInterrupt (cli.nim:458; initInterrupt resets the state, interrupt.nim:184-193), with a synchronous zero-timeout check first so a latched press is honoured. The parent's stop event is interrupt.nim's existing manual-reset stopEvent (:48), given an accessor; a press before the yield sets it. `yieldStop(): Result[Yielded, Stopped]` flips the mode and re-checks the flag; a stop means no launch, exit 4. The waiter branch is tested before `handling`. A stop beats a decline or a failed launch (exit 4). installInterruptFor's order (interrupt.nim:207-208 clears the ignore, then registers) becomes register, then clear, so no window exists in which Ctrl+C takes the default; the child ignores Ctrl+C (attach.nim, s3b-ii) before AttachConsole and relies on this order. childEnd's `ceKilled` arm: when the parent's stop is set and the code is 0xC000013A (the child's second press, ended by the default handler), the parent exits with the same status, as a direct run does, without the `without a result` words. The attach-failure code (attachExit) translates to exit 2 with `the elevated run could not attach (step, error N)`. Tests: tests/unit/t_relaunch_wait.nim with a test Launcher (it starts the test exe in a `--elevated`-shaped child that exits with a chosen code, never starts, or is killed): the mirrored code; a code outside the table and a crash status (exit 2, `the elevated run ended without a result (code N)`); ceKilled with and without the stop set; an attach code; a launcher that reports 1223 and one that fails (declinedError, exit 2, the trace's `elevate outcome=` line); launchFailureWords wired for 1260, 225 and 8235; a stop beating a decline; the waiter handler returns TRUE for CTRL_C and CTRL_BREAK and FALSE for CTRL_CLOSE; the event never trips the hard-kill override; the parent handle signalling raises the ordinary stop. Under conpty, in tests/e2e and not tests/unit: an event-only stop vector (the child at the prompt, only the event, exits 4); a kill-the-parent-mid-copy vector asserting flush then unlock; a latched-press-during-delayed-launch vector (the test launcher delays; a press during the wait; exit 4 and no lock); and tests/e2e/t_console_close.nim gains a relaunch vector (parent death racing the child's own close is safe because the watcher leaves `handling` alone), with fact r as its oracle. `--elevated` is excluded from completions and any did-you-mean (t_completions). Needs: s3b-ii, s1-probe (facts l and r). Runs: container. Gate: tests/unit/t_relaunch_wait.nim."
+
+[[slice]]
+id    = "s4b"
+title = "The failure paths on the host: the no-desktop vector and the demoted rows"
+state = "pending"
+gate  = "tests/host/unelevated_errors.ps1"
+body  = "tests/host/unelevated_errors.ps1: the no-desktop denial is a vector, a demoted run started non-interactively through a `schtasks` wrapper (fact i), taking the dnyNoDesktop words and exit 2; if fact i says a scheduled task cannot be driven that way, the vector is an operator row in s5c and this slice says so. No demoted vector runs a relaunch unattended, because a demoted run on the runner has no dialog to click; the script states that none expects one. The launch-failure words (1260, 225, 8235) are not host vectors: they cannot be provoked on the runner, so they are the container's, through launchFailureWords and the fake launcher (s4a). Needs: s4a, s1-probe (fact i). Runs: elevated host (and the runner). Gate: tests/host/unelevated_errors.ps1."
+
+[[slice]]
+id    = "s3e"
+title = "Over the shoulder: SeDebug, the three-state SID compare, the note, the bounded name lookup, the `user=` field"
+state = "pending"
+gate  = "tests/e2e/t_relaunch_self.nim"
+body  = "src/windd/attach.nim: SeDebugPrivilege is enabled (holders.enableDebugPrivilege) before the parent open; the SID compare is three-state (`same`, `other`, `unknown`) and never fails the attach: OpenProcessToken on another user's process may be denied even with SeDebug (fact o), and that is `unknown`. `Attached` carries the compare. A pure `otherUserNote(name: string): string` (`windd: running as <name>; files it creates belong to that account`, neutral, because Administrator protection runs every elevation as a system-managed shadow administrator with a different SID, fact p) is printed once when the compare says `other` and not when it says `same` or `unknown`; the first trace line carries `user=same|other|unknown`. LookupAccountSidW can block on a domain controller: it runs in a region with a bounded wait (a worker thread, the stop checked, a fixed bound) and falls back to the SID string (ConvertSidToStringSidW). The AttachFailure words name the SeDebug step when it is the step that failed. When the compare says `other` the trace path must be absolute (it always is, s3a) and is shown in the dialog's details (section D). Tests: otherUserNote's unit row (a name, and the SID-string fallback); t_relaunch_self's same-user arm asserts `user=same` and no note. The `other` arm has no automated proof: it is the operator row of s5c, and this slice says so plainly. Needs: s3b-ii, s1-probe-o. Runs: container; operator for the `other` arm. Gate: tests/e2e/t_relaunch_self.nim (same-user arm)."
 
 [[slice]]
 id    = "s5a"
-title = "Driver: ptyrun `--ctrl-c-on TEXT`"
+title = "Driver: ptyrun `--ctrl-c-on TEXT`, and ptyStart's std handles"
 state = "pending"
 gate  = "tests/host/fixture_selftest.ps1"
-body  = "ptyrun (the ConPTY driver 0002 s10a built) gains `--ctrl-c-on TEXT`, which sends Ctrl+C when TEXT appears in the child's output, so a press can land at the prompt and at a mid-copy marker without a timer; its source's unit test and tests/host/fixture_selftest.ps1 gain a row each (the press arrives after the text and not before). Needs: s3b. Gate: tests/host/fixture_selftest.ps1."
+body  = "tools/ptyrun.nim gains `--ctrl-c-on TEXT`, which sends Ctrl+C when TEXT appears in the child's output, so a press can land at the prompt and at a mid-copy marker without a timer. tests/e2e/conpty.nim's ptyStart hard-codes the child's std handles to INVALID_HANDLE_VALUE with STARTF_USESTDHANDLES (conpty.nim:120-124), so a redirected-stderr row cannot be built; ptyStart is extended to take optional std handles for the child (the alternative, a `cmd /c ... 2>file` wrapper, is not chosen: it puts cmd.exe between the test and the process whose handles are the subject). No ptyrun unit test exists, so the gate is tests/host/fixture_selftest.ps1, which gains a row each: the press arrives after the text and not before; a child started with a redirected stderr writes to the file and not the console. Needs: none (nothing from s3b-ii). Runs: elevated host (and the runner). Gate: tests/host/fixture_selftest.ps1."
 
 [[slice]]
 id    = "s5b"
-title = "The plumbing on the host: a windd write through the relaunch with the seam exe, byte-exact, with the token typed and Ctrl+C taken in the pty console"
+title = "The plumbing on the host: a windd write through the relaunch with the seam exe, byte-exact, the token typed, Ctrl+C taken in the pty console"
 state = "pending"
-gate  = "tests/host/device_write_e2e.ps1"
-body  = "tests/host/device_write_e2e.ps1 gains `-ViaRelaunch`, run on the elevated runner with the seam exe (a tkLimited marker, so the seam exe relaunches itself; the runner has UAC off, so `runas` starts the child with no dialog: fact f; if f fails the vectors become the operator run of DoD 5 and the slice says so): the image written to the fixture VHD through ptyrun, the same byte-exact readback as s11, the same trace order (`xfer` < every `lock` < `dismount` < `flush` < `update` < every `unlock`) in the file the child wrote, the token typed into ptyrun's console and read by the child, Ctrl+C at the prompt (`--ctrl-c-on`) exits 4 with no `lock` line and the parent's code 4, Ctrl+C mid-copy (`--break-after`) exits 4 with a clean trace tail, `--yes` with stderr redirected to a file leaving the `locked and dismounted` line and the summary in it, and the elevated vectors of the script unchanged (no relaunch, byte-identical). device_guard_e2e.ps1 gains one row: a system-disk spelling through the relaunch is refused by the child's guard with exit 1 and no `open role=dst`, mirrored by the parent. The script is registered in .github/workflows/host.yml with its budget. CI covers the plumbing; it does not cover the integrity crossing or the consent dialog, which the operator run covers. Needs: s4, s5a, s1-probe (fact f). Gate: tests/host/device_write_e2e.ps1."
+gate  = "tests/host/device_relaunch_e2e.ps1"
+body  = "A new script, tests/host/device_relaunch_e2e.ps1, registered in .github/workflows/host.yml (the script list at :76-95, with a marker `DEVICE-RELAUNCH-E2E: PASS`): host.yml runs every script with no arguments (:123-125), so a `-ViaRelaunch` mode on device_write_e2e.ps1 would never run. The step arithmetic is 19 scripts x 300 s = 95 minutes inside a 100 minute step limit (host.yml:57-74); one more script is 20 x 300 s = 100 minutes, so the step limit is raised (to 105) and the job's (165 now) with it, and the comment is rewritten. On the elevated runner the seam exe uses the PRODUCT ShellExecuteExW launcher (only the token and the need are faked, by the marker), so the SHELLEXECUTEINFOW fill, the masks, the hwnd and the success arm run in CI when fact f holds; the declined (1223) mapping and the NULL-hProcess arm remain the fake launcher's (s4a) and the operator's. The script needs bin\\seam\\windd.exe: Assert-WinddBuild (tests/host/WinddBuild.psm1) and `dev.ps1 build` produce and check it (s3b-ii). Rows: the image written to the fixture VHD through ptyrun, the same byte-exact readback as s11; the same trace order (`xfer` < every `lock` < `dismount` < `flush` < `update` < every `unlock`) in the file the child wrote; the token typed into ptyrun's console and read by the child; a device source, `if=disk:N of=file`, through the relaunch; Ctrl+C at the prompt (`--ctrl-c-on`; the native path: both processes get the press and the child's handler runs) exits 4 with no `lock` line and the parent's code 4; Ctrl+C mid-copy by `--ctrl-c-after` (native path) and by `--break-after` (ptyrun sends CTRL_BREAK to the child's process group only, conpty.nim:243-262, which reaches the parent alone and so exercises the event path), each labelled, each exit 4 with a clean trace tail; `--yes` with stderr redirected to a file (ptyStart's std handles, s5a) leaving the `locked and dismounted` line and the summary in it; and the elevated vectors of the existing scripts unchanged. tests/host/device_guard_e2e.ps1 gains one row: a system-disk spelling through the relaunch is denied by the child's guard with exit 1 and no `open role=dst`, mirrored by the parent. CI covers the plumbing; it does not cover the integrity crossing or the consent dialog, which the operator run covers. If fact f fails, these vectors become operator rows and the slice says so. Needs: s4a, s5a, s1-probe-ci. Runs: elevated runner. Gate: tests/host/device_relaunch_e2e.ps1."
+
+[[slice]]
+id    = "s5c"
+title = "The operator run, as a script, and the release checklist"
+state = "pending"
+gate  = "bench/relaunch_operator.ps1"
+body  = "bench/relaunch_operator.ps1 (runner: corey) refuses an exe that is not the release build at the given sha (the version string and Assert-WinddBuild) and refuses an elevated shell, walks the DoD 4 rows prompting the operator, and writes bench/results/relaunch-operator-<sha>-<host>.md keyed by sha, exe SHA-256, OS build, terminal and the UAC values (EnableLUA, ConsentPromptBehaviorAdmin and User, PromptOnSecureDesktop). Rows: conhost; Windows Terminal; a MOTW-tagged copy (fact j); consent foreground (fact n); the extra dialog, if any (fact j); the token typed in the same console; byte-exact readback; Ctrl+C at the prompt and mid-copy; declined; stderr redirected; the mapped-drive denial (fact k, with an explicit-credential share); over the shoulder with `user=other` and the note (fact o); Administrator protection, where the host offers it (fact p); the no-desktop denial if s4b made it an operator row; closing the window mid-copy (fact r: the flush, the unlock, no orphan); and the sudo advice for each `sudo config` mode run through the release exe with `--no-elevate` (for inline, the printed line is executed and a byte-exact write is required). docs/release-checklist.md is created here: the files whose change invalidates the operator record (relaunch.nim, attach.nim, relaunchwire.nim, interrupt.nim, windd.nim, cli.nim's dispatch, the win32 declarations, output.nim's std handles) and the antivirus item of section D; DoD 7 points at that file. Needs: s5b, s3e. Runs: operator. Gate: bench/relaunch_operator.ps1."
 
 [[slice]]
 id    = "s6"
-title = "Words and docs: the exit-table lines, the help Notes for the no-console and no-desktop refusals, and this RFC's facts recorded"
+title = "Words and docs: the exit-table line, the help Notes for the denied cases and the second press, and this RFC's facts recorded"
 state = "pending"
 gate  = "tests/unit/t_golden.nim"
-body  = "help.nim: the exit-2 doc line gains `an elevation the user declined, or one that could not start`, and the Notes gain the two refusals (`no console` and `no desktop`: the run is not interactive, so it refuses with the command that works rather than raise a dialog nobody sees); the help golden regenerates a second time and the slice says so. The hidden mode stays out of help; it is spelled in this RFC and in relaunchargs.nim's doc comment. docs: this RFC's facts table records s1-probe's outcomes; the handoff carries the UAC dialog text for the unsigned exe (and for the MOTW-tagged copy), the sudo-state oracle unelevated_errors.ps1 uses, and the operator run's table. Needs: s5b. Gate: tests/unit/t_golden.nim."
+body  = "help.nim: the exit-2 doc line gains `an elevation the user declined or that could not start, or a run denied for want of administrator rights`; the Notes gain the denied cases (`no console`, `no desktop`, `no way to answer the confirmation`: the run cannot be approved, so it is denied with the command that works rather than raise a dialog nobody sees) and say that a second Ctrl+C through a relaunch ends the elevated child at once and the parent exits with the same status, as a direct run does. The help golden regenerates a second time and the slice says so. The hidden mode stays out of help, completions and any did-you-mean; it is spelled in this RFC and in relaunchwire.nim's doc comment. docs: this RFC's facts table records the probes' outcomes; docs/rfc/0009-elevation.handoff.md (the owner creates it) carries the UAC dialog text for the unsigned exe and the MOTW copy, the sudo-state oracle unelevated_errors.ps1 uses, and the operator run's table. Needs: s5c. Runs: container. Gate: tests/unit/t_golden.nim."
 
 [[decision]]
 id       = "D-elevation-path"
@@ -229,7 +285,7 @@ id       = "D-over-the-shoulder"
 title    = "A relaunch approved with another user's credentials is supported: the child enables SeDebugPrivilege before opening its parent, compares user SIDs, and says once which user it runs as (over-the-shoulder.A)"
 resolves = ["over-the-shoulder"]
 state    = "accepted"
-body     = "Corey chose A from the start (2026-11-28, opening round 2). The standard user on a managed machine is the common corporate case, and refusing it would leave that user on today's path. What makes A safe is already in the design: the parent passes every path by value and absolutised, mapped and subst drives as UNC (B5), the trace path and progress interval cross by value (Ambient), so nothing depends on the administrator's profile, environment or drive map. The new surface is SeDebugPrivilege enabled in the elevated child before the parent open (the holder walk enables it in the same process anyway), one stderr note and one trace field, and an operator case in DoD 4."
+body     = "Corey chose A from the start (2026-11-28, opening round 2). The standard user on a managed machine is the common corporate case, and refusing it would leave that user on today's path. What makes A safe is already in the design: the parent passes the cwd and the trace path by value and absolutised, denies an operand on a per-session drive with words naming the UNC spelling (B5), and the progress interval crosses by value (Ambient), so nothing depends on the administrator's profile, environment or drive map. The new surface is SeDebugPrivilege enabled in the elevated child before the parent open (the holder walk enables it in the same process anyway), one stderr note and one trace field, and an operator case in DoD 4. Round 2 states what the decision implies: over the shoulder crosses a real boundary, standard user to administrator, so the approving administrator vouches for the exe and the whole line, including the cwd and the trace path, which the child creates and appends in the approver's context at a path the requester chose; when the compare says `other` the trace path is absolute and is shown in the dialog's details (DoD 4 records whether the details still show the operands after the header). The compare is three-state and never fails the attach, the note is neutral because Administrator protection produces the same `other` for a user approving their own prompt (fact p), and the name lookup is bounded (section B5)."
 
 [[item]]
 id       = "over-the-shoulder"
@@ -241,12 +297,12 @@ kind     = "design"
 recommendation = "over-the-shoulder.B"
 lean     = "sudo for Windows refuses it for the same reasons; one tested identity; the failure is words, not a half-working run; A can be added later without changing the wire."
 choice = "over-the-shoulder.A"
-reason = "Corey chose A from the start: the managed-machine standard user is the common case; paths and ambient facts already cross by value, so the new surface is SeDebug in the child, one note and one trace field (D-over-the-shoulder)"
+reason = "Corey chose A from the start: the managed-machine standard user is the common case; the cwd, the trace path and the ambient facts cross by value, so the new surface is SeDebug in the child, one note and one trace field (D-over-the-shoulder)"
 
 [[option]]
 id    = "over-the-shoulder.A"
 of    = "over-the-shoulder"
-title = "Support it: the child enables SeDebugPrivilege before OpenProcess, compares its user SID with the parent's and prints one note naming the user it runs as; mapped-drive paths are already passed as UNC (item 5)"
+title = "Support it: the child enables SeDebugPrivilege before OpenProcess, compares its user SID with the parent's and prints one note naming the user it runs as; an operand on a per-session drive is denied in the parent with the UNC spelling (B5)"
 cost  = "more surface in the elevated child (SeDebug), a second user's identity in the trace and on created files, an operator vector per behaviour"
 
 [[option]]
@@ -265,7 +321,7 @@ ev    = ["bench/attachspike.nim#L95-L100"]
 [[claim]]
 id    = "over-the-shoulder.c2"
 of    = "over-the-shoulder"
-text  = "Mapped drives are per logon session: a drive mapped by a standard user is not present in the administrator's logon session, so a path on it must cross as its UNC or final path."
+text  = "Mapped drives are per logon session: a drive mapped by a standard user is not present in the administrator's logon session, so an operand on it must be named by its UNC spelling, and the parent denies it with words saying so; the cwd crosses as its UNC or final path."
 basis = "inferred"
 
 +++
@@ -276,8 +332,8 @@ basis = "inferred"
 session, the lock adapter and the holder walk are what the elevated process
 runs; `blocked_by` carries `0002` for the record). **Blocks:** nothing named.
 RFC-0008 moves elevation.nim and interrupt.nim under `platform/windows` (0008
-s3); **0009 s1 lands before 0008 s3**, and this RFC's new modules land flat
-and are classified as 0008 section E says, so that move stays a `git mv`.
+s3); **0009 s1a and s1b land before 0008 s3**, and this RFC's new modules land
+flat and are classified as 0008 section E says, so that move stays a `git mv`.
 
 ## Summary
 
@@ -293,17 +349,18 @@ an elevated token can enable (c3).
 This RFC does two things, and the fork is decided. **First, fail fast.** The
 run learns it is unelevated after both operands are admitted and before
 anything is opened, listed or asked, through one pure verdict,
-`elevation(src, dst, token, policy, interactive)`, and a refusal ends with the
-command that works: `sudo windd ...` when the host has sudo for Windows in
-inline mode, the one-line change when it has sudo in another mode or
+`elevation(src, dst, at, policy, origin, canAnswer)`, and a denial ends with
+the command that works: `sudo windd ...` when the host has sudo for Windows
+in inline mode, the one-line change when it has sudo in another mode or
 disabled, the elevated-prompt words on Windows 10 and Server. **Then the
 relaunch (elevation-path = C, D-elevation-path, after the s2 spike).** When
-the verdict is relaunch (an unelevated token, a device that needs the token,
-an interactive session, no `--no-elevate`), the parent starts windd.exe again
-through ShellExecuteEx `runas`, hidden; the elevated child attaches to the
-parent's console, pulls the parent's redirected std handles, and runs the
-whole device session itself; the parent waits and mirrors the exit code. It
-is the mechanism sudo for Windows ships (c6) and gsudo ships (c7), it leaves
+the verdict is relaunch (an unelevated token, a device that needs
+administrator rights, an interactive session that can answer the
+confirmation, no `--no-elevate`), the parent starts windd.exe again through
+ShellExecuteEx `runas`, hidden; the elevated child attaches to the parent's
+console, pulls the parent's redirected std handles, and runs the whole device
+session itself; the parent waits and mirrors the exit code. It is the
+mechanism sudo for Windows ships (c6) and gsudo ships (c7), it leaves
 RFC-0002's chain whole in one process, and the s2 spike measured it under
 conhost, Windows Terminal and ConPTY. A, B and D stay in the fork as the
 options weighed and rejected (c10 to c14 hold their evidence). RFC-0002 is
@@ -312,99 +369,123 @@ complete, so nothing here waits on it.
 It does not sign the exe, ship an installer, or change what an elevated run
 does: an elevated run never relaunches and its output is byte-identical. A
 standard user typing an administrator's credentials is supported: the child
-runs as that administrator and says so (D-over-the-shoulder).
+runs as that administrator and says so (D-over-the-shoulder), and section D
+states what that crossing means for the person who approves.
+
+In user-facing text this RFC says `administrator rights`, never `token`
+(which is the confirmation token's word), and `denied` or `fails with` for an
+outcome that is exit 2, never `refuse`: in this tree a Refusal is exit 1.
 
 ## Gating
 
 RFC-0002 is complete (`blocked_by` carries it for the record). The first
-slices are leaves: s1-probe is a host probe, s1a is one new pure module and
-errors.nim, s1b edits elevation.nim, cli.nim, errors.nim and two host files,
-s1c edits operands.nim and help.nim. The relaunch (s3a, s3b) edits cli.nim,
-windd.nim, interrupt.nim and win32.nim, which no other RFC is editing.
-RFC-0008 moves elevation.nim and interrupt.nim under `platform/windows` (0008
-s3): **0009 s1 lands before 0008 s3**, so the move is a `git mv` of files
-this RFC has already changed; the new modules land flat and are classified as
-0008 section E says (elevate.nim and relaunchargs.nim pure and core,
-relaunch.nim a Windows module). The changes 0008 needs to absorb are listed
-under Order.
+slices are leaves: three probe slices (s1-probe, s1-probe-o, s1-probe-ci;
+fact g is folded into s1a), s1a (one new pure module), s1b-0 (the ports move,
+a refactor under green), s1b-i (elevation.nim, ports.nim, tracewriter.nim and
+cli.nim), s1b-ii (two host files), s1c (operands.nim and help.nim). The
+relaunch (s3a, s3b-i, s3b-ii, s4a) edits cli.nim, windd.nim, interrupt.nim
+and win32.nim, which no other RFC is editing. RFC-0008 moves elevation.nim and
+interrupt.nim under `platform/windows` (0008 s3): **0009 s1a and s1b land
+before 0008 s3**, so the move is a `git mv` of files this RFC has already
+changed; the new modules land flat and are classified as 0008 section E says
+(elevate.nim, relaunchwire.nim and ambient.nim pure and core; relaunch.nim,
+attach.nim and ports.nim Windows modules). The changes 0008 needs to absorb
+are listed under Order.
 
 ## Load-bearing property
 
-**A run that will need an elevated token finds out after both operands are
-admitted and before it opens, lists or asks anything, and the user's next
-keystroke is never wasted: where the session cannot ask (no console, no
-visible desktop, `--no-elevate`) the run ends there with the command that
-would succeed; where it can, the run obtains the token there, once, and
-continues in the user's own console with the confirmation, the progress, the
-trace and Ctrl+C unchanged.** An elevated run is unchanged, byte for byte.
+**A run that will need administrator rights finds out after both operands
+are admitted and before it opens, lists or asks anything, and the user's next
+keystroke is never wasted: where the session cannot approve or answer (no
+console, no visible desktop, no way to answer the confirmation,
+`--no-elevate`) the run ends there with the command that would succeed;
+where it can, the run obtains the rights there, once, and continues in the
+user's own console with the confirmation, the progress, the trace and Ctrl+C
+unchanged.** An elevated run is unchanged, byte for byte.
 
 | Rule | Slice | Enforced by | Red when removed |
 |---|---|---|---|
-| An unelevated device run makes no call past the probes and the source access check before it refuses or relaunches: no `open role=src`, no inventory, no prompt in the parent | s1b, s3b | `elevation()` evaluated in cli.runCopy after both admits succeed; admitOperands returns the probe events as values; the tracer, the queue and the waker open below the verdict | unelevated_errors.ps1 (demoted vectors: stderr, exit 2, two `probe` lines, no `open`); t_elevation_hint (the truth table) |
-| One verdict decides: proceed, relaunch or refuse, from one pure function of need, token, policy and interactivity; an unknown token proceeds as today | s1a | `elevation()` and its `Elevation` variant in elevate.nim (the pure rules.list set); `tkUnknown` is a row of the truth table | t_elevation_hint (every combination); t_compile_rules (elevate.nim's rows) |
-| A refusal knowable in the parent never spends a UAC click: conv=excl on a device, an absent source, a nul source end before the verdict | s1b, s4 | the verdict runs after both admits succeed | t_relaunch_wait (a launcher that fails the test if called, over each refusal) |
-| The refusal names a command that works for the host's sudo state, and every elevation failure speaks with the same text | s1a, s1b | `sudoStateOf` over the registry value and the exe; `remedy` in errors.nim is the one text | unelevated_errors.ps1 (the stderr vector against the same registry oracle); t_elevation_hint (texts) |
-| At most one relaunch per run: recursion is unrepresentable | s3b | the hidden entry runs with `epNever`, which `elevation()` maps to refuse; a hidden-mode child that is not elevated takes s1's refusal with its own words | t_elevation_hint (the epNever rows); t_cli_install (a hidden entry with a tkLimited port never calls the launcher) |
-| A relaunch happens only in an interactive session; otherwise the refusal | s3b | `interactive` = a console, stdin or stderr a console handle, and a visible window station in a non-zero session; scripts, ssh, services and scheduled tasks keep failing fast | t_elevation_hint (the interactive rows); unelevated_errors.ps1 (the no-desktop vector) |
-| An elevated run never relaunches and prints the same bytes | s3b | `tkElevated` is evProceed first in the verdict; the goldens | t_golden, t_golden_trace, device_write_e2e.ps1's elevated vectors |
-| The child is the same windd on the same command: the user's arguments are the bytes the parent received, the ambient facts cross by value, the guard, the prompt, the session and the trace are the existing code | s3a, s3b | `header`/`decode`/`tailAfterProgram` round-trip; `Ambient` read once at entry; windd.nim runs runCli with the user's arguments after `adoptParent` | t_relaunch_args and t_relaunch_cmdline (round trip, `--` and `--elevated` as user arguments, paths through CommandLineToArgvW); t_relaunch_self (byte-exact copy, cwd, trace path) |
-| The console is the user's: the child attaches to the parent's console, reopens CONIN$ and CONOUT$, pulls the parent's redirected std handles, and the parent prints nothing after the launch except the translation of a result-less end | s3b | FreeConsole, AttachConsole(pid), CONIN$/CONOUT$ and SetStdHandle, DuplicateHandle by value; the parent's post-launch path is a wait, `childEnd` and an exit | bench/relaunch_spike.ps1 (fact a); t_relaunch_self; device_write_e2e.ps1 `-ViaRelaunch` (the token typed, stderr to a file) |
-| Ctrl+C is the child's through one handler in one mode: the parent's handler returns TRUE for CTRL_C and CTRL_BREAK and sets the stop event, the event is a stop source for the child and never a second press, and a dead parent stops the child in order | s3b, s4 | `Yielded {.requiresInit.}` minted by `yieldStop()`; interrupt.nim's waiter mode; adoptParent's SYNCHRONIZE handle on the parent | t_relaunch_wait; t_compile_rules (the requiresInit mutation); device_write_e2e.ps1 (Ctrl+C at the prompt and mid-copy exit 4 in both) |
-| One dialog per run; a declined dialog, a failed launch and a result-less end are exit 2 with words, not a new exit-code arm | s1a, s3b, s4 | `declinedSetback` and `refusalSetback` are sbFailed with op opOpen; `childEnd` translates; errors.exitCode is unchanged | t_relaunch_wait (a launcher that reports 1223, one that fails, a crash status) |
-| The hidden entry runs only what its header says and attaches only to its own parent: the parent pid is the child's own parent pid, the creation time matches, the image is the same file | s3a, s3b | `decode` refuses any other shape; `adoptParent` checks the pid, the creation time and file identity (identity.nim) | t_relaunch_args; t_cli_install (usage rows through a fake adopter) |
-| A relaunch approved with another user's credentials runs and says so once: one stderr note naming the user, `user=other` in the first trace line; a same-user relaunch prints no note | s3b, s4 | `adoptParent` enables SeDebugPrivilege before the parent open and compares TokenUser SIDs into `Adopted` | t_relaunch_self (same user: no note, `user=same`); the operator run (DoD 4, over the shoulder) |
+| An unelevated device run makes no call past the probes and the source access check before it is denied or relaunches: no `open role=src`, no inventory, no prompt in the parent | s1b-i, s3b-ii | `elevation()` evaluated in cli.runCopy after both admits; admitOperands returns per-side admit results and the held tracer buffers the probe events; the queue and the waker open below the verdict | unelevated_errors.ps1 (demoted vectors: stderr, exit 2, `probe` lines for the admitted sides, no `open`); t_elevation_hint (the truth table); t_cli_install |
+| One verdict decides: proceed, relaunch or denied with a reason, from one pure function of need, standing, policy, origin and whether the run can answer; an unknown token proceeds as today | s1a | `elevation()` and its `ElevationVerdict` in elevate.nim (the pure rules.list set); `tkUnknown` is a row of the truth table | t_elevation_hint (every combination); t_compile_rules (elevate.nim's rows) |
+| A denial knowable in the parent never spends a UAC click: conv=excl on a device, an absent source, a nul source, an over-length line, a drive-relative operand and an operand on a per-session drive end before the launch | s1b-i, s3b-ii | the verdict runs after both admits; the path checks run before `launch` | t_relaunch_self and t_relaunch_wait (a launcher that fails the test if called, over each denial) |
+| The denial names a command that works for the host's sudo state, and every elevation failure speaks with the same text | s1a, s1b-i | `sudoStateOf` over the registry values and the exe; `sudoAdvice` in elevate.nim is the one text, substituted at the cli report layer by `withAdvice` | unelevated_errors.ps1 (the stderr vector against the same registry oracle); t_elevation_hint (texts); t_errors_render |
+| At most one relaunch per run: recursion is unrepresentable | s3b-ii | `Origin` is derived from `Option[Attached]`, present iff relaunched, and `elevation()` maps orRelaunched with a need to `dnyRelaunched`; `Attached {.requiresInit.}` | t_elevation_hint (the origin rows); t_cli_install (a hidden entry with a tkLimited port never calls the launcher); t_compile_rules (the init mutation) |
+| A relaunch happens only where the dialog can be seen and the confirmation answered | s1a, s3b-ii | `Standing.session` from `sessionOf`: a console (GetConsoleMode on stdin or stderr), and a visible window station in a non-zero session; a device target needs `--yes` or a console stdin (`canAnswer`) | t_elevation_hint (the session and canAnswer rows); unelevated_errors.ps1 (the no-desktop vector, s4b) |
+| An elevated run never relaunches and prints the same bytes | s3b-ii | `tkElevated` is evProceed first in the verdict; the goldens | t_golden, t_golden_trace, device_write_e2e.ps1's elevated vectors |
+| The child is the same windd on the same command: the user's arguments are the bytes the parent received, the ambient facts cross by value, the guard, the prompt, the session and the trace are the existing code | s3a, s3b-ii | `header`/`entry`/`tailAfterProgram` round-trip; `Ambient` read once at entry and a poison row on getEnv elsewhere; `runMain` runs the user's arguments after `attachToParent` | t_relaunch_wire and t_relaunch_cmdline (round trip, `--` and `--elevated` as user arguments, paths through CommandLineToArgvW); t_relaunch_self (byte-exact copy, cwd, trace path) |
+| The console is the user's: the child attaches to the parent's console, reopens CONIN$ and CONOUT$, pulls the parent's redirected std handles, and the parent prints nothing after the launch except the translation of a result-less end | s3b-ii | FreeConsole, AttachConsole(pid), CONIN$/CONOUT$ and SetStdHandle, DuplicateHandle by value; the parent's post-launch path is a wait, `childEnd` and an exit | bench/relaunch_spike.ps1 (fact a); t_relaunch_self; device_relaunch_e2e.ps1 (the token typed, stderr to a file) |
+| A stop is the child's to finish and never a second press: the parent's waiter handler returns TRUE for CTRL_C and CTRL_BREAK and sets the stop event; the child's one watcher thread raises the ordinary stop on the event or on the parent's death and never touches the second-press state | s4a | `raiseStop` and `driveStop` factored from `handleCtrl`; `watchStops`; `Yielded {.requiresInit.}` minted by `yieldStop()`; the waiter branch tested before `handling` | t_relaunch_wait; t_relaunch_self and t_console_close (event-only stop, parent death, close); t_compile_rules (the requiresInit mutation and the watcher thread's row); device_relaunch_e2e.ps1 (Ctrl+C at the prompt and mid-copy exit 4 in both) |
+| One dialog per run; a declined dialog, a failed launch and a result-less end are exit 2 with words, not a new exit-code arm | s1a, s3b-ii, s4a | `deniedError` and `declinedError` are WinddError with op opOpen, wrapped into a Setback by cli; `childEnd` translates; errors.exitCode is unchanged | t_relaunch_wait (a launcher that reports 1223, one that fails, a crash status) |
+| The hidden entry runs only what its header says and attaches only to its own parent: the parent pid is the child's own parent pid, the creation time matches, the image is the same file | s3a, s3b-ii | `entry` fails any other shape; `attachToParent` checks the pid, the creation time and file identity | t_relaunch_wire; t_cli_install (usage rows through a fake attacher) |
+| A relaunch approved under another account runs and says so once: one neutral stderr note naming the account, `user=other` in the first trace line; a same-user relaunch prints no note | s3e | `attachToParent` enables SeDebugPrivilege before the parent open and compares TokenUser SIDs three ways into `Attached` | t_relaunch_self (same user: no note, `user=same`); the operator run (DoD 4, over the shoulder: the only proof of `other`) |
 
-Test/CI only: the `Launcher` seam and the elevation port's fakes (the seam
-exe answers `tkLimited` from a test marker); there is no switch that forces a
-relaunch, force being a port and not an operand. Everything else is code on
-the path that ships.
+Test/CI only: the `Launcher` seam and the elevation ports' fakes. The seam exe
+(`-d:winddNobufSeam`) answers `standing` and `need` from a marker in a file
+operand's name, and only when the entry is enUser; the hidden entry is always
+built with real ports. There is no switch that forces a relaunch, force being a
+port and not an operand. Everything else is code on the path that ships.
 
-The slice that produces the property first is **s1b**, in its fail-fast form.
-**s3b** produces it in the relaunched form, through the real binary, in the
-container. s2 was the spike that decided between C and B.
+The slice that produces the property first is **s1b-i**, in its fail-fast
+form. **s3b-ii** produces it in the relaunched form, through the real binary,
+in the container. s2 was the spike that decided between C and B.
 
 ## Definition of done
 
 From a worktree at the certified sha:
 
-1. unelevated_errors.ps1's demoted vectors show: a device run refused after
-   the probes with exit 2, a trace with two `probe` lines and no `open`, and
-   stderr matching the host's sudo state (the same registry value as the
-   oracle); `if=<file> of=disk:N` refused likewise with no disk block; the
-   s20 volume vectors keep their words, and `vol:X` and `disk:N` on one VHD
-   behave alike.
-2. t_elevation_hint, t_relaunch_args, t_relaunch_cmdline, t_relaunch_wait and
+1. unelevated_errors.ps1's demoted vectors show: a device run denied after the
+   probes with exit 2, a trace with one or two `probe` lines as appropriate (a
+   denied volume probe emits none) and no `open`, and stderr matching the
+   host's sudo state (the same registry values as the oracle); `if=<file>
+   of=disk:N` denied likewise with no disk block; the volume vectors
+   rewritten (s1b-ii), so `vol:X` and `disk:N` on one VHD behave alike.
+2. t_elevation_hint, t_relaunch_wire, t_relaunch_cmdline, t_relaunch_wait and
    t_cli_install green in the container; t_relaunch_self green under conpty
    (the seam exe relaunches itself: byte-exact copy, typed line, redirected
-   stderr, cwd, trace path, mirrored exit code); `dev.ps1 rules` green with
-   rows for elevate.nim, relaunchargs.nim and relaunch.nim.
-3. device_write_e2e.ps1's `-ViaRelaunch` vectors green on the elevated
-   runner with the seam exe: byte-exact readback, the 0002 trace order, the
-   token typed in the pty console and read by the child, Ctrl+C at the
-   prompt and mid-copy exit 4 in the child and the parent, stderr redirected
-   to a file carries the child's lines; device_guard_e2e.ps1's relaunched
-   system-disk refusal. These cover the plumbing; they do not cover the
+   stderr, std sources, cwd, trace path, mirrored exit code); t_console_close's
+   relaunch vector and the stop vectors green; `dev.ps1 rules` green with rows
+   for elevate.nim, ambient.nim, relaunchwire.nim, ports.nim, relaunch.nim and
+   attach.nim.
+3. device_relaunch_e2e.ps1 green on the elevated runner with the seam exe
+   through the product ShellExecuteExW launcher (the SHELLEXECUTEINFOW fill,
+   masks, hwnd and the success arm; only the token and the need are faked):
+   byte-exact readback, the 0002 trace order, the token typed in the pty
+   console and read by the child, a device source, Ctrl+C at the prompt and
+   mid-copy by both the native path and the event path, stderr redirected to
+   a file carries the child's lines; device_guard_e2e.ps1's relaunched
+   system-disk denial. These cover the plumbing; they do not cover the
    integrity crossing or the consent dialog.
-4. **The operator run.** The RELEASE exe, from an unelevated shell, against
-   a fixture VHD, under conhost and under Windows Terminal, with a copy of
-   the exe tagged with Zone.Identifier (fact j): one dialog (its title,
-   publisher line and details text recorded); the token typed in the same
-   console; byte-exact readback; Ctrl+C at the prompt and mid-copy (exit 4,
-   a clean trace tail); a declined dialog (exit 2 with s1's words); stderr
-   redirected to a file; a path on a mapped drive (fact k); and over the
-   shoulder, a standard user's shell approved with an administrator's
-   credentials (fact o): the copy lands byte-exact, the stderr note names the
-   administrator, the trace line says `user=other`. A bench script
-   prints the table; bench/relaunch_spike.ps1 is the template. The operator
-   run covers what CI cannot, the IL crossing and consent; CI (the seam exe,
-   fact f) covers the plumbing; neither stands in for the other.
-5. `bench/checks.ps1` on a device target through the relaunch within the
-   0007 bound of the elevated in-process run: an operator run, once, at
-   close-out (the copy is the same code in the same kind of process; this
-   checks that the attach costs nothing measurable).
+4. **The operator run** (s5c, bench/relaunch_operator.ps1, runner corey). The
+   RELEASE exe, from an unelevated shell, against a fixture VHD, with the
+   record keyed by sha, exe SHA-256, OS build, terminal and UAC values. Rows:
+   conhost; Windows Terminal; a MOTW-tagged copy (fact j): one dialog (its
+   title, publisher line and details text recorded, and whether the details
+   still show the operands after the header); consent foreground (fact n);
+   the token typed in the same console; byte-exact readback; Ctrl+C at the
+   prompt and mid-copy (exit 4, a clean trace tail); a declined dialog (exit 2
+   with the words); stderr redirected to a file; a path on a mapped drive
+   (exit 2, the words naming the UNC spelling; fact k, including an
+   explicit-credential share); over the shoulder, a standard user's shell
+   approved with an administrator's credentials (fact o): the copy lands
+   byte-exact, the stderr note names the account, the trace line says
+   `user=other`; Administrator protection where the host offers it (fact p);
+   closing the window mid-copy (fact r); and the sudo advice for each `sudo
+   config` mode run through the release exe with `--no-elevate` (for inline,
+   the printed line is executed and a byte-exact write is required). The
+   claim is the hosts measured (Windows 11 build 26200, client; conhost and
+   Windows Terminal); ConEmu, the VS Code terminal, a legacy conhost and
+   Windows 10 and Server are not claimed unless the run adds them. The
+   operator run covers what CI cannot, the IL crossing and consent; CI
+   covers the plumbing; neither stands in for the other.
+5. Dropped: a `bench/checks.ps1` run through the relaunch. checks.ps1 cannot
+   target a device and would measure the parent, and the copy is the same
+   code in the same kind of process as an elevated run, so there is nothing
+   for it to compare.
 6. t_golden and t_golden_trace byte-identical for every elevated run; the
-   help golden moved in s1c and in s6, and each slice says so.
-7. The release checklist carries the antivirus item of section D.
+   help golden moved in s1c (21 files) and in s6, and each slice says so.
+7. docs/release-checklist.md (created in s5c) lists the files whose change
+   invalidates the operator record and carries the antivirus item of
+   section D.
 8. `/wiring-audit` then flips `wiring`.
 
 ## Motivation
@@ -435,35 +516,45 @@ From a worktree at the certified sha:
 
 ## Global verdicts
 
-- **The fail-fast refusal ships first and stays.** The verdict's refusal,
-  with the command that works, is the path for `--no-elevate`, a session
-  that is not interactive, a declined dialog, a hidden-mode child that is
-  not elevated, and the late backstop at the open.
-- **One pure verdict.** `elevation()` in elevate.nim is the only place that
-  decides proceed, relaunch or refuse; cli.runCopy asks it once, after both
-  admits succeed.
+- **The fail-fast denial ships first and stays.** The verdict's denial, with
+  the command that works, is the path for `--no-elevate`, a session with no
+  console or no desktop, a run that cannot answer the confirmation, a
+  hidden-mode child that is not elevated, and (as a late backstop in the cli
+  report layer) the failed open.
+- **One pure verdict, and it returns its reason.** `elevation()` in
+  elevate.nim is the only place that decides proceed, relaunch or denied; an
+  `evDenied` carries the `Denied` reason, so the words come from the verdict
+  and no caller guesses them. cli.runCopy asks it once, after both admits.
 - **The elevation check sits after both admits, not at resolve.** The probe
   is zero-access and works unelevated; it gives the trace its `probe` lines;
   a source that spells a device costs one more open and close, which is the
-  access check. Refusals the parent can know (conv=excl on a device, an
-  absent source, a nul source) come first and never spend a UAC click.
+  access check. A probe that is denied on a device spelling is an admit
+  outcome, not a failure: the other side is still probed, and the verdict
+  decides. Denials the parent can know (conv=excl on a device, an absent
+  source, a nul source) come first and never spend a UAC click.
 - **A device source is measured, not predicted.** One GENERIC_READ open and
   close is the check when unelevated; error 5 is a need. A CD-ROM that opens
   needs nothing; no device-type table exists to go stale.
 - **The elevated process runs the guard and mints `Confirmed`.** In no
   option does the unelevated side decide what may be written.
-- **The child is told its facts, by value.** The cwd, the trace path and the
-  progress interval cross in the `Relaunch` header, and the child holds them
-  as an `Ambient` read once at entry; no environment is written, and nothing
-  `runas` inherits is relied on (fact e).
+- **The child is told its facts, by value, and the user's operands are never
+  rewritten.** The cwd, the trace path and the progress interval cross in the
+  `Relaunch` header and the child holds them as an `Ambient`; the user's
+  arguments are the bytes the parent received. Only the cwd and the trace
+  path are absolutised or rewritten; an operand the child could not resolve
+  the same way (drive-relative, or on a per-logon-session drive) is denied in
+  the parent. No environment is written, and nothing `runas` inherits is
+  relied on (fact e).
 - **The parent is a waiter.** After the launch it reads nothing, and its one
   blocking call, the wait for the child, is not a cancellable region: the
   stop is the child's to finish. It prints one line after the launch only
   when the child ended with no result or could not attach (section B5),
   because then the parent is the only process with a console.
-- **Ctrl+C has one handler and one mode.** The waiter mode of interrupt.nim
-  sets a stop event the child treats as a stop source; it is never a second
-  press.
+- **Ctrl+C has one handler and one stop channel.** In waiter mode the parent's
+  handler returns TRUE and sets the stop event; the child's one watcher
+  thread turns the event (and the parent's death) into the ordinary stop. It
+  never touches the second-press state, so a signal from the parent is never
+  a second press.
 - **No registration, no install step, no signature** in this RFC. A later
   RFC may sign the exe; that changes the dialog's colour and nothing here.
 - **An elevated run is untouched.** No relaunch, no new line.
@@ -480,7 +571,9 @@ From a worktree at the certified sha:
   for B or D.
 - No COM in the tree unless the fork is reopened for A or D.
 - No reliance on `runas` inheriting the environment, the cwd or a std handle.
-- No relaunch from a session that cannot show the dialog.
+- No relaunch from a session that cannot show the dialog or answer the
+  confirmation.
+- No rewrite of a user operand, and no `getEnv` outside ambient.nim.
 - No environment write in the child.
 
 ## A. What the sources settle, and what s2 measures
@@ -536,7 +629,6 @@ default, which A cannot safely register.
 **A5 — The existing design (c2, c3, c4, section C).** Who confirms, where
 the regions are, where the privilege is, and which 0002 properties hold.
 
-
 **What s2 measured for C (facts a to e):** AttachConsole from the hidden
 `runas` child onto the medium-IL parent's console under conhost, Windows
 Terminal and ConPTY; a typed line, the width, and Ctrl+C reaching the child
@@ -554,194 +646,359 @@ stream.
 - `TokenState = enum tkElevated, tkLimited, tkUnknown`: the token query
   returns this, not a bool. `tkUnknown` (the query failed) proceeds as today;
   that is a row of the truth table.
-- `ElevatePolicy = enum epAsk, epRefuse, epNever`: `epRefuse` is
-  `--no-elevate`; `epNever` is the hidden entry's, which can never relaunch.
-- `DeviceNeed = enum dnNone, dnNeeds, dnDeniedAtProbe`, one per side. A
-  device **target** always needs elevation: the guard needs the inventory,
-  which an unelevated token cannot read. A device **source** is measured,
-  not predicted: when the token is `tkLimited`, one GENERIC_READ
-  open-and-close is the access check and error 5 is `dnNeeds`; a source that
-  opens unelevated (a CD-ROM, a readable volume) is `dnNone`. This deletes
-  fact h and its CD-ROM exception: no device-type table decides. A probe that
-  failed with access denied on a device spelling (elevationHintApplies,
-  cli.nim:45-53; the s20 volume vectors, where a Mount-DiskImage volume
-  refuses the probe itself) is `dnDeniedAtProbe` and takes the same verdict,
-  so `vol:X` and `disk:N` on one VHD behave alike.
-- `Elevation` is an object variant `evProceed | evRelaunch | evRefuse(about:
-  Role)`; `func elevation(src, dst: DeviceNeed; token: TokenState; policy:
-  ElevatePolicy; interactive: bool): Elevation`. s1a ships evProceed and
-  evRefuse; s3b adds evRelaunch.
+- `Session = enum seInteractive, seNoConsole, seNoDesktop`, from the pure
+  `sessionOf(hasConsole, stdinCon, stderrCon: bool; sessionId: uint32;
+  winstaVisible: bool)`; `Standing = object token: TokenState; session:
+  Session`. The two together are what the host answers (the `standing` port);
+  the verdict never calls the host.
+- `ElevatePolicy = enum epAsk, epRefuse`: `epRefuse` is `--no-elevate`, and
+  it is an operand's, nothing else's. `Origin = enum orUser, orRelaunched` is
+  where the run came from; it is derived in cli from `Option[Attached]`
+  (present iff the run is a relaunched child), so it is evidence and not a
+  flag a caller passes.
+- `DeviceNeed = enum dnNone, dnNeeds`, one per side. A device **target**
+  always needs administrator rights: the guard needs the inventory, which an
+  unelevated token cannot read. A device **source** is measured, not
+  predicted: when the token is `tkLimited`, one GENERIC_READ open-and-close
+  through the device open plan is the access check and error 5 is `dnNeeds`;
+  a source that opens unelevated (a CD-ROM, a readable volume) is `dnNone`.
+  This deletes fact h and its CD-ROM exception: no device-type table decides.
+  A probe that failed with access denied on a device spelling
+  (elevationHintApplies, errors.nim:208; the s20 volume vectors, where a
+  Mount-DiskImage volume denies the probe itself) is not a failure of the run
+  but an admit outcome (B8); that side needs, so `vol:X` and `disk:N` on one
+  VHD behave alike. `dnDeniedAtProbe` is gone: no output depends on the
+  difference.
+- `Denied = enum dnySwitch, dnyNoConsole, dnyNoDesktop, dnyNoAnswer,
+  dnyRelaunched`; `ElevationVerdict` is an object variant `evProceed |
+  evRelaunch | evDenied(about: Role, why: Denied)`; `func elevation(src, dst:
+  DeviceNeed; at: Standing; policy: ElevatePolicy; origin: Origin; canAnswer:
+  bool): ElevationVerdict`. `canAnswer` is `--yes` or stdin a console: a
+  device target without either would be denied by the child after the click
+  (output.nim readAnswer returns none for a non-console stdin, output.nim:95
+  and :106, and guard.nim:438 turns that into `wNoTerminal`), so the parent
+  denies it first (`dnyNoAnswer`). RFC-0006 may relax this when it decides a
+  piped confirmation.
 
-The truth table (a side "needs" when it is `dnNeeds` or `dnDeniedAtProbe`;
-`about` is rDst when the target needs, else rSrc):
+The truth table. A side "needs" when it is `dnNeeds`; `about` is rDst when
+the target needs, else rSrc. Rows are tried in order:
 
-| token | a side needs | policy | interactive | verdict |
-|---|---|---|---|---|
-| tkElevated | any | any | any | evProceed |
-| tkUnknown | any | any | any | evProceed |
-| tkLimited | no | any | any | evProceed |
-| tkLimited | yes | epRefuse | any | evRefuse(about) |
-| tkLimited | yes | epNever | any | evRefuse(about) |
-| tkLimited | yes | epAsk | no | evRefuse(about) |
-| tkLimited | yes | epAsk | yes | evRelaunch (s3b; evRefuse before) |
+| # | at.token | a side needs | origin | policy | at.session | dst needs and not canAnswer | verdict |
+|---|---|---|---|---|---|---|---|
+| 1 | tkElevated or tkUnknown | any | any | any | any | any | evProceed |
+| 2 | tkLimited | no | any | any | any | any | evProceed |
+| 3 | tkLimited | yes | orRelaunched | any | any | any | evDenied(about, dnyRelaunched) |
+| 4 | tkLimited | yes | orUser | epRefuse | any | any | evDenied(about, dnySwitch) |
+| 5 | tkLimited | yes | orUser | epAsk | seNoConsole | any | evDenied(about, dnyNoConsole) |
+| 6 | tkLimited | yes | orUser | epAsk | seNoDesktop | any | evDenied(about, dnyNoDesktop) |
+| 7 | tkLimited | yes | orUser | epAsk | seInteractive | yes | evDenied(rDst, dnyNoAnswer) |
+| 8 | tkLimited | yes | orUser | epAsk | seInteractive | no | evRelaunch |
 
-The check runs after both admits succeed, so a refusal the parent can know
-(conv=excl on a device, an absent source, a nul source) never spends a UAC
-click. The child re-probes and decides again; it is authoritative, and the
-parent's `Probed` never crosses.
+Until s3b-ii there is no launcher: a nil `launch` port makes cli pass
+`epRefuse`, so row 8 cannot arise and the denial says `elevation is turned
+off for this run`, which is true of the switch and of a build with no
+relaunch yet. The check runs after both admits, so a denial the parent can
+know (conv=excl on a device, an absent source, a nul source, a line over the
+limit, a path the child could not resolve) never spends a UAC click. The
+child re-probes and decides again; it is authoritative, and the parent's
+`Probed` never crosses.
 
-**B2 — When a relaunch is allowed.** Only when `interactive`: the parent has
-a console, **and** stdin or stderr is a console handle, **and** the process
-sits in a visible window station in a non-zero session (ProcessIdToSessionId
-is not 0; GetUserObjectInformationW on GetProcessWindowStation() with
-UOI_FLAGS has WSF_VISIBLE). Otherwise the refusal of section B6: no dialog
-nobody sees, and scripts, ssh, services and scheduled tasks keep failing fast
-(fact i records what `runas` does in an OpenSSH session and a non-interactive
-task; the pre-check makes the product independent of it).
-ConsentPromptBehaviorUser=0 (auto-deny) is a named failure: ShellExecuteExW
-fails and the parent takes the declined words of section B6. Before the
-launch the parent prints one line to stderr when stderr is a console:
-`windd: needs an administrator token; approve the UAC prompt (it may be a
-flashing taskbar button)`; s2 saw two prompts wait unanswered as a flashing
-button. SHELLEXECUTEINFOW.hwnd is GetConsoleWindow() so that the consent can
-come to the foreground (fact n probes it under Windows Terminal).
+**B2 — When a relaunch is allowed.** Only when `at.session` is
+`seInteractive`: the process has a console, **and** stdin or stderr is a
+console, **and** it sits in a visible window station in a non-zero session
+(ProcessIdToSessionId is not 0; GetUserObjectInformationW on
+GetProcessWindowStation() with UOI_FLAGS has WSF_VISIBLE). A stream is a
+console when GetConsoleMode succeeds on it, as output.nim does
+(output.nim:56, :69, :106); never GetFileType == FILE_TYPE_CHAR, because
+`NUL` is a character device (a `2>NUL` or `<NUL` vector holds this).
+Otherwise the denial of section B6: no dialog nobody sees, and scripts, ssh,
+services and scheduled tasks keep failing fast (fact i records what `runas`
+does in an OpenSSH session and a non-interactive task; the pre-check makes the
+product independent of it). ConsentPromptBehaviorUser=0 (auto-deny) is a named
+failure: ShellExecuteExW fails and the parent takes the launch-failure words
+of B6. A disconnected or locked session passes the predicate (it has a
+console and a window station), and the consent dialog then waits unanswered
+until the session returns; the parent waits with it, and a Ctrl+C on the
+parent's console is honoured by the stop channel of B4. This is documented,
+not a leg of the predicate. Before the launch the parent prints one neutral
+line, `windd: needs administrator rights; approve the elevation prompt (it may
+be a flashing taskbar button)`, to stderr when stderr is a console, else to
+CONOUT$ when stdin is a console, else not at all; s2 saw two prompts wait
+unanswered as a flashing button. SHELLEXECUTEINFOW.hwnd is GetConsoleWindow()
+so that the consent can come to the foreground (fact n probes it under
+Windows Terminal). The priority class does not cross `runas` and is not
+carried. Every operator table records EnableLUA, ConsentPromptBehaviorAdmin,
+ConsentPromptBehaviorUser and PromptOnSecureDesktop, because the dialog the
+user sees is a function of them. The claim is the hosts measured (Windows 11
+build 26200, client).
 
-**B3 — Recursion is unrepresentable.** The hidden entry runs runCli with
-`epNever`, so `elevation()` can never return evRelaunch there. A hidden-mode
-child that is not elevated (the dialog was answered by a token that is not
-an administrator's, or the exe was started by hand) takes the refusal of
-section B6 with its own words: `the elevated relaunch did not receive an
-administrator token`. The rule is: at most one relaunch per run.
+**B3 — Recursion is unrepresentable.** The child's `Origin` is orRelaunched,
+because it is derived from the presence of an `Attached` that only
+`attachToParent` can mint (`Attached {.requiresInit.}`; rules.list holds the
+init row as for Clearance), so `elevation()` can never return evRelaunch
+there: row 3 gives `dnyRelaunched`. A hidden-mode child that is not elevated
+(the dialog was answered by an account that is not an administrator, or the
+exe was started by hand) is denied with its own words: `the elevated run did
+not receive administrator rights`. The rule is: at most one relaunch per run.
 
-**B4 — The stop channel and parent death.** One handler, one mode.
-interrupt.nim gets a waiter mode: an atomic set before ShellExecuteExW,
-minted as a `Yielded {.requiresInit.}` token by `yieldStop()` (rules.list
-holds the requiresInit mutation as for Clearance). In that mode CTRL_C and
-CTRL_BREAK set a manual-reset stop event the parent created, and the handler
-returns TRUE; CTRL_CLOSE returns FALSE, so the default ends the parent while
-the child's own 4.5 s close-hold (interrupt.nim), which RFC-0003 certified,
-is what protects the device. The event's handle value is in `Relaunch`; the
-child duplicates it and treats it as a stop source that **sets the flag
-only**: it is never counted as a second press, so a native press plus the
-event cannot trip the hard-kill override (interrupt.nim:116-117). A press
-latched during the consent wait is honoured: if the stop was set before the
-launch returns, the event is set before the child adopts, so the child stops
-at once. Parent death: adoptParent opens the parent with SYNCHRONIZE as well,
-and the parent handle signalling raises the ordinary stop, an orderly flush
-and unlock and exit 4; this needs a non-console stop entry in interrupt.nim.
-A parent already dead at adoption ends the child before it touches anything.
-Fact l probes whether the `runas` child is in the parent's process group or
-job (which would change what a console event reaches).
+**B4 — The stop channel and parent death.** Today a stop is a flag, a
+stop event, a waker post and repeated CancelSynchronousIo until `finished`
+(interrupt.nim:102-153: `handleCtrl` sets the flag :120, the event :121, and
+loops the cancel and wake rounds). The relaunch factors that, and adds one
+source:
+
+- `raiseStop(kind)` is idempotent: the kind, the flag, the event. `driveStop(
+  bound)` is the cancel and wake rounds until `finished`. `handleCtrl` keeps
+  the `handling` second-press override (interrupt.nim:116, which is the
+  operator insisting) and calls both.
+- A child-only `watchStops(sources)` runs **one dedicated watcher thread**
+  (chosen over RegisterWaitForSingleObject: it is created with the stop
+  sources, joined by interruptDone, and is a handler thread under the 0007
+  rule, so it has a rules.list row) that on any signal calls
+  `raiseStop(skInterrupt)` and `driveStop(none)` without touching `handling`.
+  That is what makes `never a second press` structural, not a convention.
+- The sources are the duplicated parent stop event and the parent process
+  handle (SYNCHRONIZE). The parent's stop event is interrupt.nim's existing
+  manual-reset `stopEvent` (interrupt.nim:48), which is private and gets an
+  accessor, so a press before the yield already sets it.
+- Registration happens after installStop and initInterrupt (cli.nim:458;
+  initInterrupt resets the state, interrupt.nim:184-193), with a synchronous
+  zero-timeout check of the sources first, so a press latched before the
+  child registered is honoured.
+- The parent: `yieldStop(): Result[Yielded, Stopped]` flips an atomic into
+  waiter mode and re-checks the flag after the flip; a stop means no launch
+  and exit 4. In waiter mode the handler tests the waiter branch **before**
+  `handling`: CTRL_C and CTRL_BREAK call `raiseStop` only (no `driveStop`: the
+  parent has nothing to cancel) and return TRUE; CTRL_CLOSE returns FALSE, so
+  the default ends the parent while the child's own close-hold
+  (interrupt.nim, RFC-0003) protects the device. A stop beats a decline or a
+  failed launch: exit 4.
+- The child ignores Ctrl+C (SetConsoleCtrlHandler(nil, TRUE)) before
+  AttachConsole and registers its handler before clearing the ignore.
+  installInterruptFor today clears the ignore, then registers
+  (interrupt.nim:207-208), which leaves a window in which a press takes the
+  default; the order becomes register, then clear, for both entries.
+- Parent death: the parent handle signalling is the watcher's second source.
+  A parent that dies racing the child's own console close is safe, because the
+  watcher leaves `handling` alone: the close handler and the watcher both
+  reach `raiseStop`, which is idempotent, and `driveStop` is the same loop.
+  The tests add a relaunch vector to tests/e2e/t_console_close.nim and fact r
+  records the close delivery order across the two processes under conhost, a
+  Windows Terminal tab close and ClosePseudoConsole (whether the attached
+  child gets CTRL_CLOSE, whether the unlock lands, whether any process
+  survives).
+- A second Ctrl+C through the relaunch: both processes see the native press;
+  the child's `handling` override fires and the default handler ends it with
+  0xC000013A. `childEnd` has a `ceKilled` arm: when the parent's stop is set
+  and the code is 0xC000013A, the parent exits with the same status, as a
+  direct run does, with no `without a result` words. s6's help Notes say so.
+- Fact l probes whether the `runas` child is in the parent's process group or
+  job (which would change what a console event reaches).
 
 **B5 — The wire and the child's result.**
 
 - **The `Relaunch` object** replaces five loose parameters and a `k=v`
-  environment run: the parent pid; the parent's creation time
-  (GetProcessTimes, checked in the child against pid reuse); per stream a
-  `StdSource` variant `sdConsole | sdAbsent | sdParent(value: ParentHandle)`
-  with `ParentHandle` a distinct uint; the stop-event handle value; the cwd;
-  the trace path; the progress interval as an Option. `func header(r):
-  string` gives one `--elevated=<fields>` argument and the two path
-  arguments. lpParameters is `header & " " & tailAfterProgram(
-  GetCommandLineW())`, so the user's arguments are the exact bytes the
-  parent received, parsed by the same CommandLineToArgvW in the child.
-  `func decode(args): Result[(Relaunch, seq[string]), UsageError]` reads it
-  back; the user's arguments are positional after the header, so `--` or
-  `--elevated` as a user argument is no special case. The only quoting left
-  is the two paths (the trailing-backslash hazard; vectors in s3a). The parent
-  refuses with words when the joined line exceeds 32767 UTF-16 units,
-  ShellExecuteEx's lpParameters limit (fact m measures it).
-- **No environment write in the child.** The trace path and the progress
-  interval travel by value as an `Ambient`, read once at entry (in the
-  parent from the environment, in the child from `Relaunch`) and passed into
-  runCli/runCopy, newTracer (tracewriter.nim:83-87), initProgress and the
-  seam build (cli.nim:173, faults.nim:67). Nim's getEnv may not observe
-  SetEnvironmentVariableW; by-value makes the question moot.
-- **Paths.** The parent absolutises file operands, the cwd and the trace
-  path. A path on a mapped network or subst drive (per logon session, so
-  invisible to the elevated token without EnableLinkedConnections) is passed
-  as its UNC or final path, or refused up front with words naming that
-  (fact k is the operator vector).
-- **The hidden entry** is dispatched in windd.nim before operands.parse, not
-  a Switch and never in help or the synopsis: `case entryOf(args)` (pure) of
-  `enUser` runs `runCli(args, ambientFromEnv)`, of `enElevated` runs
-  `adoptParent`, then `runCli(userArgs, ambient, policy = epNever)`. The
-  dispatch moves out of isMainModule into `cli.runMain(args, adopt:
-  Adopter)` so the container drives it with a fake adopter.
-- **`adoptParent(r): Result[Adopted, AdoptFailure]`**, with `Adopted
-  {.requiresInit.}` the evidence runCli needs and `AdoptFailure` naming the
-  step and the Win32 error. A redirected stderr is pulled before FreeConsole,
-  so a failure can still be written. Before opening the parent the child
-  enables SeDebugPrivilege on its own token (best effort; the holder walk
-  enables it in the same process anyway), because over the shoulder the
-  parent belongs to another user and PROCESS_DUP_HANDLE needs it
-  (D-over-the-shoulder). The parent check: the parent pid is the
-  child's own parent pid (ProcessBasicInformation; fact l probes that appinfo
-  parents the `runas` child to the caller) and the creation time matches
-  `Relaunch`'s; images are compared by file identity (identity.nim), not path
-  strings. The parent handle is held in an Owned (win32own.nim). The std
-  handles are stale after AttachConsole (s2 outcome), so each sdConsole
-  stream is reopened as CONIN$ or CONOUT$ and SetStdHandle'd.
-- **Over the shoulder** (D-over-the-shoulder). `Adopted` carries whether the
-  child's TokenUser SID equals the parent's (OpenProcessToken on the parent
-  handle). When it differs, the child writes one stderr line before anything
-  else, `windd: running as <DOMAIN\user> (approved over the shoulder); files
-  it creates belong to that user`, and its first trace line carries
-  `user=other`. Nothing else changes: every path already crossed by value and
-  absolutised, mapped and subst drives as UNC, and Ambient carries the trace
-  path and interval, so the administrator's profile, environment and drive
-  map are never consulted. A same-user relaunch prints no note and its trace
-  line carries `user=same`.
-- **The child's result.** The child reports an adoption failure by a reserved
-  exit code encoding the step. The parent, the only process with a console at
-  that point, translates it with `func childEnd(raw: uint32): ChildEnd`
-  (pure): `ceExited(class: ExitClass)` derived from the enum so later exit
-  codes pass; `ceNotAdopted(step)`; `ceNoResult` for any code outside the
-  table, including a crash status and 0xC000013A. The last two are exit 2
-  with `the elevated run ended without a result (code N)` or `the elevated
-  run could not attach (step, error N)`. This is the stated exception to
-  "the parent prints nothing after the launch". A NULL hProcess on TRUE is a
-  setup failure. The old 259 (STILL_ACTIVE) arm is dead after an unbounded
-  wait and is dropped.
+  environment run: the parent (pid and creation time, GetProcessTimes, checked
+  in the child against pid reuse); per stream a `StdSource` variant
+  `sdConsole | sdAbsent | sdParent(value: ParentHandle)` with `ParentHandle` a
+  distinct uint; the stop handle value; and the `Ambient`. `func header(r)`
+  gives one `--elevated=<fields>` argument and the two path arguments
+  (relaunchwire.nim, renamed from relaunchwire.nim). lpParameters is `header
+  & " " & tailAfterProgram(GetCommandLineW())`, so the user's arguments are
+  the exact bytes the parent received, parsed by the same CommandLineToArgvW
+  in the child. `func entry(args): Result[Entry, UsageError]` is the one parse
+  (`enUser(args) | enElevated(relaunch, userArgs)`); the user's arguments are
+  positional after the header, so `--` or `--elevated` as a user argument is
+  no special case, and a malformed hidden line is a usage error, never a
+  Defect. The only quoting left is the two paths (the trailing-backslash
+  hazard; vectors in s3a). The line budget covers the whole line: the quoted
+  exe path, a space, the header and the tail must fit 32767 UTF-16 units (fact
+  m); over it the parent denies with words (a WinddError, exit 2).
+  tailAfterProgram has vectors for a plain line, a quoted program with
+  trailing text (`"a b"c`), an unterminated quote, leading whitespace, tabs
+  and an empty line.
+- **Ambient** is a pure leaf, ambient.nim: `Ambient = object cwd, tracePath,
+  invocation: string; progressInterval: Option[uint32]`. In the parent it is
+  read once from the environment, the cwd and GetCommandLineW (the raw line);
+  in the child it comes from `Relaunch`, and `invocation` is the image name
+  and the user's tail, never the hidden header. A poison row (getenv) holds
+  every src module but ambient.nim off getEnv, so the three reads that exist
+  today (tracewriter.nim:87, cli.nim:173, faults.nim:67) are one. The trace
+  sink faults.nim writes through is a `TraceSink` that cli builds from the
+  Ambient and passes through seam.nim to the fault hooks (s3b-i).
+- **Paths.** The user's operands are never rewritten: the tail stays
+  byte-exact. Only the cwd and the trace path are absolutised: a UNC cwd
+  carries the relative operands through unchanged; a cwd on a mapped or subst
+  drive (per logon session, so invisible to the elevated token without
+  EnableLinkedConnections) crosses as its UNC or final path. An operand that
+  is drive-relative (`D:img`) or absolute on a per-logon-session drive
+  (mapped network, subst) cannot be resolved the same way by the child, so
+  it is denied in the parent with words naming the UNC spelling, before the
+  launch (it is in the set the launcher must not be called for). The
+  path-bearing operands (`if=` and `of=` today; RFC-0005 and RFC-0006 will add
+  more) are held in one table in operands.nim. A UNC operand authenticates as
+  the elevated user, so the credentials of an explicit `net use /user:` do
+  not cross (fact k includes an explicit-credential share).
+- **The hidden entry** is dispatched in `cli.runMain`, the only place the
+  `case entry(args)` lives: `enUser` runs the run with `ambientFromEnv`,
+  `enElevated` runs `attachToParent` through an `Attacher` seam, then the
+  user's arguments with the child's Ambient. windd.nim keeps its try/except
+  shell and calls runMain, so the container drives it with a fake attacher.
+  The hidden entry is not a Switch, and is in neither help, the synopsis, the
+  completions nor any did-you-mean.
+- **`attachToParent(r): Result[Attached, AttachFailure]`** (attach.nim, the
+  child half; the parent half is relaunch.nim; the names say `attach`
+  because `adopt` already means owning a raw handle in win32own and
+  interrupt), with `Attached {.requiresInit.}` the evidence runCli needs and
+  `AttachFailure` naming the step and the Win32 error. The child ignores
+  Ctrl+C before AttachConsole (B4). A redirected stderr is pulled before
+  FreeConsole, so a failure can still be written. The parent check: the
+  parent pid is the child's own parent pid (ProcessBasicInformation; fact l)
+  and the creation time matches; images are compared by file identity: the
+  parent's image path from QueryFullProcessImageNameW (win32.nim:209), opened
+  and read by win32handle.queryIdentity (win32handle.nim:160), against the
+  child's own. The parent handle is held in an Owned. The std handles are
+  stale after AttachConsole (s2 outcome), so each sdConsole stream is
+  reopened as CONIN$ or CONOUT$ and SetStdHandle'd, and each sdParent value
+  is duplicated.
+- **Over the shoulder** (D-over-the-shoulder). Before the parent open the
+  child enables SeDebugPrivilege (holders.enableDebugPrivilege, made
+  exported). `Attached` carries a three-state compare of the child's
+  TokenUser SID with the parent's: `same`, `other`, `unknown`.
+  OpenProcessToken on another user's process may be denied even with
+  SeDebug (fact o), and that is `unknown`: the compare never fails an attach.
+  When it says `other` the child writes one neutral stderr line before
+  anything else, `windd: running as <name>; files it creates belong to that
+  account`, and its first trace line carries `user=other`. The note does not
+  say `approved over the shoulder`, because Administrator protection runs
+  every elevation as a system-managed shadow administrator with a different
+  SID (fact p), so a user approving their own prompt also sees it. The name
+  comes from LookupAccountSidW, which can block on a domain controller: it
+  runs in a region with a bounded wait and falls back to the SID string. A
+  same-user relaunch prints no note and its trace line carries `user=same`;
+  `unknown` prints no note and says `user=unknown`. The AttachFailure words
+  name the SeDebug step when it is the failing one.
+- **The child's result.** The child reports an attach failure by a reserved
+  exit code in the customer-bit range: `0xE000_0000 or (step shl 16) or
+  (err and 0xFFFF)`, avoiding 0xE06D7363 and 0xE0434352; `func attachExit(f):
+  uint32` is the inverse of `childEnd`, round-tripped in t_relaunch_wire, and
+  a compile-time assert holds that no ExitClass code (RFC-0004's 5 included)
+  and no 0xC000013A falls in the range. The parent, the only process with a
+  console at that point, translates with `func childEnd(raw: uint32):
+  ChildEnd` (pure): `ceExited(class: ExitClass)` derived from the enum so
+  later exit codes pass; `ceKilled` for 0xC000013A (B4); `ceNotAttached(step)`;
+  `ceNoResult` for any other code, including a crash status. The last two are
+  exit 2 with `the elevated run ended without a result (code N)` or `the
+  elevated run could not attach (step, error N)`. This is the stated
+  exception to "the parent prints nothing after the launch". A NULL hProcess
+  on TRUE is a setup failure. The old 259 (STILL_ACTIVE) arm is dead after an
+  unbounded wait and is dropped.
 
 **B6 — The failures are exit 2, not new arms.** A Refusal is `sbRefused`,
-which is exit 1 (setback.nim:36-42). The early refusal and the declined
-dialog are failures: `sbFailed` with op opOpen, the role from the verdict,
-an oOwn cause (`needs an administrator token`) or Win32 1223 for a decline,
-and the sudo remedy as the hint, so errors.exitCode gives 2 with no new arm.
-`wElevationDeclined` is not a Why arm.
+which is exit 1 (setback.nim:36-42). The denial and the declined dialog are
+failures: a `WinddError` with op opOpen, the role from the verdict, an oOwn
+cause (`needs administrator rights`) or Win32 1223 for a decline, and the
+sudo advice as the hint, so errors.exitCode gives 2 with no new arm.
+elevate.nim stays pure: its carriers return the `WinddError`, and cli wraps it
+into a `Setback` (setback.nim imports stop, which imports win32, a poison
+carrier for a pure module). `wElevationDeclined` is not a Why arm.
 
-**B7 — The remedy text.** `SudoState = enum ssAbsent, ssDisabled,
-ssNewWindow, ssInputClosed, ssInline`; the pure `sudoStateOf(exePresent:
-bool; policy, setting: Option[uint32]): SudoState` has unit vectors,
-including the Policies key (fact g: whether it overrides or caps the
-setting). `remedy(s, commandLine): string` in errors.nim is the single text
-for the early refusal, the decline, the no-desktop refusal and the late open
-backstop (errors.nim:202's bare hint becomes remedy's). `commandLine` is the
-raw GetCommandLineW text, which keeps `.\windd.exe` as invoked, so no shell
-quoting function is needed and sudoCommand is dropped; the hint promises a
-shell-pasteable line only when the line has no cmd or PowerShell
-metacharacters, otherwise it prints the plain words. The Settings remedy is
-`sudo config --enable normal` (no English UI path). `WinddError.hint`'s
-rendering rule: the first line follows `; ` on the message line; each further
-line is its own stderr line, indented two spaces, with no trailing newline.
+The hint's first line is the reason, from `denialWords(why)`:
 
-**B8 — The trace.** admitOperands returns the two probe events as values and
-emits nothing. runCopy computes the verdict, then opens the tracer and emits
-them (evProceed, evRefuse), or opens nothing (evRelaunch); newQueue and the
-waker move below the verdict, so the waiting parent holds no port. The
-child's first trace line is `elevate via=relaunch parent=<pid>`. A declined
-or failed launch appends `elevate outcome=declined|failed code=N` from the
-parent (the child never ran, so the file still has one writer). An
-elevated-prompt run's trace is unchanged.
+| Denied | reason (first hint line) |
+|---|---|
+| dnySwitch | `elevation is turned off for this run` (`--no-elevate`, from s1c; until then also the build with no relaunch) |
+| dnyNoConsole | `this session has no console to approve the prompt at` |
+| dnyNoDesktop | `this session has no visible desktop to show the approval prompt on` |
+| dnyNoAnswer | `the confirmation needs --yes or a console on stdin` |
+| dnyRelaunched | `the elevated run did not receive administrator rights` |
+
+`launchFailureWords(code)` is a pure function with a vector per code: 1223
+(the prompt was declined), 1260 (a software restriction or AppLocker policy
+blocked the elevation), 225 (an antivirus program blocked the file), 8235
+(the policy that elevates only signed and validated executables blocked it;
+windd.exe is unsigned), and other (`the elevation could not start (error N)`).
+The causes of 225 and 8235 are the brief's attributions, told and not
+measured; s1a's vectors pin the numbers and the slice's operator table
+records which the dev host can reproduce.
+
+**B7 — The advice text.** `SudoState = enum ssAbsent, ssDisabled,
+ssPolicyOff, ssNewWindow, ssInputClosed, ssInline`; the pure
+`sudoStateOf(exePresent: bool; policy, setting: RegRead): SudoState` has unit
+vectors from sudo's own source (c8; fact g is settled there: the Policies
+value is a cap, the mode is the minimum of the setting and the policy, a
+policy of 0 is disabled by policy). SudoState, sudoStateOf, the advice and
+the words live in elevate.nim, not errors.nim; errors.nim gains only the
+rendering rule for a multi-line `WinddError.hint`: the first line follows `;
+` on the message line; each further line is its own stderr line, indented two
+spaces, with no trailing newline; a one-line hint renders as today.
+`sudoAdvice(s, invocation): seq[string]` is named so because errors.nim's
+allocFailure has a parameter called `remedy`. The lines, by state:
+
+- inline: `run: sudo <invocation>`.
+- new window or input closed: `sudo for Windows is on, but its mode cannot
+  take the confirmation`, then `from an elevated prompt run "sudo config
+  --enable normal" once, then "sudo <invocation>", or pass --yes`.
+- disabled: `sudo for Windows is installed but off`, then `from an elevated
+  prompt run "sudo config --enable normal" once`.
+- policy off: `sudo for Windows is disabled by policy; run windd from an
+  elevated prompt`.
+- absent: `run windd from an elevated prompt`.
+
+The settings remedy is the `sudo config` command, not a UI path, which would
+be English-only.
+
+`invocation` is `Ambient.invocation`: in the parent the raw GetCommandLineW
+text, which keeps `.\windd.exe` as invoked; in the child the image name and
+the user's tail, never the hidden header. The command is printed as a
+pasteable line only when the invocation passes an **allowlist** of
+characters: letters, digits, `- _ . : \ / = +` and space; the double quote
+is not on it, so a quoted argument (a path with spaces, or a quoted program
+token) makes the advice the plain-words branch (`run the same command with
+`sudo` in front`). Any other character, `&`, `|`, `^`, `%`, `<`, `>`, `(`,
+`;`, `'` or `$`, does the same. No quoting function is needed and `sudoCommand`
+is dropped.
+
+The late backstop: errors.nim keeps `elevationHint` (`run from an elevated
+prompt`) for `list`'s unread rows and the goldens that hold it
+(list-unclipped.txt:10, list-wide.txt:10, error-nt-access-denied-device.txt;
+tests t_inventory_fallback, t_inventory_render, t_low2_win32, t_errors). At
+the cli report layer `withAdvice(e, at, sudo, invocation)` substitutes
+`sudoAdvice` for that constant in a failed open's hint, asking the sudo port
+only on that path. No existing error golden moves: they render values built
+with the constant (golden_vectors.nim:193 and :331), not through cli; one new
+golden is added per Denied, and t_errors_render gains a vector so the opOpen
+rendering (`opening target disk:2: needs administrator rights; ...`) is
+deliberate.
+
+**B8 — Admission and the trace.** admitOperands returns a per-side admit
+result: admitted(probed), or denied-on-a-device-spelling. Today a denied
+probe is an admit failure: admitOperands returns at cli.nim:132 and :136, and
+tracedProbe (cli.nim:72) emits only on success. After a denied source the
+target is still probed and admitted, and conv=excl on a device is decided from
+`isDeviceEndpoint` of the target's spelling when its probe was denied. A
+denied volume probe emits no `probe` line; the trace of a denial holds the
+lines of the sides that were admitted. The probe events are returned as
+values through a held tracer: `newTracer(path, held = true)` buffers and
+writes nothing (tracewriter is already lazy, tracewriter.nim:95-104),
+`release()` writes them on proceed and deny, and `drop()` discards them on a
+relaunch; newQueue and the waker move below the verdict, so the waiting
+parent holds no port. A new event kind, `teElevate` in trace.nim
+(TraceEventKind, trace.nim:38), renders the `elevate` lines (the key order is
+a stable contract, trace.nim:1; tests/support/trace_parse.nim and the trace
+vectors gain it): the child's first line is `elevate via=relaunch parent=<pid>
+user=same|other|unknown`; the parent appends `elevate outcome=declined|failed
+code=N` on a declined or failed launch (the child never ran, so the file still
+has one writer) and `elevate verdict=denied why=<Denied>` on a denial. An
+elevated run's trace is unchanged.
 
 **The phases, with the process that runs each step:**
 
 | Step | Parent (medium IL, the console's owner) | Child (high IL, attached to that console) |
 |---|---|---|
 | 1 resolve, 2 probe both operands, the source access check | yes (the verdict's inputs) | yes, again: the child is the same cli on the same arguments, and authoritative |
-| the verdict | evRelaunch: one stderr line, `runas`, then waits; evRefuse: the refusal | `epNever`: evProceed when elevated, else the refusal |
-| adoption | — | parent check; stderr pull; FreeConsole; AttachConsole; CONIN$/CONOUT$; DuplicateHandle; cwd; stop sources |
+| the verdict | evRelaunch: one stderr line, `runas`, then waits; evDenied: the denial | `orRelaunched`: evProceed when elevated, else the denial |
+| attach | — | stderr pull; ignore Ctrl+C; parent check; FreeConsole; AttachConsole; CONIN$/CONOUT$; DuplicateHandle; cwd; the stop sources and watcher |
 | 3 open the source, places; 4 inventory and facts; 5 guard | — | yes |
 | 6 confirmation | — (the console is shared; the parent reads nothing) | promptText, ReadConsoleW: the same blocking call and region as today |
 | 7 to 16 the session: open, pin, plan, lock and dismount (holder walk on busy), re-check, copy, flush, update, unlock, close | — | writeSession, unchanged |
@@ -786,7 +1043,7 @@ the pipe). Nothing in the table gets simpler.
 - **Who confirms.** The child: the prompt is printed to the attached
   console, the answer is read by the child's ReadConsoleW, and `answer` runs
   where `Clearance` is. The parent reads nothing. RFC-0002's `requiresInit`
-  chain (c2) is unbroken and gains no constructor; `Adopted` and `Yielded`
+  chain (c2) is unbroken and gains no constructor; `Attached` and `Yielded`
   are new evidence types beside it.
 - **The guard runs where the facts are readable.** Unelevated, the
   inventory reads `unread` for most disks, which the guard refuses; so the
@@ -804,13 +1061,13 @@ the pipe). Nothing in the table gets simpler.
   s11 order check runs on the child's file and the `probe` lines in it are
   the child's; the parent's only addition is the outcome line on a declined
   or failed launch (B8).
-- **stdio and RFC-0006.** The contract: redirected stdio crosses by value
-  (`sdParent`), so `-` endpoints work through the relaunch (a `-` source
-  reads the parent's stdin handle, a `-` target writes the parent's stdout).
-  A console handle crosses as `sdConsole`: the child reopens CONIN$ and
-  CONOUT$. The confirmation source for a piped stdin is RFC-0006's decision,
-  not this RFC's; RFC-0006 s1 gains a through-the-relaunch pipe vector (a
-  note to carry into 0006, not an edit made here).
+- **stdio and RFC-0006.** Redirected stdio crosses by value (`sdParent`); a
+  console handle crosses as `sdConsole`: the child reopens CONIN$ and CONOUT$.
+  A `-` endpoint, and the confirmation source for a piped stdin, are
+  RFC-0006's decisions, not this RFC's. s3b-ii carries one t_relaunch_self row
+  with stdin from a file, and this RFC claims nothing more (a note to carry
+  into 0006, not an edit made here); `canAnswer` (B1) denies a device target
+  with neither `--yes` nor a console stdin until 0006 decides.
 - **The holder walk** runs in the child with SeDebugPrivilege enabled there
   (c3), as it does from an elevated prompt.
 - **0002's properties that hold unchanged:** property 1 (lock and dismount
@@ -819,18 +1076,22 @@ the pipe). Nothing in the table gets simpler.
   child as the same code; the phase order's four points; the exit table,
   mirrored by the parent; `interrupted before the copy started` for a stop
   before the copy, printed by the child in the shared console.
-- **0007's rules.** elevate.nim and relaunchargs.nim are pure (poison, tags,
-  effect, strict rows); relaunch carries a raises row; the handler-thread
+- **0007's rules.** elevate.nim, relaunchwire.nim and ambient.nim are pure of
+  Win32 (poison, tags, effect, strict rows; ambient.nim alone may read the
+  environment, and a poison row holds every other module off getEnv);
+  relaunch.nim, attach.nim and ports.nim carry raises rows; the handler-thread
   rule (0007 A) holds: the waiter handler touches nothing but an atomic, an
-  event handle and a return value.
-- **0008.** Order: 0009 s1 lands before 0008 s3 moves elevation.nim and
-  interrupt.nim. elevation.nim moves to `platform/windows` with
-  `isPrivileged()` as the contract; elevate.nim and relaunchargs.nim are pure
-  and stay core; relaunch.nim is a Windows module and moves with the
-  adapter; the sudo texts sit behind 0008's `words` capability; 0008's
-  process row gains `token`, `sudoState` and `launch` (the three ports of
-  `ElevationPorts`). A POSIX arm of the relaunch would be `sudo` or `doas` of
-  the same arguments, which is why the wire module is core.
+  event handle and a return value, and the watcher thread has its own row.
+- **0008.** Order: 0009 s1a and s1b land before 0008 s3 moves elevation.nim
+  and interrupt.nim, and 0008 s3 splits `elevationHintFor`, which s1b-i
+  rewrites. `isPrivileged()` is not the contract after this RFC; the contract
+  delta is `standing` (token and session), `sudoState`, `need` (a device
+  open, under files/device), `launch`, and the attach half (attach.nim).
+  elevate.nim, relaunchwire.nim and ambient.nim are pure and stay core;
+  relaunch.nim, attach.nim and ports.nim are Windows modules and move with the
+  adapter; the sudo texts sit behind 0008's `words` capability. A POSIX arm of
+  the relaunch would be `sudo` or `doas` of the same arguments, which is why
+  the wire module is core.
 
 ## D. Security
 
@@ -849,10 +1110,10 @@ if=evil.img of=disk:2 --yes` and show the user a UAC dialog; C adds no
 capability to it. What C adds is a hidden mode whose header is a pid and a
 creation time to attach to, three std sources whose handle values to
 duplicate from that pid, a stop-event value, a cwd, a trace path and a
-progress interval, and then the user's arguments. `adoptParent` attaches only
-to its own parent: the parent pid is the child's own parent pid, the
+progress interval, and then the user's arguments. `attachToParent` attaches
+only to its own parent: the parent pid is the child's own parent pid, the
 creation time matches, the image is the same file by identity, and a hidden
-line with any other shape is a usage refusal. The dialog's details show the
+line with any other shape is a usage error. The dialog's details show the
 exe path and the full command line, operands included, which neither A nor
 sudo's own dialog shows. The exposure every inline design shares (c15): while
 the elevated child reads the confirmation token from the shared console,
@@ -860,13 +1121,30 @@ another medium-IL process in the session could type into it or read it;
 windd reads one line there, and none under `--yes`. The elevated prompt the
 user would otherwise have opened is a high-IL console that medium processes
 cannot drive, so a user who cares more about that than about one dialog has
-`--no-elevate` and the words. A standard user typing an administrator's
-credentials makes the child run as another user; that is supported
-(D-over-the-shoulder): SeDebugPrivilege is enabled in the child before the
-parent open, the child names the user it runs as, and no path depends on the
-administrator's logon session. sudo for Windows refuses this case by SID;
-windd accepts the extra surface so the managed-machine standard user is not
-left on the old path.
+`--no-elevate` and the words.
+
+**What the approver vouches for.** Over the shoulder is not the same
+boundary as a same-user relaunch: it crosses a real one, a standard user to an
+administrator, and a standard user typing an administrator's credentials
+(D-over-the-shoulder) makes the child run as another user. The
+administrator who approves vouches for the exe and for the whole line, the
+cwd and the trace path included: the trace path is created and appended in
+the approver's context, at a path the requester chose (the open is
+classified first, as WINDD_TRACE's always was, tracewriter.openTrace, but it
+is still the approver's write). When the compare says `other` the trace path
+must be absolute (it always is) and is shown in the dialog's details; DoD 4
+records whether the details still show the operands after the header, since
+the approver cannot vouch for what the dialog hides. SeDebugPrivilege is
+enabled in the child before the parent open, the child names the account it
+runs as, and no path depends on the administrator's logon session: the cwd
+and the trace path cross by value, and an operand on a per-session drive is
+denied in the parent. A UNC operand authenticates as the elevated account, so
+explicit `net use /user:` credentials do not cross (fact k). sudo for Windows
+refuses this case by SID; windd accepts the extra surface so the
+managed-machine standard user is not left on the old path. The compare is
+three-state (`same`, `other`, `unknown`) and never fails the attach; under
+Administrator protection every elevation is a system-managed shadow
+administrator with a different SID, so the note is neutral (fact p).
 
 **Mark of the web.** A downloaded windd.exe carries a Zone.Identifier
 stream. Whether `runas` of such an unsigned exe adds a security-warning or
@@ -878,7 +1156,8 @@ MOTW-tagged copy.
 **Antivirus.** A hidden self-`runas` followed by raw disk writes from an
 unsigned exe is an antivirus false-positive profile. It is a risk and a
 release checklist item (a scan of the release exe and a recorded verdict
-from the engines Windows ships with); signing is a later RFC.
+from the engines Windows ships with), in docs/release-checklist.md (created in
+s5c); signing is a later RFC.
 
 **B's surface, for the record.** The pipe and the broker's validation,
 specified in section B after sudo's (pid, image path, user SID, single use,
@@ -911,7 +1190,7 @@ runs only windd.
 | Second process visible | sudo.exe | windd.exe under DcomLaunch | windd.exe hidden | windd.exe hidden | windd.exe under DcomLaunch |
 | Dialog title | sudo's | LocalizedString, `Unknown publisher`, no operands | `windd.exe`, `Unknown publisher`, command line in details | same | LocalizedString |
 | No desktop (ssh, service) | the words | fails | fails to the words | fails to the words | fails |
-| New code | one predicate, one registry read, texts | COM server, registration, interface, lifetime, a console channel | wire, pipe, validation, lease split, adoptDevice, spike | args module, attach-and-adopt, a waiter, spike | A plus B or C |
+| New code | one predicate, one registry read, texts | COM server, registration, interface, lifetime, a console channel | wire, pipe, validation, lease split, adoptDevice, spike | wire module, attach half, a waiter, spike | A plus B or C |
 
 sudo for Windows's default mode opens a new window that closes with the
 command, taking the confirmation and the summary with it; input-closed mode
@@ -999,15 +1278,20 @@ ledger checks.
 | c | ShellExecuteExW `runas` with SW_HIDE and SEE_MASK_NOCLOSEPROCESS starts windd.exe hidden with a process handle the parent can wait on, and a declined dialog returns FALSE with GetLastError 1223 (c9) | documented; the spike confirms the hidden console does not flash | s2 (held) |
 | d | The child can OpenProcess(PROCESS_DUP_HANDLE) the medium-IL parent and DuplicateHandle a redirected std handle by value into itself (c11's direction) | the parent writes its redirected std handles' values and the child reopens the files by path from GetFinalPathNameByHandle, or stderr redirection is documented as unsupported through the relaunch | s2 (held) |
 | e | What the `runas` child inherits: whether WINDD_TRACE and the cwd come through; the child takes them by value regardless | none needed | s2 (held: WINDD_TRACE is not inherited) |
-| f | On the windows-2025 runner (elevated, UAC off), `runas` from an elevated process starts the child without a dialog and the child attaches, so the seam exe's relaunch runs in CI | the relaunch vectors are a local operator run only, recorded in the handoff | s1-probe (a host.yml dispatch), used by s5b |
-| g | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo\Enabled` holds 0 to 3 as c8 reads from sudo's source; whether the Policies key overrides it or caps it; the dev host and the runner report what Settings shows | the hint tests sudo.exe's presence only and names inline mode unconditionally | s1-probe |
-| i | `runas` from an OpenSSH session and from a non-interactive scheduled task: what ShellExecuteExW returns and whether any dialog or desktop exists | none needed: the interactive pre-check (B2) makes the product independent of it | s1-probe |
+| f | On the windows-2025 runner (elevated, UAC off), `runas` from an elevated process starts the child without a dialog and the child attaches, so the seam exe's relaunch, through the product ShellExecuteExW launcher, runs in CI | the relaunch vectors are a local operator run only, recorded in the handoff | s1-probe-ci (a host.yml dispatch), used by s5b |
+| g | The sudo state is the minimum of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo\Enabled` and `HKLM\SOFTWARE\Policies\Microsoft\Windows\Sudo\Enabled`, each clamped to 3; an absent setting is disabled, an absent policy is 3, a policy of 0 is disabled by policy, another read failure of the policy is disabled by policy | none needed | settled from sudo's source (helpers.rs `get_allowed_mode`, c8); the dev host holds both keys with no `Enabled` value; vectors in s1a |
+| i | `runas` from an OpenSSH session and from a non-interactive scheduled task: what ShellExecuteExW returns and whether any dialog or desktop exists | none needed: the interactive pre-check (B2) makes the product independent of it; s4b's no-desktop vector becomes an operator row | s1-probe |
 | j | `runas` of a Zone.Identifier-tagged unsigned exe adds a security-warning or SmartScreen dialog beyond the UAC consent | pass SEE_MASK_NOZONECHECKS | s1-probe; the operator run |
-| k | A path on a mapped network or subst drive is invisible to the elevated token (per logon session, no EnableLinkedConnections) | the parent passes the UNC or final path, or refuses up front with words | the operator run |
+| k | A path on a mapped network or subst drive is invisible to the elevated token (per logon session, no EnableLinkedConnections), and an explicit-credential share (`net use /user:`) does not cross as the elevated user: the UNC spelling authenticates as the elevated user | the parent denies such an operand with words naming the UNC spelling, before the launch | the operator run |
 | l | The `runas` child's parent pid (ProcessBasicInformation) is the caller's, and whether the child is in the caller's process group or job | the parent check compares the creation time and image only; the stop channel assumes nothing about the group | s1-probe |
-| m | ShellExecuteExW's lpParameters limit: the length at which it fails, and with which code | refuse at 32767 UTF-16 units with words | s1-probe |
+| m | ShellExecuteExW's lpParameters limit counted over the whole line with the quoted exe path: the length at which it fails, and with which code | deny at 32767 UTF-16 units with words | s1-probe |
 | n | With hwnd = GetConsoleWindow(), the consent prompt comes to the foreground under Windows Terminal and conhost | the one stderr line of B2 says it may be a flashing button | s1-probe (operator) |
-| o | Over the shoulder: the elevated child of a standard user, approved with an administrator's credentials, opens the parent for PROCESS_DUP_HANDLE and SYNCHRONIZE once SeDebugPrivilege is enabled, AttachConsole succeeds across the two users, and OpenProcessToken on the parent reads its SID | the over-the-shoulder case refuses with words naming the step (the AdoptFailure path), and D-over-the-shoulder is reopened | s1-probe (a local standard-user account) |
+| o | Over the shoulder: the elevated child of a standard user, approved with an administrator's credentials, opens the parent for PROCESS_DUP_HANDLE and SYNCHRONIZE once SeDebugPrivilege is enabled, AttachConsole succeeds across the two users, and OpenProcessToken on the parent reads its SID; OpenProcessToken on another user's process may be denied even with SeDebug | the compare is `unknown` and never fails the attach; if the attach itself fails, the case is denied with words naming the step (the AttachFailure path) and D-over-the-shoulder is reopened | s1-probe-o (a local standard-user account) |
+| p | Administrator protection (build 26200): availability, TokenUser and TokenElevationType of the elevated child against the parent's, attach, the std-handle DuplicateHandle, the SeDebug open, the sudo state and the note text | the note is neutral and the compare is `other` or `unknown`; if attach fails under it, that is recorded and the feature is named in the words | s1-probe-o; the operator run (not available on every host) |
+| q | lpParameters arrive byte-exact through ShellExecuteExW, including `%1`, `%*`, `%TEMP%`, trailing backslashes, quoted arguments and non-ASCII text | tailAfterProgram or the header escapes what the probe shows is altered | s1-probe |
+| r | Close delivery order across the two processes under conhost, a Windows Terminal tab close and ClosePseudoConsole: whether the attached child gets CTRL_CLOSE, whether the unlock lands, whether any process outlives the other | the watcher and the close handler are both idempotent (B4); the vector records what is observed | s1-probe; t_console_close's relaunch vector |
+| s | The inputs of `sessionOf` in the container and on the runner: console, GetConsoleMode on stdin and stderr, session id, WSF_VISIBLE, GetConsoleWindow | the seam's marker overrides the session (`.nodesk.`, `.nocons.`) so the container rows do not depend on it | s1-probe-ci |
+| t | The elevated child of a split-token administrator reads a TokenUser equal to its parent's | the compare says `unknown` and prints no note | s1-probe |
 
 Fact h (an unelevated GENERIC_READ open of a CD-ROM or DVD device succeeds)
 is removed. It existed to carve a CD-ROM exception out of a predicate over
@@ -1045,51 +1329,75 @@ line and fact n answer it.
 
 ## Testing
 
-- **Container.** t_elevation_hint (s1a: the truth table, the sudoStateOf
-  vectors, the remedy texts), t_errors_render (the hint rule),
-  t_relaunch_args (s3a, pure, in pureTests), t_relaunch_cmdline (s3a: the
-  header and path vectors through CommandLineToArgvW), t_cli_install (s1b:
-  fake ElevationPorts; s3b: the hidden entry through a fake adopter),
-  tests/e2e/t_relaunch_self (s3b: the seam exe relaunches itself under
-  conpty.nim), t_relaunch_wait (s4: the test launcher and the stop rows),
-  t_golden and t_golden_trace (elevated runs unchanged), t_golden (the help
-  golden: s1c and s6). rules.list rows for elevate and relaunchargs (pure
-  set) and relaunch (raises), and the requiresInit mutations for `Adopted`
-  and `Yielded`. The seam-build equivalence lint (0007 s2b) reads the seam
-  exe's test marker beside `cancelRounds`: both under -d:winddUnitHooks.
-- **Host, on the runner.** unelevated_errors.ps1 (s1b's demoted vectors;
-  from s4 every existing demoted vector passes `--no-elevate`, and the
-  script says which vectors expect a relaunch), device_write_e2e.ps1
-  `-ViaRelaunch` (s5b, with the seam exe: fact f), device_guard_e2e.ps1 (s5b:
-  the relaunched refusal), fixture_selftest.ps1 (s5a). bench/relaunch_spike.ps1
-  is under bench/, so it is not in host.yml's exact set; one dispatch step
-  runs its `-Runner` mode (fact f).
+- **Container.** t_elevation_hint (s1a: the truth table, sessionOf, the
+  sudoStateOf vectors, the advice, the denial and launch-failure words),
+  t_errors_render (the hint rule and the opOpen denial rendering),
+  t_relaunch_wire (s3a, pure, in pureTests: round trip, tailAfterProgram,
+  childEnd, attachExit, the range assert), t_relaunch_cmdline (s3a: the header
+  and path vectors through CommandLineToArgvW, over a new wide.nim line
+  splitter), t_cli_install (s1b-i: fake ElevationPorts through runCli;
+  s3b-ii: the hidden entry through a fake attacher), tests/e2e/t_relaunch_self
+  (s3b-ii and s3e: the seam exe relaunches itself under conpty.nim, with the
+  std-source, notice, adoption-failure, 32767 and `user=same` rows),
+  t_relaunch_wait (s4a: the test launcher and the pure stop rows), the stop
+  vectors and t_console_close's relaunch vector under conpty in tests/e2e
+  (s4a: an event-only stop, the parent killed mid-copy, a press latched
+  during a delayed launch), t_golden and t_golden_trace (elevated runs
+  unchanged; the help golden: s1c, s6), t_golden's new Denied goldens
+  (s1b-i), trace_parse vectors for `teElevate`. rules.list rows for
+  elevate, ambient and relaunchwire (pure set), ports, relaunch and attach
+  (raises), interrupt's watcher thread, the getenv poison row, and the init
+  mutations for `Attached` and `Yielded`. The seam marker lives in faults.nim
+  under -d:winddNobufSeam; `cancelRounds` is under -d:winddUnitHooks and is
+  a unit-only hook, so the seam-build equivalence lint (0007 s2b) reads the
+  seam marker and `cancelRounds` from two different defines.
+- **Host, on the runner.** unelevated_errors.ps1 (s1b-ii's rewritten
+  vectors; from s1c every demoted copy passes `--no-elevate`; s4b's
+  no-desktop vector), device_relaunch_e2e.ps1 (s5b, a new script registered
+  in host.yml, with the seam exe and the product launcher: fact f),
+  device_guard_e2e.ps1 (s5b: the relaunched denial), fixture_selftest.ps1
+  (s5a). bench/relaunch_spike.ps1 is under bench/, so it is not in host.yml's
+  exact set; one dispatch step runs its `-Runner` mode (fact f).
 - **Host, operator only.** The real UAC dialog from an unelevated shell
   (DoD 4) with the release exe, under conhost and Windows Terminal, with a
-  MOTW-tagged copy: no CI runner can click it; a bench script prints the
-  table and the handoff records the dialog and the run.
-- **Bench.** DoD 5, an operator run, once, at close-out.
+  MOTW-tagged copy: no CI runner can click it; bench/relaunch_operator.ps1
+  (s5c) prints the table and writes the record. The over-the-shoulder
+  `user=other` arm has only this proof.
+- **Bench.** None: DoD 5 is dropped (an attach costs nothing a copy of the
+  same code in the same kind of process could show).
 
 ## Order
 
 1. s2 (the spike; its outcome is above)
-2. s1-probe (the facts that fix the verdict's texts and the wire)
-3. s1a (pure), s1b (wired, the first property producer), s1c (`--no-elevate`)
-4. s3a (the wire), s3b (the thin end-to-end relaunch, the second producer)
-5. s4 (the failure paths and the stop rows)
-6. s5a (the driver), s5b (the host plumbing)
+2. The probes: s1-probe, s1-probe-o, s1-probe-ci (the facts that fix the
+   wire and the texts; fact g is folded into s1a)
+3. s1a (pure), s1b-0 (the ports move, green), s1b-i (container, the first
+   property producer), s1b-ii (host), s1c (`--no-elevate`)
+4. s3a (the wire), s3b-i (Ambient by value), s3b-ii (the thin end-to-end
+   relaunch, the second producer)
+5. s4a (the stop channel), s4b (host failure paths), s3e (over the shoulder)
+6. s5a (the driver), s5b (the host plumbing), s5c (the operator run and the
+   release checklist)
 7. s6 (words) last
 
-Hot files: cli.nim (s1b, s3b), elevation.nim (s1b), errors.nim (s1a, s1b),
-interrupt.nim (s3b), windd.nim (s3b), operands.nim and help.nim (s1c, s6),
-rules.list (s1a, s3a, s3b), unelevated_errors.ps1 (s1b, s4).
+Hot files: cli.nim (s1b-0, s1b-i, s3b-i, s3b-ii), elevation.nim (s1b-i),
+interrupt.nim (s4a), attach.nim (s3b-ii, s3e), windd.nim (s3b-i),
+operands.nim and help.nim (s1c, s6), rules.list (s1a, s1b-0, s3a, s3b-ii,
+s4a), unelevated_errors.ps1 (s1b-ii, s1c, s4b), host.yml (s1-probe-ci, s5b).
 
 **Open note for RFC-0008 (edit 0008 later; this RFC changes only itself).**
-0009 s1 lands before 0008 s3 moves elevation.nim and interrupt.nim; the sudo
-texts sit behind 0008's `words` capability; 0008's process row gains `token`,
-`sudoState` and `launch`; elevate.nim and relaunchargs.nim are core,
-relaunch.nim moves with the adapter. A note for RFC-0006: s1 adds a
-through-the-relaunch pipe vector.
+0008 s3's `isPrivileged()` as the process-row contract is wrong after this
+RFC. The contract delta is: `standing` (token and session), `sudoState`,
+`need` (a device open, under files/device), `launch`, and the attach half
+(attach.nim). 0008 s3 splits `elevationHintFor`, which 0009 s1b-i rewrites,
+so **0009 s1a and s1b land before 0008 s3**. The sudo texts sit behind 0008's
+`words` capability; elevate.nim, relaunchwire.nim and ambient.nim are core;
+relaunch.nim, attach.nim and ports.nim move with the adapter. A note for
+RFC-0006: through the relaunch a `-` source reads the parent's stdin handle
+(s3b-ii has one t_relaunch_self row with stdin from a file, and nothing
+more is claimed); s1b-i's `canAnswer` denies a device target with neither
+`--yes` nor a console stdin, which RFC-0006 may relax when it decides piped
+confirmation.
 
 ## Out of scope
 

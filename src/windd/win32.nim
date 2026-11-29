@@ -149,6 +149,12 @@ proc getSystemInfo*(info: pointer) {.importc: "GetSystemInfo".}
 proc getFileAttributesW*(name: pointer): DWORD
   {.importc: "GetFileAttributesW".}
 
+proc getSystemDirectoryW*(buf: pointer; size: uint32): uint32
+  {.importc: "GetSystemDirectoryW".}
+
+proc processIdToSessionId*(processId: DWORD; sessionId: ptr DWORD): int32
+  {.importc: "ProcessIdToSessionId".}
+
 proc getCommandLineW*(): ptr UncheckedArray[uint16]
   {.importc: "GetCommandLineW".}
 
@@ -330,6 +336,17 @@ proc ntQueryObject*(h: WinFileHandle; cls: int32; info: pointer; length: uint32;
 proc getStorageDependencyInformation*(h: WinFileHandle; flags: DWORD; size: uint32;
                                       info: pointer; used: ptr uint32): DWORD
   {.importc: "GetStorageDependencyInformation".}
+
+{.pop.}
+
+{.push dynlib: "user32".}
+
+proc getProcessWindowStation*(): WindowStation
+  {.importc: "GetProcessWindowStation".}
+
+proc getUserObjectInformationW*(obj: WindowStation; index: int32; info: pointer;
+                                length: DWORD; needed: ptr DWORD): int32
+  {.importc: "GetUserObjectInformationW".}
 
 {.pop.}
 

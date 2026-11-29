@@ -37,6 +37,9 @@ type
   StdHandle* = distinct pointer
     ## GetStdHandle's. Borrowed: the process owns it, so it has no `release` and
     ## no owner, and cannot reach the close.
+  WindowStation* = distinct pointer
+    ## GetProcessWindowStation's. Borrowed: the process owns it, so it has no
+    ## `release` and no owner, and CloseWindowStation is never called on it.
 
   # CreateFileW's access, share and flags words are all DWORDs, and
   # FILE_FLAG_WRITE_THROUGH is GENERIC_READ bit for bit, so as plain integers an
@@ -173,6 +176,10 @@ type
     numberOfLinks*: uint32
     fileIndexHigh*, fileIndexLow*: uint32
 
+type UserObjectFlags* = object     # USEROBJECTFLAGS
+  inherit*, reserved*: int32       # fInherit, fReserved (BOOL)
+  flags*: uint32                   # dwFlags
+
 const
   powerRequestContextVersion* = 0'u32          # POWER_REQUEST_CONTEXT_VERSION
   powerRequestContextSimpleString* = 1'u32     # POWER_REQUEST_CONTEXT_SIMPLE_STRING
@@ -210,6 +217,7 @@ static:
   doAssert sizeof(FileTime) == 8              # FILETIME
   doAssert sizeof(ReasonContext) == 32        # REASON_CONTEXT
   doAssert sizeof(ByHandleFileInformation) == 52  # BY_HANDLE_FILE_INFORMATION
+  doAssert sizeof(UserObjectFlags) == 12       # USEROBJECTFLAGS
 
 # Offset, then size, from a C program run against the SDK headers in the
 # container image (offsetof/sizeof on the x64 structures); the two NT structures
@@ -225,6 +233,7 @@ static:
 sdkLayout(ReasonContext, version, 0, 4)               # Version
 sdkLayout(ReasonContext, flags, 4, 4)                 # Flags
 sdkLayout(ReasonContext, simpleReasonString, 8, 8)    # Reason.SimpleReasonString
+sdkLayout(UserObjectFlags, flags, 8, 4)               # dwFlags
 sdkLayout(Overlapped, internal, 0, 8)             # Internal
 sdkLayout(Overlapped, internalHigh, 8, 8)         # InternalHigh
 sdkLayout(Overlapped, offset, 16, 4)              # Offset
@@ -520,6 +529,10 @@ const
 const
   TOKEN_QUERY* = 0x0008'u32
   TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation
+
+const
+  UOI_FLAGS* = 1'i32               # GetUserObjectInformation's nIndex for USEROBJECTFLAGS
+  WSF_VISIBLE* = 0x1'u32           # USEROBJECTFLAGS.dwFlags, a window station that shows
 
 const DUPLICATE_SAME_ACCESS* = 0x2'u32
 

@@ -39,7 +39,7 @@
 | s1a-i | tests/unit/t_elevation_hint.nim | | done |
 | s1a-ii | tests/unit/t_sudo_advice.nim | s1a-i | done |
 | s1b-0 | tests/unit/t_cli_install.nim | | done |
-| s1b-i-a | tests/unit/t_low2_win32.nim | s1a-i | pending, under green |
+| s1b-i-a | tests/unit/t_low2_win32.nim | s1a-i | done |
 | s1b-i-b | tests/unit/t_cli_install.nim | s1a-i, s1b-0, s1b-i-a | pending, under green |
 | s1b-i-c | tests/unit/t_cli_install.nim | s1b-i-b, s1a-ii | pending, first property producer |
 | s1b-ii | tests/host/unelevated_errors.ps1 | s1b-i-c | pending, host |
@@ -72,4 +72,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s1b-i-a`.
+`/tdd docs/rfc/0009-elevation.md s1b-i-b`.

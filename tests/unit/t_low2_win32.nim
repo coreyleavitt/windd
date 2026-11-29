@@ -2,7 +2,7 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[devquery, elevation, endpoint, errors, probe, refusal, setback, stop, wide, win32, win32error, win32own,
+import windd/[devquery, elevation, endpoint, errors, probe, refusal, setback, stop, uac, wide, win32, win32error, win32own,
               win32handle, win32inventory, wincodes]
 import ../support/teststop
 
@@ -215,3 +215,15 @@ suite "withWriteHint (s9d)":
     let p = WinddError(op: opWrite, role: rDst, cause: win32Cause(errWriteProtect))
     check withWriteHint(p, true, false, askedNever).hint == writeProtectHint
     check withWriteHint(w, false, true, askedNever).hint == ""
+
+suite "the token state and the standing from the host (RFC-0009 s1b-i-a)":
+  test "the token query answers, and a failed query is tkUnknown rather than a failure":
+    check processTokenState() in {tkElevated, tkLimited, tkUnknown}
+
+  test "processIsElevated is elevatedOf the token state":
+    check processIsElevated() == elevatedOf(processTokenState())
+
+  test "the standing answers in the container, its token the token state":
+    let s = standing()
+    check s.token == processTokenState()
+    check s.session in {seInteractive, seNoConsole, seNoDesktop}

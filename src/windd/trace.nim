@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import devdesc, errors, openinfo, plan, probetypes, shape, sysfacts
+import devdesc, errors, openinfo, plan, probetypes, shape, sysfacts, uac
 from win32types import DeviceNumber, CompletionMode, AwakeStep
 export CompletionMode
 
@@ -37,7 +37,7 @@ const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trac
 type
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
                        teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained,
-                       teAwake
+                       teAwake, teElevate
 
   Prep* = enum
     ## The xfer line's `prep=`: what the target needs before the loop writes it
@@ -113,6 +113,18 @@ type
       awakeOk*: bool
       awakeStep*: AwakeStep    ## the failed step; meaningful when not awakeOk
       awakeCode*: uint32       ## its Win32 error code
+    of teElevate:
+      ## RFC-0009 B8: the elevation verdict, `verdict=denied` until the relaunch
+      ## slices add the parent's and the child's lines.
+      deniedWhy*: Denied
+
+func whyWord(why: Denied): string =
+  ## The `why=` of the elevate line; no `else`, so a new reason needs its word.
+  case why
+  of dnySwitch: "switch"
+  of dnyNoConsole: "no-console"
+  of dnyNoDesktop: "no-desktop"
+  of dnyRelaunched: "relaunched"
 
 func opWord(op: IoOp): string =
   ## The words of an operation in a trace line; no `else`, so a new one needs its word.
@@ -216,3 +228,5 @@ func render*(ev: TraceEvent): string =
     # After `done`: `at` is the offset of the failed transfer (0 where none applies).
     "drained op=" & opWord(ev.drainedErr.op) & " role=" & $ev.drainedErr.role &
       " at=" & $ev.drainedErr.at & " why=" & traceValue($ev.drainedErr.cause)
+  of teElevate:
+    "elevate verdict=denied why=" & whyWord(ev.deniedWhy)

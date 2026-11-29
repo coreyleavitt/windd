@@ -7,7 +7,8 @@
 include "warnings.inc"
 
 import vendor/results
-import copyphase, devicewrite, elevation, errors, interrupt, probe, role, setback, spelling, stop, uac
+import copyphase, devicewrite, elevation, errors, interrupt, probe, probetypes, role, setback, spelling, stop,
+       sudoadvice, uac, win32types
 
 {.push raises: [].}
 
@@ -22,11 +23,26 @@ type
   StandingPort* = proc (): Standing {.nimcall, raises: [].}
     ## What the host answers about this run (elevation.nim's `standing`).
 
+  SourceOpensPort* = proc (spec: OpenSpec; probed: Probed): bool {.nimcall, raises: [].}
+    ## Whether this token can open the source for read (elevation.nim's
+    ## `sourceOpens`): a measurement, never an access.
+
+  SudoPort* = proc (): SudoState {.nimcall, raises: [].}
+    ## The state of sudo for Windows on this host (elevation.nim's `sudoState`).
+
+  Launcher* = proc (exe, params, cwd: string; hwnd: pointer
+                   ): Result[ProcessHandle, uint32] {.nimcall, raises: [].}
+    ## Starts the elevated copy of this program: the program, its command line,
+    ## the working directory and the owner window, or the Win32 code of the
+    ## failure. No field of `ElevationPorts` holds one yet.
+
   ElevationPorts* = object
     ## What the elevation decision asks of the host, as one value: the token,
-    ## the session and the console (s1b-i-c adds the source-open measurement
-    ## and the sudo state).
+    ## the session and the console; the source-open measurement; the state of
+    ## sudo, asked only on a path that prints advice.
     standing*: StandingPort
+    sourceOpens*: SourceOpensPort
+    sudo*: SudoPort
 
   RunPorts* = object
     ## Everything a run substitutes in a test, as one value: `realPorts()` is
@@ -46,4 +62,5 @@ proc realPorts*(): RunPorts =
   ## (`CopyPorts.alloc`).
   RunPorts(copy: CopyPorts(), device: realDevicePorts(), probe: realProbe,
            installStop: installInterrupt,
-           elevation: ElevationPorts(standing: standing))
+           elevation: ElevationPorts(standing: standing, sourceOpens: sourceOpens,
+                                     sudo: sudoState))

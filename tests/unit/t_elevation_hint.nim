@@ -113,6 +113,12 @@ suite "elevation":
             else:
               check v.kind == evRelaunch
 
+suite "aboutOf":
+  test "the target when it needs rights, else the source":
+    check aboutOf({rDst}) == rDst
+    check aboutOf({rSrc, rDst}) == rDst
+    check aboutOf({rSrc}) == rSrc
+
 suite "needs":
   test "every token and every SideNeed combination":
     func side(bits: int): SideNeed =

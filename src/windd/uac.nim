@@ -80,6 +80,11 @@ func recourse*(origin: RunOrigin; policy: ElevatePolicy;
   of seNoDesktop: err(dnyNoDesktop)
   of seInteractive: ok()
 
+func aboutOf*(needs: set[Role]): Role =
+  ## The side a denial is about: the target when it needs administrator rights,
+  ## else the source.
+  if rDst in needs: rDst else: rSrc
+
 func elevation*(needs: set[Role]; token: TokenState;
                 recourse: Result[void, Denied]): ElevationVerdict =
   ## Rows tried in order: an elevated or unknown token, or nothing needed,
@@ -87,8 +92,7 @@ func elevation*(needs: set[Role]; token: TokenState;
   if token != tkLimited or needs == {}:
     return ElevationVerdict(kind: evProceed)
   if recourse.isErr:
-    let about = if rDst in needs: rDst else: rSrc
-    return ElevationVerdict(kind: evDenied, about: about, why: recourse.error)
+    return ElevationVerdict(kind: evDenied, about: aboutOf(needs), why: recourse.error)
   ElevationVerdict(kind: evRelaunch)
 
 func relaunchable*(token: TokenState; origin: RunOrigin; policy: ElevatePolicy;

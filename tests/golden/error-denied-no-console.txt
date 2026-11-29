@@ -1,0 +1,2 @@
+windd: opening target disk:2: needs administrator rights; this session has no console to approve the prompt at
+  run: sudo windd.exe if=in.bin of=disk:2

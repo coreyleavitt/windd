@@ -6,11 +6,11 @@
 
 include "warnings.inc"
 
-import std/[monotimes, options, os, times]
+import std/[monotimes, options, os, strutils, times]
 import elevation, errors, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, ports, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
-       win32inventory, win32io, win32system, uac
+       win32inventory, win32io, win32system, sudoadvice, uac
 
 proc complain(e: WinddError; spelling: string; note = "") =
   ## The only place an error becomes text. The adapter that raised the error
@@ -20,6 +20,30 @@ proc complain(e: WinddError; spelling: string; note = "") =
   var v = e
   if v.endpoint.len == 0: v.endpoint = spelling
   say(sErr, "windd: " & $v & note)
+
+type Advisor = ref object
+  ## The sudo advice of this run, computed on first use: the sudo port is asked
+  ## once, and only on a path that prints advice.
+  sudo: SudoPort
+  invocation: string   ## the raw command line, as typed
+  lines: Option[seq[string]]
+
+proc newAdvisor(sudo: SudoPort): Advisor =
+  Advisor(sudo: sudo, invocation: commandLineText())
+
+proc advice(a: Advisor): seq[string] =
+  if a.lines.isNone: a.lines = some(sudoAdvice(a.sudo(), a.invocation))
+  a.lines.get
+
+proc withAdvice(e: WinddError; adv: Advisor): WinddError =
+  ## The advice lines in place of errors.nim's bare `elevationHint`, in the hint
+  ## of a failed open that carries it; any other hint is left as it is.
+  result = e
+  if e.hint == elevationHint: result.hint = adv.advice.join("\n")
+
+proc advised(s: Setback; adv: Advisor): Setback =
+  result = s
+  if s.kind == sbFailed: result.err = withAdvice(s.err, adv)
 
 proc report(s: Setback; role: Role; ops: Spellings; note = ""): int =
   ## Print a setback of the pre-copy phase, about the end `role`, and return the
@@ -42,7 +66,7 @@ proc reportTargetOpen(f: Setback; ops: Spellings): int =
   report(f, rDst, ops,
          if f.created and f.kind == sbStopped: emptyTargetNote(ops[rDst]) else: "")
 
-proc reportProbe(s: Setback; role: Role; spec: OpenSpec; ops: Spellings): int =
+proc reportProbe(s: Setback; role: Role; spec: OpenSpec; ops: Spellings; adv: Advisor): int =
   ## A failed zero-access probe: there is no handle to ask what the endpoint
   ## is, so the spelling decides whether access denied carries the elevation
   ## hint (a Mount-DiskImage volume refuses the probe itself).
@@ -50,6 +74,7 @@ proc reportProbe(s: Setback; role: Role; spec: OpenSpec; ops: Spellings): int =
   if v.kind == sbFailed:
     let hint = elevationHintFor(v.err.cause, isDeviceEndpoint(spec))
     if hint.isSome: v.err.hint = hint.get
+  v = advised(v, adv)
   report(v, role, ops)
 
 proc usageFail(msg: string): int =
@@ -134,7 +159,8 @@ type Sides = object
   src, dst: SideAdmit
   routes: Option[Admitted]
 
-proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; probe: ProbePort; live: Tracer; stop: StopSignal
+proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; probe: ProbePort; live: Tracer; stop: StopSignal;
+                   adv: Advisor
                    ): Result[Sides, Reported] =
   ## The pre-copy phase's first half: probe and admit both operands. Each
   ## blocking call is its own cancellable region (`blocking`: a stop aborts
@@ -145,7 +171,7 @@ proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; probe: ProbePort; live: Tr
   ## refusal comes before the source is opened.
   let ops = spelled(a.src, a.dst)
   let sp = sideOf(blocking(stop, stoppedEarly(a.dst), probe(ss.path, rSrc, stop, ss.spec.kind)), ss)
-  if sp.isErr: return err(halt(reportProbe(sp.error, rSrc, ss, ops)))
+  if sp.isErr: return err(halt(reportProbe(sp.error, rSrc, ss, ops, adv)))
   live.emitProbe(rSrc, sp.get)
   var srcRoute = srFile
   if sp.get.kind == saAdmitted:
@@ -153,7 +179,7 @@ proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; probe: ProbePort; live: Tr
     if r.isErr: return err(halt(usageFail(render(r.error, ops))))
     srcRoute = r.get
   let dp = sideOf(blocking(stop, stoppedEarly(a.dst), probe(ds.path, rDst, stop, ds.spec.kind)), ds)
-  if dp.isErr: return err(halt(reportProbe(dp.error, rDst, ds, ops)))
+  if dp.isErr: return err(halt(reportProbe(dp.error, rDst, ds, ops, adv)))
   live.emitProbe(rDst, dp.get)
   case dp.get.kind
   of saDenied:
@@ -168,19 +194,19 @@ proc admitOperands(a: CopyOperands; ss, ds: OpenSpec; probe: ProbePort; live: Tr
              routes: some(Admitted(srcRoute: srcRoute, srcProbed: sp.get.probed,
                                    route: r.get, probed: dp.get.probed))))
 
-proc reportDenied(sides: Sides; ss, ds: OpenSpec; ops: Spellings): int =
+proc reportDenied(sides: Sides; ss, ds: OpenSpec; ops: Spellings; adv: Advisor): int =
   ## The first denied side, source then target, as a failed probe.
   if sides.src.kind == saDenied:
-    reportProbe(Setback(kind: sbFailed, err: sides.src.error), rSrc, ss, ops)
+    reportProbe(Setback(kind: sbFailed, err: sides.src.error), rSrc, ss, ops, adv)
   else:
-    reportProbe(Setback(kind: sbFailed, err: sides.dst.error), rDst, ds, ops)
+    reportProbe(Setback(kind: sbFailed, err: sides.dst.error), rDst, ds, ops, adv)
 
-proc openSourceStep(a: CopyOperands; adm: Admitted; ss: OpenSpec; pol: CopyPolicy;
+proc openSourceStep(a: CopyOperands; adm: Admitted; ss: OpenSpec; pol: CopyPolicy; adv: Advisor;
                     tr: Tracer; stop: StopSignal): Result[Ended[rSrc], Reported] =
   ## The source open. Its line is traced as soon as it is open, so a target that
   ## fails to open, or is refused by the guard, keeps it.
   let so = blocking(stop, stoppedEarly(a.dst), openSource(adm.srcRoute, ss, adm.srcProbed, pol, stop))
-  if so.isErr: return err(halt(report(so.error, rSrc, spelled(a.src, a.dst))))
+  if so.isErr: return err(halt(report(advised(so.error, adv), rSrc, spelled(a.src, a.dst))))
   tr.emit TraceEvent(kind: teOpen, info: so.get.endpoint.facts)
   ok(so.get)
 
@@ -371,7 +397,7 @@ proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended
   confirmCleared(cleared.get, a, req, src.endpoint.info, ops, stop,
                  PromptIo(show: proc (text: string) = emit(sErr, text), read: readAnswer))
 
-proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc];
+proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc]; adv: Advisor;
                  env: CopyEnv; dev: DevicePorts): int =
   ## A disk or volume target: guard, confirm, then the write session
   ## (devicewrite.nim), which opens, pins, plans, locks, copies, flushes and
@@ -405,7 +431,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
     # A stop inside the session (a pin read, a lock wait, between its steps) is
     # the pre-copy stop.
     if fin.error.kind == sbStopped: return stoppedBeforeCopy(a.dst, false)
-    return report(fin.error, rDst, ops)
+    return report(advised(fin.error, adv), rDst, ops)
   # An ok session set `phase` to phAfterDeviceCopy itself, the moment the copy returned.
   let f = fin.get
   if f.flush.isSome: complain(f.flush.get, a.dst)
@@ -429,6 +455,26 @@ type Run* = object
 
 proc realRun*(): Run =
   Run(budget: memoryBudget, ports: realPorts(), policy: epDeny)
+
+type Need = tuple[needs: set[Role], verdict: ElevationVerdict]
+
+proc verdictOf(sides: Sides; ss: OpenSpec; run: Run; standing: Standing): Need =
+  ## The elevation decision of an admitted pair. The source's open is measured
+  ## only under a limited token and only for an admitted source: a denied probe
+  ## needs no measurement, and any other token needs nothing. Whether the source
+  ## is a device is `uac.needs`' business, not asked here.
+  let token = standing.token
+  var srcOpens = true
+  if token == tkLimited and sides.src.kind == saAdmitted:
+    srcOpens = run.ports.elevation.sourceOpens(ss, sides.src.probed)
+  let needed = needs(token, sideNeed(sides.src, srcOpens), sideNeed(sides.dst, true))
+  (needed, elevation(needed, token, recourse(orUser, run.policy, standing.session)))
+
+proc denyRun(tr: Tracer; adv: Advisor; about: Role; why: Denied; ops: Spellings): int =
+  ## The run needs administrator rights and may not ask for them (B6): the trace
+  ## line, then the error with the reason and the advice, exit 2.
+  tr.emit TraceEvent(kind: teElevate, deniedWhy: why)
+  report(Setback(kind: sbFailed, err: deniedError(about, why, adv.advice)), about, ops)
 
 proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   let pol = a.policy
@@ -464,22 +510,31 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   # replaces it only when the target's spelling asks.
   var copyPorts = run.ports.copy
   copyPorts.alloc = allocatorFor(a.dst, copyPorts.alloc)
-  let adm = admitOperands(a, ss.get, ds.get, run.ports.probe, live, stop)
+  let adv = newAdvisor(run.ports.elevation.sudo)
+  let adm = admitOperands(a, ss.get, ds.get, run.ports.probe, live, stop, adv)
   if adm.isErr: return int(adm.error)
   let tr = if deferred: tracerFromEnv() else: live
   defer: tr.close()
   if deferred:
     tr.emitProbe(rSrc, adm.get.src)
     tr.emitProbe(rDst, adm.get.dst)
-  if adm.get.routes.isNone: return reportDenied(adm.get, ss.get, ds.get, ops)
+  let decided = verdictOf(adm.get, ss.get, run, standing)
+  case decided.verdict.kind
+  of evProceed: discard
+  of evDenied: return denyRun(tr, adv, decided.verdict.about, decided.verdict.why, ops)
+  of evRelaunch:
+    # No launcher exists until s3c-parent: a build with no relaunch is the
+    # denial of the switch (B6). The run is never relaunched here.
+    return denyRun(tr, adv, aboutOf(decided.needs), dnySwitch, ops)
+  if adm.get.routes.isNone: return reportDenied(adm.get, ss.get, ds.get, ops, adv)
   let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: run.budget, ports: copyPorts,
                     silent: a.status == some(stNone))
-  let src = openSourceStep(a, adm.get.routes.get, ss.get, pol, tr, stop)
+  let src = openSourceStep(a, adm.get.routes.get, ss.get, pol, adv, tr, stop)
   if src.isErr: return int(src.error)
   let route = adm.get.routes.get.route
   case route.kind
   of dsDevice:
-    writeDevice(a, adm.get.routes.get.probed, route.target, src.get, env, run.ports.device)
+    writeDevice(a, adm.get.routes.get.probed, route.target, src.get, adv, env, run.ports.device)
   of dsStream:
     let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)

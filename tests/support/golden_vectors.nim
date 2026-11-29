@@ -16,7 +16,7 @@
 import std/[options, os, osproc, strutils, times]
 import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, operands, printable, setback,
-              outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, wide, win32, win32error]
+              outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, sudoadvice, uac, wide, win32, win32error]
 import windd/cli {.all.}
 from windd/copyphase import Note, line, nkSkipPast
 import windd/engine {.all.}
@@ -195,6 +195,13 @@ proc errorVectors(): seq[Vector] =
               complained(WinddError(op: opOpen, role: rSrc, hint: elevationHint,
                                     cause: ntCause("NtQueryVolumeInformationFile",
                                                    STATUS_ACCESS_DENIED)), "\\\\.\\X:"))
+  # RFC-0009 B6: one denial per Denied, over the inline-sudo advice of one command.
+  const denied = [(dnySwitch, "switch"), (dnyNoConsole, "no-console"),
+                  (dnyNoDesktop, "no-desktop"), (dnyRelaunched, "relaunched")]
+  for (why, name) in denied:
+    result.add ("error-denied-" & name,
+                complained(deniedError(rDst, why, sudoAdvice(ssInline, "windd.exe if=in.bin of=disk:2")),
+                           "disk:2"))
   result.add ("error-stopped-before-copy", fromChild("stopped-plain"))
   result.add ("error-stopped-before-copy-created", fromChild("stopped-created"))
   result.add ("error-ctrlc-install-failure", fromChild("install-failure"))

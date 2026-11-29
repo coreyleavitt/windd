@@ -7,7 +7,7 @@
 
 import std/[monotimes, os, sequtils, strutils, times, unittest]
 import vendor/results
-import windd/[cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, uac, wide, win32error, win32own, wincodes]
+import windd/[cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
 import ../support/scratch
 
 {.push stdcall, dynlib: "kernel32.dll".}
@@ -229,3 +229,173 @@ suite "the deferred tracer (RFC-0009 B8)":
     check d.code == 4
     check not d.traced
     check probeLog == @[rSrc, rDst]
+
+# ---- the verdict in runCopy (RFC-0009 s1b-i-c) --------------------------------
+
+var
+  fakeStandingNow = Standing(token: tkLimited, session: seInteractive, stdinConsole: true)
+  fakeOpens = true
+  opensAsked = 0
+  fakeSudoState = ssAbsent
+  sudoAsked = 0
+
+proc fakeStanding(): Standing {.nimcall, raises: [].} =
+  {.cast(gcsafe).}: fakeStandingNow
+
+proc fakeSourceOpens(spec: OpenSpec; probed: Probed): bool {.nimcall, raises: [].} =
+  {.cast(gcsafe).}:
+    inc opensAsked
+    fakeOpens
+
+proc fakeSudo(): SudoState {.nimcall, raises: [].} =
+  {.cast(gcsafe).}:
+    inc sudoAsked
+    fakeSudoState
+
+proc device(): Result[Probed, Setback] =
+  Result[Probed, Setback].ok(Probed(kind: obStorageDevice))
+
+proc missing(role: Role; spelling: string): Result[Probed, Setback] =
+  err(Setback(kind: sbFailed,
+              err: inContext(systemCause(errFileNotFound), opOpen, role, 0, spelling)))
+
+proc verdictRun(src, dst: Result[Probed, Setback]; token: TokenState;
+                policy = epDeny; session = seInteractive): Run =
+  ## A scripted run with a fake host: the token, the session, the source-open
+  ## answer (`fakeOpens`) and the sudo state (`fakeSudoState`) are the test's.
+  fakeStandingNow = Standing(token: token, session: session, stdinConsole: true)
+  fakeOpens = true
+  opensAsked = 0
+  fakeSudoState = ssAbsent
+  sudoAsked = 0
+  result = scripted(src, dst)
+  result.ports.elevation = ElevationPorts(standing: fakeStanding, sourceOpens: fakeSourceOpens,
+                                          sudo: fakeSudo)
+  result.policy = policy
+
+const elevateSwitch = "elevate verdict=denied why=switch"
+
+suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
+  test "tkLimited with a device target: exit 2, the words, the advice and the trace line":
+    let r = runCaptured(@["if=in.bin", "of=disk:8"],
+                        verdictRun(found(obFile), device(), tkLimited))
+    check r.code == 2
+    check "opening target disk:8: needs administrator rights; " &
+          "elevation is turned off for this run" in r.err
+    check "\n  run windd from an elevated prompt" in r.err
+    check "(error 5)" notin r.err
+    check r.trace.len == 3
+    check r.trace[0].startsWith("probe role=src ")
+    check r.trace[1].startsWith("probe role=dst ")
+    check r.trace[2] == elevateSwitch
+    check sudoAsked == 1
+
+  test "a denied source is denied about the source, with no probe line for it, and the target is still probed":
+    let r = runCaptured(@["if=disk:9", "of=out.bin"],
+                        verdictRun(denial(rSrc, "disk:9"), found(obAbsent), tkLimited))
+    check probeLog == @[rSrc, rDst]
+    check r.code == 2
+    check "opening source disk:9: needs administrator rights; " in r.err
+    check "opening target" notin r.err
+    check r.trace.len == 2
+    check r.trace[0].startsWith("probe role=dst ")
+    check r.trace[1] == elevateSwitch
+
+  test "both sides denied: about the target when the target needs it, the source's probe line absent":
+    let r = runCaptured(@["if=disk:9", "of=disk:8"],
+                        verdictRun(denial(rSrc, "disk:9"), denial(rDst, "disk:8"), tkLimited))
+    check r.code == 2
+    check "opening target disk:8: needs administrator rights" in r.err
+    check r.trace == @[elevateSwitch]
+
+
+  test "an unopenable source (the measurement says no) is denied about the source":
+    let run = verdictRun(device(), found(obAbsent), tkLimited)
+    fakeOpens = false
+    let r = runCaptured(@["if=disk:9", "of=out.bin"], run)
+    check opensAsked == 1
+    check r.code == 2
+    check "opening source disk:9: needs administrator rights" in r.err
+    check r.trace.len == 3
+    check r.trace[2] == elevateSwitch
+
+  test "the reason is the session's when a relaunch would have been asked":
+    for (session, words, why) in [
+        (seNoConsole, "this session has no console to approve the prompt at", "no-console"),
+        (seNoDesktop, "this session has no visible desktop to show the approval prompt on",
+         "no-desktop")]:
+      let r = runCaptured(@["if=in.bin", "of=disk:8"],
+                          verdictRun(found(obFile), device(), tkLimited, epAsk, session))
+      check r.code == 2
+      check words in r.err
+      check r.trace[^1] == "elevate verdict=denied why=" & why
+
+  test "with a launcher not yet built, a relaunch verdict is the switch's denial":
+    let r = runCaptured(@["if=in.bin", "of=disk:8"],
+                        verdictRun(found(obFile), device(), tkLimited, epAsk))
+    check r.code == 2
+    check "elevation is turned off for this run" in r.err
+    check r.trace[^1] == elevateSwitch
+    check r.trace.len == 3
+
+  test "the sudo state shapes the advice":
+    var run = verdictRun(found(obFile), device(), tkLimited)
+    fakeSudoState = ssDisabled
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], run)
+    check "sudo for Windows is installed but off" in r.err
+
+suite "the verdict lets every other run proceed":
+  const bytes = 4096
+
+  proc fileCopy(token: TokenState): Captured =
+    writeFile(copySrc, newString(bytes))
+    removeFile(copyDst)
+    var run = verdictRun(found(obFile), found(obAbsent), token)
+    run.ports.probe = realRun().ports.probe
+    result = runCaptured(@["if=" & copySrc, "of=" & copyDst], run)
+    removeFile(copySrc)
+    removeFile(copyDst)
+
+  test "tkElevated and tkUnknown copy, and ask neither the source open nor sudo":
+    for token in [tkElevated, tkUnknown]:
+      let r = fileCopy(token)
+      check r.code == 0
+      check opensAsked == 0
+      check sudoAsked == 0
+      check r.trace.allIt(not it.startsWith("elevate "))
+
+  test "tkLimited with no need copies, asks the source open once and never sudo":
+    let r = fileCopy(tkLimited)
+    check r.code == 0
+    check opensAsked == 1
+    check sudoAsked == 0
+    check r.trace.allIt(not it.startsWith("elevate "))
+
+  test "tkElevated and tkUnknown with a denied probe report that side as today":
+    for token in [tkElevated, tkUnknown]:
+      let r = runCaptured(@["if=disk:9", "of=out.bin"],
+                          verdictRun(denial(rSrc, "disk:9"), found(obAbsent), token))
+      check probeLog == @[rSrc, rDst]
+      check r.code == 2
+      check "opening source" in r.err
+      check "(error 5)" in r.err
+      check "elevation is turned off" notin r.err
+      check opensAsked == 0
+      check r.trace.allIt(not it.startsWith("elevate "))
+
+suite "admission ends before the verdict":
+  proc endsInAdmission(args: seq[string]; src, dst: Result[Probed, Setback]; code: int) =
+    let r = runCaptured(args, verdictRun(src, dst, tkLimited))
+    check r.code == code
+    check opensAsked == 0
+    check sudoAsked == 0
+    check r.trace.allIt(not it.startsWith("elevate "))
+
+  test "conv=excl on a device is a usage refusal":
+    endsInAdmission(@["if=in.bin", "of=disk:8", "conv=excl"], found(obFile), device(), 1)
+
+  test "an absent device source is a failed probe":
+    endsInAdmission(@["if=disk:99", "of=out.bin"], missing(rSrc, "disk:99"), found(obAbsent), 2)
+
+  test "a nul source is a refusal":
+    endsInAdmission(@["if=nul", "of=out.bin"], found(obNull), found(obAbsent), 1)

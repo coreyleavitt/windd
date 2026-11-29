@@ -1,0 +1,2 @@
+windd: opening target disk:2: needs administrator rights; elevation is turned off for this run
+  run: sudo windd.exe if=in.bin of=disk:2

@@ -101,7 +101,16 @@ proc commandLineArgs*(): Result[seq[string], ArgsFailure] =
   let code = if argv == nil: Win32Code(getLastErrorRaw()) else: Win32Code(0)
   argsFromArgv(argv, int(argc), code)
 
-const langNeutralDefault* = 0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
+proc commandLineText*(): string =
+  ## The process's raw UTF-16 command line as it was typed, program token
+  ## included, converted to UTF-8 and not split.
+  let line = getCommandLineW()
+  if line == nil: return ""
+  var n = 0
+  while line[n] != 0: inc n
+  fromWide(line.toOpenArray(0, n - 1))
+
+const langNeutralDefault* =0x0400'u32  # MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
 
 proc messageFor*(code: Win32Code): string =
   ## FormatMessageW (the wide API, converted to UTF-8) in the neutral

@@ -6,7 +6,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import errors, uac, win32, win32error, win32own
+import errors, openplan, probetypes, spelling, sudoadvice, uac, wide, win32, win32error, win32own, wincodes
 
 {.push raises: [].}
 
@@ -61,6 +61,50 @@ proc standing*(): Standing =
 proc processIsElevated*(): bool =
   ## The bool the list, inventory and device-write consumers take.
   elevatedOf(processTokenState())
+
+proc sourceOpens*(spec: OpenSpec; probed: Probed): bool =
+  ## Whether this token can open the source for read: one GENERIC_READ open and
+  ## close through the device open plan, false only on access denied. A
+  ## measurement, never an access: nothing is read, and any other failure is
+  ## the real open's to report. Only a storage device is measured; any other
+  ## kind has nothing to be denied and is not opened.
+  if probed.kind != obStorageDevice: return true
+  let w = toWide(spec.path)
+  let plan = devicePlan().plan
+  var made = adopt(createFile(addr w[0], plan.access, plan.share, plan.createDisposition,
+                              openFlags(plan, buffered = false)))
+  if made.isErr:
+    return not made.error.isWin32(errAccessDenied)
+  let h = move(made.get)    # closed on the way out
+  h.held
+
+proc regDword(subKey: string): RegRead =
+  ## The DWORD `Enabled` under HKLM\`subKey`: absent when the key or value is not
+  ## there, failed for any other outcome (an error, or a value of another type).
+  let key = toWide(subKey)
+  let val = toWide("Enabled")
+  var data: uint32
+  var size = DWORD(sizeof data)
+  let r = regGetValueW(cast[pointer](HKEY_LOCAL_MACHINE), addr key[0], addr val[0],
+                       RRF_RT_REG_DWORD, nil, addr data, addr size)
+  if r == 0: rrValue(data)
+  elif r == int32(errFileNotFound) or r == int32(errPathNotFound): rrAbsent
+  else: rrFailed
+
+proc sudoExePresent(): bool =
+  ## sudo.exe under the system directory.
+  var buf = newSeq[uint16](260)
+  let n = int(getSystemDirectoryW(addr buf[0], uint32(buf.len)))
+  if n == 0 or n >= buf.len: return false
+  let path = toWide(fromWide(buf.toOpenArray(0, n - 1)) & "\\sudo.exe")
+  getFileAttributesW(addr path[0]) != INVALID_FILE_ATTRIBUTES
+
+proc sudoState*(): SudoState =
+  ## The state of sudo for Windows on this host: the setting, the policy that
+  ## caps it, and whether sudo.exe is there.
+  sudoStateOf(sudoExePresent(),
+              regDword("SOFTWARE\\Policies\\Microsoft\\Windows\\Sudo"),
+              regDword("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo"))
 
 type Elevated* = proc (): bool {.nimcall, raises: [].}
   ## Whether the token is elevated. A test answers false, because the container's

@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, plan, probetypes, sysfacts, trace, win32types]
+import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, plan, probetypes, sysfacts, trace, uac, win32types]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -219,6 +219,18 @@ suite "the other events":
     check r.keys == @["err", "step"]
     check render(TraceEvent(kind: teAwake, awakeStep: awCreate, awakeCode: 87)) ==
           "awake err=87 step=create"
+  test "the elevate line (RFC-0009 B8): the verdict and the reason, one word per Denied":
+    const words: array[Denied, string] = [
+      dnySwitch: "switch", dnyNoConsole: "no-console",
+      dnyNoDesktop: "no-desktop", dnyRelaunched: "relaunched"]
+    for why in Denied:
+      let line = render(TraceEvent(kind: teElevate, deniedWhy: why))
+      check line == "elevate verdict=denied why=" & words[why]
+      let r = parseTraceLine(line)
+      check r.event == "elevate"
+      check r.keys == @["verdict", "why"]
+      check r.get("verdict") == "denied"
+      check r.get("why") == words[why]
   test "the system line: the facts in a fixed key order, parsed by the one reader":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),
                         pagefiles: some(@["\\Device\\HarddiskVolume3"]), dump: some(none(string)))

@@ -8,7 +8,7 @@ include "strict.inc"
 
 import std/options
 import vendor/results
-import devdesc, errors, probetypes, refusal, spelling
+import devdesc, errors, probetypes, refusal, spelling, uac
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -79,3 +79,51 @@ func admitTarget*(probed: Probed; spec: SpecKind; disposition: TargetDisposition
       else: ok(DstRoute(kind: dsDevice, target: tkDisk))
   of obDirectory: err(aboutSide(Why(kind: wTargetDirectory), rDst))
   of obPipe, obCharDevice: err(streamsRefusal(rDst))
+
+type
+  SideAdmitKind* = enum
+    saAdmitted
+    saDenied
+  SideAdmit* = object
+    ## One operand's admission, by its probe. `saDenied` exists only for a probe
+    ## that failed with access denied on a device spelling (`deniedProbe`): the
+    ## one failure an elevated run may not have. It carries the probe's error,
+    ## which the cli's report wraps into a Setback as it does any probe failure.
+    case kind*: SideAdmitKind
+    of saAdmitted: probed*: Probed
+    of saDenied: error*: WinddError
+
+func admitted*(probed: Probed): SideAdmit =
+  SideAdmit(kind: saAdmitted, probed: probed)
+
+func denied*(error: WinddError): SideAdmit =
+  SideAdmit(kind: saDenied, error: error)
+
+func deviceSide*(spec: OpenSpec): bool =
+  ## Whether the operand is a device, by its spelling: `isDeviceEndpoint`, except
+  ## that a drive-letter or UNC tail names a file under every prefix, `\\.\` too,
+  ## so `\\.\C:\dir\f` is a file here and an ACL-denied file never raises a prompt.
+  let p = spec.path
+  if spec.spec.kind == esPath and p.len >= 4 and p[0 .. 3] == "\\\\.\\" and
+     tailIsFile(p[4 .. ^1]):
+    return false
+  isDeviceEndpoint(spec)
+
+func deniedProbe*(e: WinddError; spec: OpenSpec): bool =
+  ## Whether a failed probe is a denial: access denied on a device spelling.
+  elevationHintApplies(e.cause, deviceSide(spec))
+
+func admitDeniedTarget*(disposition: TargetDisposition): Result[void, Refusal] =
+  ## A target whose probe was denied is a device by its spelling, and a device
+  ## exists: conv=excl is refused here as `admitTarget` refuses it, with no probe
+  ## to say so.
+  if disposition == tdCreateNew: err(aboutSide(Why(kind: wDeviceExists), rDst))
+  else: ok()
+
+func sideNeed*(admit: SideAdmit; opens: bool): SideNeed =
+  ## What `uac.needs` takes of one side. A denied probe is a device by
+  ## construction; an admitted side is one when the probe found a storage device.
+  case admit.kind
+  of saDenied: SideNeed(device: true, probeDenied: true, opens: opens)
+  of saAdmitted:
+    SideNeed(device: admit.probed.kind == obStorageDevice, probeDenied: false, opens: opens)

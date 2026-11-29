@@ -2,7 +2,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[admit, endpoint, guard, identity, probetypes, refusal, spelling, win32types]
+import windd/[admit, endpoint, errors, guard, identity, probetypes, refusal, role, spelling, uac, wide, win32error, win32types, wincodes]
 
 const
   streams = "pipes and character devices are not supported (planned: RFC-0006, streams and images): X"
@@ -118,3 +118,49 @@ suite "target admission":
     # conv=excl on a file or an absent leaf is the open's decision, not admission's.
     check admitTarget(Probed(kind: obAbsent), esPath, tdCreateNew).isOk
     check admitTarget(Probed(kind: obFile), esPath, tdCreateNew).isOk
+
+proc pathSpec(p: string): OpenSpec =
+  OpenSpec(spelling: p, path: p, spec: EndpointSpec(spelling: p, kind: esPath))
+
+proc devSpec(spelling: string): OpenSpec =
+  ## disk:N and vol:X, qualified.
+  qualify(classify(spelling).get)
+
+proc denial(): WinddError =
+  inContext(systemCause(errAccessDenied), opOpen, rSrc, 0, "x")
+
+suite "per-side admission":
+  test "deviceSide is isDeviceEndpoint with a file tail a file under every prefix":
+    check deviceSide(devSpec("disk:2"))
+    check deviceSide(devSpec("vol:C"))
+    check deviceSide(pathSpec("\\\\.\\PhysicalDrive2"))
+    check deviceSide(pathSpec("\\\\.\\C:"))
+    check deviceSide(pathSpec("\\\\?\\Volume{1}"))
+    check not deviceSide(pathSpec("\\\\.\\C:\\dir\\f"))
+    check not deviceSide(pathSpec("\\\\?\\C:\\dir\\f"))
+    check not deviceSide(pathSpec("\\??\\C:\\dir\\f"))
+    check not deviceSide(pathSpec("C:\\dir\\f"))
+    check not deviceSide(pathSpec("plain.bin"))
+
+  test "a probe is denied only for access denied on a device spelling":
+    check deniedProbe(denial(), devSpec("disk:2"))
+    check not deniedProbe(denial(), pathSpec("\\\\.\\C:\\dir\\f"))
+    check not deniedProbe(denial(), pathSpec("plain.bin"))
+    check not deniedProbe(inContext(systemCause(errFileNotFound), opOpen, rSrc, 0, "x"),
+                          devSpec("disk:2"))
+
+  test "a denied target is a device: conv=excl is refused from the spelling":
+    check admitDeniedTarget(tdAlways).isOk
+    check admitDeniedTarget(tdCreateNew).isErr
+    check render(admitDeniedTarget(tdCreateNew).error, spelled("S", "disk:2")) ==
+      "conv=excl: the target exists (a device cannot be created): disk:2"
+
+  test "sideNeed: a denied side is a device whose probe was denied; an admitted one is a device by its probe":
+    check sideNeed(denied(denial()), false) ==
+      SideNeed(device: true, probeDenied: true, opens: false)
+    check sideNeed(admitted(device(0)), true) ==
+      SideNeed(device: true, probeDenied: false, opens: true)
+    check sideNeed(admitted(Probed(kind: obFile)), true) ==
+      SideNeed(device: false, probeDenied: false, opens: true)
+    check sideNeed(admitted(Probed(kind: obAbsent)), false) ==
+      SideNeed(device: false, probeDenied: false, opens: false)

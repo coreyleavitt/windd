@@ -51,7 +51,7 @@ func isGuid(s: string): bool =
 func refuse(why: Why): Result[EndpointSpec, Why] =
   err(why)
 
-func tailIsFile(rest: string): bool =
+func tailIsFile*(rest: string): bool =
   ## What follows `\\?\` or `\??\`: `C:\...` is a file and `UNC\...` a share.
   ## `C:` with nothing after the colon is the volume; only `C:\...` is a file.
   let drive = rest.len >= 3 and rest[0] in Letters and rest[1] == ':' and

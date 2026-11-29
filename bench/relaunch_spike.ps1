@@ -5,15 +5,15 @@
 # Ctrl+C handler that returns TRUE, waits, and prints the child's exit code
 # and the facts the child logged. The UAC dialog is the operator's.
 #
-#   pwsh -NoProfile -File tests\host\relaunch_spike.ps1            (conhost, Windows Terminal)
-#   bin\ptyrun.exe --answer-on "type a line" --answer hello --ctrl-c-after 5 -- pwsh -NoProfile -File tests\host\relaunch_spike.ps1
+#   pwsh -NoProfile -File bench\relaunch_spike.ps1            (conhost, Windows Terminal)
+#   bin\ptyrun.exe --answer-on "type a line" --answer hello --ctrl-c-after 5 -- pwsh -NoProfile -File bench\relaunch_spike.ps1
 #
 # Facts (RFC-0009 facts table): a attach and console I/O, b Ctrl+C reaches the
 # child (exit 4) and the parent survives, c the hidden launch and a declined
 # dialog (1223), d a redirected handle pulled by value, e cwd and env.
 [CmdletBinding()]
 param(
-  [string] $Exe = (Join-Path $PSScriptRoot '..\..\bin\bench\attachspike.exe'),
+  [string] $Exe = (Join-Path $PSScriptRoot '..\bin\bench\attachspike.exe'),
   [string] $Cwd = (Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-cwd'),
   [string] $Label = 'run'
 )

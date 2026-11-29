@@ -6,7 +6,7 @@
 ## cwd and WINDD_TRACE, and tick for up to 120 s with a Ctrl+C handler that exits 4.
 ## Its facts also go to attachspike-<parent pid>.log beside the exe, since the
 ## console it writes to belongs to the parent. Driven by
-## tests/host/relaunch_spike.ps1; built by bench/build_attachspike.nim.
+## bench/relaunch_spike.ps1; built by bench/build_attachspike.nim.
 ## Never part of windd.
 
 import std/[os, strutils]

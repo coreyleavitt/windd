@@ -440,7 +440,7 @@ const
   # what closes that row's array and what replaces the closer, the line that opens the
   # table, the array type the compiler names once it is one row short, and for an enum
   # the parse takes a `case` over: the last line of that case, and the line that opens it.
-  # RFC-0007 s18b added Switch (--help, --version, --transfer-size) to the set; RFC-0003 s16 added --queue-depth.
+  # RFC-0007 s18b added Switch (--help, --version, --transfer-size) to the set; RFC-0003 s16 added --queue-depth; RFC-0009 s1c-i added --no-elevate.
   tableEnums: array[6, tuple[enumName, enumLast, member, rowLast, closer, rowValue, specDecl,
                              named, armAfter, caseHead: string]] = [
     ("IFlag", "    ifFullblock = \"fullblock\", ifNocache = \"nocache\"", "ifCfProbe",
@@ -460,9 +460,9 @@ const
      "const operandRows*: array[Operand, OperandRow] = [", "array[0..11, OperandRow]",
      "      for s in r.get: status = some(s)", "    case op"),
     ("Switch",
-     "    swTransferSize = \"--transfer-size\", swQueueDepth = \"--queue-depth\", swAllowFixed = \"--allow-fixed\", swYes = \"--yes\", swHelp = \"--help\", swVersion = \"--version\"",
+     "    swTransferSize = \"--transfer-size\", swQueueDepth = \"--queue-depth\", swAllowFixed = \"--allow-fixed\", swYes = \"--yes\", swNoElevate = \"--no-elevate\", swHelp = \"--help\", swVersion = \"--version\"",
      "swCfProbe", "  swVersion: SwitchRow(", "]", ", swCfProbe: SwitchRow()]",
-     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..5, SwitchRow]",
+     "const switchRows*: array[Switch, SwitchRow] = [", "array[0..6, SwitchRow]",
      "        transferSize = some(n.get)", "      case sw.get")]
 
 type

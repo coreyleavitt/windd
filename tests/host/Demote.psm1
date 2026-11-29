@@ -13,10 +13,16 @@
 #       every strategy's failure, when none can be produced.
 #       The caller owns Handle; release it with Close-DemotedToken.
 #
-#   Invoke-Demoted -FilePath <exe> -ArgumentList <string[]> [-TimeoutSeconds n]
+#   Invoke-Demoted -FilePath <exe> -ArgumentList <string[]> [-Env <hashtable>]
+#                  [-TimeoutSeconds n]
 #       Runs the exe under the demoted token, waits, and returns
 #       [pscustomobject]@{ ExitCode; StdOut; StdErr; TokenKind; Method }.
 #       With Auto, a strategy that cannot launch falls through to the next.
+#       -Env names variables set for the child alone (for example
+#       WINDD_TRACE, which a demoted run does not otherwise carry): each is a
+#       `set "NAME=value"` in the cmd line ahead of the exe, so the same
+#       restrictions as for arguments apply to values (no double quote, percent
+#       sign or cmd metacharacter), and a name is letters, digits and underscore.
 #
 # Local user strategy (for hosts with no split token and UAC off, such as
 # the CI runner). Initialize-DemotionUser creates 'windd-test-user' (random
@@ -510,9 +516,17 @@ function Invoke-Demoted {
   param(
     [Parameter(Mandatory)][string] $FilePath,
     [string[]] $ArgumentList = @(),
+    [hashtable] $Env = @{},
     [int] $TimeoutSeconds = 120,
     [ValidateSet('Auto', 'Linked', 'Safer', 'LocalUser')][string] $Kind = 'Auto'
   )
+  $setters = ''
+  foreach ($k in $Env.Keys) {
+    $v = [string] $Env[$k]
+    if ($k -notmatch '\A[A-Za-z_][A-Za-z0-9_]*\z') { throw "Invoke-Demoted: bad environment variable name: $k" }
+    if ($v -match '["%&|<>^]') { throw "Invoke-Demoted cannot pass an environment value containing a double quote, percent sign or cmd metacharacter: $k" }
+    $setters += 'set "' + $k + '=' + $v + '"&& '
+  }
   $exe = (Get-Command $FilePath -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
   $inner = (ConvertTo-CmdArg $exe) + (($ArgumentList | ForEach-Object { ' ' + (ConvertTo-CmdArg $_) }) -join '')
 
@@ -535,7 +549,7 @@ function Invoke-Demoted {
       $dir = New-DemoteDirectory -Base $base -WriterSid $writer
       $out = Join-Path $dir 'out.txt'
       $err = Join-Path $dir 'err.txt'
-      $cmd = '"{0}" /d /s /c "{1} >"{2}" 2>"{3}""' -f $env:ComSpec, $inner, $out, $err
+      $cmd = '"{0}" /d /s /c "{1}{2} >"{3}" 2>"{4}""' -f $env:ComSpec, $setters, $inner, $out, $err
 
       $method = $null
       if ($tok.Kind -eq 'localuser') {

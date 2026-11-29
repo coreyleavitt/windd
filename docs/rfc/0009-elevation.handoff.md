@@ -1,11 +1,14 @@
 # RFC-0009 handoff: elevation
 
-**RFC:** docs/rfc/0009-elevation.md, state `ready`.
+**RFC:** docs/rfc/0009-elevation.md, state `in-progress`.
 
 ## Stage
 
-- rfc-flow stage 2 (/architect) is closed after round 3 with no open fork; the state stays `ready`.
-- Next is stage 3, `/tdd`, slice by slice.
+- rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
+- Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
+- Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509, with the GetStdHandle constants hoisted into win32types.nim), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii (host gate green again).
+- Open forks: none.
+- Commits carry no Claude trailers from 8300726 on (the global CLAUDE.md rule overrides the attribution reminder); the six earlier commits of this session carry them and are unpushed.
 
 ## Decisions
 
@@ -42,7 +45,7 @@
 | s1b-i-a | tests/unit/t_low2_win32.nim | s1a-i | done |
 | s1b-i-b | tests/unit/t_cli_install.nim | s1a-i, s1b-0, s1b-i-a | done |
 | s1b-i-c | tests/unit/t_cli_install.nim | s1b-i-b, s1a-ii | done |
-| s1b-ii | tests/host/unelevated_errors.ps1 | s1b-i-c | pending, host |
+| s1b-ii | tests/host/unelevated_errors.ps1 | s1b-i-c | done |
 | s1c-i | tests/unit/t_golden.nim | s1b-i-c | pending |
 | s1c-ii | tests/host/unelevated_errors.ps1 | s1c-i, s1b-ii | pending, host |
 | s5a-i | tests/e2e/t_pty_std.nim | | pending |
@@ -64,7 +67,7 @@
 ## Traps
 
 - **Interim wording:** from s1b-i-c until s3c-parent there is no launcher, so every denial reads "elevation is turned off for this run".
-- **Host gate red window:** tests/host/unelevated_errors.ps1 is red between s1b-i-c and s1b-ii. Land them back to back and do not dispatch CI between them.
+- **Host gate red window:** tests/host/unelevated_errors.ps1 was red between s1b-i-c and s1b-ii (closed by s1b-ii). Land them back to back and do not dispatch CI between them.
 - **Probes:** s1-probe-wire, s1-probe-env and s1-probe-o need Corey at the UAC dialog. Launch the runs myself and he approves; never ask first. s1-probe-runner is a host.yml dispatch with nobody at a dialog, and s1-probe-ct is a container run. The probes run in parallel with the product slices; s3a is the first slice that waits on one (s1-probe-wire).
 - **Fact p is unmeasured:** everything the RFC says about Administrator protection is from the feature's description until s1-probe-o or the operator run has a row for it.
 - **Operator record:** its one home is docs/rfc/0009-operator/<sha>-<host>.md, written by s5c. This doc only links it.
@@ -72,4 +75,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s1b-ii`.
+`/tdd docs/rfc/0009-elevation.md s1c-i`.

@@ -35,7 +35,7 @@
 |---|---|---|---|
 | s2 | bench/relaunch_spike.ps1 | | done |
 | s1-probe-wire | bench/relaunch_spike.ps1 -Probe wire | s2 | done 2026-11-29; j dialog and the mapped-drive half recorded as not confirmed, see the RFC outcome |
-| s1-probe-env | bench/relaunch_spike.ps1 -Probe env | s2 | pending, dev host and operator |
+| s1-probe-env | bench/relaunch_spike.ps1 -Probe env | s2 | in progress 2026-11-30: w measured (a pre-attach Break handler is lost, ignore-Ctrl+C survives; register Break after AttachConsole); i partly (no sshd; task half pending a UAC approval); v pending (20 min run; 10 min lower bound seen); n and r pending operator |
 | s1-probe-o | bench/relaunch_spike.ps1 -Probe o | s2 | pending, needs a local standard-user account |
 | s1-probe-ct | bench/relaunch_spike.ps1 -Container | s2 | done, container, record only |
 | s1-probe-runner | bench/relaunch_spike.ps1 -Runner | s2 | pending, a host.yml dispatch |

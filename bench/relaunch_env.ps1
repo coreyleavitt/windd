@@ -235,8 +235,14 @@ function Invoke-FactI {
     } elseif (-not $NoElevate -and -not (Test-Elevated)) {
       Write-Host 'i: registering needs elevation; one elevated launch follows (3 minute limit, approve the UAC prompt)'
       $elOut = Join-Path ([IO.Path]::GetTempPath()) "envspike-i-el-$PID.txt"
-      $p = Start-Process $pw -Verb RunAs -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -File `"$SpikeScript`" -Probe env -Fact i -NoElevate -Exe `"$Exe`" -OutFile `"$elOut`""
-      if ($p.WaitForExit(180000) -and (Test-Path -LiteralPath $elOut)) {
+      # ShellExecuteExW blocks while the dialog is up, so it runs on a bounded worker.
+      $q = '"'
+      $elArgs = "-NoProfile -File $q$SpikeScript$q -Probe env -Fact i -NoElevate -Exe $q$Exe$q -OutFile $q$elOut$q"
+      $el = [EnvProbe]::Launch($pw, $elArgs, $Cwd, [IntPtr]::Zero, 170000, 180000)
+      $out.Add("i: elevated launch: $el")
+      $t0 = Get-Date
+      while (-not (Test-Path -LiteralPath $elOut) -and ((Get-Date) - $t0).TotalSeconds -lt 20 -and $el -notmatch 'pending|ok=False') { Start-Sleep -Seconds 1 }
+      if (Test-Path -LiteralPath $elOut) {
         $out.Add('i: elevated registration run:')
         foreach ($l in (Get-Content -LiteralPath $elOut)) { $out.Add($l) }
       } else { $out.Add('i: pending operator: the elevated launch was not approved or did not finish within 3 minutes') }

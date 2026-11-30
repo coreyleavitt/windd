@@ -412,7 +412,7 @@ const
   # its own line. The control opens the type (exported field, no requiresInit); the lines
   # that need only that compile, and the conversion, which no opening admits, is dropped.
   mintModule = "cli.nim"
-  mintAnchor = "    ok(decorate(f.get).asEnd(rSrc))"
+  mintAnchor = "    ok(decorate(f.get, sink).asEnd(rSrc))"
   mintDirects = [
     ("discard Ended[rSrc](e: Endpoint(f.get))", "is not accessible", "is not accessible", "undeclared field", true),
     ("block: (var x: Ended[rSrc]; discard x.endpoint)", "Ended", "doesn't have a default value", "is initialized", true),

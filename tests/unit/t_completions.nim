@@ -7,7 +7,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[endpoint, faults, units, win32io]
+import windd/[endpoint, faults, tracewriter, units, win32io]
 import ../support/[completions, manualendpoint, memendpoint, rawoff, teststop]
 
 type
@@ -185,7 +185,7 @@ suite "a queue that pends":
 suite "decorators":
   test "a decorator-pended record is counted and drained after a Defect":
     let q = newScriptedCompletions()
-    let d = withFaults(newStub("src.hang.bin"))
+    let d = withFaults(newStub("src.hang.bin"), fileSink(""))
     let io = d.newIo(q).get
     check d.rawStart(io, ioRead, 0, 512, nil).isPending
     check q.outstanding == 1                          # pend counted it, though nothing was issued
@@ -215,7 +215,7 @@ suite "decorators":
 
   test "over the port, a decorator-pended record is released by the cancel's post":
     let q = quietQueue().get
-    let d = withFaults(newStub("src.hang.bin"))
+    let d = withFaults(newStub("src.hang.bin"), fileSink(""))
     let io = d.newIo(q).get
     check d.rawStart(io, ioRead, 0, 512, nil).isPending
     check q.outstanding == 1

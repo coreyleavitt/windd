@@ -7,7 +7,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[alignedbuf, endpoint, faults, win32io]
+import windd/[alignedbuf, endpoint, faults, tracewriter, win32io]
 import ../support/[completions, rawoff, teststop]
 
 type
@@ -74,6 +74,10 @@ const everyMethod = ["newIoQ", "start", "finish", "cancel", "setEof", "flush"]
   ## What `callEvery` calls. A base method added to endpoint.nim is added here
   ## with its call; the forwarding default beside the method is review.
 
+var sunk {.threadvar.}: seq[string]
+
+proc collect(line: string) {.raises: [], gcsafe.} = sunk.add line
+
 suite "a decorator forwards by construction (F81, F98)":
   test "a decorator with no overrides delivers every method to the wrapped endpoint":
     let inner = newRecorder("m.bin")
@@ -95,7 +99,7 @@ suite "a decorator forwards by construction (F81, F98)":
 
   test "FaultEndpoint, which intercepts only some methods, still reaches the rest":
     let inner = newRecorder("m.midfail.bin")
-    let d = withFaults(inner)
+    let d = withFaults(inner, fileSink(""))
     check d != Endpoint(inner)       # it really is decorated
     callEvery(d)
     check inner.log == @everyMethod
@@ -108,7 +112,7 @@ suite "a decorator forwards by construction (F81, F98)":
 
   test "a hung source answers the transfer methods itself and forwards the rest":
     let inner = newRecorder("m.hang.bin")
-    let d = withFaults(inner)
+    let d = withFaults(inner, fileSink(""))
     check d != Endpoint(inner)
     let q = newScriptedCompletions()
     let io = d.newIo(q).get
@@ -128,7 +132,7 @@ suite "a decorator forwards by construction (F81, F98)":
 
   test ".hang. with .noskip. on a port queue still gives the source its plain record (R2-14)":
     let inner = newRecorder("m.hang.noskip.bin")
-    let d = withFaults(inner)
+    let d = withFaults(inner, fileSink(""))
     let q = quietQueue().get
     let io = d.newIo(q).get
     check inner.log.len == 0         # the inner endpoint was never asked for a handle's record
@@ -145,7 +149,7 @@ suite "a decorator forwards by construction (F81, F98)":
     inner.init(OpenInfo(role: rDst, spelling: "m.midfail.bin",
                         geo: Geometry(unit: Unit(512), maxTransfer: unlimited),
                         caps: {cRead, cWrite}))
-    let d = withFaults(inner)
+    let d = withFaults(inner, fileSink(""))
     check d != Endpoint(inner)
     let q = newScriptedCompletions()
     let buf = newAlignedBuf(512).get
@@ -159,3 +163,17 @@ suite "a decorator forwards by construction (F81, F98)":
       let r = d.finish(io)
       if off == 0: check r.isOk           # midfail spares offset 0
       else: check r.isErr                 # and takes the reaped record past it
+
+suite "a fault announces itself to the sink it was given (s3b-sink)":
+  test "a hung source's lines reach the sink of withFaults, in order":
+    sunk = @[]
+    let d = withFaults(newRecorder("m.hang.bin"), collect)
+    let q = newScriptedCompletions()
+    let io = d.newIo(q).get
+    let buf = newAlignedBuf(512).get
+    check d.rawStart(io, ioRead, 0, 512, buf.data).isPending
+    d.cancel(io)
+    var batch: array[1, Io]
+    check q.reap(batch) == 1
+    check d.finish(io).isErr
+    check sunk == @["fault hang pending", "fault hang cancelled", "fault hang finished"]

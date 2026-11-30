@@ -139,7 +139,7 @@ body  = "`Run` gains `ambient`. src/windd/cli.nim: `runMain(args)` replaces the 
 [[slice]]
 id    = "s3b-sink"
 title = "Ambient by value, second half: the TraceSink through the seam and the fault hooks"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_golden_trace.nim"
 body  = "faults.nim's WINDD_TRACE read (faults.nim:59-70, `appendToTrace`, the read at :67) goes, the third and last of the impure environment reads: seam.nim's four procs (fileHooks, decorate, allocatorFor, newQueue) gain a `TraceSink` parameter that cli builds once from the Ambient (a sink that opens, appends and closes per line through tracewriter.openTrace, as appendToTrace does), and faults.nim passes it to `faultTrace`. TraceSink is test and CI surface only: a product build passes it and nothing writes through it. Modules: seam.nim, faults.nim, cli.nim. Every golden is byte-identical, the seam build's included: t_golden_trace and the seam-build e2e tests run in this slice and name that. Needs: s3b-i. Runs: container. Gate: tests/e2e/t_golden_trace.nim, with t_nobuf_fallback unchanged."
 

@@ -6,7 +6,7 @@
 
 import std/[options, os, unittest]
 import vendor/results
-import windd/[admit, endpoint, errors, nullendpoint, probe, probetypes, seam, spelling, stop, units, win32file]
+import windd/[admit, endpoint, errors, nullendpoint, probe, probetypes, seam, spelling, stop, tracewriter, units, win32file]
 import ../support/[completions, manualendpoint, scratch]
 
 suite "an endpoint is minted as its own end":
@@ -50,7 +50,7 @@ suite "the product endpoint kinds are minted as cli mints them":
   test "a source file endpoint, decorated, is the source end":
     let f = openSourceFile(path, path, noStop())
     check f.isOk
-    let e = seam.decorate(f.get).asEnd(rSrc)
+    let e = seam.decorate(f.get, fileSink("")).asEnd(rSrc)
     check e.endpoint.role == rSrc
 
   test "a target file endpoint, decorated, is the target end":
@@ -58,7 +58,7 @@ suite "the product endpoint kinds are minted as cli mints them":
     check p.isOk
     let f = openTargetFile(path, path, (let route = admitTarget(p.get, esPath, tdAlways).get; doAssert route.kind == dsStream; let st = route.stream; doAssert st.kind == skFile; st.pin), noStop())
     check f.isOk
-    let e = seam.decorate(f.get).asEnd(rDst)
+    let e = seam.decorate(f.get, fileSink("")).asEnd(rDst)
     check e.endpoint.role == rDst
 
   test "the null endpoint is the target end":

@@ -136,3 +136,21 @@ suite "the tracer's place (RFC-0002 s3b)":
   test "a path that opened nothing is silent and has no place":
     let dev = "\\\\.\\PhysicalDrive1"
     check newTracer(dev).place == Place(kind: spNone)
+
+suite "the file sink (s3b-sink)":
+  test "a path's sink opens, appends and closes per line; no path writes nowhere":
+    let none = fileSink("")
+    none("dropped")                       # no path: nothing opens, nothing raises
+    let p = getTempDir() / ("windd_trace_sink_" & $getCurrentProcessId() & ".txt")
+    removeFile(p)
+    let s = fileSink(p)
+    s("one")
+    check readFile(p) == "one\n"          # closed after the line: readable now
+    s("two")
+    check readFile(p) == "one\ntwo\n"
+    removeFile(p)
+  test "a sink for a path in the device namespace writes nothing":
+    let plain = getTempDir() / ("windd_trace_sinkdev_" & $getCurrentProcessId() & ".txt")
+    removeFile(plain)
+    fileSink(r"\.\" & plain)("refused")
+    check not fileExists(plain)

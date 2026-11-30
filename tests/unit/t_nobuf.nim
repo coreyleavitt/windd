@@ -2,7 +2,7 @@
 
 import std/[os, strutils, unittest]
 import vendor/results
-import windd/[alignedbuf, endpoint, errors, faults, nobuf, stop, win32file, win32io]
+import windd/[alignedbuf, endpoint, errors, faults, nobuf, stop, tracewriter, win32file, win32io]
 from windd/copyphase import Note, line, nkBuffered
 import ../support/[hookcodes, rawoff, scratch, teststop]
 
@@ -65,7 +65,7 @@ suite "an injected transfer error settles the record (F61)":
     let path = dir / "mid.midfail.bin"
     writeFile(path, newString(4096 * 4))
     let f = openSourceFile(path, path, stop = noStop()).get
-    let d = withFaults(f)
+    let d = withFaults(f, fileSink(""))
     check d != Endpoint(f)
     let unit = int(f.geo.unit)
     let qr = quietQueue()
@@ -93,7 +93,7 @@ suite "a decorator shares the endpoint's one facts value (F61, F81)":
     let path = dir / "carry.midfail.bin"
     writeFile(path, newString(4096 * 2))
     let f = openSourceFile(path, path, stop = noStop()).get
-    let d = withFaults(f)
+    let d = withFaults(f, fileSink(""))
     check d != Endpoint(f)
     check $d.facts == $f.facts      # the value, every field of it, with nothing listed here
 

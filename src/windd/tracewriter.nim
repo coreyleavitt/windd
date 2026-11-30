@@ -87,6 +87,20 @@ proc newTracer*(path: string): Tracer =
 type TraceSink* = proc (line: string) {.raises: [], gcsafe.}
   ## Where a rendered line goes.
 
+proc fileSink*(path: string): TraceSink =
+  ## The sink of a path: each line opens the file through `openTrace`, appends
+  ## and closes, so it holds no handle between lines and nothing of it outlives
+  ## a call. An empty path, or one `openTrace` refuses, writes nowhere. For the
+  ## fault hooks of the seam build, which run before any Tracer exists and
+  ## announce themselves to a trace a test is waiting on (the product build
+  ## passes one and nothing writes through it). A TraceSink value is the
+  ## existing closure type, `raises: []` and `gcsafe`, so no second sink type
+  ## exists; the closure captures only the path, an immutable string.
+  proc (line: string) {.raises: [], gcsafe.} =
+    let f = openTrace(path)
+    if f.held: discard appendLine(borrow(f), line)
+
+
 proc emit*(sink: TraceSink; ev: TraceEvent) =
   sink(render(ev))
 

@@ -109,7 +109,7 @@ proc sideOf(r: Result[Probed, Setback]; spec: OpenSpec): Result[SideAdmit, Setba
   err(s)
 
 proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
-                pol: CopyPolicy; stop: StopSignal): Result[Ended[rSrc], Setback] =
+                pol: CopyPolicy; stop: StopSignal; sink: TraceSink): Result[Ended[rSrc], Setback] =
   ## The blocking call only; the caller reports.
   case route
   of srDevice:
@@ -120,12 +120,12 @@ proc openSource(route: SrcRoute; spec: OpenSpec; probed: Probed;
   of srFile:
     let f = openSourceFile(spec.path, spec.spelling, stop = stop,
                            opts = FileOptions(direct: pol.srcDirect),
-                           hooks = fileHooks(stop))
+                           hooks = fileHooks(stop, sink))
     if f.isErr: return err(f.error)
-    ok(decorate(f.get).asEnd(rSrc))
+    ok(decorate(f.get, sink).asEnd(rSrc))
 
 proc openTarget(route: StreamRoute; spec: OpenSpec; pol: CopyPolicy;
-                src: Ended[rSrc]; stop: StopSignal): Result[Ended[rDst], Setback] =
+                src: Ended[rSrc]; stop: StopSignal; sink: TraceSink): Result[Ended[rDst], Setback] =
   ## The blocking call only; the caller reports. A device route is not a
   ## `StreamRoute`: the write session opens it (writeDevice).
   case route.kind
@@ -139,9 +139,9 @@ proc openTarget(route: StreamRoute; spec: OpenSpec; pol: CopyPolicy;
                            disposition = pol.disposition,
                            writeThrough = pol.writeThrough,
                            opts = FileOptions(direct: pol.dstDirect),
-                           hooks = fileHooks(stop))
+                           hooks = fileHooks(stop, sink))
     if f.isErr: return err(f.error)
-    ok(decorate(f.get).asEnd(rDst))
+    ok(decorate(f.get, sink).asEnd(rDst))
 
 type Admitted = object
   ## Both operands probed and admitted, nothing opened yet. A file target is
@@ -202,19 +202,19 @@ proc reportDenied(sides: Sides; ss, ds: OpenSpec; ops: Spellings; adv: Advisor):
     reportProbe(Setback(kind: sbFailed, err: sides.dst.error), rDst, ds, ops, adv)
 
 proc openSourceStep(a: CopyOperands; adm: Admitted; ss: OpenSpec; pol: CopyPolicy; adv: Advisor;
-                    tr: Tracer; stop: StopSignal): Result[Ended[rSrc], Reported] =
+                    tr: Tracer; stop: StopSignal; sink: TraceSink): Result[Ended[rSrc], Reported] =
   ## The source open. Its line is traced as soon as it is open, so a target that
   ## fails to open, or is refused by the guard, keeps it.
-  let so = blocking(stop, stoppedEarly(a.dst), openSource(adm.srcRoute, ss, adm.srcProbed, pol, stop))
+  let so = blocking(stop, stoppedEarly(a.dst), openSource(adm.srcRoute, ss, adm.srcProbed, pol, stop, sink))
   if so.isErr: return err(halt(report(advised(so.error, adv), rSrc, spelled(a.src, a.dst))))
   tr.emit TraceEvent(kind: teOpen, info: so.get.endpoint.facts)
   ok(so.get)
 
 proc openTargetStep(a: CopyOperands; route: StreamRoute; ds: OpenSpec; pol: CopyPolicy;
-                    src: Ended[rSrc]; tr: Tracer; stop: StopSignal): Result[Ended[rDst], Reported] =
+                    src: Ended[rSrc]; tr: Tracer; stop: StopSignal; sink: TraceSink): Result[Ended[rDst], Reported] =
   ## The target open of a file or nul route, traced before any refusal below, so
   ## a refused copy still shows where each side's identity came from.
-  let to = blocking(stop, stoppedEarly(a.dst), openTarget(route, ds, pol, src, stop))
+  let to = blocking(stop, stoppedEarly(a.dst), openTarget(route, ds, pol, src, stop, sink))
   if to.isErr: return err(halt(reportTargetOpen(to.error, spelled(a.src, a.dst))))
   tr.emit TraceEvent(kind: teOpen, info: to.get.endpoint.facts)
   ok(to.get)
@@ -499,6 +499,7 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   # call at a time (see blocking). A stop that lands after the last call
   # is seen here, before the target is truncated or the first byte moves.
   let stop = stopSignal()       # the run's one stop signal
+  let sink = fileSink(run.ambient.tracePath)   # the seam's fault lines (product: never written through)
   # B8: a run that could relaunch elevated defers its tracer until both probes
   # are in, so a run that never gets that far leaves no trace file; any other
   # run traces live. the trace path is the ambient's, whichever creates the tracer.
@@ -539,7 +540,7 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   if adm.get.routes.isNone: return reportDenied(adm.get, ss.get, ds.get, ops, adv)
   let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: run.budget, ports: copyPorts,
                     silent: a.status == some(stNone))
-  let src = openSourceStep(a, adm.get.routes.get, ss.get, pol, adv, tr, stop)
+  let src = openSourceStep(a, adm.get.routes.get, ss.get, pol, adv, tr, stop, sink)
   if src.isErr: return int(src.error)
   let route = adm.get.routes.get.route
   case route.kind
@@ -547,7 +548,7 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
     writeDevice(a, adm.get.routes.get.probed, route.target, src.get, adv, env, run.ports.device,
                 intervalOf(run.ambient.progressInterval))
   of dsStream:
-    let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
+    let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop, sink)
     if dst.isErr: return int(dst.error)
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
     copyToFile(a, src.get, dst.get, env, intervalOf(run.ambient.progressInterval))

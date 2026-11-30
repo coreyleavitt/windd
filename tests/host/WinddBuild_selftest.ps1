@@ -37,6 +37,14 @@ try {
   Check '-Ptyrun refuses a build with no ptyrun.exe beside it' (Try-Assert @{ AllowDirty = $true; Ptyrun = $true }) 'refused'
   Check 'without -Ptyrun a missing ptyrun.exe is no matter' (Try-Assert @{ AllowDirty = $true }) 'accepted'
 
+  # -Seam (RFC-0009 s5b): bin\seam\windd.exe beside the exe, the same version.
+  Check '-Seam refuses a build with no seam\windd.exe beside it' (Try-Assert @{ AllowDirty = $true; Seam = $true }) 'refused'
+  $seamDir = Join-Path $tmp 'seam'
+  [IO.Directory]::CreateDirectory($seamDir) | Out-Null
+  Set-Content -LiteralPath (Join-Path $seamDir 'windd.exe') -Value 'x'
+  Check '-Seam refuses a seam exe that is not runnable or names another build' (Try-Assert @{ AllowDirty = $true; Seam = $true }) 'refused'
+  Check 'without -Seam the seam exe is no matter' (Try-Assert @{ AllowDirty = $true }) 'accepted'
+
   $dev = Get-Content -Raw -LiteralPath (Join-Path $repo 'dev.ps1')
   Check 'dev.ps1 does not set WINDD_ALLOW_DIRTY' ($dev -match '(?m)^\s*\$env:WINDD_ALLOW_DIRTY\s*=') $false
   Check 'dev.ps1 passes -AllowDirty' ($dev -match 'Assert-WinddBuild[^\r\n]*-AllowDirty') $true

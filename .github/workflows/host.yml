@@ -18,9 +18,9 @@ jobs:
     # Budget: container gates ~11 min (run 40478175416), 16 min (42461165073) and
     # over 20 min (42463345267, timed out) as the suite grew; host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (35 + 25 + 100 + 15 min) plus checkout and upload, so every
+    # step limits below (35 + 25 + 105 + 15 min) plus checkout and upload, so every
     # step timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 180
+    timeout-minutes: 185
     defaults:
       run:
         shell: pwsh
@@ -54,8 +54,12 @@ jobs:
       # editing this table (a minimum would let a deleted script pass).
       # Each script must exit 0 AND print its marker; a zero exit without the
       # marker (a script that ended early, or an `exit 0` added in error) fails.
-      # 19 scripts x 300 s (4x the slowest recorded run) = 95 min < the 100 min
-      # step limit: the 19 scripts listed (awake_e2e, a bounded read of disk:0
+      # 20 scripts x 300 s (4x the slowest recorded run) = 100 min < the 105 min
+      # step limit: the 20 scripts listed (device_relaunch_e2e, RFC-0009 s5b: the
+      # relaunch through the seam exe on this runner, a dozen device runs on
+      # fresh VHDs, the twentieth, moved the step limit from 100 to 105 and the
+      # job's from 180 to 185, 180 having been 165 plus the 15 minute runner
+      # probe step; awake_e2e, a bounded read of disk:0
       # with powercfg polling, the nineteenth, moved the step limit from 95 to
       # 100 and the job's from 160 to 165; HostRun_selftest, a few seconds, was
       # the fifteenth, which moved the step limit from 75 to 80 and the job's
@@ -71,7 +75,7 @@ jobs:
       # captured to testresults\transcripts (uploaded even on failure, timeout
       # or cancel) and echoed into this log.
       - name: Host gates
-        timeout-minutes: 100
+        timeout-minutes: 105
         run: |
           $expected = [ordered]@{
             awake_e2e           = 'AWAKE-E2E: PASS'
@@ -82,6 +86,7 @@ jobs:
             device_contention_e2e = 'DEVICE-CONTENTION-E2E: PASS'
             device_e2e          = 'DEVICE-E2E: PASS'
             device_guard_e2e    = 'DEVICE-GUARD-E2E: PASS'
+            device_relaunch_e2e = 'DEVICE-RELAUNCH-E2E: PASS'
             device_write_e2e    = 'DEVICE-WRITE-E2E: PASS'
             fixture_selftest    = 'FIXTURE-SELFTEST: PASS'
             HostGuards_selftest = 'HOSTGUARDS-SELFTEST: PASS'

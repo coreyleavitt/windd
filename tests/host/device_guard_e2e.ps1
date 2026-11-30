@@ -123,9 +123,10 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $exe = Join-Path $repo 'bin\windd.exe'
 $ptyrun = Join-Path $repo 'bin\ptyrun.exe'
+$seam = Join-Path $repo 'bin\seam\windd.exe'
 Import-Module "$PSScriptRoot\WinddBuild.psm1" -Force
 Import-Module "$PSScriptRoot\HostRun.psm1" -Force
-Assert-WinddBuild -Exe $exe -Repo $repo -Ptyrun | Out-Null
+Assert-WinddBuild -Exe $exe -Repo $repo -Ptyrun -Seam | Out-Null
 $results = Join-Path $repo 'testresults'
 [IO.Directory]::CreateDirectory($results) | Out-Null
 
@@ -191,12 +192,12 @@ function Wait-Run($h, [int] $seconds = $runSeconds) {
 
 # The exe in ptyrun's pseudo console, with ptyrun's own options first. The
 # console merges the two streams; Output is that stream.
-function Invoke-WinddPty([string] $label, [string[]] $PtyArgs, [string[]] $WinddArgs) {
+function Invoke-WinddPty([string] $label, [string[]] $PtyArgs, [string[]] $WinddArgs, [string] $Program = $exe) {
   $t = New-TracePath $label
   $out = ''
   $code = -1
   try {
-    $out = & $ptyrun @PtyArgs '--timeout' "$runSeconds" '--' $exe @WinddArgs | Out-String
+    $out = & $ptyrun @PtyArgs '--timeout' "$runSeconds" '--' $Program @WinddArgs | Out-String
     $code = $LASTEXITCODE
   } finally { $r = Complete-Run $t $code $out '' }
   $r
@@ -700,6 +701,20 @@ try {
       $sl = Get-TraceLine $r 'system '
       if ($sl.Count -eq 1) { $sysLine = $sl[0]; if ($k -eq $espGuid) { $espLine = $sl[0] } }
     }
+    # RFC-0009 s5b: the same refusal through the relaunch. `.limited.` in the
+    # source's name makes the seam exe answer a limited token, so the device
+    # target relaunches through the product launcher; the elevated child's guard
+    # denies the system disk: exit 1 (the parent mirrors it), no `open role=dst`,
+    # no lock, no prompt. The words are the guard's, as run from this checkout.
+    $smallLimited = Join-Path $tmp 'small.limited.bin'
+    Copy-Item -LiteralPath $small -Destination $smallLimited -Force
+    $rr = Invoke-WinddPty "system disk:$ns through the relaunch" @() @("if=$smallLimited", "of=disk:$ns") $seam
+    $rrWords = $rr.Output.Contains('is on the target disk') -or $rr.Output.Contains("refused ($want)")
+    Vector "system disk of=disk:$ns through the relaunch: relaunched, the child's guard denies it, exit 1 mirrored by the parent" `
+      ($rr.Code -eq 1 -and $rrWords -and (Get-TraceLine $rr 'elevate via=relaunch').Count -eq 1) "code=$($rr.Code) output=$($rr.Output.Trim()) trace=$($rr.Trace -join ' | ')"
+    Vector "system disk of=disk:$ns through the relaunch: no prompt, no open role=dst, no lock" `
+      (($null -eq (Get-PromptToken $rr.Output)) -and (Test-NoWrite $rr)) "trace=$($rr.Trace -join ' | ')"
+    Remove-Item -LiteralPath $smallLimited -Force
     if ($sysLine) {
       Write-Host "system facts: $sysLine"
       Write-Host "s1b host fact: host=$(Get-Field $sysLine 'host') (a Windows not booted from a VHD reads none; the success path is not exercised here)"

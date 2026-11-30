@@ -6,13 +6,16 @@
 # `0.0.0-77-gfc4a7d9`, with `-dirty` appended when the tree was dirty at
 # build); its `g<sha>` part must name this checkout's HEAD.
 #
-#   Assert-WinddBuild -Exe path -Repo root [-Ptyrun]
+#   Assert-WinddBuild -Exe path -Repo root [-Ptyrun] [-Seam]
 #                                              throws unless `windd --version`
 #                                              names HEAD; returns the version.
 #                                              -Ptyrun also requires ptyrun.exe beside
 #                                              the exe (RFC-0002 s10a), built from the
 #                                              same commit: its `--version` is
 #                                              `ptyrun <the same version>`
+#
+#                                              -Seam likewise requires bin\seam\windd.exe beside it
+#                                              (RFC-0009 s5b), the same version
 #
 # A dirty build is rejected too (it does not describe any commit). Set
 # WINDD_ALLOW_DIRTY=1 in your own shell, or pass -AllowDirty (dev.ps1 does, for
@@ -25,7 +28,8 @@ function Assert-WinddBuild {
     [Parameter(Mandatory)][string] $Exe,
     [Parameter(Mandatory)][string] $Repo,
     [switch] $AllowDirty,
-    [switch] $Ptyrun
+    [switch] $Ptyrun,
+    [switch] $Seam
   )
   if (-not (Test-Path -LiteralPath $Exe)) {
     throw "build check: $Exe not found; build it with dev.ps1 build"
@@ -63,6 +67,15 @@ function Assert-WinddBuild {
       throw "build check: $pty reports ${ptyOut}, expected ptyrun $version; rebuild (dev.ps1 build)"
     }
     Write-Host "build check: ptyrun $version beside the exe"
+  }
+  if ($Seam) {
+    $seamExe = Join-Path (Split-Path -Parent $Exe) 'seam\windd.exe'
+    if (-not (Test-Path -LiteralPath $seamExe)) { throw "build check: $seamExe not found; build it with dev.ps1 build" }
+    $seamOut = (& $seamExe --version 2>&1 | Out-String).Trim()
+    if ($seamOut -ne "windd $version") {
+      throw "build check: $seamExe reports ${seamOut}, expected windd $version; rebuild (dev.ps1 build)"
+    }
+    Write-Host "build check: the seam exe is windd $version too"
   }
   $version
 }

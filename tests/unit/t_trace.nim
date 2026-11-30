@@ -3,7 +3,7 @@
 ## only on devices. `render` is pure; the one file read is the RFC-0001 kind list.
 
 import std/[options, os, sequtils, strutils, unittest]
-import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, plan, probetypes, sysfacts, trace, uac, win32types]
+import windd/[devdesc, endpoint, errors, inventory, nullendpoint, openinfo, plan, probetypes, stopkind, sysfacts, trace, uac, win32types]
 import ../support/trace_parse
 
 # The words the trace contract names, keyed by member: a typo in an enum's string
@@ -231,6 +231,15 @@ suite "the other events":
       check r.keys == @["verdict", "why"]
       check r.get("verdict") == "denied"
       check r.get("why") == words[why]
+  test "the stop line (RFC-0009 B4): the source of the child's stop, one word each":
+    for (via, word) in [(svConsole, "console"), (svParentEvent, "parent-event"),
+                        (svParentDeath, "parent-death")]:
+      let line = render(TraceEvent(kind: teStop, stopVia: via))
+      check line == "stop via=" & word
+      let r = parseTraceLine(line)
+      check r.event == "stop"
+      check r.keys == @["via"]
+      check r.get("via") == word
   test "the system line: the facts in a fixed key order, parsed by the one reader":
     let f = SystemFacts(system: some("\\Device\\HarddiskVolume3"), boot: some("\\Device\\HarddiskVolume1"),
                         pagefiles: some(@["\\Device\\HarddiskVolume3"]), dump: some(none(string)))

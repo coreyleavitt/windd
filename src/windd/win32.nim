@@ -281,6 +281,13 @@ proc duplicateForeignHandle*(srcProcess: OpenedProcess; src: uint; dst: ptr WinF
   duplicateHandleRaw(pointer(srcProcess), cast[pointer](src), pointer(getCurrentProcess()),
                      cast[ptr pointer](dst), access, 0, options)
 
+proc duplicateForeignEvent*(srcProcess: OpenedProcess; src: uint; dst: ptr EventHandle;
+                            access: DWORD): int32 =
+  ## The parent's event, by the value the wire names, duplicated into this
+  ## process with only the `access` asked for (no inheritance, no options).
+  duplicateHandleRaw(pointer(srcProcess), cast[pointer](src), pointer(getCurrentProcess()),
+                     cast[ptr pointer](dst), access, 0, 0)
+
 # The handler runs on a thread the system creates and has side effects, so the type lives
 # here and not in the pure win32types, whose noSideEffect push would make it a noSideEffect proc type.
 type CtrlHandler* = proc (ctrlType: DWORD): int32 {.stdcall.}

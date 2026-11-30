@@ -36,12 +36,15 @@ suite "Ctrl+C handling is installed for a copy only":
     calls = 0
 
   test "--help and --version never ask for it, and succeed when it would fail":
-    check runCli(@["--help"], phase, runWith(failing)) == 0
-    check runCli(@["--version"], phase, runWith(failing)) == 0
+    var r1 = runWith(failing)
+    var r2 = runWith(failing)
+    check runCli(@["--help"], phase, r1) == 0
+    check runCli(@["--version"], phase, r2) == 0
     check calls == 0
 
   test "list never asks for it":
-    discard runCli(@["list"], phase, runWith(failing))
+    var r = runWith(failing)
+    discard runCli(@["list"], phase, r)
     check calls == 0
 
   test "a copy that cannot install it exits 2 and creates nothing":
@@ -51,7 +54,8 @@ suite "Ctrl+C handling is installed for a copy only":
     let dst = dir / "dst.bin"
     writeFile(src, "data")
     removeFile(dst)
-    check runCli(@["if=" & src, "of=" & dst], phase, runWith(failing)) == 2
+    var r = runWith(failing)
+    check runCli(@["if=" & src, "of=" & dst], phase, r) == 2
     check calls == 1
     check not fileExists(dst)
     removeDir(dir)

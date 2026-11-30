@@ -7,7 +7,7 @@
 - rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
 - Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
 - Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (f16708d), s3a (1bd2184), s3b-i (0894fc9), s3b-sink (5cdae4d), s3c-decl (f1449d2), s3c-parent (85fd35b), s1-probe-ct (4cedecf), s3c-child (5053e15; certified with fact v at af6bde8), s3c-seam (487e0aa).
-- In flight (2026-11-30 ~02:00): s4a part 1 of 3 (the stop factored: yieldStop, Yielded). s3c-seam certified at 487e0aa. 20 of 30 done.
+- Landed, awaiting certification: s4a (the stop channel complete in three parts: the stop factored, the parent's stop, the child's watcher). s3c-seam certified at 487e0aa. 21 of 30 done.
 - s1-probe-env is in-progress: w and v measured (w: register the Break handler after AttachConsole; v: a pending consent dialog does not time out within 20 min); i half done (no sshd; the S4U task needs an approved elevation); n and r await the operator: `pwsh -NoProfile -File benchelaunch_spike.ps1 -Probe env -Fact i|n|r` (r also `-Vector wt`).
 - Operator-only remaining: s1-probe-env (i, n, r), s1-probe-o (needs a local standard-user account), s5c. Runner: s1-probe-runner (one host.yml dispatch), s5b. Host: s4b, s5a-ii.
 - Open forks: none.
@@ -59,7 +59,7 @@
 | s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | done |
 | s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | done |
 | s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | done |
-| s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | pending |
+| s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | done |
 | s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | pending, host |
 | s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | pending |
 | s5a-ii | tests/host/fixture_selftest.ps1 | s5a-i | pending, host |
@@ -73,8 +73,10 @@
 - **Probes:** s1-probe-wire, s1-probe-env and s1-probe-o need Corey at the UAC dialog. Launch the runs myself and he approves; never ask first. s1-probe-runner is a host.yml dispatch with nobody at a dialog, and s1-probe-ct is a container run. The probes run in parallel with the product slices; s3a is the first slice that waits on one (s1-probe-wire).
 - **Fact p is unmeasured:** everything the RFC says about Administrator protection is from the feature's description until s1-probe-o or the operator run has a row for it.
 - **Operator record:** its one home is docs/rfc/0009-operator/<sha>-<host>.md, written by s5c. This doc only links it.
+- **Atomic enums on vcc:** a compare-exchange on an `Atomic[enum]` field wrote past the field and clobbered the neighbours (`handling`, `rounds`) in interrupt.nim's state; the stop source is an `Atomic[int]` for that reason. `kind: Atomic[StopKind]` (escalate) is the same shape and was not changed in s4a; a slice that touches it should check the layout.
+- **s4a, fact r:** the console-close relaunch vector's oracle is the s1-probe-env unelevated smoke; the operator run of fact r (runas, and `-Vector wt`) still confirms the real case.
 - **Hub:** quipu's hub is often unreachable; `quipu warm --push` is best effort.
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s4a`.
+`/tdd docs/rfc/0009-elevation.md s3e`. s3e also needs s1-probe-o (an operator probe: a local standard-user account), which is still pending; do the parts that do not need it and leave the slice open until that fact is in.

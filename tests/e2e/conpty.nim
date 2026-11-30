@@ -281,3 +281,58 @@ proc ptySendCtrl*(pid: uint32; event: uint32): string =
   if sent == 0:
     "GenerateConsoleCtrlEvent(" & $event & ", " & $group & ") failed, error " & $err
   else: ""
+
+# ---- other processes, by pid: the relaunch tests' parent and child ------------
+
+type ProcessEntryW {.pure.} = object
+  dwSize, cntUsage, th32ProcessID: uint32
+  th32DefaultHeapID: uint
+  th32ModuleID, cntThreads, th32ParentProcessID: uint32
+  pcPriClassBase: int32
+  dwFlags: uint32
+  szExeFile: array[260, uint16]
+
+proc CreateToolhelp32Snapshot(flags, pid: uint32): pointer
+  {.importc, stdcall, dynlib: "kernel32.dll".}
+proc Process32FirstW(s: pointer; e: ptr ProcessEntryW): int32
+  {.importc, stdcall, dynlib: "kernel32.dll".}
+proc Process32NextW(s: pointer; e: ptr ProcessEntryW): int32
+  {.importc, stdcall, dynlib: "kernel32.dll".}
+proc OpenProcess(access: uint32; inherit: int32; pid: uint32): pointer
+  {.importc, stdcall, dynlib: "kernel32.dll".}
+
+proc pidsWithParent*(parent: uint32): seq[uint32] =
+  ## The pids of every process whose recorded parent is `parent`, whatever its image.
+  let snap = CreateToolhelp32Snapshot(0x2, 0)
+  var e: ProcessEntryW
+  e.dwSize = uint32(sizeof e)
+  var more = Process32FirstW(snap, addr e)
+  while more != 0:
+    if e.th32ParentProcessID == parent: result.add e.th32ProcessID
+    more = Process32NextW(snap, addr e)
+  discard CloseHandle(snap)
+
+proc openForWait*(pid: uint32): pointer =
+  ## A handle to wait on and read the exit code of `pid` (nil when it is gone).
+  ## Take it while the process is alive: a pid can be reused afterwards.
+  OpenProcess(0x00100000'u32 or 0x1000'u32, 0, pid)    # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+
+proc gone*(h: pointer; ms: uint32): bool =
+  ## Whether the process behind `h` has ended within `ms`.
+  WaitForSingleObject(h, ms) == 0
+
+proc exitOf*(h: pointer): int =
+  var code: uint32
+  if GetExitCodeProcess(h, addr code) == 0: -1 else: int(code)
+
+proc noChildrenSoon*(parent: uint32; ms = 3000): bool =
+  ## Whether no process has `parent` as its recorded parent within `ms`. An ended
+  ## child stays listed while a handle to it is open, and the ended parent's
+  ## handles are released a moment after it is signalled, so one look can see a
+  ## child that has already ended.
+  var waited = 0
+  while pidsWithParent(parent).len > 0:
+    if waited >= ms: return false
+    sleep(50)
+    waited += 50
+  true

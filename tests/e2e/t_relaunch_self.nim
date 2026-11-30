@@ -6,7 +6,7 @@
 ## scrubbed environment and another working directory, so what the child
 ## knows of the parent's cwd and trace path arrived through the wire alone.
 
-import std/[os, osproc, re, sequtils, strutils, unittest]
+import std/[monotimes, os, osproc, re, sequtils, strutils, times, unittest]
 
 import windd/relaunchwire
 import ../support/[scratch, spawn]
@@ -414,3 +414,152 @@ suite "the child's parent check":
     let r = direct(wire(0x7FFFFFF0'u32, 1))
     check r.pty.ok
     check uint32(r.pty.code) == attachExit(AttachFailure(step: asOpenParent, err: 87))  # ERROR_INVALID_PARAMETER
+
+# ---- s4a: the child's stop channel (RFC-0009 B4) ------------------------------
+
+proc traceHas(path, needle: string): bool =
+  try: needle in readFile(path)
+  except IOError: false
+
+proc stopLines(trace: seq[string]): seq[string] = trace.filterIt(it.startsWith("stop via="))
+
+suite "the child's stop channel":
+  ## The parent is the seam exe in its own process group under the pty, so a
+  ## CTRL_BREAK sent to that group reaches the parent alone: the child is in a
+  ## group of its own (the container launcher's CREATE_NEW_PROCESS_GROUP, which
+  ## stands for the runas child) and gets the stop only through the wire's event.
+  ## The source's name carries `.hang.`: its read never completes, so only a stop
+  ## ends the copy, and the child's own `fault hang pending` trace line says the
+  ## copy is under way and the child is attached.
+  proc startHung(sp, dp, tp: string): PtySession =
+    putEnv("WINDD_TRACE", tp)
+    defer: delEnv("WINDD_TRACE")
+    result = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=4096", 300, 25,
+                      createNewProcessGroup)
+    doAssert result.ok, result.why
+
+  proc waitPending(s: PtySession; tp: string): string =
+    ## "" once the child's read is pending, else what went wrong.
+    var waited = 0
+    while not traceHas(tp, "fault hang pending"):
+      if ptyWait(s, 20): return "the run ended before the read was pending"
+      waited += 20
+      if waited > 60000: return "no pending-read trace line within 60 s"
+
+  test "a stop that reaches the parent alone reaches the child through the event: exit 4":
+    let sp = scratchPath("relaunch", "src.hang.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let tp = scratchPath("relaunch", "trace.txt")
+    writeFile(sp, newString(1024 * 1024))
+    removeFile(dp)
+    removeFile(tp)
+    var s = startHung(sp, dp, tp)
+    var why = ""
+    var code = -1
+    try:
+      why = waitPending(s, tp)
+      if why.len == 0:
+        why = ptySendCtrl(s.pid, 1'u32)          # CTRL_BREAK to the parent's group
+      if why.len == 0:
+        if ptyWait(s, 20000): code = ptyExitCode(s)
+        else: why = "the run was still going 20 s after the stop (killed)"
+    finally:
+      discard ptyFinish(s)
+    let trace = readTrace(tp)
+    if why.len > 0: echo "vector failed: ", why
+    check why.len == 0
+    check code == 4
+    check stopLines(trace) == @["stop via=parent-event"]
+    check trace.anyIt(it.startsWith("done "))      # the ordinary stop tail
+    check noChildrenSoon(s.pid)
+
+  test "the parent killed mid-copy: the child stops itself (parent-death) and nothing is left":
+    let sp = scratchPath("relaunch", "src.hang.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let tp = scratchPath("relaunch", "trace.txt")
+    writeFile(sp, newString(1024 * 1024))
+    removeFile(dp)
+    removeFile(tp)
+    var s = startHung(sp, dp, tp)
+    var why = ""
+    var childCode = -1
+    var childEnded = false
+    try:
+      why = waitPending(s, tp)
+      if why.len == 0:
+        let kids = pidsWithParent(s.pid)
+        if kids.len != 1:
+          why = "expected one child of the parent, found " & $kids.len
+        else:
+          let h = openForWait(kids[0])
+          if h == nil:
+            why = "could not open the child"
+          else:
+            ptyKill(s)                          # TerminateProcess on the parent
+            childEnded = gone(h, 20000)
+            childCode = if childEnded: exitOf(h) else: -1
+            if not childEnded: why = "the child outlived its parent by 20 s"
+    finally:
+      discard ptyFinish(s)
+    let trace = readTrace(tp)
+    if why.len > 0: echo "vector failed: ", why
+    check why.len == 0
+    check childCode == 4
+    check stopLines(trace) == @["stop via=parent-death"]
+    check trace.anyIt(it.startsWith("done "))
+    check noChildrenSoon(s.pid)
+
+  test "a press latched during a slow launch: exit 4 at once, and no child ever starts":
+    let sp = scratchPath("relaunch", "src.slowlaunch.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let tp = scratchPath("relaunch", "trace.txt")
+    writeFile(sp, "latched")
+    removeFile(dp)
+    removeFile(tp)
+    putEnv("WINDD_TRACE", tp)
+    var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp, 300, 25, createNewProcessGroup)
+    delEnv("WINDD_TRACE")
+    check s.ok
+    var why = ""
+    var code = -1
+    try:
+      var waited = 0
+      while not ptyOutput().contains("administrator"):       # the notice: the launch is next
+        if ptyWait(s, 20):
+          why = "the run ended before the notice"
+          break
+        waited += 20
+        if waited > 60000:
+          why = "no notice within 60 s"
+          break
+      if why.len == 0: why = ptySendCtrl(s.pid, 0'u32)       # CTRL_C, during the 3 s launch
+      if why.len == 0:
+        if ptyWait(s, 2500): code = ptyExitCode(s)           # well inside the launch's own delay
+        else: why = "the parent did not exit within 2.5 s of the press"
+    finally:
+      discard ptyFinish(s)
+    let trace = readTrace(tp)
+    if why.len > 0: echo "vector failed: ", why
+    check why.len == 0
+    check code == 4
+    check trace.anyIt(it == "elevate outcome=stopped")      # the parent's own line (after its probes)
+    check not trace.anyIt(it.startsWith("elevate via=relaunch"))   # no child wrote one
+    sleep(4000)                                              # past the launch's delay: no late child
+    check noChildrenSoon(s.pid)
+    check not fileExists(dp)
+
+  test "a clean exit with a live watcher: the copy completes, the run ends promptly, nothing is left":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let data = pattern(2 * 64 * K + 3)
+    writeFile(sp, data)
+    removeFile(dp)
+    let t0 = getMonoTime()
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
+    let ms = (getMonoTime() - t0).inMilliseconds
+    check r.pty.ok and r.pty.code == 0
+    check readFile(dp) == data
+    check cameByRelaunch(r)
+    check stopLines(r.trace).len == 0
+    check ms < 30000
+    check noChildrenSoon(r.pid)

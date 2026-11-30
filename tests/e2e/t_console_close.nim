@@ -132,3 +132,92 @@ suite "console close":
     removeFile(sp)
     removeFile(dp)
     removeFile(tp)
+
+# ---- the relaunched child (RFC-0009 s4a, fact r) ------------------------------
+
+let seamExe = getEnv("WINDD_SEAM_EXE")
+
+const relaunchRuns = 3
+
+suite "console close with a relaunched child":
+  ## The seam exe's parent relaunches the copy into a child that attaches to the
+  ## parent's console; closing the pseudo console mid-copy sends CTRL_CLOSE to
+  ## both. The parent (waiting) does not handle it and is ended by the default;
+  ## the child holds its own close handler, and its watcher sees the parent die
+  ## as well, which leaves `handling` alone, so the two stops race safely. The
+  ## claim: the child stops with exit 4, its `done` line lands and the target is
+  ## the confirmed prefix, and no process outlives the other.
+  ##
+  ## Oracle: the s1-probe-env unelevated smoke (fact r's control run) showed
+  ## exactly this outcome for ClosePseudoConsole and for a WM_CLOSE to a conhost
+  ## window: the child registered after the attach, got CTRL_CLOSE, its unlock
+  ## landed within 0 ms, and parent and child were gone within about 0.4 s. This
+  ## vector is the container's stand-in for the real runas case; the operator's
+  ## run of fact r (`relaunch_spike.ps1 -Probe env -Fact r`) confirms that one.
+  test "the seam exe exists":
+    check seamExe.len > 0 and fileExists(seamExe)
+
+  for run in 1 .. relaunchRuns:
+   test "run " & $run & ": closing the pseudo console mid-copy: the child exits 4, its tail lands, nothing is left":
+    let sp = scratchPath("cc", "src.limited.needsrc.bin")
+    let dp = scratchPath("cc", "dst.bin")
+    let tp = scratchPath("cc", "trace.txt")
+    writeSource(sp)
+    removeFile(dp)
+    removeFile(tp)
+    putEnv("WINDD_TRACE", tp)
+    putEnv("WINDD_PROGRESS_INTERVAL_MS", "1")
+    var s = ptyStart("\"" & seamExe & "\" if=" & sp & " of=" & dp & " bs=" & $xfer &
+                     " --transfer-size=" & $xfer & " status=progress", 80, 25)
+    delEnv("WINDD_TRACE")
+    delEnv("WINDD_PROGRESS_INTERVAL_MS")
+    check s.ok
+    var why = ""
+    var parentExited = false
+    var childEnded = false
+    var childCode = -1
+    var childHandle: pointer = nil
+    try:
+      var waited = 0
+      while not ptyOutput().contains("bytes ("):
+        if ptyWait(s, 10):
+          why = "the run ended before the first progress line"
+          break
+        waited += 10
+        if waited > waitMs:
+          why = "no progress line within 60 s"
+          break
+      if why.len == 0:
+        let kids = pidsWithParent(s.pid)
+        if kids.len != 1: why = "expected one child of the parent, found " & $kids.len
+        else:
+          childHandle = openForWait(kids[0])
+          if childHandle == nil: why = "could not open the child"
+      if why.len == 0:
+        parentExited = ptyCloseConsole(s, graceMs).exited
+        childEnded = gone(childHandle, graceMs)
+        childCode = if childEnded: exitOf(childHandle) else: -1
+        if not parentExited: why = "the parent outlived the console close by " & $graceMs & " ms"
+        elif not childEnded: why = "the child outlived the console close by " & $graceMs & " ms"
+    finally:
+      discard ptyFinish(s)
+    let trace = traceText(tp)
+    echo "relaunched console close: parent exited=", parentExited, " child code=", childCode
+    echo trace
+    if why.len > 0: echo "vector failed: ", why
+    check why.len == 0
+    check childCode == 4
+    var stops: seq[string]
+    for l in trace.splitLines:
+      if l.startsWith("stop via="): stops.add l
+    check stops.len == 1 and stops[0] in ["stop via=console", "stop via=parent-death"]
+    let bytesOut = traceField(trace, "done", "bytesOut")
+    check bytesOut > 0
+    check bytesOut mod xfer == 0
+    check bytesOut < srcSize
+    if bytesOut > 0 and fileExists(dp):
+      check getFileSize(dp) == bytesOut
+      check fileHas(dp, int(min(bytesOut, int64(getFileSize(dp)))))
+    removeFile(sp)
+    removeFile(dp)
+    removeFile(tp)

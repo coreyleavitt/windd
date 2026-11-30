@@ -19,14 +19,14 @@
 ##   6. SetCurrentDirectoryW.
 ##
 ## The child writes nothing on a failure: the caller exits with `attachExit`
-## and the parent reports. The stop event (`Relaunch.stop`) is s4a's; it is not
-## read here.
+## and the parent reports. The stop event (`Relaunch.stop`) is duplicated into the
+## `Attached` (SYNCHRONIZE only) for `watchStops`.
 
 include "warnings.inc"
 
 import std/options
 import vendor/results
-import identity, relaunch, relaunchwire, stop, uac, wide, win32, win32handle,
+import identity, relaunchwire, stop, uac, wide, win32, win32handle,
        win32own, wincodes
 
 {.push raises: [].}
@@ -36,12 +36,14 @@ const
   errNotFound = 1168'u32   # ERROR_NOT_FOUND: no identity could be read
 
 type Attached* {.requiresInit.} = object
-  ## What the attach holds: the parent process handle (from s4a also the
-  ## duplicated stop event). It owns handles, so it is not copyable: it is
-  ## moved (`sink`) to its consumer. The field is private; an `Attached` is
-  ## made by `attachToParent` and, in a unit test, by `mintAttached`.
-  ## Declared on its own line, as rules.list's init row reads it.
+  ## What the attach holds: the parent process handle and the duplicated
+  ## parent stop event (empty when the wire carried none). It owns handles, so
+  ## it is not copyable: it is moved (`sink`) to its consumer (`watchStops`).
+  ## The fields are private; an `Attached` is made by `attachToParent` and, in a
+  ## unit test, by `mintAttached`. Declared on its own line, as rules.list's
+  ## init row reads it.
   parent: Owned[OpenedProcess]
+  stop: Owned[EventHandle]   ## SYNCHRONIZE only: the child waits on it, never sets it
   pid: uint32           ## the parent's pid, as the wire named it and the check confirmed
 
 type Provenance* = object
@@ -49,15 +51,31 @@ type Provenance* = object
   ## its evidence cannot disagree.
   case origin*: RunOrigin
   of orUser: discard
-  of orRelaunched: attached*: Attached
+  of orRelaunched:
+    attached*: Attached      ## moved to the watcher (`watchStops`) once the run starts
+    parentPid*: uint32       ## the parent's pid, kept for the trace line after the move
 
 when defined(winddUnitHooks):
   proc mintAttached*(pid = 0'u32): Attached =
     ## Exists only with -d:winddUnitHooks: an `Attached` holding no handle, for
     ## a test whose fake attacher stands for the real one.
-    Attached(parent: default(Owned[OpenedProcess]), pid: pid)
+    Attached(parent: default(Owned[OpenedProcess]), stop: default(Owned[EventHandle]),
+             pid: pid)
+
+  proc mintAttachedHandles*(parent: OpenedProcess; stop: EventHandle; pid = 0'u32): Attached =
+    ## Exists only with -d:winddUnitHooks: an `Attached` that owns the two raw
+    ## handles given (any waitable handle stands for either), so a test drives
+    ## the watcher with handles it controls.
+    var p = adopt(parent)
+    var s = adopt(stop)
+    doAssert p.isOk and s.isOk, "mintAttachedHandles: a handle is nil"
+    Attached(parent: move(p.get), stop: move(s.get), pid: pid)
 
 func parentPid*(a: Attached): uint32 = a.pid
+
+proc intoHandles*(a: sink Attached): tuple[parent: Owned[OpenedProcess], stop: Owned[EventHandle]] =
+  ## The attach's handles, moved out to the watcher that owns them from here.
+  (move(a.parent), move(a.stop))
 
 func stdIdOf(s: StdStream): DWORD =
   case s
@@ -112,8 +130,8 @@ proc identityOfPath(path: string): Result[FileIdentity, uint32] =
 proc imageMatches(parent: OpenedProcess): Result[bool, uint32] =
   let theirs = imagePathOf(parent)
   if theirs.isErr: return err(theirs.error)
-  let ours = imagePath()
-  if ours.isNone: return err(errNotFound)
+  let ours = imagePathOf(cast[OpenedProcess](getCurrentProcess()))
+  if ours.isErr: return err(ours.error)
   let a = identityOfPath(theirs.get)
   if a.isErr: return err(a.error)
   let b = identityOfPath(ours.get)
@@ -179,6 +197,22 @@ proc attachToParent*(r: Relaunch): Result[Attached, AttachFailure] =
       # the parent had no such stream: a value left over from before the
       # console switch must not stand for one
       if setStdHandle(stdIdOf(stream), nil) == 0: return fail(asDuplicate, getLastErrorRaw())
+  # The parent's stop event (B4): SYNCHRONIZE alone, because the watcher only
+  # waits on it (the child raises its own event, never the parent's), so a stray
+  # SetEvent or ResetEvent on the duplicate fails instead of touching the
+  # parent's. A relaunch always carries one; none (a hand-made header) leaves the
+  # watcher with the parent's death alone, and a console value is no event.
+  var stopOwned = default(Owned[EventHandle])
+  case r.stop.kind
+  of sdParent:
+    var dup: EventHandle
+    if duplicateForeignEvent(borrow(opened.get), uint(r.stop.value), addr dup, SYNCHRONIZE) == 0:
+      return fail(asDuplicate, getLastErrorRaw())
+    var made = adopt(dup)
+    if made.isErr: return fail(asDuplicate, getLastErrorRaw())
+    stopOwned = move(made.get)
+  of sdAbsent: discard
+  of sdConsole: return fail(asDuplicate, uint32(errInvalidParameter))
   let w = toWide(r.cwd)
   if setCurrentDirectoryW(addr w[0]) == 0: return fail(asSetCwd, getLastErrorRaw())
-  ok(Attached(parent: move(opened.get), pid: r.parent.pid))
+  ok(Attached(parent: move(opened.get), stop: move(stopOwned), pid: r.parent.pid))

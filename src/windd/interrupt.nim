@@ -27,6 +27,13 @@
 ## returns, with no cancel rounds (`driveStop`) and no hold, because the elevated
 ## child, which has the console, does the stopping and the parent only waits.
 ##
+## The child's side (B4): a relaunched child also listens to its parent
+## (`watchStops`). One watcher thread waits on the parent's stop event (duplicated
+## into the child), the parent process and a quit event, handles one stop as the
+## ordinary stop (`raiseStop`, `driveStop`) without touching `handling`, and is
+## joined by `interruptDone`. The first source to raise a stop is recorded
+## (`stopVia`) for the child's trace.
+##
 ## The handler runs on a thread the system creates and takes no argument, so
 ## what it reads is the one process global here, `state`. It touches only that
 ## object's flag, events and region, indexes nothing and allocates nothing.
@@ -40,13 +47,17 @@ include "warnings.inc"
 
 import std/[atomics, options]
 import vendor/results
-import counter, errors, stop, win32, win32error, win32own
+import attach, counter, errors, output, stop, stopkind, win32, win32error, win32own
 
 {.push raises: [].}
 
 type Interrupt = object
   flag: Atomic[bool]
   kind: Atomic[StopKind]   # stored before the flag; a close escalates an interrupt
+  via: Atomic[int]         # ord(StopVia) of the first source to raise the stop; stored before the flag.
+                           # An int, not the enum: a compare-exchange on an Atomic[enum] field wrote past
+                           # the field on vcc and clobbered `handling` and `rounds` (t_stop_watch: the
+                           # press after a watcher stop came back FALSE)
   handling: Atomic[bool]   # a press is being handled; the next one is the override
   waiter: Atomic[bool]     # the parent has yielded its stop (yieldStop): the handler only raises it
   rounds: Atomic[int]      # passes the handler has made through {check region, cancel}
@@ -150,7 +161,7 @@ when defined(winddUnitHooks):
     ## about the cancel.
     state.rounds.load()
 
-proc raiseStop(kind: StopKind): StopKind =
+proc raiseStop(kind: StopKind; via: StopVia): StopKind =
   ## Raise the stop: the kind, the flag, the event, in that order, and nothing
   ## else (no cancel, no wait). Idempotent: the kind only ever escalates, the flag
   ## and the event are only ever set. Returns the kind that stood before, so the
@@ -158,10 +169,17 @@ proc raiseStop(kind: StopKind): StopKind =
   ## flag, so whoever sees the flag sees the kind; the flag is stored before the
   ## event, so a thread the event wakes already sees `stopped`.
   ##
+  ## `via` is the source that raised it: the first to arrive keeps the cell
+  ## (compare-exchange from `svNone`), stored before the flag like the kind, so
+  ## whoever sees the flag sees the source. The relaunched child's trace line
+  ## reads it once, on the main thread, when the run ends (`stopVia`).
+  ##
   ## Runs on a handler thread: it touches atomics and an event handle, indexes
   ## nothing and allocates nothing.
   result = state.kind.load()
   escalate(state.kind, kind)
+  var unset = ord(svNone)
+  discard state.via.compareExchange(unset, ord(via))
   state.flag.store(true)
   if held(state.stopEvent): discard setEvent(borrow(state.stopEvent))
 
@@ -193,10 +211,15 @@ proc driveStop(bound: Option[uint32]) =
       # A wait the event cannot end (a completion port's reap) is woken here,
       # every round: the waker posts at most one packet until it is reaped.
       wake(state.region)
-    # One handler thread at a time bumps this (`handling` gates a second
-    # press out, and the child's watcher runs only if no press does), so
-    # fetchAdd's vcc fault never bit here; counter.nim is used all the same,
-    # so no counter in src depends on it.
+    # More than one driver can bump this: the console handler (`handling`
+    # gates a second press out of driving) and the child's watcher (which
+    # leaves `handling` alone) can both be in this loop at once. That is safe:
+    # the cancel and the wake are idempotent under the region lock, and each
+    # driver ends on `finished`. The count is then the passes made by all
+    # drivers together, so two drivers advance it about twice as fast. It is a
+    # diagnostic (`cancelRounds`): a test waits for it to reach 1, never for an
+    # exact value. The bump is a compare-exchange loop (counter.nim), so no
+    # pass is lost.
     bump(state.rounds)
     # No event to wait on (initInterrupt partly failed): do not spin.
     if not held(state.finished): break
@@ -218,7 +241,7 @@ proc handleCtrl*(ctrlType: DWORD): bool =
     case ctrlType
     of CTRL_C_EVENT, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT:
       let kind = if ctrlType == CTRL_CLOSE_EVENT: skClose else: skInterrupt
-      let before = raiseStop(kind)
+      let before = raiseStop(kind, svConsole)
       # The waiter branch, tested before `handling` (see `yieldStop` for why the
       # stop is raised first and the mode loaded after). The parent has handed
       # the stop to its child and waits for it: there is nothing here to cancel,
@@ -268,6 +291,7 @@ proc initInterrupt*(target: ThreadHandle): Result[void, Cause] {.discardable.} =
   ## a wait, which is a failure to install.
   state.flag.store(false)
   state.kind.store(skNone)
+  state.via.store(ord(svNone))
   state.handling.store(false)
   state.waiter.store(false)
   state.rounds.store(0)
@@ -300,11 +324,150 @@ proc installInterrupt*(): Result[void, Cause] =
   ## Call on the main thread; see `installInterruptFor`.
   installInterruptFor(getCurrentThread())
 
+# ---- the child's watcher (RFC-0009 B4, s4a) ----------------------------------
+
+type Watcher = object
+  ## Written by the main thread only, and read by the watcher thread only between
+  ## the thread's creation and its join: createThread and joinThread order every
+  ## access, so no field here is atomic.
+  parent: Owned[OpenedProcess]   # the parent process: signalled when it ends
+  stop: Owned[EventHandle]       # the parent's stop event, duplicated (SYNCHRONIZE)
+  quit: Owned[EventHandle]       # manual-reset, set by `interruptDone`
+  thread: Thread[void]
+  started: bool
+
+proc `=destroy`(w: Watcher) =
+  ## Nothing, as for `state`: a global's destructor must not close what a late
+  ## thread reads. `endWatcher` is the only closer, after the join.
+  discard
+
+var watcher: Watcher
+
+proc stopVia*(): StopVia =
+  ## The first source that raised the stop, or `svNone`. Read on the main thread
+  ## when the run ends, to name the stop in the relaunched child's trace.
+  StopVia(state.via.load())
+
+proc watchBody() =
+  ## One wait, one stop, then the thread is done. The wait set is {quit, the
+  ## parent's stop event, the parent process}, in that order, because
+  ## WaitForMultipleObjects reports the lowest signalled index: a quit that is
+  ## up means the main thread is finished and a stop no longer matters, and the
+  ## event (a press the parent saw) names the stop better than the death that
+  ## may follow it. The handles a hand-made header left out are not in the set.
+  ##
+  ## A stop is `raiseStop(skInterrupt, via)` and then `driveStop(none)`: the
+  ## ordinary stop with the cancel and wake rounds, held until `finished`. It
+  ## does not touch `handling`, so this stop is never counted as a press that the
+  ## operator's next press would override; and the thread returns after one
+  ## stop, so a second never needs deciding here: the structure is the rule.
+  var waits: array[3, Waitable]
+  var via: array[3, StopVia]
+  var n = 1
+  waits[0] = waitable(borrow(watcher.quit))
+  if held(watcher.stop):
+    waits[n] = Waitable(pointer(borrow(watcher.stop)))
+    via[n] = svParentEvent
+    inc n
+  if held(watcher.parent):
+    waits[n] = Waitable(pointer(borrow(watcher.parent)))
+    via[n] = svParentDeath
+    inc n
+  let woke = waitForMultipleObjects(DWORD(n), addr waits[0], 0, INFINITE)
+  if woke == WAIT_OBJECT_0: return
+  # A wait that failed cannot see the parent any more: an orderly stop is the
+  # safe end for a run nobody can reach, named as the parent's loss.
+  let source = if woke > WAIT_OBJECT_0 and woke < WAIT_OBJECT_0 + DWORD(n):
+                 via[int(woke - WAIT_OBJECT_0)]
+               else: svParentDeath
+  discard raiseStop(skInterrupt, source)
+  driveStop(none(uint32))
+
+proc watchWork() {.thread.} =
+  ## The thread's own top-level guard (windd.nim's covers the main thread only):
+  ## a Defect here is exit 6 as on main. It allocates nothing the main thread
+  ## reads, since a Nim thread frees its own heap at exit.
+  try:
+    {.cast(gcsafe).}:
+      watchBody()
+  except Exception as e:
+    try:
+      say(sErr, internalErrorMessage(e.msg, phNoCopy))
+    except Exception:
+      discard
+    exitProcess(uint32(exitCode(ecInternal)))
+
+proc endWatcher() =
+  ## Main thread: tell the watcher to quit, join it, and only then close the
+  ## handles it waited on, so a handle is never closed under a wait. Idempotent.
+  if watcher.started:
+    if held(watcher.quit): discard setEvent(borrow(watcher.quit))
+    joinThread(watcher.thread)
+    watcher.started = false
+  watcher.parent = default(Owned[OpenedProcess])
+  watcher.stop = default(Owned[EventHandle])
+  watcher.quit = default(Owned[EventHandle])
+
+proc watchStops*(a: sink Attached): Result[void, Cause] =
+  ## The child's half of the stop channel: take over the attach's handles (the
+  ## parent process and the duplicated parent stop event) and watch them on a
+  ## thread of its own, until `interruptDone`. Call after `initInterrupt`, which
+  ## resets the state, and after the handler is installed.
+  ##
+  ## The sources are checked once, synchronously and with no timeout, before the
+  ## thread starts: a stop the parent latched before this registration is raised
+  ## here, on the calling thread (`raiseStop` alone: the main thread is not in
+  ## the cancellable region yet and sees the flag at its first check), and no
+  ## thread is needed. Otherwise the thread's wait catches every later change.
+  ## The event is manual-reset, so a set that came first is still up when this
+  ## looks, and a process that ended is signalled for good: no stop falls between
+  ## the check and the thread's first wait.
+  ##
+  ## Fails with the cause when the quit event or the thread cannot be made, which
+  ## the caller reports as a failure to install, as for the handler.
+  doAssert held(state.stopEvent), "watchStops: initInterrupt has not made the stop event"
+  endWatcher()
+  var h = intoHandles(move(a))
+  watcher.parent = move(h.parent)
+  watcher.stop = move(h.stop)
+  var set: array[2, Waitable]    # the handles held, in the thread's wait order
+  var vias: array[2, StopVia]
+  var n = 0
+  if held(watcher.stop):
+    set[n] = Waitable(pointer(borrow(watcher.stop)))
+    vias[n] = svParentEvent
+    inc n
+  if held(watcher.parent):
+    set[n] = Waitable(pointer(borrow(watcher.parent)))
+    vias[n] = svParentDeath
+    inc n
+  if n == 0: return ok()        # nothing to watch
+  let woke = waitForMultipleObjects(DWORD(n), addr set[0], 0, 0)
+  if woke < WAIT_OBJECT_0 + DWORD(n):
+    discard raiseStop(skInterrupt, vias[int(woke - WAIT_OBJECT_0)])
+    return ok()
+  var made = adopt(createEventW(nil, 1, 0, nil))
+  if made.isErr: return err(made.error)
+  watcher.quit = move(made.get)
+  try:
+    createThread(watcher.thread, watchWork)
+  except CatchableError:
+    return err(systemCause(errNotEnoughMemory))
+  watcher.started = true
+  ok()
+
 proc interruptDone*() =
   ## The main thread has finished (summary printed, target finalised): release
   ## a handler thread that is waiting, and close the thread handle. Call on
   ## every path out of main.
+  ##
+  ## The order is: `finished` first, so a handler (or the watcher, inside its
+  ## cancel rounds) is released; then the watcher is told to quit and joined, and
+  ## its handles closed (`endWatcher`), so it no longer reads `mainThread` or the
+  ## events; only then the thread handle goes. A watcher that woke on a stop just
+  ## before the quit finds `finished` already up and ends its rounds at once.
   if held(state.finished): discard setEvent(borrow(state.finished))
+  endWatcher()
   # The handler reads `mainThread` under the region lock and cancels on it
   # there; the handle is taken out under the same lock and closed after, so
   # a cancel that read it has finished, and none can follow, before it is

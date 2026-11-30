@@ -59,7 +59,8 @@ proc workerMain(w: ptr Worker) {.thread.} =
   doAssert waitForSingleObject(waitable(w.go), boundMs.uint32) == WAIT_OBJECT_0
   {.cast(gcsafe).}:
     var phase = phNoCopy
-    w.code.store(runCli(w.args, phase, quietRun()))
+    var run = quietRun()
+    w.code.store(runCli(w.args, phase, run))
   discard setEvent(w.done)
 
 proc pressMain() {.thread.} =

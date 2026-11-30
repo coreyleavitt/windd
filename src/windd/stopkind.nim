@@ -29,3 +29,12 @@ proc isViewOf*(view, base: SignalId): bool =
   ## a flag of its own is louder, and a wait woken by `base` alone would not end
   ## when it comes up.
   pointer(view) == nil or view == base
+
+type
+  StopVia* = enum
+    ## Where a stop first came from, for the relaunched child's trace line
+    ## (`stop via=`). The first source to raise the stop wins.
+    svNone          ## no stop, or none recorded
+    svConsole       ## the console's own press (Ctrl+C, Ctrl+Break or a close)
+    svParentEvent   ## the parent's stop event, set by the parent's own press
+    svParentDeath   ## the parent process ended while the child ran

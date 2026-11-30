@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import devdesc, errors, openinfo, plan, probetypes, relaunchwire, shape, sysfacts, uac
+import devdesc, errors, openinfo, plan, probetypes, relaunchwire, shape, stopkind, sysfacts, uac
 from win32types import DeviceNumber, CompletionMode, AwakeStep
 export CompletionMode
 
@@ -44,7 +44,7 @@ type
 
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
                        teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained,
-                       teAwake, teElevate
+                       teAwake, teElevate, teStop
 
   Prep* = enum
     ## The xfer line's `prep=`: what the target needs before the loop writes it
@@ -129,6 +129,10 @@ type
       launchWhy*: LaunchDenied     ## elLaunchDenied
       outcomeCode*: uint32         ## elOutcome: the launcher's Win32 code
       parentPid*: uint32           ## elRelaunched: the parent's pid
+    of teStop:
+      ## RFC-0009 B4: the relaunched child's stop, and where it first came from
+      ## (the main thread writes it once, when the run ends).
+      stopVia*: StopVia
 
 func whyWord(why: Denied): string =
   ## The `why=` of the elevate line; no `else`, so a new reason needs its word.
@@ -260,3 +264,12 @@ func render*(ev: TraceEvent): string =
     of elRelaunched:
       # no SID is compared until s3e: the user is unknown
       "elevate via=relaunch parent=" & $ev.parentPid & " user=unknown"
+  of teStop:
+    # `console` is a press that reached this process itself; the other two are
+    # the parent's: its stop event, or its death. Never `none`: the line is
+    # written only when a stop was raised, so a source is recorded.
+    "stop via=" & (case ev.stopVia
+                   of svNone: "none"
+                   of svConsole: "console"
+                   of svParentEvent: "parent-event"
+                   of svParentDeath: "parent-death")

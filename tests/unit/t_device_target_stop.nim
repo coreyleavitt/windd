@@ -44,7 +44,8 @@ suite "a device target under a stop exits 4, like any target":
       doAssert waitAny([stopSignal().waitable], 5000) == 0
       check stopSignal().stopped
       var phase = phNoCopy
-      let code = runCli(@["if=" & src, "of=" & target], phase, quietRun())
+      var run = quietRun()
+      let code = runCli(@["if=" & src, "of=" & target], phase, run)
       interruptDone()
       joinThread(p.thread)
       check code == 4
@@ -52,7 +53,8 @@ suite "a device target under a stop exits 4, like any target":
     test "of=" & target & " with no stop exits " & $verdict:
       initInterrupt(ownThreadHandle())
       var phase = phNoCopy
-      let code = runCli(@["if=" & src, "of=" & target], phase, quietRun())
+      var run = quietRun()
+      let code = runCli(@["if=" & src, "of=" & target], phase, run)
       interruptDone()
       check code == verdict
 

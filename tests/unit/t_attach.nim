@@ -6,7 +6,7 @@
 
 import std/[os, strutils, unittest]
 import vendor/results
-import windd/[attach, relaunchwire, uac, wide, wincodes, win32, win32types]
+import windd/[attach, relaunchwire, uac, wide, wincodes, win32, win32own, win32types]
 
 const childFlag = "--attach-child="
 
@@ -40,11 +40,12 @@ proc runAsAttachChild() =
   if f[0] != "self":
     parent = ParentId(pid: uint32(parseBiggestUInt(f[0])), created: parseBiggestUInt(f[1]))
   let outH = parseBiggestUInt(f[3])
+  let stopH = if f.len > 4: parseBiggestUInt(f[4]) else: 0'u64
   let r = Relaunch(parent: parent,
     std: [StdSource(kind: sdConsole),
           if outH == 0: StdSource(kind: sdAbsent) else: sdParentOf(uint(outH)),
           StdSource(kind: sdAbsent)],
-    stop: StdSource(kind: sdAbsent), cwd: f[2])
+    stop: (if stopH == 0: StdSource(kind: sdAbsent) else: sdParentOf(uint(stopH))), cwd: f[2])
   var a = attachToParent(r)
   if a.isErr: exitProcessRaw(attachExit(a.error))
   # attached: what the wire promised is what this process now has
@@ -60,6 +61,11 @@ proc runAsAttachChild() =
   let n = int(getCurrentDirectoryW(DWORD(wbuf.len), addr wbuf[0]))
   if n == 0 or fromWide(wbuf.toOpenArray(0, n - 1)).toLowerAscii != f[2].toLowerAscii:
     exitProcessRaw(0x74)
+  if stopH != 0:
+    # the stop event arrived as a duplicate that can be waited on and not set
+    var h = intoHandles(move(a.get))
+    if waitForSingleObject(Waitable(pointer(borrow(h.stop))), 0) != WAIT_OBJECT_0: exitProcessRaw(0x75)
+    if setEvent(borrow(h.stop)) != 0: exitProcessRaw(0x76)
   exitProcessRaw(0)
 
 runAsAttachChild()
@@ -87,8 +93,8 @@ proc me(): ParentId =
   ParentId(pid: uint32(currentProcessId()),
            created: (uint64(c.high) shl 32) or uint64(c.low))
 
-proc argsFor(p: ParentId; cwd = "C:\\"; outH = 0'u): string =
-  $p.pid & "," & $p.created & "," & cwd & "," & $outH
+proc argsFor(p: ParentId; cwd = "C:\\"; outH = 0'u; stopH = 0'u): string =
+  $p.pid & "," & $p.created & "," & cwd & "," & $outH & (if stopH != 0: "," & $stopH else: "")
 
 suite "attachToParent checks the parent before it touches the console":
   test "a pid that names no process fails at open-parent":
@@ -135,6 +141,14 @@ suite "attachToParent attaches to the real parent":
     discard closeHandle(h)
     check code == 0
     check readFile(outPath) == "attached"
+
+  test "the parent's stop event is duplicated with SYNCHRONIZE only: it can be waited on, not set":
+    ensureConsole()
+    let ev = createEventW(nil, 1, 1, nil)        # manual-reset, already set
+    doAssert pointer(ev) != nil
+    let code = runChild(argsFor(me(), "C:\\", 0, cast[uint](ev)))
+    discard closeHandle(ev)
+    check code == 0
 
 suite "Provenance carries its evidence in one variant":
   test "a user run holds none and a relaunched run holds its Attached":

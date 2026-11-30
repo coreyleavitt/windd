@@ -581,10 +581,20 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   let deferred = relaunchable(standing.token, run.provenance.origin, a.elevate, standing.session)
   let live = if deferred: newTracer("") else: newTracer(run.ambient.tracePath)
   defer: live.close()
+  # The stop's source, written once, here, by the main thread: the watcher and the
+  # handler only record it (an atomic, set before the flag), because the trace
+  # writer is the main thread's. Registered after `live`'s close, so it runs first,
+  # on every path out of the run: a stop that was raised leaves one line naming
+  # where it first came from (the console's own press, the parent's event or the
+  # parent's death), whether or not the copy got as far as noticing it. A direct
+  # run never writes it, so its trace is as before.
+  defer:
+    if run.provenance.origin == orRelaunched and stop.stopped:
+      live.emit TraceEvent(kind: teStop, stopVia: stopVia())
   if run.provenance.origin == orRelaunched:
     # the child's first line, before any probe (never deferred: it cannot relaunch)
     live.emit TraceEvent(kind: teElevate, elevate: elRelaunched,
-                         parentPid: run.provenance.attached.parentPid)
+                         parentPid: run.provenance.parentPid)
   # The allocator is a seam on every path: the ports' own (the product's by
   # default, or a caller's), under the seam build's fault allocator, which
   # replaces it only when the target's spelling asks.
@@ -627,7 +637,7 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
     copyToFile(a, src.get, dst.get, env, intervalOf(run.ambient.progressInterval))
 
-proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
+proc runCli*(args: seq[string]; phase: var Phase; run: var Run): int =
   ## `run` is what a test substitutes: the budget and the ports.
   ## `run.ports.installStop` sets up Ctrl+C handling, or says what stopped it. Only a copy needs it: --help, --version and `list`
   ## neither start work a stop could cut short nor leave a target to finish,
@@ -659,6 +669,15 @@ proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
       # A run that cannot be stopped does not start: nothing has been touched.
       say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", installed.error))
       return exitCode(ecOpen)
+    if run.provenance.origin == orRelaunched:
+      # The relaunched child listens to its parent from here: after the handler
+      # (installStop) and the state's reset (initInterrupt, inside it), so a
+      # press the parent latched is honoured by watchStops' first check and no
+      # later reset can erase it. The attach's handles move to the watcher.
+      let watching = watchStops(move(run.provenance.attached))
+      if watching.isErr:
+        say(sErr, "windd: " & stepFailed("cannot watch the parent", watching.error))
+        return exitCode(ecOpen)
     runCopy(a.copy, phase, run)
 
 proc runMain*(args: seq[string]; phase: var Phase; run: var Run): int =
@@ -683,5 +702,7 @@ proc runMain*(args: seq[string]; phase: var Phase; run: var Run): int =
     var attached = run.ports.attach(rl)
     if attached.isErr: return int(attachExit(attached.error))
     run.ambient = ambientOf(rl, tail.get)
-    run.provenance = Provenance(origin: orRelaunched, attached: move(attached.get))
+    let parent = attached.get.parentPid
+    run.provenance = Provenance(origin: orRelaunched, attached: move(attached.get),
+                                parentPid: parent)
     runCli(e.get.userArgs, phase, run)

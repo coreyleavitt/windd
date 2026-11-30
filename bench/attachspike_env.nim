@@ -164,12 +164,13 @@ proc probeR(a: seq[string]): int =
   note "pid=" & $GetCurrentProcessId() & " lock held=" & $(lockH != invalid), "child: "
   watchClose = true
   note "ignore(nil,TRUE)=" & $SetConsoleCtrlHandler(nil, 1), "child: "
-  note "register=" & $SetConsoleCtrlHandler(probeCtrl, 1), "child: "
   let parent = OpenProcess(synchronizeAcc, 0, ppid)
   note "free=" & $FreeConsole(), "child: "
   let att = AttachConsole(ppid)
   note "attach=" & $att & " err=" & $(if att == 0: GetLastError() else: 0'u32), "child: "
   if att == 0: return 3
+  # fact w: a handler registered before FreeConsole is lost, so register after the attach
+  note "register=" & $SetConsoleCtrlHandler(probeCtrl, 1), "child: "
   let co = CreateFileW(newWideCString("CONOUT$"), genericRW, shareRW, nil, openExisting, 0, 0)
   discard SetStdHandle(stdIds[1], co)
   let ticks = int(parseUInt(a[3]) div 200)

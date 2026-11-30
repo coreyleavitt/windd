@@ -44,7 +44,7 @@ public static class PtyHost {
     IntPtr n = IntPtr.Zero; InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref n);
     IntPtr list = Marshal.AllocHGlobal(n);
     InitializeProcThreadAttributeList(list, 1, 0, ref n);
-    UpdateProcThreadAttribute(list, 0x20016, hpc, hpc, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero);
+    UpdateProcThreadAttribute(list, 0, (IntPtr)0x20016, hpc, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero);
     var si = new SIX(); si.cb = Marshal.SizeOf(typeof(SIX)); si.attrs = list;
     PI pi;
     if (!CreateProcessW(null, new StringBuilder(cmdline), IntPtr.Zero, IntPtr.Zero, false, 0x80000, IntPtr.Zero, dir, ref si, out pi))

@@ -195,7 +195,7 @@ body  = "Until this slice the child's line says `user=unknown`, nothing is compa
 [[slice]]
 id    = "s5a-ii"
 title = "Driver, host: ptyrun `--ctrl-c-on TEXT` and `--stderr-file PATH`"
-state = "pending"
+state = "done"
 gate  = "tests/host/fixture_selftest.ps1"
 body  = "tools/ptyrun.nim gains `--ctrl-c-on TEXT`, which sends Ctrl+C when TEXT appears in the child's output, so a press can land at the prompt and at a mid-copy marker without a timer, and `--stderr-file PATH`, which starts the child with stderr on that file through ptyStart's std handles (s5a-i). No ptyrun unit test exists, so the gate is tests/host/fixture_selftest.ps1, which gains a row each: the press arrives after the text and not before; a child started with `--stderr-file` writes to the file and not the console. Needs: s5a-i. Runs: elevated host (and the runner). Gate: tests/host/fixture_selftest.ps1."
 

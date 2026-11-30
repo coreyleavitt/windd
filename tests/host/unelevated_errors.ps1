@@ -8,8 +8,9 @@
 # no advice.
 # The rule: a demoted device run passes `--no-elevate` (the verdict is about
 # the switch, not a session), unless the vector is about the session itself
-# (s4b's no-desktop vector will be the one exception). The demoted file copies
-# (the S-denied file block) do not, being no device. The advice oracle quotes
+# (s4b's no-desktop vector is the one exception: a scheduled task, below). The demoted file copies
+# (the S-denied file block) do not, being no device. No demoted vector here
+# expects a dialog: none starts a relaunch that waits on a person. The advice oracle quotes
 # the run's own argument list, `--no-elevate` included.
 # Requires elevation (to attach the fixture and to start the demoted process)
 # and bin\windd.exe (dev.ps1 build).
@@ -210,18 +211,19 @@ function Invoke-DemotedWindd([string[]] $ArgumentList, [string] $Tag) {
 # The verdict vectors common to every demoted device run: exit 2, the role and
 # endpoint, the deny words, the advice (first line none of the denial's, each
 # line on its own indented stderr line), the trace line, and no error 5.
-function Test-Verdict($r, [string] $label, [string] $role, [string] $spell) {
+function Test-Verdict($r, [string] $label, [string] $role, [string] $spell,
+                      [string] $Words = $denyWords, [string] $VerdictLine = $elevateLine) {
   $err = $r.Err
   Vector "$label exits 2" ($r.Exit -eq 2) "exit=$($r.Exit) stderr=$err"
   Vector "$label names 'opening $role' and the endpoint" `
     ($err.Contains("opening $role") -and $err.Contains($spell)) $err
-  Vector "$label says '$needsAdmin; $denyWords'" ($err.Contains("$needsAdmin; $denyWords")) $err
+  Vector "$label says '$needsAdmin; $Words'" ($err.Contains("$needsAdmin; $Words")) $err
   $allAdvice = $true
   foreach ($line in $r.Advice) { if (-not $err.Contains("`n  $line")) { $allAdvice = $false } }
   Vector "$label carries the sudo advice ($sudoState)" $allAdvice "expected $($r.Advice -join ' / ') in: $err"
   Vector "$label carries no (error 5)" (-not $err.Contains('(error 5)')) $err
-  Vector "$label traces '$elevateLine' last" `
-    ($r.Trace.Count -gt 0 -and $r.Trace[-1] -eq $elevateLine) ($r.Trace -join ' | ')
+  Vector "$label traces '$VerdictLine' last" `
+    ($r.Trace.Count -gt 0 -and $r.Trace[-1] -eq $VerdictLine) ($r.Trace -join ' | ')
   Vector "$label traces no open" (@($r.Trace | Where-Object { $_ -like 'open *' }).Count -eq 0) ($r.Trace -join ' | ')
 }
 
@@ -493,6 +495,91 @@ try {
   $ctl = Invoke-Demoted -FilePath $exe -ArgumentList @("if=$denied", "of=$ofDenied")
   Vector 'demoted if=<same file, deny removed> exits 0' ($ctl.ExitCode -eq 0) "exit=$($ctl.ExitCode) stderr=$($ctl.StdErr.Trim())"
 
+
+  # ---- the no-desktop vector (s4b, fact i) ----
+  # A demoted device run started non-interactively: a scheduled task for the
+  # demotion account (a local standard user, never the admin account, whose
+  # task came out elevated in fact i) runs in session 0 with no visible window
+  # station and a hidden console. It is the one demoted device run WITHOUT
+  # --no-elevate (the switch would be denied first and the session predicate
+  # never asked); it is safe because the no-desktop denial comes before any
+  # launch. stdout and stderr go to files, so stdin is the console stream that
+  # keeps the run seNoDesktop and not seNoConsole. No demoted vector here
+  # expects a dialog: a run that raised one would hang until the task's 60 s
+  # limit and fail the vectors below, never wait on a person.
+  # The task needs the `Log on as a batch job` right, granted to the account
+  # here and revoked in finally; the task is stopped and unregistered in finally.
+  # Mutations: a predicate that answers seNoConsole for this run (stdin dropped
+  # from the console test), or one that takes session 0 for interactive, turns
+  # the words, the trace line and the exit vectors red.
+  $du = Initialize-DemotionUser
+  $taskName = 'windd-nodesk-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+  $ndTarget = "disk:$n"
+  $nd = @{
+    Trace = Join-Path $outDir 'nodesk_trace.txt'; Out = Join-Path $outDir 'nodesk_out.txt'
+    Err = Join-Path $outDir 'nodesk_err.txt'; Exit = Join-Path $outDir 'nodesk_exit.txt'
+    Groups = Join-Path $outDir 'nodesk_groups.txt'; Session = Join-Path $outDir 'nodesk_session.txt'
+    Bat = Join-Path $outDir 'nodesk.cmd'
+  }
+  $ndArgs = @("if=$fileSrc", "of=$ndTarget")
+  $batLines = @(
+    '@echo off',
+    "echo started> `"$(Join-Path $outDir 'nodesk_started.txt')`"",
+    "set `"WINDD_TRACE=$($nd.Trace)`"",
+    "whoami /groups > `"$($nd.Groups)`" 2>&1",
+    # Parenthesized: in an array literal the comma binds tighter than +, so a bare
+    # concatenation here split the command across three batch lines.
+    ("`"$exe`" " + (($ndArgs | ForEach-Object { '"' + $_ + '"' }) -join ' ') + " 1> `"$($nd.Out)`" 2> `"$($nd.Err)`""),
+    # Redirection first: `echo 4> file` reads as a redirect of handle 4.
+    "> `"$($nd.Exit)`" echo %ERRORLEVEL%"
+  )
+  [IO.File]::WriteAllText($nd.Bat, ($batLines -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
+  Grant-DemotionAccess -Path $exe -Rights RX
+  $granted = $false
+  $registered = $false
+  try {
+    Grant-DemotionBatchRight -Sid $du.Sid
+    $granted = $true
+    $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/d /c `"$($nd.Bat)`""
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 60) `
+      -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings `
+      -User "$env:COMPUTERNAME\$($du.Name)" -Password $du.Password -RunLevel Limited -ErrorAction Stop | Out-Null
+    $registered = $true
+    Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $deadline = [DateTime]::UtcNow.AddSeconds(40)
+    while (-not (Test-Path -LiteralPath $nd.Exit) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    $ran = Test-Path -LiteralPath $nd.Exit
+    $info = Get-ScheduledTaskInfo -TaskName $taskName
+    $why = if ($ran) { "" } else { "no exit file within 40 s; the batch started: $(Test-Path (Join-Path $outDir 'nodesk_started.txt'))" }
+    Vector "no-desktop: the task ran (last result $($info.LastTaskResult))" $ran $why
+    if ($ran) {
+      $groups = Get-Content -Raw -LiteralPath $nd.Groups
+      Vector 'no-desktop: the task run is not elevated (no high integrity label)' `
+        ($groups -notmatch 'S-1-16-12288' -and $groups -match 'S-1-16-8192') $groups
+      $ndErr = if (Test-Path -LiteralPath $nd.Err) { ((Get-Content -Raw -LiteralPath $nd.Err) -replace "`r`n", "`n").Trim() } else { '' }
+      $ndTrace = @()
+      if (Test-Path -LiteralPath $nd.Trace) { $ndTrace = @(Get-Content -LiteralPath $nd.Trace | Where-Object { $_ -ne '' }) }
+      $ndExit = [int]((Get-Content -Raw -LiteralPath $nd.Exit).Trim())
+      [IO.File]::WriteAllText((Join-Path $results 'unelevated_errors_nodesk.txt'),
+        "exit=$ndExit`n--- stderr ---`n$ndErr`n--- trace ---`n$($ndTrace -join "`n")`n")
+      $r = [pscustomobject]@{
+        Exit = $ndExit; Err = $ndErr; Trace = $ndTrace
+        Advice = Get-SudoAdvice $sudoState (Get-DemotedInvocation $ndArgs)
+      }
+      Test-Verdict $r 'no-desktop demoted if=<file> of=disk:N' 'target' $ndTarget `
+        -Words 'this session has no visible desktop to show the approval prompt on' `
+        -VerdictLine 'elevate verdict=denied why=no-desktop'
+      Vector 'no-desktop: no relaunch was attempted' (@($ndTrace | Where-Object { $_ -like 'elevate via=*' }).Count -eq 0) ($ndTrace -join ' | ')
+    }
+  } finally {
+    if ($registered) {
+      try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch { }
+      try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop }
+      catch { Write-Host "warning: could not unregister task ${taskName}: $($_.Exception.Message)" }
+    }
+    if ($granted) { Revoke-DemotionBatchRight -Sid $du.Sid }
+  }
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace

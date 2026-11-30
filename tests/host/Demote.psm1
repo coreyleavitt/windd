@@ -334,6 +334,57 @@ $script:DemotionGrants = [System.Collections.Generic.List[string]]::new()   # ap
 $script:DemotionWanted = [System.Collections.Generic.List[object]]::new()   # @{ Path; Rights }
 $script:DemotionDescription = 'windd host tests (temporary)'
 
+# The `Log on as a batch job` right (SeBatchLogonRight) for an account, through
+# the LSA policy API: one right on one SID, nothing else in the policy touched.
+# A scheduled task for a password account does not start without it (fact i's
+# task ran as an Administrators member, which holds it).
+if (-not ('WinddLsa' -as [type])) {
+  Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class WinddLsa {
+  [StructLayout(LayoutKind.Sequential)]
+  struct LSA_OBJECT_ATTRIBUTES {
+    public int Length; public IntPtr RootDirectory; public IntPtr ObjectName;
+    public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct LSA_UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+  [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref LSA_OBJECT_ATTRIBUTES attrs, uint access, out IntPtr policy);
+  [DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, LSA_UNICODE_STRING[] rights, uint count);
+  [DllImport("advapi32.dll")] static extern uint LsaRemoveAccountRights(IntPtr policy, byte[] sid, bool all, LSA_UNICODE_STRING[] rights, uint count);
+  [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+  [DllImport("advapi32.dll")] static extern uint LsaNtStatusToWinError(uint status);
+
+  static void Change(string sidText, string right, bool add) {
+    var sid = new System.Security.Principal.SecurityIdentifier(sidText);
+    byte[] bytes = new byte[sid.BinaryLength];
+    sid.GetBinaryForm(bytes, 0);
+    var attrs = new LSA_OBJECT_ATTRIBUTES();
+    attrs.Length = Marshal.SizeOf(typeof(LSA_OBJECT_ATTRIBUTES));
+    IntPtr policy;
+    uint st = LsaOpenPolicy(IntPtr.Zero, ref attrs, 0x810, out policy); // CREATE_ACCOUNT | LOOKUP_NAMES
+    if (st != 0) throw new Win32Exception((int)LsaNtStatusToWinError(st), "LsaOpenPolicy");
+    IntPtr buf = Marshal.StringToHGlobalUni(right);
+    try {
+      var rights = new LSA_UNICODE_STRING[1];
+      rights[0].Length = (ushort)(right.Length * 2);
+      rights[0].MaximumLength = (ushort)(right.Length * 2 + 2);
+      rights[0].Buffer = buf;
+      st = add ? LsaAddAccountRights(policy, bytes, rights, 1)
+               : LsaRemoveAccountRights(policy, bytes, false, rights, 1);
+      // A removal for an account or right that is already gone is the goal.
+      if (st != 0 && !(!add && LsaNtStatusToWinError(st) == 2))
+        throw new Win32Exception((int)LsaNtStatusToWinError(st), add ? "LsaAddAccountRights" : "LsaRemoveAccountRights");
+    } finally { Marshal.FreeHGlobal(buf); LsaClose(policy); }
+  }
+  public static void Grant(string sid, string right) { Change(sid, right, true); }
+  public static void Revoke(string sid, string right) { Change(sid, right, false); }
+}
+'@
+}
+
 function Test-Elevated {
   ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -457,6 +508,21 @@ function Remove-DemotionUser {
     if ($act -eq 'keep') { Write-Warning "Remove-DemotionUser: $name is not the account this run created (SID or description differs); left in place"; return }
     if ($act -eq 'delete') { Remove-LocalUser -SID $sid -ErrorAction Stop }
   } catch { Write-Warning "Remove-DemotionUser: Remove-LocalUser $name failed: $($_.Exception.Message)" }
+}
+
+function Grant-DemotionBatchRight {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Sid)
+  if (-not (Test-Elevated)) { throw 'granting the batch logon right needs an elevated shell' }
+  [WinddLsa]::Grant($Sid, 'SeBatchLogonRight')
+}
+
+# Never throws: the caller is in a finally.
+function Revoke-DemotionBatchRight {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][string] $Sid)
+  try { [WinddLsa]::Revoke($Sid, 'SeBatchLogonRight') }
+  catch { Write-Warning "Revoke-DemotionBatchRight: $($_.Exception.Message)" }
 }
 
 function Get-DemotedToken {
@@ -586,4 +652,5 @@ function Invoke-Demoted {
 }
 
 Export-ModuleMember -Function Get-DemotedToken, Close-DemotedToken, Invoke-Demoted,
-  Initialize-DemotionUser, Grant-DemotionAccess, Remove-DemotionUser
+  Initialize-DemotionUser, Grant-DemotionAccess, Remove-DemotionUser,
+  Grant-DemotionBatchRight, Revoke-DemotionBatchRight

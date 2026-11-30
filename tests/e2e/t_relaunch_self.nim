@@ -1,8 +1,8 @@
 ## RFC-0009 s3c-seam: the relaunch end to end in the container. The producer is
 ## the seam exe (WINDD_SEAM_EXE): `.limited.` makes the run answer a limited
 ## token on an interactive desktop and `.needsrc.` makes the source a device
-## that needs administrator rights, so a file copy relaunches. The launcher is
-## the container's (faults.nim): CreateProcessW with a hidden console, a
+## that needs administrator rights, so a file copy relaunches. `.ctlaunch.` makes the launcher
+## the container's (faults.nim; the container cannot `runas`): CreateProcessW with a hidden console, a
 ## scrubbed environment and another working directory, so what the child
 ## knows of the parent's cwd and trace path arrived through the wire alone.
 
@@ -142,7 +142,7 @@ suite "the relaunch through the seam exe":
     check seamExe.len > 0 and fileExists(seamExe)
 
   test "a limited file copy that needs its source relaunches and lands byte-exact":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let data = pattern(3 * 64 * K + 77)
     writeFile(sp, data)
@@ -154,7 +154,7 @@ suite "the relaunch through the seam exe":
     check cameByRelaunch(r)
 
   test "the exit code mirrors the child's class":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let missing = scratchPath("relaunch", "absent-dir") / "dst.bin"
     writeFile(sp, "x")
     let r = runSeam("if=" & sp & " of=" & missing, scratchPath("relaunch", "trace.txt"))
@@ -164,12 +164,12 @@ suite "the relaunch through the seam exe":
 
   test "the child's first trace line, no note, and the cwd crosses":
     let dir = scratchDir("windd-relaunch", "cwd" & $getCurrentProcessId())
-    writeFile(dir / "src.limited.needsrc.bin", "relative-cwd-marker")
+    writeFile(dir / "src.limited.ctlaunch.needsrc.bin", "relative-cwd-marker")
     let here = getCurrentDir()
     var r: Relaunched
     try:
       setCurrentDir(dir)
-      r = runSeam("if=src.limited.needsrc.bin of=out.bin", dir / "trace.txt")
+      r = runSeam("if=src.limited.ctlaunch.needsrc.bin of=out.bin", dir / "trace.txt")
     finally:
       setCurrentDir(here)
     check r.pty.ok
@@ -180,7 +180,7 @@ suite "the relaunch through the seam exe":
     check not r.pty.raw.contains("running as")   # the same account: no note (the other arm is s5c's operator row)
 
   test "a clean exit leaves no windd process behind":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     writeFile(sp, "gone")
     let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
@@ -208,7 +208,7 @@ proc input(name, text: string): string =
 
 suite "the relaunch through the seam exe: std streams":
   test "redirected stderr lands in its file and the copy relaunches":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let ep = scratchPath("relaunch", "err.txt")
     writeFile(sp, "stderr-to-file")
@@ -223,7 +223,7 @@ suite "the relaunch through the seam exe: std streams":
   test "stdin from a file and stdout to a file cross (nothing more is claimed)":
     ## A file copy reads neither stream: the claim is that the run relaunches,
     ## completes and exits 0 with those handles in place of the console's.
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let op = scratchPath("relaunch", "out.txt")
     writeFile(sp, "std-cross")
@@ -243,7 +243,7 @@ suite "the relaunch through the seam exe: std streams":
     ## stderr, is on neither the pty nor anywhere else: stderr stayed absent
     ## rather than turning into the console. The trace carries no field for the
     ## wire's stream kinds, so the sdAbsent value itself is not read back.
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let data = pattern(2 * 64 * K + 5)
     writeFile(sp, data)
@@ -257,7 +257,7 @@ suite "the relaunch through the seam exe: std streams":
 
 suite "the relaunch through the seam exe: the console and the desktop":
   test "2>NUL alone relaunches":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     writeFile(sp, "err-nul")
     let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"), "2>NUL")
@@ -266,7 +266,7 @@ suite "the relaunch through the seam exe: the console and the desktop":
     check cameByRelaunch(r)
 
   test "<NUL alone relaunches":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     writeFile(sp, "in-nul")
     let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"), "<NUL")
@@ -275,7 +275,7 @@ suite "the relaunch through the seam exe: the console and the desktop":
     check cameByRelaunch(r)
 
   test "2>NUL with <NUL is denied for want of a console, and no child starts":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let op = scratchPath("relaunch", "out.txt")
     writeFile(sp, "both-nul")
@@ -292,7 +292,7 @@ suite "the relaunch through the seam exe: the console and the desktop":
     check r.trace.anyIt(it == "elevate verdict=denied why=no-console")
 
   test ".nodesk. is denied for want of a desktop":
-    let sp = scratchPath("relaunch", "src.limited.nodesk.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.nodesk.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     writeFile(sp, "no-desk")
     let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
@@ -304,7 +304,7 @@ suite "the relaunch through the seam exe: the console and the desktop":
 
   test "a .needdst. target with stdin from a file and no --yes is refused, no child":
     let sp = scratchPath("relaunch", "src.bin")
-    let dp = scratchPath("relaunch", "dst.limited.needdst.bin")
+    let dp = scratchPath("relaunch", "dst.limited.ctlaunch.needdst.bin")
     writeFile(sp, "needs-dst")
     let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"),
                     "<" & input("in.txt", "typed"))
@@ -321,7 +321,7 @@ suite "the relaunch through the seam exe: environment, notice, line":
     r.plain.findAll(re"[0-9]+ bytes \(").len
 
   proc progressRun(interval: string): Relaunched =
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     writeFile(sp, pattern(16 * 1024 * K))
     if interval.len > 0: putEnv("WINDD_PROGRESS_INTERVAL_MS", interval)
@@ -343,7 +343,7 @@ suite "the relaunch through the seam exe: environment, notice, line":
     check progressLines(fast) > 2
 
   test "the notice appears once on the console":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     writeFile(sp, "notice")
     let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
@@ -351,7 +351,7 @@ suite "the relaunch through the seam exe: environment, notice, line":
     check r.plain.count(elevationNotice) == 1
 
   test "with stderr redirected the notice is on the pty and not in the file":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let ep = scratchPath("relaunch", "err.txt")
     writeFile(sp, "notice")
@@ -367,7 +367,7 @@ suite "the relaunch through the seam exe: environment, notice, line":
     head & repeat(".\\", (units - head.len - tail.len) div 2) & tail
 
   test "a line over 32766 units is denied before the launch":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dir = scratchDir("windd-relaunch", "long" & $getCurrentProcessId())
     writeFile(sp, "long")
     let r = runSeam("if=" & sp & " of=" & padded(dir, 32630), scratchPath("relaunch", "trace.txt"))
@@ -448,7 +448,7 @@ suite "the child's stop channel":
       if waited > 60000: return "no pending-read trace line within 60 s"
 
   test "a stop that reaches the parent alone reaches the child through the event: exit 4":
-    let sp = scratchPath("relaunch", "src.hang.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.hang.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let tp = scratchPath("relaunch", "trace.txt")
     writeFile(sp, newString(1024 * 1024))
@@ -475,7 +475,7 @@ suite "the child's stop channel":
     check noChildrenSoon(s.pid)
 
   test "the parent killed mid-copy: the child stops itself (parent-death) and nothing is left":
-    let sp = scratchPath("relaunch", "src.hang.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.hang.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let tp = scratchPath("relaunch", "trace.txt")
     writeFile(sp, newString(1024 * 1024))
@@ -511,7 +511,7 @@ suite "the child's stop channel":
     check noChildrenSoon(s.pid)
 
   test "a press latched during a slow launch: exit 4 at once, and no child ever starts":
-    let sp = scratchPath("relaunch", "src.slowlaunch.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.slowlaunch.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let tp = scratchPath("relaunch", "trace.txt")
     writeFile(sp, "latched")
@@ -550,7 +550,7 @@ suite "the child's stop channel":
     check not fileExists(dp)
 
   test "a clean exit with a live watcher: the copy completes, the run ends promptly, nothing is left":
-    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let sp = scratchPath("relaunch", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("relaunch", "dst.bin")
     let data = pattern(2 * 64 * K + 3)
     writeFile(sp, data)

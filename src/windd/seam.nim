@@ -23,8 +23,8 @@ when defined(winddNobufSeam):
     armElevation(origin, src, dst)
   proc seamStanding*(real: Standing): Standing = markedStanding(real)
   proc seamLauncher*(real: Launcher): Launcher =
-    ## The container's launcher for an armed run; the real one otherwise.
-    if armed(): containerLauncher else: real
+    ## The container's launcher for a run marked `.ctlaunch.`; the real one otherwise.
+    chooseLauncher(real)
   proc markedSide*(role: Role; n: SideNeed): SideNeed = markedNeed(role, n)
 else:
   proc fileHooks*(stop: StopSignal; sink: TraceSink): OpenHooks = realHooks()

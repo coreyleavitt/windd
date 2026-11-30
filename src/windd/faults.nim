@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, counter, endpoint, identity, role, stop, stopwait, trace, tracewriter, uac, wide, win32, win32error, win32own, win32file, win32handle, win32io, win32port
+import alignedbuf, counter, endpoint, identity, relaunch, role, stop, stopwait, trace, tracewriter, uac, wide, win32, win32error, win32own, win32file, win32handle, win32io, win32port
 
 {.push raises: [].}
 
@@ -274,7 +274,9 @@ proc faultQueue*(dst: string; stop: StopSignal): Result[Win32Completions, WinddE
 # one process-wide value, set once by `armElevation` before the run's first port
 # is asked, and read by the three stand-ins below. The hidden entry never arms
 # (`seam.seamPorts` arms enUser only), so no marker reaches the relaunched child:
-# it asks the real ports about its real, elevated token.
+# it asks the real ports about its real, elevated token. Each marker fakes its
+# own leg only; `.ctlaunch.` alone swaps the launcher for the CreateProcessW
+# stand-in, on a host that cannot `runas` (the container).
 
 type
   ElevationMarker* = enum
@@ -283,6 +285,7 @@ type
     emNeedSrc = ".needsrc."     ## the source is a device that needs (src operand only)
     emNeedDst = ".needdst."     ## the target is a device that needs (dst operand only)
     emSlowLaunch = ".slowlaunch." ## the launcher waits `slowLaunchMs` first (s4a's latched-press row)
+    emCtLaunch = ".ctlaunch."   ## this host cannot `runas` (the container): the CreateProcessW stand-in launches
 
 const slowLaunchMs* = 3000
   ## The fixed delay of `.slowlaunch.`: long enough for a test to press Ctrl+C
@@ -291,9 +294,9 @@ const slowLaunchMs* = 3000
 var armedMarkers: set[ElevationMarker]
 
 proc parseElevation*(src, dst: string): set[ElevationMarker] =
-  ## `.limited.`, `.nodesk.` and `.slowlaunch.` from either operand's name;
+  ## `.limited.`, `.nodesk.`, `.slowlaunch.` and `.ctlaunch.` from either operand's name;
   ## `.needsrc.` from the source's and `.needdst.` from the target's only.
-  for m in [emLimited, emNoDesk, emSlowLaunch]:
+  for m in [emLimited, emNoDesk, emSlowLaunch, emCtLaunch]:
     if $m in src or $m in dst: result.incl m
   if $emNeedSrc in src: result.incl emNeedSrc
   if $emNeedDst in dst: result.incl emNeedDst
@@ -302,7 +305,6 @@ proc armElevation*(origin: RunOrigin; src, dst: string) =
   ## Only a user's run is armed: the relaunched child's stays empty.
   armedMarkers = if origin == orUser: parseElevation(src, dst) else: {}
 
-proc armed*(): bool = armedMarkers != {}
 
 proc markedStanding*(real: Standing): Standing =
   ## `real`, with the token and the desktop legs the markers ask for.
@@ -364,3 +366,10 @@ proc containerLauncher*(exe, params: string; hwnd: pointer
   var made = adopt(OpenedProcess(pi.hProcess))
   if made.isErr: return ok(default(Owned[OpenedProcess]))
   ok(move(made.get))
+
+proc chooseLauncher*(real: Launcher): Launcher =
+  ## The launcher a run starts its child with: the container's stand-in only when
+  ## the run opted in with `.ctlaunch.`, `real` otherwise. A fake-standing marker
+  ## fakes its own leg and nothing else, so an elevated host (the CI runner) with
+  ## `.limited.` relaunches through the product launcher.
+  if emCtLaunch in armedMarkers: containerLauncher else: real

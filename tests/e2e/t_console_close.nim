@@ -159,7 +159,7 @@ suite "console close with a relaunched child":
 
   for run in 1 .. relaunchRuns:
    test "run " & $run & ": closing the pseudo console mid-copy: the child exits 4, its tail lands, nothing is left":
-    let sp = scratchPath("cc", "src.limited.needsrc.bin")
+    let sp = scratchPath("cc", "src.limited.ctlaunch.needsrc.bin")
     let dp = scratchPath("cc", "dst.bin")
     let tp = scratchPath("cc", "trace.txt")
     writeSource(sp)

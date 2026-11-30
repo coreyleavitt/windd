@@ -47,11 +47,14 @@ $env:WINDD_TRACE = $trace
 # request does not outlive windd, not which of the two released it.
 #
 # On the hosted CI runner the disk is a network-backed VM disk of unknown speed, and
-# the 120 s bound below must hold, so the read is 8 GiB there: still far longer than
-# the poll needs (the request is listed within a second of the copy starting). The
+# the 120 s bound below must hold. 8 GiB overran it on two of four runs (2026-11-30,
+# Actions runs 46485183234 and 46490885390), so the runner's rate there fell below
+# about 68 MB/s; the read is 2 GiB, which stays under the bound down to about 17 MB/s
+# and still lasts about 2 s at 1 GB/s, longer than the poll needs
+# (the request is listed within a second of the copy starting). The
 # runner has no battery, so the mains-only caveat does not apply to it; a runner
 # that grants no power request fails the first check by name, as it should.
-$countMiB = if ($env:GITHUB_ACTIONS) { 8192 } else { 40960 }
+$countMiB = if ($env:GITHUB_ACTIONS) { 2048 } else { 40960 }
 $p = Start-Process -FilePath $exe -ArgumentList @('if=\\.\PhysicalDrive0', 'of=nul', 'bs=1M', "count=$countMiB", 'status=none') `
   -PassThru -WindowStyle Hidden
 try {
@@ -72,7 +75,7 @@ try {
     }
   }
 } finally {
-  if (-not $p.WaitForExit(120000)) { $p.Kill(); $p.WaitForExit(); Check $false 'the bounded copy finished within 120 s' }
+  if (-not $p.WaitForExit(120000)) { $p.Kill(); $p.WaitForExit(); Check $false "the bounded copy finished within 120 s ($countMiB MiB)" }
   Remove-Item Env:\WINDD_TRACE -ErrorAction SilentlyContinue
 }
 Check ($p.ExitCode -eq 0) "windd exited 0 (got $($p.ExitCode))"

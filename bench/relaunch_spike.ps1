@@ -282,7 +282,7 @@ if ($Runner) {
     $lines = if (Test-Path -LiteralPath $childLog) { @(Get-Content -LiteralPath $childLog) } else { @() }
     $lines | ForEach-Object { Write-Host "runner-child: $_" }
     $started = ($result -notlike 'launch-failed*')
-    $attached = [bool]($lines | Where-Object { $_ -eq 'attach=1' })
+    $attached = [bool]($lines | Where-Object { $_ -match '^attach=1(\s|$)' })
     $typed = [bool]($lines | Where-Object { $_ -match 'read ok=1.*text=\[hello\]' })
     Write-Host "runner-inner: started=$started attached=$attached typedread=$typed"
     if ($started -and $attached) { Write-Host 'RUNNER-INNER: PASS'; exit 0 }

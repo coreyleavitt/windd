@@ -79,25 +79,55 @@ type Outcome = object
   code: Win32Code
   internal: uint
   packets: int
+  timedOut: bool        # a pended read whose packet did not arrive within the bound
 
-proc issue(r: Rig; off: int64; len: int): Outcome =
+const settleMs = 10_000'u32
+
+proc issue(r: Rig; off: int64; len: int; row: string; feed = 0; waitMs = settleMs): Outcome =
   ## One overlapped read, and the packets it left. Whether the call completes at
   ## issue is the kernel's choice and no contract of ReadFile (cached data may
-  ## still pend: a filter driver, a container's storage layer), so a read that
-  ## pended is waited out here, while its buffer and OVERLAPPED are in scope.
-  var buf: array[512, byte]
-  var ov = Overlapped(offset: uint32(off and 0xFFFFFFFF'i64), offsetHigh: uint32(off shr 32))
-  result.ret = readFile(borrow(r.h), addr buf[0], DWORD(len), nil, addr ov)
+  ## still pend: a filter driver, a container's storage layer). A read that
+  ## pended posts exactly one packet, in either mode, and that packet is the only
+  ## signal: the handle is on the port and the OVERLAPPED has no event, so
+  ## waiting on the handle or with GetOverlappedResult(bWait) is not a wait for
+  ## this I/O. It is dequeued here once, within `waitMs`, while its buffer and
+  ## OVERLAPPED are alive; `feed` bytes are written to a pipe's peer after the
+  ## issue to let a forced-pending pipe read complete. On a timeout the I/O is
+  ## cancelled; the buffer and OVERLAPPED are freed only once a packet is seen,
+  ## otherwise they are leaked rather than left for the kernel to write.
+  let buf = alloc0(512)
+  let ov = cast[ptr Overlapped](alloc0(sizeof(Overlapped)))
+  ov.offset = uint32(off and 0xFFFFFFFF'i64)
+  ov.offsetHigh = uint32(off shr 32)
+  checkpoint(row)
+  stderr.writeLine "  issue: " & row
+  result.ret = readFile(borrow(r.h), buf, DWORD(len), nil, ov)
   result.code = if result.ret == 0: lastError() else: errSuccess
   result.internal = ov.internal
+  var es: array[8, OverlappedEntry]
   if result.ret == 0 and result.code == errIoPending:
-    var n: DWORD
-    discard getOverlappedResult(borrow(r.h), addr ov, addr n, 1)
-  result.packets = r.packets(50)
+    if feed > 0: r.send(feed)
+    let n = reap(borrow(r.port), es, waitMs)
+    check n.isOk
+    var got = if n.isOk: n.get else: -1
+    if got == 0:
+      result.timedOut = true
+      stderr.writeLine "  TIMEOUT: no packet for the pended read in row: " & row
+      discard cancelIoEx(borrow(r.h), ov)
+      let c = reap(borrow(r.port), es, 2000)
+      if c.isOk and c.get >= 1: got = c.get
+    if got >= 1:
+      dealloc(buf)
+      dealloc(ov)
+    result.packets = max(got, 0) + r.packets(50)
+  else:
+    result.packets = r.packets(50)
+    dealloc(buf)
+    dealloc(ov)
 
-proc readOnFile(r: Rig; off: int64; len: int): Outcome = r.issue(off, len)
+proc readOnFile(r: Rig; off: int64; len: int; row: string): Outcome = r.issue(off, len, row)
 
-proc readOnPipe(r: Rig; len: int): Outcome = r.issue(0, len)
+proc readOnPipe(r: Rig; len: int; row: string): Outcome = r.issue(0, len, row)
 
 func inline(o: Outcome): bool =
   ## The call returned with the transfer already complete: TRUE, or a refusal
@@ -107,6 +137,7 @@ func inline(o: Outcome): bool =
 proc settledPending(o: Outcome) =
   ## A read the kernel chose to pend: a pending transfer posts its packet in
   ## either mode, so the inline-completion property has nothing to say about it.
+  check not o.timedOut
   check o.ret == 0 and o.code == errIoPending
   check o.packets == 1
 
@@ -141,7 +172,7 @@ suite "inline success and the completion mode":
     let r = pipeRig(mrAuto)
     check r.mode == cmSkip
     r.send(512)
-    let o = r.readOnPipe(512)
+    let o = r.readOnPipe(512, "pipe inline " & $r.mode)
     check o.ret != 0                  # the precondition: it did complete inline
     check o.packets == 0
 
@@ -149,14 +180,14 @@ suite "inline success and the completion mode":
     let r = pipeRig(mrAlwaysDequeue)
     check r.mode == cmAlwaysDequeue
     r.send(512)
-    let o = r.readOnPipe(512)
+    let o = r.readOnPipe(512, "pipe inline " & $r.mode)
     check o.ret != 0
     check o.packets == 1
 
   test "skip mode: a read on a buffered file posts no packet when it completes inline":
     let r = fileRig(mrAuto)
     check r.mode == cmSkip
-    let o = r.readOnFile(0, 512)
+    let o = r.readOnFile(0, 512, "file read at 0 " & $r.mode)
     if o.inline:
       check o.ret != 0
       check o.packets == 0
@@ -167,7 +198,7 @@ suite "inline success and the completion mode":
   test "always-dequeue mode: a read on a buffered file posts one packet, inline or pending":
     let r = fileRig(mrAlwaysDequeue)
     check r.mode == cmAlwaysDequeue
-    let o = r.readOnFile(0, 512)
+    let o = r.readOnFile(0, 512, "file read at 0 " & $r.mode)
     check o.ret != 0 or o.code == errIoPending
     check o.packets == 1
 
@@ -200,6 +231,35 @@ suite "pending reads and the foreign-call tag":
       check r.packets(50) == 0
       discard closeHandle(ev)
 
+suite "the pending branch of issue, forced on a pipe (what a runner that pends file reads runs)":
+  # A pipe with no data pends the read for certain; feeding it after the issue
+  # runs the same settle path the file rows take when the kernel pends them.
+  for want in [mrAuto, mrAlwaysDequeue]:
+    test "a forced-pending read is settled by exactly one dequeued packet (" & $want & ")":
+      let r = pipeRig(want)
+      let o = r.issue(0, 512, "forced pending " & $want, feed = 1)
+      check not o.inline
+      o.settledPending()
+
+    test "a pended read that never completes is bounded, cancelled and reported (" & $want & ")":
+      let r = pipeRig(want)
+      let o = r.issue(0, 512, "never fed " & $want, waitMs = 200)
+      check o.timedOut
+
+# Progress is visible when the runner kills a hung test: stdout is a pipe there,
+# so the default console formatter's lines sit in a buffer; stderr is not buffered.
+type ProgressFormatter = ref object of OutputFormatter
+method testStarted(f: ProgressFormatter; testName: string) =
+  stderr.writeLine "[RUN ] " & testName
+method testEnded(f: ProgressFormatter; r: TestResult) =
+  stderr.writeLine "[" & $r.status & "] " & r.testName
+  stdout.flushFile
+method failureOccurred(f: ProgressFormatter; checkpoints: seq[string]; stackTrace: string) = discard
+method suiteStarted(f: ProgressFormatter; suiteName: string) =
+  stderr.writeLine "== " & suiteName
+method suiteEnded(f: ProgressFormatter) = discard
+addOutputFormatter(ProgressFormatter())
+
 suite "association":
   test "a handle already on one port is refused by another":
     let r = pipeRig(mrAuto)
@@ -223,7 +283,7 @@ suite "characterization of inline statuses (D-inline-status)":
   test "an inline ERROR_HANDLE_EOF read posts no packet, in either mode":
     for want in [mrAuto, mrAlwaysDequeue]:
       let r = fileRig(want)
-      let o = r.readOnFile(8192, 512)
+      let o = r.readOnFile(8192, 512, "file read at EOF " & $want)
       if o.inline:
         check o.ret == 0
         check o.code == errHandleEof
@@ -239,7 +299,7 @@ suite "characterization of inline statuses (D-inline-status)":
     for want in [mrAuto, mrAlwaysDequeue]:
       let r = pipeRig(want, message = true)
       r.send(100)
-      let o = r.readOnPipe(10)
+      let o = r.readOnPipe(10, "message pipe short buffer " & $want)
       check o.ret == 0
       check o.code == errIoPending
       check o.internal == uint(uint32(STATUS_BUFFER_OVERFLOW))

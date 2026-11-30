@@ -26,7 +26,12 @@ param(
   [ValidateSet('','pty','conhost','wt','all')] [string] $Vector = '',
   # RFC-0009 s1-probe-ct: one run of attachspike's --session-line under ConPTY
   # in the container, through dev.ps1 (a record, not a test).
-  [switch] $Container
+  [switch] $Container,
+  # RFC-0009 s1-probe-runner: the windows-2025 runner (elevated, UAC off), run by the
+  # host.yml probe step. -Runner is the outer half (ptyrun and the session lines);
+  # -Runner -Inner is the parent that ptyrun starts, so the child has a console to attach to.
+  [switch] $Runner,
+  [string] $Ptyrun = (Join-Path $PSScriptRoot '..\bin\ptyrun.exe')
 )
 $ErrorActionPreference = 'Stop'
 if ($Container) {
@@ -58,6 +63,7 @@ public static class RelaunchSpike {
   static Handler keep;
   public static int CtrlSeen;
   static bool OnCtrl(uint t) { CtrlSeen++; return true; }
+  public static long LaunchMs = -1;
   public static string StdValues() {
     var parts = new string[3];
     int[] ids = { -10, -11, -12 };
@@ -111,7 +117,10 @@ public static class RelaunchSpike {
     s.fMask = 0x40 | 0x100;            // SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
     s.lpVerb = "runas"; s.lpFile = exe; s.lpParameters = args; s.lpDirectory = dir;
     s.nShow = 0;                        // SW_HIDE
-    if (!ShellExecuteExW(ref s)) return "launch-failed " + Marshal.GetLastWin32Error();
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    bool launched = ShellExecuteExW(ref s);
+    LaunchMs = sw.ElapsedMilliseconds;
+    if (!launched) return "launch-failed " + Marshal.GetLastWin32Error();
     WaitForSingleObject(s.hProcess, 0xFFFFFFFF);
     uint code; GetExitCodeProcess(s.hProcess, out code);
     return "exit " + code;
@@ -259,6 +268,62 @@ if ($Probe -eq 'wire') {
   $res = Invoke-WireProbe
   $res | Set-Content -LiteralPath (Join-Path (Split-Path -Parent $Exe) "relaunch-wire-$PID.txt")
   exit 0
+}
+
+if ($Runner) {
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if ($Inner) {
+    # The parent under ptyrun: one relaunch by `runas`, hidden, then the checks on what the child logged.
+    $std = [RelaunchSpike]::StdValues()
+    Write-Host "runner-inner: pid $PID std $std admin=$isAdmin"
+    $result = [RelaunchSpike]::Run($Exe, "--spike-attach $PID $std", $Cwd)
+    Write-Host "runner-inner: child $result launchms=$([RelaunchSpike]::LaunchMs) parentctrl=$([RelaunchSpike]::CtrlSeen)"
+    $childLog = Join-Path (Split-Path -Parent $Exe) "attachspike-$PID.log"
+    $lines = if (Test-Path -LiteralPath $childLog) { @(Get-Content -LiteralPath $childLog) } else { @() }
+    $lines | ForEach-Object { Write-Host "runner-child: $_" }
+    $started = ($result -notlike 'launch-failed*')
+    $attached = [bool]($lines | Where-Object { $_ -eq 'attach=1' })
+    $typed = [bool]($lines | Where-Object { $_ -match 'read ok=1.*text=\[hello\]' })
+    Write-Host "runner-inner: started=$started attached=$attached typedread=$typed"
+    if ($started -and $attached) { Write-Host 'RUNNER-INNER: PASS'; exit 0 }
+    Write-Host 'RUNNER-INNER: FAIL'; exit 1
+  }
+  $fail = @()
+  $ver = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+  Write-Host "runner: os=$([Environment]::OSVersion.Version).$ver admin=$isAdmin pid=$PID EnableLUA=$(Get-Reg 'EnableLUA') ConsentPromptBehaviorAdmin=$(Get-Reg 'ConsentPromptBehaviorAdmin')"
+  if (-not $isAdmin) { Write-Host 'runner: not elevated; the mode needs an elevated shell'; Write-Host 'RELAUNCH-RUNNER: FAIL'; exit 1 }
+  $Ptyrun = (Resolve-Path -LiteralPath $Ptyrun).Path
+
+  # s, host-gate shape: redirected handles, as host.yml starts each host script.
+  $o = Join-Path $Cwd 'session-host.out.txt'; $e = Join-Path $Cwd 'session-host.err.txt'
+  $p = Start-Process -FilePath $Exe -ArgumentList '--session-line' -NoNewWindow -PassThru `
+    -RedirectStandardOutput $o -RedirectStandardError $e
+  $null = $p.Handle
+  $null = $p.WaitForExit(60000)
+  Write-Host "runner: s host-gate shape: exit=$($p.ExitCode)"
+  foreach ($f in @($o, $e)) { if (Test-Path $f) { Get-Content -LiteralPath $f | ForEach-Object { if ($_.Trim()) { Write-Host "runner-s-host: $_" } } } }
+  if ($p.ExitCode -ne 0) { $fail += 's-host' }
+
+  # s, under ptyrun.
+  $sp = & $Ptyrun --timeout 60 -- $Exe --session-line | Out-String
+  $spCode = $LASTEXITCODE
+  Write-Host "runner: s under ptyrun: exit=$spCode"
+  ($sp -split "`r?`n") | ForEach-Object { if ($_.Trim()) { Write-Host "runner-s-pty: $($_.Trim())" } }
+  if ($spCode -ne 0) { $fail += 's-pty' }
+
+  # f: the relaunch, the parent under ptyrun so the child can attach to its console.
+  $pw = (Get-Command pwsh).Source
+  $fo = & $Ptyrun --timeout 170 --answer-on 'type a line' --answer hello --ctrl-c-on 'tick 3 bytes' -- `
+    $pw -NoProfile -File $PSCommandPath -Runner -Inner -Exe $Exe -Cwd $Cwd | Out-String
+  $fCode = $LASTEXITCODE
+  Write-Host "runner: f under ptyrun: exit=$fCode"
+  ($fo -split "`r?`n") | ForEach-Object { if ($_.Trim()) { Write-Host "runner-f: $($_.Trim())" } }
+  if ($fCode -ne 0 -or $fo -notmatch 'RUNNER-INNER: PASS') { $fail += 'f' }
+
+  if ($fail.Count -eq 0) { Write-Host 'RELAUNCH-RUNNER: PASS'; exit 0 }
+  Write-Host "failed: $($fail -join ', ')"
+  Write-Host 'RELAUNCH-RUNNER: FAIL'
+  exit 1
 }
 
 $std = [RelaunchSpike]::StdValues()

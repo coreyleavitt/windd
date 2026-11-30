@@ -18,9 +18,9 @@ jobs:
     # Budget: container gates ~11 min (run 40478175416), 16 min (42461165073) and
     # over 20 min (42463345267, timed out) as the suite grew; host scripts 2 min in
     # total there (the slowest, device_e2e, 70 s). Worst case is the sum of the
-    # step limits below (35 + 25 + 100 min) plus checkout and upload, so every
+    # step limits below (35 + 25 + 100 + 15 min) plus checkout and upload, so every
     # step timeout can fire before the job's does and the upload still runs.
-    timeout-minutes: 165
+    timeout-minutes: 180
     defaults:
       run:
         shell: pwsh
@@ -155,6 +155,22 @@ jobs:
             Write-Host "failed: $($failed -join ', ')"
             exit 1
           }
+
+      # RFC-0009 s1-probe-runner (facts f and s, the runner half): `runas` from
+      # an elevated process with UAC off, and the session line. A record for
+      # s5b, not a gate: it runs after the gates above so their results are
+      # already in the log, and !cancelled() keeps it running when one of them
+      # failed. attachspike builds in the container (the same bin\ mount as
+      # windd.exe); ptyrun.exe came from the container gates. The mode runs
+      # under ptyrun because this step has no console (see Host gates).
+      - name: Runner probe (RFC-0009 f and s)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          pwsh dev.ps1 test bench/build_attachspike.nim
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File bench/relaunch_spike.ps1 -Runner
+          exit $LASTEXITCODE
 
       # Always: a failed, timed-out or cancelled run is exactly when the
       # per-script transcripts and traces are needed.

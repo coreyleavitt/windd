@@ -63,7 +63,7 @@
 | s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | pending, host |
 | s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | done (s1-probe-o remains an operator probe, record-only here) |
 | s5a-ii | tests/host/fixture_selftest.ps1 | s5a-i | done |
-| s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a-ii, s1-probe-runner, s1-probe-wire | pending, runner |
+| s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a-ii, s1-probe-runner, s1-probe-wire | done (Actions run 46496777918 at de47fdf: every HOST-GATE PASS, R1-R9 ok; the break reached both processes, fact l) |
 | s6 | tests/unit/t_golden.nim | s5b, s3e, s4b | pending |
 | s5c | bench/relaunch_operator.ps1 | s6, s5b, s3e, s4b, s1-probe-o | pending, operator (Corey), last |
 

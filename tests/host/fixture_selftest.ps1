@@ -121,6 +121,10 @@ exit ([P]::N + 10)
     Check 'ptyrun: a negative --ctrl-c-after is a usage error (125)' $twoNeg.Code 125
     $twoBad = Invoke-Ptyrun @('--ctrl-c-after', 'x', '--', $windd, '--help')
     Check 'ptyrun: a non-numeric --ctrl-c-after is a usage error (125)' $twoBad.Code 125
+
+    # A child's exit code above int32 (a console-control end, 0xC000013A) is relayed exactly.
+    $big = Invoke-Ptyrun (@('--') + (Get-StandIn '[Environment]::Exit(-1073741510)'))
+    Check 'ptyrun: a child exiting 0xC000013A is relayed exactly' ([uint32]($big.Code -band 0xFFFFFFFF)) 3221225786
   } finally {
     $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval
     Remove-Item -Force $srcFile -ErrorAction SilentlyContinue

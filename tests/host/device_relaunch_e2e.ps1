@@ -243,9 +243,16 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     $parentPid = 0
     $childPid = 0
+    $copied = $false
+    $probeFrom = 512KB; $probeLen = 512KB      # the image's bytes [512 KiB, 1 MiB) on the disk: the copy is past them
+    $probeWant = Get-Hash ([byte[]]$image[$probeFrom..($probeFrom + $probeLen - 1)])
     while ([DateTime]::UtcNow -lt $deadline -and -not $h.Process.HasExited) {
       $has = (Test-Path -LiteralPath $tracePath) -and (@(Get-Content -LiteralPath $tracePath) -match '^xfer ').Count -gt 0
-      if ($has) {
+      if ($has -and -not $copied) {
+        $disk = Read-PhysicalDisk $fn ($probeFrom + $probeLen)
+        $copied = (Get-Hash ([byte[]]$disk[$probeFrom..($probeFrom + $probeLen - 1)])) -eq $probeWant
+      }
+      if ($has -and $copied) {
         $procs = @(Get-CimInstance Win32_Process -Filter "Name='windd.exe'" | Where-Object { $_.ExecutablePath -eq $seam })
         $ids = @($procs | ForEach-Object { [int] $_.ProcessId })
         $pp = @($procs | Where-Object { $_.ParentProcessId -notin $ids })
@@ -254,7 +261,7 @@ try {
       }
       Start-Sleep -Milliseconds 50
     }
-    Vector 'R6 parent killed: mid-copy, one parent windd and one child windd found' ($parentPid -gt 0 -and $childPid -gt 0) "parent=$parentPid child=$childPid"
+    Vector 'R6 parent killed: the kill was mid-copy (data already on the disk, one parent windd and one child windd found)' ($copied -and $parentPid -gt 0 -and $childPid -gt 0) "the kill was not mid-copy: copied=$copied parent=$parentPid child=$childPid"
     if ($parentPid -gt 0) {
       Stop-Process -Id $parentPid -Force
       $gone = $false
@@ -270,7 +277,7 @@ try {
     $detail = "trace=$($r.Trace -join ' | ')"
     $stops = Get-StopWords $r
     Vector 'R6 parent killed: the child traced `stop via=parent-death`' ($stops -eq 'stop via=parent-death') "stops=$stops"
-    Vector 'R6 parent killed: the child ran its tail (flush, update, unlock after the stop, in order)' (Test-WriteOrder $r $fn) $detail
+    Vector 'R6 parent killed: the child ran its tail (flush < update < unlock, in order)' (Test-WriteOrder $r $fn) $detail
     $left = @(Get-CimInstance Win32_Process -Filter "Name='windd.exe'" | Where-Object { $_.ExecutablePath -eq $seam })
     Vector 'R6 parent killed: no windd process is left' ($left.Count -eq 0) "left=$($left.ProcessId -join ',')"
     Remove-Fixture $f

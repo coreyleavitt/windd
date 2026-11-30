@@ -318,4 +318,7 @@ proc main(): int =
   run(o)
 
 discard setmode(1, 0x8000)   # stdout binary: the console's CRLF is already in the text
-quit main()
+proc exitProcess(code: uint32) {.importc: "ExitProcess", stdcall, dynlib: "kernel32".}
+let exitWith = main()
+if exitWith > high(int32): exitProcess(uint32(exitWith))   # an NTSTATUS relayed exactly: quit saturates
+quit exitWith

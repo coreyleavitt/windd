@@ -13,7 +13,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import ambient, errors, relaunchwire, role, wide, win32, win32error, win32own
+import ambient, errors, interrupt, output, relaunchwire, role, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -29,7 +29,7 @@ type
 
   Capture* = object
     ## The parent's facts at the call, as the wire carries them.
-    wire*: Relaunch       ## stop sdAbsent and parentSid none: s4a and s3e
+    wire*: Relaunch       ## stop the yielded event (`relaunch` checks it is the one it is given), parentSid none: s3e
     exe*: string          ## the running image: what the launcher starts
     parentCwd*: string    ## the cwd as the parent has it
     crossedCwd*: string   ## the cwd as the elevated run is told
@@ -122,9 +122,11 @@ proc stdSourceOf(which: DWORD): StdSource =
   if getConsoleMode(h, addr mode) != 0: return StdSource(kind: sdConsole)
   sdParentOf(cast[uint](v))
 
-proc capture*(a: Ambient; drives: set[char]): Result[Capture, WinddError] =
+proc capture*(a: Ambient; drives: set[char]; stop: Waitable): Result[Capture, WinddError] =
   ## Reads the parent's side of the wire. Every read that fails is a setup
-  ## failure: a child told a guess would attach to the wrong thing.
+  ## failure: a child told a guess would attach to the wrong thing. `stop` is the
+  ## process's stop event (`stopSignal().waitable`), the value the wire will
+  ## carry: known here so the line `launchable` measures is the line launched.
   let exe = imagePath()
   if exe.isNone:
     return err(setupFailure("could not read the path of this program",
@@ -154,7 +156,7 @@ proc capture*(a: Ambient; drives: set[char]): Result[Capture, WinddError] =
                      created: (uint64(created.high) shl 32) or uint64(created.low)),
     std: [stdSourceOf(STD_INPUT_HANDLE), stdSourceOf(STD_OUTPUT_HANDLE),
           stdSourceOf(STD_ERROR_HANDLE)],
-    stop: StdSource(kind: sdAbsent),      # s4a
+    stop: sdParentOf(cast[uint](pointer(stop))),
     cwd: crossedCwd.get, tracePath: crossedTrace,
     progressInterval: a.progressInterval,
     parentSid: none(string))              # s3e
@@ -165,32 +167,145 @@ proc lineUnits*(c: Capture; tail: string): int =
   ## quoted program, a space and the parameters (fact m counts it so).
   (toWide("\"" & c.exe & "\" " & header(c.wire) & " " & tail)).len - 1
 
-proc relaunch*(c: Capture; tail: string; launch: Launcher
-              ): Result[Launched, WinddError] =
+type
+  Relaunched* = object
+    ## What the relaunch came to: what the launch did, and whether the stop was
+    ## up when the parent stopped waiting (`parentEnd`'s two inputs).
+    launched*: Launched
+    stopped*: bool
+
+  Gen = object
+    ## The launch worker's block, in shared memory, never in a heap a thread owns:
+    ## a Nim thread frees its own heap when it ends, and the abandoned worker (a
+    ## stop while the dialog is up) outlives the call that made it, so this block
+    ## is freed only on the path that joined the worker. The parent writes the
+    ## first group before the thread starts; the worker writes the second before
+    ## it sets `done`; the parent reads the second only after the wait on `done`
+    ## returned it. Each group has one writer and is read only after the
+    ## synchronisation that orders it: thread creation orders the first, the
+    ## event (SetEvent then a satisfied wait) the second.
+    launch: Launcher
+    exe, params: cstring
+    hwnd: pointer
+    done: EventHandle           # manual-reset: set last, by the worker
+    failed: bool                # the second group: the launcher's err ...
+    code: uint32                # ... and its code
+    process: pointer            # the launched process, or nil: owned by the reader
+    thread: Thread[ptr Gen]
+
+proc sharedCopy(s: string): cstring =
+  result = cast[cstring](allocShared0(s.len + 1))
+  if s.len > 0: copyMem(result, unsafeAddr s[0], s.len)
+
+proc freeGen(g: ptr Gen) =
+  deallocShared(g.exe)
+  deallocShared(g.params)
+  deallocShared(g)
+
+proc launchWork(g: ptr Gen) {.thread.} =
+  ## The worker: ShellExecuteExW blocks for as long as the consent dialog is up
+  ## (fact v: without bound), so the launcher runs here and the parent's main
+  ## thread waits on `done` and the stop together. It holds no lock and no
+  ## handle the exit path needs, so ending the process with this thread inside
+  ## the dialog is safe. A Defect on this thread is exit 6 as on main
+  ## (windd.nim's guard covers main only).
+  try:
+    {.cast(gcsafe).}:
+      var r = g.launch($g.exe, $g.params, g.hwnd)
+      if r.isErr:
+        g.failed = true
+        g.code = r.error
+      else:
+        g.process = pointer(surrender(move(r.get)))
+  except Exception as e:
+    try:
+      say(sErr, internalErrorMessage(e.msg, phNoCopy))
+    except Exception:
+      discard
+    exitProcess(uint32(exitCode(ecInternal)))
+  discard setEvent(g.done)
+
+proc relaunch*(c: Capture; tail: string; launch: Launcher; y: sink Yielded
+              ): Result[Relaunched, WinddError] =
   ## Starts the elevated run of the user's arguments (`tail`, the raw text
-  ## after the program token) and waits for it. `c` is the capture the caller
-  ## checked with `launchable`, so the line it launches is the line it checked
-  ## (one capture, one drive set). The wait is infinite: the stop
-  ## input is s4a's, and the Ctrl+C behaviour until then is native (a press
-  ## reaches both processes). `Launched` is lkNotStarted with the launcher's
-  ## code, or lkEnded with the child's raw exit code; a launcher that says
-  ## success with no process handle is a setup failure, with the words that say
-  ## the elevation started nothing the parent can wait for.
+  ## after the program token) and waits for it, with the stop yielded to the
+  ## child (`y`: the proof that the handler is in waiter mode, whose event the
+  ## wire carries). `c` is the capture the caller checked with `launchable`, made
+  ## with the same event, so the line it launches is the line it checked.
+  ##
+  ## The launch runs on a worker (`launchWork`); this thread waits on {worker
+  ## done, stop event}. A stop first abandons the worker: no join, the block
+  ## and the event it uses are leaked (the process is about to end, and a worker
+  ## that later gets its dialog answered finds its parent gone: the child fails
+  ## its parent check and exits with an attach code nobody reads) and the result
+  ## is `stopped` with no launch. Otherwise the worker's answer is read, and the
+  ## wait is on {child, stop event}: a stop with a live child changes nothing
+  ## here but the flag (the child sees the same event and stops itself), so the
+  ## wait goes on until the child ends and `stopped` is then read from the event.
+  ## `stopped` is the event's state when the wait ends, which can trail the flag
+  ## by the handler's last instruction: a stop that late is the next run's.
+  ##
+  ## `Launched` is lkNotStarted with the launcher's code, or lkEnded with the
+  ## child's raw exit code; a launcher that says success with no process handle
+  ## is a setup failure, with the words that say the elevation started nothing
+  ## the parent can wait for.
+  let stop = stopEvent(y)
+  doAssert c.wire.stop == sdParentOf(cast[uint](pointer(stop))),
+    "relaunch: the capture was not made with this stop event"
   let params = header(c.wire) & " " & tail
-  let started = launch(c.exe, params, getConsoleWindow())
-  if started.isErr:
-    return ok(Launched(kind: lkNotStarted, code: started.error))
-  if not held(started.get):
+  var done = adopt(createEventW(nil, 1, 0, nil))
+  if done.isErr:
+    return err(setupFailure("could not make the launch's event", done.error))
+  let g = createShared(Gen)
+  g.launch = launch
+  g.exe = sharedCopy(c.exe)
+  g.params = sharedCopy(params)
+  g.hwnd = getConsoleWindow()
+  g.done = borrow(done.get)
+  try:
+    createThread(g.thread, launchWork, g)
+  except CatchableError:
+    freeGen(g)
+    return err(setupFailure("could not start the launch"))
+  let stopWake = waitable(stop)
+  var wakes = [waitable(g.done), stopWake]
+  let first = waitForMultipleObjects(2, addr wakes[0], 0, INFINITE)
+  if first == WAIT_OBJECT_0 + 1:
+    # Abandoned: see above for why leaving the worker is safe.
+    discard surrender(move(done.get))
+    return ok(Relaunched(launched: Launched(kind: lkNotStarted, code: 0),
+                         stopped: true))
+  if first != WAIT_OBJECT_0:
+    discard surrender(move(done.get))      # the worker may still use it
+    return err(setupFailure("could not wait for the launch", lastCause()))
+  # The wait returned `done`: the worker's writes happen-before this read.
+  joinThread(g.thread)
+  let failed = g.failed
+  let code = g.code
+  var made = adopt(OpenedProcess(g.process))
+  freeGen(g)
+  if failed:
+    return ok(Relaunched(launched: Launched(kind: lkNotStarted, code: code),
+                         stopped: waitForSingleObject(stopWake, 0) == WAIT_OBJECT_0))
+  if made.isErr:
     return err(setupFailure(
       "the elevation reported success but gave no process to wait for"))
-  let proc0 = borrow(started.get)
-  if waitForSingleObject(Waitable(pointer(proc0)), INFINITE) == WAIT_FAILED:
+  let proc0 = borrow(made.get)
+  var childWakes = [Waitable(pointer(proc0)), stopWake]
+  var stopped = false
+  let second = waitForMultipleObjects(2, addr childWakes[0], 0, INFINITE)
+  if second == WAIT_OBJECT_0 + 1:
+    stopped = true
+    if waitForSingleObject(Waitable(pointer(proc0)), INFINITE) == WAIT_FAILED:
+      return err(setupFailure("could not wait for the elevated run", lastCause()))
+  elif second != WAIT_OBJECT_0:
     return err(setupFailure("could not wait for the elevated run", lastCause()))
-  var code: DWORD
-  if getExitCodeProcess(proc0, addr code) == 0:
+  var exitStatus: DWORD
+  if getExitCodeProcess(proc0, addr exitStatus) == 0:
     return err(setupFailure("could not read the elevated run's exit code",
                             lastCause()))
-  ok(Launched(kind: lkEnded, raw: code))
+  ok(Relaunched(launched: Launched(kind: lkEnded, raw: exitStatus),
+                stopped: stopped or waitForSingleObject(stopWake, 0) == WAIT_OBJECT_0))
 
 proc shellLauncher*(exe, params: string; hwnd: pointer
                    ): Result[Owned[OpenedProcess], uint32] =

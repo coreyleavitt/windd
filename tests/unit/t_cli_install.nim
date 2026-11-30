@@ -7,8 +7,8 @@
 
 import std/[monotimes, options, os, sequtils, strutils, times, unittest]
 import vendor/results
-import windd/[ambient, attach, cli, errors, interrupt, ports, relaunchwire, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
-import ../support/[launchers, scratch]
+import windd/[ambient, attach, cli, errors, interrupt, ports, stopwait, win32, relaunchwire, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
+import ../support/[launchers, press, scratch]
 
 runAsLaunchChild()
 
@@ -487,7 +487,7 @@ suite "a relaunch verdict that is denied before the launch":
     var probe = askRun()
     discard runCaptured(lineOf(1).splitWhitespace[1 .. ^1], move(probe), traceFile, lineOf(1))
     check launchCalls == 1
-    let have = (toWide("\"" & launchExe & "\" " & launchParams)).len - 1
+    let have = (toWide("\"" & launchExe() & "\" " & launchParams())).len - 1
     let atLimit = 1 + (maxLineUnits - have)
     var go = askRun()
     discard runCaptured(lineOf(atLimit).splitWhitespace[1 .. ^1], move(go), traceFile, lineOf(atLimit))
@@ -577,8 +577,8 @@ suite "a launch that does not end in a result (RFC-0009 s3c-parent)":
     discard runCaptured(@["if=in.bin", "of=disk:8"], move(run),
                         invocation = "\"C:\\x y\\windd.exe\"  if=in.bin   of=disk:8")
     check launchCalls == 1
-    check launchParams.endsWith(" if=in.bin   of=disk:8")
-    check entry(argsFromLine("\"" & launchExe & "\" " & launchParams).get).get.kind == enElevated
+    check launchParams().endsWith(" if=in.bin   of=disk:8")
+    check entry(argsFromLine("\"" & launchExe() & "\" " & launchParams()).get).get.kind == enElevated
 
   test "a mirrored exit: the child's class is the parent's code, and the parent writes no trace":
     for code in 0'u32 .. 4'u32:
@@ -749,3 +749,25 @@ suite "the hidden entry attaches, then runs the user's arguments as relaunched":
     check r.err == ""
     check r.outText == ""
     check not r.traced
+
+suite "a stop at the relaunch (RFC-0009 s4a)":
+  var latched: Press
+
+  proc pressedBeforeCapture(): set[char] {.nimcall, raises: [].} =
+    ## The drives port is read after the last stop check and before the yield:
+    ## a press landing here is the one only `yieldStop` can see. The handler
+    ## thread waits for the main thread (this is not yet waiter mode).
+    try: pressAsync(addr latched, CTRL_C_EVENT)
+    except CatchableError: doAssert false, "no thread for the press"
+    doAssert waitAny([stopSignal().waitable], 5000'u32) == 0
+    {}
+
+  test "a press latched before the yield: exit 4, the stopped line, no launch":
+    var run = askRun()
+    run.ports.elevation.sessionDrives = pressedBeforeCapture
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], move(run))
+    release(addr latched)
+    check r.code == 4
+    check launchCalls == 0
+    check r.trace.len > 0
+    check r.trace[^1] == "elevate outcome=stopped"

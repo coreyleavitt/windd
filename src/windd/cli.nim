@@ -500,6 +500,13 @@ proc reportSetup(e: WinddError; about: Role; ops: Spellings): int =
   v.role = about
   report(Setback(kind: sbFailed, err: v), about, ops)
 
+proc stoppedBeforeLaunch(run: Run; sides: Sides): int =
+  ## A stop ended the parent with no child to wait for: the trace line and exit 4.
+  let tr = probedTracer(run, sides)
+  defer: tr.close()
+  tr.emit TraceEvent(kind: teElevate, elevate: elStopped)
+  exitCode(ecStopped)
+
 proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Standing;
                  run: Run; adv: Advisor; ops: Spellings): int =
   ## The verdict is a relaunch (B2): the checks that need no elevation, the
@@ -513,7 +520,7 @@ proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Stan
                   rDst, ops)
   let tail = tailAfterProgram(run.ambient.invocation)
   let drives = run.ports.elevation.sessionDrives()
-  let cap = capture(run.ambient, drives)
+  let cap = capture(run.ambient, drives, stopSignal().waitable)
   if cap.isErr: return reportSetup(cap.error, about, ops)
   let c = cap.get
   var paths: seq[OperandPath] = @[]
@@ -529,13 +536,20 @@ proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Stan
   case noticeTo(standing.stderrConsole)
   of ntStderr: say(sErr, elevationNotice)
   of ntConsole: sayOnConsole(elevationNotice)
-  let launched = relaunch(c, tail, seamLauncher(run.ports.elevation.launch))
+  # The stop is yielded here, after every check that can end the run and the
+  # notice, right before the launch: from this call a press only raises the stop,
+  # which the wait below hears. A stop already up is the run's end (exit 4, no
+  # launch).
+  var yielded = yieldStop()
+  if yielded.isErr: return stoppedBeforeLaunch(run, sides)
+  let launched = relaunch(c, tail, seamLauncher(run.ports.elevation.launch),
+                          move(yielded.get))
   if launched.isErr: return reportSetup(launched.error, about, ops)
-  let fin = parentEnd(launched.get, stopped = false)
+  let fin = parentEnd(launched.get.launched, launched.get.stopped)
   case fin.kind
   of peMirror: exitCode(fin.class)
-  of peKilled: int(fin.status)       # s4a: the child's own status, as a direct run ends
-  of peStopped: exitCode(ecStopped)
+  of peKilled: int(fin.status)       # the child's own status, as a direct run ends
+  of peStopped: stoppedBeforeLaunch(run, sides)
   of peNotStarted:
     let tr = probedTracer(run, sides)
     defer: tr.close()

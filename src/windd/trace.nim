@@ -39,6 +39,7 @@ type
     elDenied         ## the verdict denied the run
     elLaunchDenied   ## the pre-launch check denied the launch
     elOutcome        ## the launch started nothing
+    elStopped        ## a stop ended the parent before any child ran
     elRelaunched     ## the child's first line: it was started by a relaunch
 
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
@@ -255,6 +256,7 @@ func render*(ev: TraceEvent): string =
     of elOutcome:
       "elevate outcome=" & (if ev.outcomeCode == 1223: "declined" else: "failed") &
         " code=" & $ev.outcomeCode
+    of elStopped: "elevate outcome=stopped"
     of elRelaunched:
       # no SID is compared until s3e: the user is unknown
       "elevate via=relaunch parent=" & $ev.parentPid & " user=unknown"

@@ -82,9 +82,40 @@ if (-not (Test-Path -LiteralPath $ptyrun)) {
     Check 'ptyrun: CTRL_C stops windd, exit 4' $c.Code 4
     $both = Invoke-Ptyrun @('--ctrl-c-after', '1', '--break-after', '1', '--', $windd, '--help')
     Check 'ptyrun: --break-after and --ctrl-c-after together are a usage error (125)' $both.Code 125
+
+    # --ctrl-c-on (RFC-0009 s5a-ii): CTRL_C once TEXT is in the output. The child prints
+    # MARK after a delay, then would sleep on and print `survived` and exit 7. A press
+    # lands after MARK and not before: MARK is in the output and the child died without
+    # reaching `survived`. Text that never appears sends no press: the child ends by itself.
+    # ptyrun starts the child in a new process group, which starts with Ctrl+C ignored; a console
+    # program that wants it (windd installs a handler) turns it back on, as this stand-in does.
+    $enable = 'Add-Type -Namespace W -Name K -MemberDefinition ''[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);''; [W.K]::SetConsoleCtrlHandler([System.IntPtr]::Zero, $false) | Out-Null; '
+    $slow = $enable + 'Write-Host "A"; Start-Sleep -Seconds 2; Write-Host "MARK"; Start-Sleep -Seconds 8; Write-Host "survived"; exit 7'
+    $on = Invoke-Ptyrun (@('--ctrl-c-on', 'MARK', '--timeout', '60', '--') + (Get-StandIn $slow))
+    Check 'ptyrun: --ctrl-c-on: the text had appeared when the press landed' ($on.Out -match 'MARK') $true
+    Check 'ptyrun: --ctrl-c-on: the child was stopped by the press' (($on.Out -notmatch 'survived') -and $on.Code -ne 7 -and $on.Code -lt 124) $true
+    $never = Invoke-Ptyrun (@('--ctrl-c-on', 'NEVER-APPEARS', '--timeout', '60', '--') + (Get-StandIn $slow))
+    Check 'ptyrun: --ctrl-c-on: no text, no press (the child ends by itself)' (($never.Out -match 'survived') -and $never.Code -eq 7) $true
+    $onBoth = Invoke-Ptyrun @('--ctrl-c-on', 'x', '--break-after', '1', '--', $windd, '--help')
+    Check 'ptyrun: --ctrl-c-on with --break-after is a usage error (125)' $onBoth.Code 125
   } finally {
     $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval
     Remove-Item -Force $srcFile -ErrorAction SilentlyContinue
+  }
+
+  # --stderr-file (RFC-0009 s5a-ii): the child's stderr is on the file; its stdin and
+  # stdout stay the pseudo console's (the typed answer reaches it, its stdout is in the output).
+  $errFile = Join-Path ([IO.Path]::GetTempPath()) ("windd-ptyrun-err-" + [guid]::NewGuid().ToString('N') + '.txt')
+  try {
+    $bothStreams = 'Write-Host "Type ABCD to write disk 9:"; $a = [Console]::In.ReadLine(); Write-Host "OUTMARK got=[$a]"; [Console]::Error.WriteLine("ERRMARK"); exit 3'
+    $e = Invoke-Ptyrun (@('--stderr-file', $errFile, '--answer', 'ABCD', '--timeout', '60', '--') + (Get-StandIn $bothStreams))
+    Check 'ptyrun: --stderr-file: the child exit code is returned' $e.Code 3
+    Check 'ptyrun: --stderr-file: stdout still reaches the console' ($e.Out -match 'OUTMARK') $true
+    Check 'ptyrun: --stderr-file: stdin is still the console (the typed answer arrives)' ($e.Out -match 'got=\[ABCD\]') $true
+    Check 'ptyrun: --stderr-file: stderr is not on the console' ($e.Out -notmatch 'ERRMARK') $true
+    Check 'ptyrun: --stderr-file: stderr is in the file' ((Test-Path -LiteralPath $errFile) -and ((Get-Content -Raw -LiteralPath $errFile) -match 'ERRMARK')) $true
+  } finally {
+    Remove-Item -Force $errFile -ErrorAction SilentlyContinue
   }
 }
 

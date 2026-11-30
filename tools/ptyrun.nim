@@ -23,6 +23,17 @@ options:
   --break-after BYTES  send CTRL_BREAK once a progress line ("N bytes (") shows N >= BYTES
                        (the child must print progress, e.g. windd status=progress)
   --ctrl-c-after BYTES the same, sending CTRL_C (one of the two, not both)
+  --ctrl-c-on TEXT     send CTRL_C once, the first time TEXT appears in the child's output
+                       (a literal, matched on the whole decoded output so far, so a TEXT
+                       split across reads still matches; not with --break-after or
+                       --ctrl-c-after). A press lands at a prompt or a mid-copy marker
+                       with no timer.
+  --stderr-file PATH   start the child with stderr on PATH (created, truncated); its stdin
+                       and stdout stay the pseudo console's. Done through a relay: ptyrun
+                       starts a copy of itself in the pseudo console, which opens PATH and
+                       starts the command with that file as stderr and the console as the
+                       other two, in a job that dies with the relay. Ctrl events the relay
+                       receives are swallowed there and reach the command.
   --pause-at TEXT      when TEXT has appeared in the output, create <resume-file>.paused
                        and hold (no answer is typed) until --resume-file exists
   --resume-file PATH   the file whose existence ends the pause (required with --pause-at);
@@ -109,6 +120,8 @@ type Opts = object
   ctrlEvent: uint32          # CTRL_BREAK (1) for --break-after, CTRL_C (0) for --ctrl-c-after
   ctrlFlags: int             # how many of the two were given
   pauseAt, resumeFile: string
+  ctrlOn: string          # --ctrl-c-on: press CTRL_C when this text appears
+  stderrFile: string
   timeoutSec: int
   cols: int
   command: seq[string]
@@ -131,6 +144,11 @@ proc parse(args: seq[string]; o: var Opts): string =
       except ValueError: return name & " needs a number of bytes"
       o.ctrlEvent = (if name == "--break-after": 1'u32 else: 0'u32)
       inc o.ctrlFlags
+    of "--ctrl-c-on":
+      o.ctrlOn = value("--ctrl-c-on")
+      if o.ctrlOn.len == 0: return "--ctrl-c-on needs text"
+      inc o.ctrlFlags
+    of "--stderr-file": o.stderrFile = value("--stderr-file")
     of "--pause-at": o.pauseAt = value("--pause-at")
     of "--resume-file": o.resumeFile = value("--resume-file")
     of "--timeout":
@@ -145,13 +163,16 @@ proc parse(args: seq[string]; o: var Opts): string =
   if (o.pauseAt.len > 0) != (o.resumeFile.len > 0):
     return "--pause-at and --resume-file go together"
   if o.answerOn.len == 0: return "--answer-on needs text"
-  if o.ctrlFlags > 1: return "--break-after and --ctrl-c-after: pass one of them"
+  if o.ctrlFlags > 1: return "--break-after, --ctrl-c-after and --ctrl-c-on: pass one of them"
 
 proc run(o: Opts): int =
   var cmd = ""
   for a in o.command:
     if cmd.len > 0: cmd.add ' '
     cmd.add quoteArg(a)
+  if o.stderrFile.len > 0:
+    cmd = quoteArg(getAppFilename()) & " --relay-stderr " & quoteArg(absolutePath(o.stderrFile)) &
+          " -- " & cmd
   var s = ptyStart(cmd, o.cols, 25, createNewProcessGroup)
   if not s.ok: return die("cannot start the pseudo console: " & s.why)
   var failure = ""
@@ -176,6 +197,13 @@ proc run(o: Opts): int =
           failure = "could not type the answer"
           ptyKill(s)
           break
+      if o.ctrlOn.len > 0 and not broke and text.contains(o.ctrlOn):
+        broke = true
+        let sent = ptySendCtrl(s.pid, 0'u32)
+        if sent.len > 0:
+          failure = sent
+          ptyKill(s)
+          break
       if o.breakAfter >= 0 and not broke and progressBytes(text) >= o.breakAfter:
         broke = true
         let sent = ptySendCtrl(s.pid, o.ctrlEvent)
@@ -193,11 +221,83 @@ proc run(o: Opts): int =
     if killed: stderr.writeLine "ptyrun: the child was still running after " & $o.timeoutSec & " s and was killed"
     if failure.len > 0: stderr.writeLine "ptyrun: " & failure
 
+# ---- the relay behind --stderr-file -------------------------------------------
+# Run inside the pseudo console, so its standard handles are the console's. It
+# opens the file, makes it its own stderr, and starts the command with no
+# STARTF_USESTDHANDLES and handle inheritance on, which hands the command the
+# console for stdin and stdout and the file for stderr. (ptyStart with a given
+# stderr cannot: a stream it is not given becomes an invalid handle.)
+
+type
+  SecAttrs {.pure.} = object
+    length: uint32
+    descriptor: pointer
+    inherit: int32
+
+{.push stdcall, dynlib: "kernel32.dll".}
+proc CreateFileW(name: pointer; access, share: uint32; sa: ptr SecAttrs; disposition, flags: uint32;
+                 template0: pointer): pointer {.importc.}
+proc SetStdHandle(which: uint32; h: pointer): int32 {.importc.}
+proc CreateProcessW(app, cmd: pointer; pa, ta: pointer; inherit: int32; flags: uint32;
+                    env, dir: pointer; si, pi: pointer): int32 {.importc.}
+proc WaitForSingleObject(h: pointer; ms: uint32): uint32 {.importc.}
+proc GetExitCodeProcess(h: pointer; code: ptr uint32): int32 {.importc.}
+proc SetConsoleCtrlHandler(handler: pointer; add: int32): int32 {.importc.}
+proc CreateJobObjectW(sa, name: pointer): pointer {.importc.}
+proc SetInformationJobObject(job: pointer; cls: int32; info: pointer; size: uint32): int32 {.importc.}
+proc AssignProcessToJobObject(job, process: pointer): int32 {.importc.}
+proc ResumeThread(h: pointer): uint32 {.importc.}
+{.pop.}
+
+proc relayCtrl(kind: uint32): int32 {.stdcall.} = 1   # swallowed: the command's own handler decides
+
+proc relayMain(args: seq[string]): int =
+  ## args: PATH -- command [args...]
+  template fail(msg: string): untyped =
+    stdout.writeLine "ptyrun: " & msg
+    stdout.flushFile()
+    return exitUsage
+  if args.len < 3 or args[1] != "--": fail "bad relay arguments"
+  var sa = SecAttrs(length: uint32(sizeof(SecAttrs)), inherit: 1)
+  var wide = newSeq[uint16](args[0].len + 1)   # ASCII paths, as conpty.nim's command lines
+  for i, c in args[0]: wide[i] = uint16(ord(c))
+  # GENERIC_WRITE, share read and write, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL
+  let h = CreateFileW(addr wide[0], 0x40000000'u32, 3'u32, addr sa, 2'u32, 0x80'u32, nil)
+  if h == cast[pointer](-1): fail "cannot open the stderr file " & args[0]
+  if SetStdHandle(0xFFFFFFF4'u32, h) == 0: fail "cannot set stderr"
+  discard SetConsoleCtrlHandler(cast[pointer](relayCtrl), 1)
+  var cmd = ""
+  for a in args[2 .. ^1]:
+    if cmd.len > 0: cmd.add ' '
+    cmd.add quoteArg(a)
+  var wcmd = newSeq[uint16](cmd.len + 1)
+  for i, c in cmd: wcmd[i] = uint16(ord(c))
+  var si: array[104, byte]                 # STARTUPINFOW, cb only
+  cast[ptr uint32](addr si[0])[] = 104
+  var pi: array[24, byte]                  # PROCESS_INFORMATION: hProcess, hThread, pid, tid
+  # Suspended, so the command is in the job before it runs: when the relay is killed
+  # (--timeout) the command goes with it.
+  if CreateProcessW(nil, addr wcmd[0], nil, nil, 1, 0x4'u32, nil, nil, addr si, addr pi) == 0:
+    fail "cannot start " & args[2]
+  let proc0 = cast[ptr pointer](addr pi[0])[]
+  let thread = cast[ptr pointer](addr pi[8])[]
+  let job = CreateJobObjectW(nil, nil)
+  var limits: array[144, byte]             # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+  cast[ptr uint32](addr limits[16])[] = 0x2000'u32   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+  if job != nil and SetInformationJobObject(job, 9, addr limits[0], 144) != 0:
+    discard AssignProcessToJobObject(job, proc0)
+  discard ResumeThread(thread)
+  discard WaitForSingleObject(proc0, 0xFFFFFFFF'u32)
+  var code: uint32
+  if GetExitCodeProcess(proc0, addr code) == 0: fail "no exit code"
+  int(cast[int32](code))
+
 proc main(): int =
   let args = commandLineParams()
   if args.len == 0 or "--help" in args[0 ..< (if "--" in args: args.find("--") else: args.len)]:
     stdout.write helpText
     return (if args.len == 0: exitUsage else: 0)
+  if args[0] == "--relay-stderr": return relayMain(args[1 .. ^1])
   if args[0] == "--version":
     echo "ptyrun " & winddVersion
     return 0

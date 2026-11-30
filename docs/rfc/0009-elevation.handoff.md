@@ -6,8 +6,8 @@
 
 - rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
 - Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
-- Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (f16708d), s3a (1bd2184), s3b-i (0894fc9), s3b-sink (5cdae4d), s3c-decl (f1449d2), s3c-parent (85fd35b), s1-probe-ct (4cedecf), s3c-child (5053e15; certified with fact v at af6bde8).
-- In flight (2026-11-30): s3c-seam done. Next s4a. 20 of 30 done.
+- Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (f16708d), s3a (1bd2184), s3b-i (0894fc9), s3b-sink (5cdae4d), s3c-decl (f1449d2), s3c-parent (85fd35b), s1-probe-ct (4cedecf), s3c-child (5053e15; certified with fact v at af6bde8), s3c-seam (487e0aa).
+- In flight (2026-11-30 ~02:00): s4a part 1 of 3 (the stop factored: yieldStop, Yielded). s3c-seam certified at 487e0aa. 20 of 30 done.
 - s1-probe-env is in-progress: w and v measured (w: register the Break handler after AttachConsole; v: a pending consent dialog does not time out within 20 min); i half done (no sshd; the S4U task needs an approved elevation); n and r await the operator: `pwsh -NoProfile -File benchelaunch_spike.ps1 -Probe env -Fact i|n|r` (r also `-Vector wt`).
 - Operator-only remaining: s1-probe-env (i, n, r), s1-probe-o (needs a local standard-user account), s5c. Runner: s1-probe-runner (one host.yml dispatch), s5b. Host: s4b, s5a-ii.
 - Open forks: none.

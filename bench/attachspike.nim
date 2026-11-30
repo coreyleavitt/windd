@@ -12,9 +12,14 @@
 ## attachspike-<pid>-cmdline.bin), its parent pid (NtQueryInformationProcess),
 ## job membership, TokenUser SID and elevation, and per drive letter what it
 ## sees, to attachspike-<pid>-wire.log, then exits 0.
+## `--session-line` (RFC-0009 s1-probe-ct) is a third: it prints one line to stdout
+## with the inputs of `sessionOf` as this process sees them (GetConsoleMode on
+## stdin and stderr, session id, WSF_VISIBLE, GetConsoleWindow NULL) and the
+## `Session` windd's own sessionOf gives, then exits 0.
 ## Never part of windd.
 
 import std/[os, strutils]
+import ../src/windd/uac
 
 type
   Handle = int
@@ -191,8 +196,44 @@ proc probeWire(a: seq[string]): int =
   note "done"
   0
 
+type UserObjFlags = object
+  inherit, reserved: int32
+  flags: uint32
+
+{.push stdcall, dynlib: "kernel32".}
+proc GetConsoleMode(h: Handle, mode: ptr uint32): int32 {.importc.}
+proc GetConsoleWindow(): Handle {.importc.}
+proc ProcessIdToSessionId(pid: uint32, sid: ptr uint32): int32 {.importc.}
+{.pop.}
+{.push stdcall, dynlib: "user32".}
+proc GetProcessWindowStation(): Handle {.importc.}
+proc GetUserObjectInformationW(h: Handle, idx: int32, info: pointer, n: uint32,
+                               ret: ptr uint32): int32 {.importc.}
+{.pop.}
+
+proc sessionLine(): int =
+  var m: uint32
+  let stdinCon = GetConsoleMode(GetStdHandle(stdIds[0]), addr m) != 0
+  let stderrCon = GetConsoleMode(GetStdHandle(stdIds[2]), addr m) != 0
+  var sid: uint32
+  let sidOk = ProcessIdToSessionId(GetCurrentProcessId(), addr sid) != 0
+  var uf: UserObjFlags
+  var rl: uint32
+  let winsta = GetProcessWindowStation()
+  let ufOk = winsta != 0 and
+             GetUserObjectInformationW(winsta, 1, addr uf, sizeof(uf).uint32, addr rl) != 0
+  let visible = ufOk and (uf.flags and 1'u32) != 0   # WSF_VISIBLE
+  let noWindow = GetConsoleWindow() == 0
+  let sess = sessionOf(stdinCon, stderrCon, sid, visible)
+  echo "session: stdinConsole=" & $stdinCon & " stderrConsole=" & $stderrCon &
+       " sessionId=" & $sid & (if sidOk: "" else: "(failed)") &
+       " winstaVisible=" & $visible & (if ufOk: "" else: "(query failed)") &
+       " consoleWindowNull=" & $noWindow & " sessionOf=" & $sess
+  0
+
 proc main(): int =
   let a = commandLineParams()
+  if a.len == 1 and a[0] == "--session-line": return sessionLine()
   if a.len >= 2 and a[0] == "--probe-wire": return probeWire(a)
   if a.len == 1 and a[0] == "--version":
     echo "attachspike 1"

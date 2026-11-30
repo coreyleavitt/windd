@@ -16,9 +16,16 @@ param(
   [string] $Exe = (Join-Path $PSScriptRoot '..\bin\bench\attachspike.exe'),
   [string] $Cwd = (Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-cwd'),
   [string] $Label = 'run',
-  [ValidateSet('','wire')] [string] $Probe = ''
+  [ValidateSet('','wire')] [string] $Probe = '',
+  # RFC-0009 s1-probe-ct: one run of attachspike's --session-line under ConPTY
+  # in the container, through dev.ps1 (a record, not a test).
+  [switch] $Container
 )
 $ErrorActionPreference = 'Stop'
+if ($Container) {
+  & (Join-Path $PSScriptRoot '..\dev.ps1') test (Join-Path $PSScriptRoot 'container_session.nim')
+  exit $LASTEXITCODE
+}
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 New-Item -ItemType Directory -Force $Cwd | Out-Null
 $env:WINDD_TRACE = 'C:\from-parent\trace.txt'

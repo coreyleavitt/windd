@@ -37,7 +37,7 @@
 | s1-probe-wire | bench/relaunch_spike.ps1 -Probe wire | s2 | done 2026-11-29; j dialog and the mapped-drive half recorded as not confirmed, see the RFC outcome |
 | s1-probe-env | bench/relaunch_spike.ps1 -Probe env | s2 | pending, dev host and operator |
 | s1-probe-o | bench/relaunch_spike.ps1 -Probe o | s2 | pending, needs a local standard-user account |
-| s1-probe-ct | bench/relaunch_spike.ps1 -Container | s2 | pending, container, record only |
+| s1-probe-ct | bench/relaunch_spike.ps1 -Container | s2 | done, container, record only |
 | s1-probe-runner | bench/relaunch_spike.ps1 -Runner | s2 | pending, a host.yml dispatch |
 | s1a-i | tests/unit/t_elevation_hint.nim | | done |
 | s1a-ii | tests/unit/t_sudo_advice.nim | s1a-i | done |

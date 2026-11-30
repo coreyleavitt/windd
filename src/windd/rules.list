@@ -213,6 +213,8 @@ init | openplan.nim | - | init:DeviceWritePlan=mintWritePlan(OpenPlan(), Clearan
 # RFC-0009 s3c-child: an Attached owns the parent process handle and is made by attachToParent (and, in a unit test, by
 # the winddUnitHooks constructor); a default one is refused. The control is the unit-hooks constructor, hence the define.
 init | attach.nim | winddUnitHooks | init:Attached=mintAttached() | construct | requires the following fields to be initialized
+# RFC-0009 s4a: a Yielded is minted only by yieldStop, which stores waiter mode before it loads the flag; a default one is refused.
+init | interrupt.nim | - | init:Yielded=Yielded(event: EventHandle(nil)) | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
 # row per warning in that file. The exe and a unit test compile the module itself, so they agree;

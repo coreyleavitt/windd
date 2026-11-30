@@ -100,6 +100,14 @@ proc held*[K](o: Owned[K]): bool = pointer(o.raw) != nil
   ## Whether `o` holds a handle. Total, as `borrow` is, so the console handler can
   ## ask with nothing that can raise.
 
+proc surrender*[K](o: sink Owned[K]): K =
+  ## Lets go of the handle without closing it, for a handle that becomes the
+  ## process's own for the rest of its life (a std handle). Whoever takes the
+  ## value owns it; the owner is empty afterwards and closes nothing.
+  var m = o
+  result = m.raw
+  m.raw = default(K)
+
 # ---- the copy's power request (RFC-0003 s26) ----------------------------------
 
 proc release*(h: PowerRequest) =

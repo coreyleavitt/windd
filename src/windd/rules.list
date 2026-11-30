@@ -95,6 +95,7 @@ tags | role.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | elevation.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | relaunch.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | attach.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32place.nim | - | push | raise | can raise an unlisted exception: ref IOError
@@ -209,6 +210,9 @@ init | guard.nim | - | init:Confirmed=mintConfirmed(mintDisk(DiskInfo(), DiskPin
 # RFC-0002 s8a: a DevicePlan (the only plan win32device opens) is made by `devicePlan` and a DeviceWritePlan, which `deviceWritePlan` (from a Confirmed) alone makes; a default one is refused.
 init | openplan.nim | - | init:DevicePlan=devicePlan() | construct | requires the following fields to be initialized
 init | openplan.nim | - | init:DeviceWritePlan=mintWritePlan(OpenPlan(), ClearanceTarget(kind: tkDisk)) | construct | requires the following fields to be initialized
+# RFC-0009 s3c-child: an Attached owns the parent process handle and is made by attachToParent (and, in a unit test, by
+# the winddUnitHooks constructor); a default one is refused. The control is the unit-hooks constructor, hence the define.
+init | attach.nim | winddUnitHooks | init:Attached=mintAttached() | construct | requires the following fields to be initialized
 
 # The warnings that matter are errors in every src/windd module (include "warnings.inc"), one
 # row per warning in that file. The exe and a unit test compile the module itself, so they agree;

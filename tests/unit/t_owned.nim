@@ -87,6 +87,16 @@ suite "release, by kind and once":
       check not held(empty)
     check releasedMinus.len == 0
 
+  test "surrender hands the raw handle on and releases nothing, then or later":
+    releasedMinus.setLen(0)
+    var raw: MinusKind
+    block:
+      var r = adopt(MinusKind(live))
+      raw = surrender(move(r.get))
+      check not held(r.get)
+    check pointer(raw) == live
+    check releasedMinus.len == 0
+
 suite "the real kinds":
   test "an adopted event is closed when its owner goes":
     let ev = createEventW(nil, 1, 0, nil)

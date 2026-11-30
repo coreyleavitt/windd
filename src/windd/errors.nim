@@ -139,6 +139,8 @@ const exitDoc*: array[ExitClass, string] = [
           "     before the copy, a volume that could not be locked or dismounted\n" &
           "     (one in use is retried, then its holders are named; see Device\n" &
           "     targets),\n" &
+          "     an elevation the user declined or that could not start, or a run\n" &
+          "     denied for want of administrator rights,\n" &
           "     or no memory for the transfer buffers (" & allocRemedy & ")",
   ecCopy: "I/O failure mid-copy; the target is exactly the confirmed prefix",
   ecStopped: "interrupted; the target is exactly the confirmed prefix",

@@ -64,7 +64,7 @@
 | s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | done (s1-probe-o remains an operator probe, record-only here) |
 | s5a-ii | tests/host/fixture_selftest.ps1 | s5a-i | done |
 | s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a-ii, s1-probe-runner, s1-probe-wire | done (Actions run 46496777918 at de47fdf: every HOST-GATE PASS, R1-R9 ok; the break reached both processes, fact l) |
-| s6 | tests/unit/t_golden.nim | s5b, s3e, s4b | pending |
+| s6 | tests/unit/t_golden.nim | s5b, s3e, s4b | done (help.nim and the exit-2 line reworded; the help golden regenerated a second time, tests/golden/help.txt only; facts table outcomes recorded) |
 | s5c | bench/relaunch_operator.ps1 | s6, s5b, s3e, s4b, s1-probe-o | pending, operator (Corey), last |
 
 ## Traps
@@ -79,4 +79,28 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s6` (words and docs; its Needs s5b, s3e and s4b are done). After s6, only operator rows remain: s1-probe-env n and r, s1-probe-o, then s5c last.
+Only operator rows remain: s1-probe-env n and r, s1-probe-o, then s5c last (s6 is done). Operator record: docs/rfc/0009-operator/ (written by s5c).
+
+## UAC dialog text and the sudo-state oracle (s6)
+
+- **Dialog text, unsigned exe.** Never recorded in this repo. Known: the
+  consent prompt is raised by `runas` of an unsigned windd.exe, so Windows
+  shows the unknown-publisher form of the dialog (fact 8235's words say
+  windd.exe is unsigned). The exact title, publisher line and details text
+  are an s5c operator row (docs/rfc/0009-operator/), not written here.
+- **Dialog text, MOTW copy.** Never recorded. Known: s1-probe-wire launched a
+  ZoneId=3 copy and ShellExecuteExW returned ok (8.9 s including the
+  approval); whether a security-warning or SmartScreen dialog appeared beyond
+  UAC is unobserved (fact j). The exact text, if any, is the s5c MOTW row.
+- **Sudo-state oracle.** tests/host/unelevated_errors.ps1 computes the state
+  itself, from the contract (RFC-0009 B7, src/windd/sudoadvice.nim): no
+  sudo.exe under the system directory is `ssAbsent`; else the registry value
+  `Enabled` (a DWORD) under HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo
+  (the setting; absent or unreadable is 0) and under
+  HKLM\SOFTWARE\Policies\Microsoft\Windows\Sudo (the policy, a cap; absent is
+  3), each clamped to 3. A policy of 0, or unreadable for a reason other than
+  absence, is `ssPolicyOff`. Otherwise the minimum of the two gives 0
+  `ssDisabled`, 1 `ssNewWindow`, 2 `ssInputClosed`, 3 `ssInline`. The script
+  prints the state it computed and checks the denial's advice lines against it.
+- **Operator record:** docs/rfc/0009-operator/ (one home, written by s5c; this
+  doc only links it).

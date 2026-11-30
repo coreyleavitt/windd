@@ -136,6 +136,14 @@ Notes:
   Ctrl+C and Ctrl+Break stop the copy cleanly (exit 4). A second press while
   it is stopping terminates the process at once. A process with no console
   (a scheduled task, a service) receives no such events.
+  A device run without administrator rights asks for them through the
+  elevation prompt. With no console (`no console`) or no visible desktop
+  (`no desktop`, as in a service) the prompt cannot be
+  approved, so the run is denied with the command that works rather than
+  raise a dialog nobody sees. A disconnected or locked session passes that
+  check: the prompt then waits until the session returns, or until Ctrl+C
+  ends the run. Through an elevation, a second Ctrl+C ends the elevated
+  child at once and windd exits with the same status, as a direct run does.
   After an image Windows cannot mount is written to a disk, Explorer offers to
   format it; decline.
 """

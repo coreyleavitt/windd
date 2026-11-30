@@ -5,7 +5,7 @@
 ## and this program is conpty.nim with a command line. It is a test tool: built by
 ## `dev.ps1 build` into bin\ptyrun.exe beside windd.exe, never part of windd.
 
-import std/[os, strutils, times]
+import std/[algorithm, os, strutils, times]
 import ../tests/e2e/conpty
 import ../src/windd/version
 
@@ -22,7 +22,9 @@ options:
                        (a literal, not a regex; default: "to write disk")
   --break-after BYTES  send CTRL_BREAK once a progress line ("N bytes (") shows N >= BYTES
                        (the child must print progress, e.g. windd status=progress)
-  --ctrl-c-after BYTES the same, sending CTRL_C (one of the two, not both)
+  --ctrl-c-after BYTES the same, sending CTRL_C; it may be given more than once, each
+                       value one press at its own threshold in ascending order (not
+                       with --break-after)
   --ctrl-c-on TEXT     send CTRL_C once, the first time TEXT appears in the child's output
                        (a literal, matched on the whole decoded output so far, so a TEXT
                        split across reads still matches; not with --break-after or
@@ -116,9 +118,10 @@ type Opts = object
   answer: string
   haveAnswer: bool
   answerOn: string
-  breakAfter: int64
+  breakAts: seq[int64]       # the thresholds, ascending; one event each
   ctrlEvent: uint32          # CTRL_BREAK (1) for --break-after, CTRL_C (0) for --ctrl-c-after
-  ctrlFlags: int             # how many of the two were given
+  ctrlFlags: int             # how many kinds were given (--break-after or --ctrl-c-after, --ctrl-c-on)
+  breakGiven, cAfterGiven: int
   pauseAt, resumeFile: string
   ctrlOn: string          # --ctrl-c-on: press CTRL_C when this text appears
   stderrFile: string
@@ -140,10 +143,11 @@ proc parse(args: seq[string]; o: var Opts): string =
     of "--answer-on": o.answerOn = value("--answer-on")
     of "--break-after", "--ctrl-c-after":
       let name = args[i]
-      try: o.breakAfter = parseBiggestInt(value(name))
+      try: o.breakAts.add parseBiggestInt(value(name))
       except ValueError: return name & " needs a number of bytes"
+      if o.breakAts[^1] < 0: return name & " needs a number of bytes"
       o.ctrlEvent = (if name == "--break-after": 1'u32 else: 0'u32)
-      inc o.ctrlFlags
+      if name == "--break-after": inc o.breakGiven else: inc o.cAfterGiven
     of "--ctrl-c-on":
       o.ctrlOn = value("--ctrl-c-on")
       if o.ctrlOn.len == 0: return "--ctrl-c-on needs text"
@@ -163,9 +167,13 @@ proc parse(args: seq[string]; o: var Opts): string =
   if (o.pauseAt.len > 0) != (o.resumeFile.len > 0):
     return "--pause-at and --resume-file go together"
   if o.answerOn.len == 0: return "--answer-on needs text"
+  o.ctrlFlags += int(o.breakGiven > 0) + int(o.cAfterGiven > 0)
+  if o.breakGiven > 1: return "--break-after: pass it once"
   if o.ctrlFlags > 1: return "--break-after, --ctrl-c-after and --ctrl-c-on: pass one of them"
+  o.breakAts.sort()
 
 proc run(o: Opts): int =
+  var nextAt = 0
   var cmd = ""
   for a in o.command:
     if cmd.len > 0: cmd.add ' '
@@ -204,8 +212,8 @@ proc run(o: Opts): int =
           failure = sent
           ptyKill(s)
           break
-      if o.breakAfter >= 0 and not broke and progressBytes(text) >= o.breakAfter:
-        broke = true
+      if nextAt < o.breakAts.len and progressBytes(text) >= o.breakAts[nextAt]:
+        inc nextAt
         let sent = ptySendCtrl(s.pid, o.ctrlEvent)
         if sent.len > 0:
           failure = sent
@@ -301,7 +309,7 @@ proc main(): int =
   if args[0] == "--version":
     echo "ptyrun " & winddVersion
     return 0
-  var o = Opts(answerOn: "to write disk", breakAfter: -1, ctrlEvent: 1, timeoutSec: 120, cols: 200)
+  var o = Opts(answerOn: "to write disk", ctrlEvent: 1, timeoutSec: 120, cols: 200)
   let bad = parse(args, o)
   if bad.len > 0: return die(bad)
   run(o)

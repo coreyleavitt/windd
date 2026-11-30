@@ -98,6 +98,29 @@ if (-not (Test-Path -LiteralPath $ptyrun)) {
     Check 'ptyrun: --ctrl-c-on: no text, no press (the child ends by itself)' (($never.Out -match 'survived') -and $never.Code -eq 7) $true
     $onBoth = Invoke-Ptyrun @('--ctrl-c-on', 'x', '--break-after', '1', '--', $windd, '--help')
     Check 'ptyrun: --ctrl-c-on with --break-after is a usage error (125)' $onBoth.Code 125
+
+    # --ctrl-c-after more than once (RFC-0009 s5b's second press): each value is one press at
+    # its own threshold, in order. The stand-in prints a progress line every 1.5 s, counts the
+    # presses through a handler it installs after re-enabling Ctrl+C, and logs the progress
+    # each press arrived at.
+    $twoChild = $enable + @'
+Add-Type -TypeDefinition 'public static class P { public static int N; public static int[] At = new int[3]; public static int Cur; public static void Init() { System.Console.CancelKeyPress += H; } static void H(object s, System.ConsoleCancelEventArgs e) { e.Cancel = true; if (N < 2) At[N] = Cur; N++; } }'
+[P]::Init()
+for ($i = 1; $i -le 6; $i++) { [P]::Cur = $i * 1000; Write-Host ("{0} bytes (x) copied" -f ($i * 1000)); Start-Sleep -Milliseconds 1500 }
+Write-Host ("press1 at={0} press2 at={1} presses={2}" -f [P]::At[0], [P]::At[1], [P]::N)
+exit ([P]::N + 10)
+'@
+    $two = Invoke-Ptyrun (@('--ctrl-c-after', '3500', '--ctrl-c-after', '1500', '--timeout', '90', '--') + (Get-StandIn $twoChild))
+    $m = [regex]::Match($two.Out, 'press1 at=(\d+) press2 at=(\d+) presses=(\d+)')
+    Check 'ptyrun: two --ctrl-c-after values reach the child as two presses' $(if ($m.Success) { $m.Groups[3].Value } else { 'no result line: ' + $two.Out }) 2
+    Check 'ptyrun: the presses arrive in threshold order, each at its own progress' ($m.Success -and [int]$m.Groups[1].Value -ge 1500 -and [int]$m.Groups[1].Value -lt 3500 -and [int]$m.Groups[2].Value -ge 3500) $true
+    Check 'ptyrun: the child saw exactly two presses (exit 12)' $two.Code 12
+    $twoOn = Invoke-Ptyrun @('--ctrl-c-after', '1', '--ctrl-c-on', 'x', '--', $windd, '--help')
+    Check 'ptyrun: --ctrl-c-after with --ctrl-c-on is a usage error (125)' $twoOn.Code 125
+    $twoNeg = Invoke-Ptyrun @('--ctrl-c-after', '-5', '--', $windd, '--help')
+    Check 'ptyrun: a negative --ctrl-c-after is a usage error (125)' $twoNeg.Code 125
+    $twoBad = Invoke-Ptyrun @('--ctrl-c-after', 'x', '--', $windd, '--help')
+    Check 'ptyrun: a non-numeric --ctrl-c-after is a usage error (125)' $twoBad.Code 125
   } finally {
     $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval
     Remove-Item -Force $srcFile -ErrorAction SilentlyContinue

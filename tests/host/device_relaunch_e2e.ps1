@@ -43,8 +43,10 @@
 #       flush, update, unlock, and no windd is left.
 #   R7  --yes with --stderr-file: the file holds `locked and dismounted` and the
 #       summary.
-# Not run here: a device source (`if=disk:N of=file`) and a second press
-# mid-copy; see the notes printed where they would run.
+#   R8  a second press mid-copy (two --ctrl-c-after values): the parent ends with
+#       status 0xC000013A (the child's) and there is no `without a result` line.
+#   R9  a device source (if=disk:N of=out.limited.bin): the marker is read from
+#       either operand, so the run relaunches; the file matches the disk bytes.
 # Ends with DEVICE-RELAUNCH-E2E: PASS.
 $ErrorActionPreference = 'Stop'
 
@@ -290,8 +292,42 @@ try {
   Vector 'R7 --yes with --stderr-file: the disk reads back byte-exact' ((Get-Hash (Read-PhysicalDisk $fn $diskBytes)) -eq $imageHash)
   Remove-Fixture $f
 
-  Write-Host 'NOT RUN: a device source (if=disk:N of=file): `.needsrc.` is read from the source operand''s name only, and a device spelling cannot carry it, so an elevated host never relaunches for a device source'
-  Write-Host 'NOT RUN: a second press mid-copy: ptyrun sends one ctrl event per run (--ctrl-c-after, --break-after and --ctrl-c-on are exclusive and fire once)'
+  # ---------------- R8: a second press mid-copy ----------------
+  # Two presses, 1 MiB apart in progress: the first starts the child's stop, the second
+  # is the default handler's end (STATUS_CONTROL_C_EXIT) of the child, and the parent
+  # (stopped) ends with the same status. The parent reads the status from the child's
+  # process, so its code is also the child's. No `without a result` line: that is the
+  # words of a child's second press with the parent's stop NOT set.
+  $env:WINDD_PROGRESS_INTERVAL_MS = '1'
+  try {
+    $f = New-Fixture 'twice'
+    $fn = $f.Number
+    $r = Invoke-SeamPty 'second press mid-copy' @('--ctrl-c-after', "$(2MB)", '--ctrl-c-after', "$(3MB)") (@("if=$img", "of=disk:$fn", '--allow-fixed') + $slow)
+    $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+    Vector 'R8 second press mid-copy: both processes end with status 0xC000013A (the parent mirrors the child)' `
+      ($r.Code -eq -1073741510 -or $r.Code -eq 3221225786) $detail
+    Vector 'R8 second press mid-copy: no `without a result` line' (-not $r.Output.Contains('without a result')) $detail
+    Remove-Fixture $f
+  } finally {
+    if ($null -eq $savedInterval) { Remove-Item Env:\WINDD_PROGRESS_INTERVAL_MS -ErrorAction SilentlyContinue } else { $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval }
+  }
+
+  # ---------------- R9: a device source ----------------
+  # `if=disk:N of=out.limited.bin`: the marker is read from either operand's name, so the
+  # destination file carries the faked limited token, and a device source needs
+  # administrator rights the faked token lacks: the run relaunches, the child reads the
+  # disk and the file matches the disk's bytes.
+  $f = New-Fixture 'source'
+  $fn = $f.Number
+  $diskNow = Read-PhysicalDisk $fn $diskBytes
+  $outBin = Join-Path $tmp 'out.limited.bin'
+  $r = Invoke-SeamPty 'device source' @() @("if=disk:$fn", "of=$outBin", 'bs=1M', 'count=64')
+  $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
+  Vector 'R9 device source: the run relaunched (elevate via=relaunch)' ((Get-TraceLine $r 'elevate via=relaunch').Count -eq 1) $detail
+  Vector 'R9 device source: exit 0' ($r.Code -eq 0) $detail
+  $got = if (Test-Path -LiteralPath $outBin) { [IO.File]::ReadAllBytes($outBin) } else { [byte[]]@() }
+  Vector 'R9 device source: the output file matches the disk bytes' ($got.Length -eq $diskBytes -and (Get-Hash $got) -eq (Get-Hash $diskNow)) "length=$($got.Length)"
+  Remove-Fixture $f
 } catch {
   Write-Host "FAIL exception: $($_.Exception.Message)"
   Write-Host $_.ScriptStackTrace

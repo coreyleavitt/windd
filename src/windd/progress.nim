@@ -18,29 +18,35 @@
 include "warnings.inc"
 include "strict.inc"
 
-import std/[strutils, times]
+import std/[options, strutils, times]
 import summary
 
 {.push raises: [], tags: [], noSideEffect.}
 
 const defaultProgressIntervalMs* = 1000  ## the status=progress interval when nothing overrides it
 const progressIntervalEnv* = "WINDD_PROGRESS_INTERVAL_MS"  ## overrides the status=progress interval
-const maxProgressIntervalMs* = 365 * 24 * 60 * 60 * 1000  ## the longest interval honoured, one year: an interval that long never fires, and `due`'s next boundary stays far from int64's top
 
 type Progress* {.requiresInit.} = object
   intervalNs: int64
   nextNs: int64         # elapsed at which the next line is due
   shown: int            # columns of the console line on screen (GNU progress_len)
 
-func intervalFromMs*(text: string): Duration =
-  ## The WINDD_PROGRESS_INTERVAL_MS override: one second unless `text` is a
-  ## positive integer, and clamped to `maxProgressIntervalMs` so neither the Duration nor the next boundary in `due` can overflow
-  ## (an interval that long never fires, which is what was asked for).
-  var ms = defaultProgressIntervalMs.int64
+func intervalMsFromText*(text: string): Option[uint32] =
+  ## The WINDD_PROGRESS_INTERVAL_MS override as the run carries it: a positive
+  ## integer is milliseconds, clamped to what the wire's uint32 holds (49 days,
+  ## an interval that long never fires, which is what was asked for, and
+  ## neither the Duration nor the next boundary in `due` can overflow); anything
+  ## else is no override.
+  var ms = 0'i64
   try: ms = parseBiggestInt(text)
-  except ValueError: discard
-  if ms <= 0: ms = defaultProgressIntervalMs
-  initDuration(milliseconds = min(ms, maxProgressIntervalMs.int64))
+  except ValueError: return none(uint32)
+  if ms <= 0: return none(uint32)
+  some(uint32(min(ms, int64(high(uint32)))))
+
+func intervalOf*(ms: Option[uint32]): Duration =
+  ## The meter's interval: the override, else one second.
+  initDuration(milliseconds = if ms.isSome: int64(ms.get)
+                              else: defaultProgressIntervalMs.int64)
 
 func initProgress*(interval: Duration): Progress =
   let ns = max(interval.inNanoseconds, 1'i64)

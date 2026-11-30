@@ -6,7 +6,7 @@
 
 - rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
 - Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
-- Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509, with the GetStdHandle constants hoisted into win32types.nim), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii (host gate green again), s1c-i, s1c-ii, s5a-i, s1-probe-wire (see the table), s3a (2a74973 and the commit that follows it).
+- Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509, with the GetStdHandle constants hoisted into win32types.nim), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii (host gate green again), s1c-i, s1c-ii, s5a-i, s1-probe-wire (see the table), s3a (2a74973 and the commit that follows it), s3b-i.
 - Open forks: none.
 - Commits carry no Claude trailers from 8300726 on (the global CLAUDE.md rule overrides the attribution reminder); the six earlier commits of this session carry them and are unpushed.
 
@@ -50,7 +50,7 @@
 | s1c-ii | tests/host/unelevated_errors.ps1 | s1c-i, s1b-ii | done |
 | s5a-i | tests/e2e/t_pty_std.nim | | done |
 | s3a | tests/unit/t_relaunch_wire.nim (and t_relaunch_cmdline) | s1-probe-wire | done |
-| s3b-i | tests/unit/t_golden.nim | s3a, s1b-i-c | pending |
+| s3b-i | tests/unit/t_golden.nim | s3a, s1b-i-c | done |
 | s3b-sink | tests/e2e/t_golden_trace.nim | s3b-i | pending |
 | s3c-decl | tests/unit/t_low2_win32.nim | s1b-i-a | pending |
 | s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | pending |
@@ -75,4 +75,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s3b-i`.
+`/tdd docs/rfc/0009-elevation.md s3b-sink`.

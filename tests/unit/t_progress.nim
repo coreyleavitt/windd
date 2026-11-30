@@ -2,7 +2,7 @@
 ## the expected line text follows coreutils dd.c print_xfer_stats(progress_time):
 ## "%.0f s" seconds, the same byte and rate fields as the summary line.
 
-import std/[strutils, times, unittest]
+import std/[options, strutils, times, unittest]
 import windd/progress
 
 proc ms(n: int): Duration = initDuration(milliseconds = n)
@@ -46,25 +46,27 @@ suite "interval gating":
 
 suite "interval override":
   test "a positive integer is milliseconds":
-    check intervalFromMs("250") == ms(250)
+    check intervalMsFromText("250") == some(250'u32)
+    check intervalOf(intervalMsFromText("250")) == ms(250)
 
-  test "empty, zero, negative and non-numeric fall back to the default":
+  test "empty, zero, negative and non-numeric are no override, and the meter takes the default":
     for text in ["", "0", "-5", "abc", "99999999999999999999"]:
-      check intervalFromMs(text) == ms(defaultProgressIntervalMs)
+      check intervalMsFromText(text).isNone
+    check intervalOf(none(uint32)) == ms(defaultProgressIntervalMs)
     check defaultProgressIntervalMs == 1000
 
-  test "the largest integer clamps instead of overflowing the Duration":
-    let d = intervalFromMs("9223372036854775807")
-    check d.inNanoseconds > 0
+  test "the largest integer clamps to the wire's width instead of overflowing":
+    let o = intervalMsFromText("9223372036854775807")
+    check o == some(high(uint32))
+    let d = intervalOf(o)
+    check d == initDuration(milliseconds = int64(high(uint32)))
     var p = initProgress(d)
     check p.tick(1, ms(1000), 0) == ""
 
   test "an interval at the clamp leaves the next-line arithmetic headroom at a century of elapsed time":
-    let d = intervalFromMs("9223372036854775807")
-    check d == initDuration(milliseconds = maxProgressIntervalMs)
-    var p = initProgress(d)
-    # a century of elapsed time: the next boundary is formed
-    # from it without overflowing int64 (the unclamped interval overflowed here)
+    var p = initProgress(intervalOf(some(high(uint32))))
+    # a century of elapsed time: the next boundary is formed from it without
+    # overflowing int64
     let line = p.tick(1, initDuration(days = 36500), 0)
     check line.len > 0
 

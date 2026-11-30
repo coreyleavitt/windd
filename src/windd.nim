@@ -8,7 +8,7 @@ proc usageExit(position: int): int =
   exitCode(ecUsage)
 
 when isMainModule:
-  # Ctrl+C handling is installed by runCli, for the one action that needs it.
+  # Ctrl+C handling is installed by runCli (via runMain), for the one action that needs it.
   var code = exitCode(ecInternal)
   var phase = phNoCopy
   # Total: whatever reaches here, a Defect or a CatchableError that escaped the
@@ -16,7 +16,7 @@ when isMainModule:
   try:
     let args = commandLineArgs()
     if args.isOk:
-      code = runCli(args.get, phase, realRun())
+      code = runMain(args.get, phase, realRun())
     elif args.error.kind == afBadArgument:
       code = usageExit(args.error.position)
     else:

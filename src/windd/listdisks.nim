@@ -12,7 +12,7 @@ import errors, guard, inventory, output, trace, tracewriter, win32inventory, win
 
 {.push raises: [].}
 
-proc listDisks*(): int =
+proc listDisks*(tracePath: string): int =
   ## Prints the table and returns the exit code. Partial information is still
   ## the answer: a disk or volume that could not be read is listed with its
   ## reason (see inventory.nim), so the exit is 0; no inventory at all is a
@@ -22,7 +22,7 @@ proc listDisks*(): int =
     say(sErr, "windd: " & $disks.error)
     return exitCode(ecOpen)
   let inv = disks.get
-  let tr = tracerFromEnv()
+  let tr = newTracer(tracePath)
   defer: tr.close()
   let sys = readSystemFacts()
   tr.emit TraceEvent(kind: teSystem, facts: sys)

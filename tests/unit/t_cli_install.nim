@@ -5,9 +5,9 @@
 ## checked by hand against windd.exe --version, --help and list: the handler
 ## installs there (SetConsoleCtrlHandler needs no console), exit 0.
 
-import std/[monotimes, os, sequtils, strutils, times, unittest]
+import std/[monotimes, options, os, sequtils, strutils, times, unittest]
 import vendor/results
-import windd/[cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
+import windd/[ambient, cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
 import ../support/scratch
 
 {.push stdcall, dynlib: "kernel32.dll".}
@@ -124,7 +124,8 @@ proc runCaptured(args: seq[string]; run: Run; traceFile = ""): Captured =
   let errFile = scratchPath("s1bib", "err.txt")
   result.traceFile = if traceFile.len > 0: traceFile else: scratchPath("s1bib", "trace.txt")
   removeFile(result.traceFile)
-  putEnv("WINDD_TRACE", result.traceFile)
+  var run = run
+  run.ambient = newAmbient(result.traceFile, "windd", none(uint32))
   let f = open(errFile, fmWrite)
   let saved = GetStdHandle(stdErrorHandle)
   doAssert SetStdHandle(stdErrorHandle, cast[pointer](getOsFileHandle(f))) != 0
@@ -133,7 +134,6 @@ proc runCaptured(args: seq[string]; run: Run; traceFile = ""): Captured =
   interruptDone()
   discard SetStdHandle(stdErrorHandle, saved)
   close(f)
-  delEnv("WINDD_TRACE")
   result.err = readFile(errFile)
   result.traced = fileExists(result.traceFile)
   if result.traced:

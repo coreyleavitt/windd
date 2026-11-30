@@ -7,7 +7,7 @@
 include "warnings.inc"
 
 import std/[monotimes, options, os, strutils, times]
-import elevation, errors, setback, wide, win32error
+import ambient, elevation, errors, relaunchwire, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, ports, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
        win32inventory, win32io, win32system, sudoadvice, uac
@@ -28,8 +28,8 @@ type Advisor = ref object
   invocation: string   ## the raw command line, as typed
   lines: Option[seq[string]]
 
-proc newAdvisor(sudo: SudoPort): Advisor =
-  Advisor(sudo: sudo, invocation: commandLineText())
+proc newAdvisor(sudo: SudoPort; invocation: string): Advisor =
+  Advisor(sudo: sudo, invocation: invocation)
 
 proc advice(a: Advisor): seq[string] =
   if a.lines.isNone: a.lines = some(sudoAdvice(a.sudo(), a.invocation))
@@ -231,9 +231,9 @@ type Running = object
   seen: int64
   width: int
 
-proc startRunning(now: Clock): Running =
+proc startRunning(now: Clock; interval: Duration): Running =
   Running(now: now, started: now(),
-          prog: initProgress(intervalFromMs(getEnv(progressIntervalEnv))),
+          prog: initProgress(interval),
           width: consoleWidth(sErr))
 
 proc observer(r: ptr Running; a: CopyOperands): Observer =
@@ -284,7 +284,7 @@ proc reportCopy(a: CopyOperands; outcome: Outcome; flushErr: Option[WinddError];
   code
 
 proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
-                env: CopyEnv): int =
+                env: CopyEnv; interval: Duration): int =
   ## A file or nul target: plan, copy, flush, report, in the env the device
   ## session copies in (the budget, the clock, the power request, the allocator).
   let req = toPlanRequest(a)
@@ -308,7 +308,7 @@ proc copyToFile(a: CopyOperands; srcEnd: Ended[rSrc]; dstEnd: Ended[rDst];
   env.notifySkip("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length)
 
   # Copy. The meter's clock starts with the copy's (timedCopy tells it when).
-  var r = startRunning(env.ports.now)
+  var r = startRunning(env.ports.now, interval)
   let meter = addr r
   env.enter phDuringCopy
   let timed = timedCopy(env, shaped.get, observer(meter, a),
@@ -398,7 +398,7 @@ proc confirmDevice(a: CopyOperands; probed: Probed; kind: TargetKind; src: Ended
                  PromptIo(show: proc (text: string) = emit(sErr, text), read: readAnswer))
 
 proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ended[rSrc]; adv: Advisor;
-                 env: CopyEnv; dev: DevicePorts): int =
+                 env: CopyEnv; dev: DevicePorts; interval: Duration): int =
   ## A disk or volume target: guard, confirm, then the write session
   ## (devicewrite.nim), which opens, pins, plans, locks, copies, flushes and
   ## releases, and traces its own open and xfer lines.
@@ -413,7 +413,7 @@ proc writeDevice(a: CopyOperands; probed: Probed; kind: TargetKind; srcEnd: Ende
   let src = srcEnd.endpoint
   env.notifySkip("skip=" & $a.skipGiven, a.src, req.srcOff, src.geo.length)
 
-  var r = startRunning(env.ports.now)
+  var r = startRunning(env.ports.now, interval)
   # The session's own blocking calls are its cancellable regions, and it advances
   # the phase to phDuringCopy when its copy begins (step 7), not before.
   let meter = addr r
@@ -449,12 +449,22 @@ type Run* = object
   ports*: RunPorts   ## the copy seams (clock, power request and allocator, for both
                      ## kinds of target alike), the device session's own, the probe,
                      ## the Ctrl+C setup and the elevation host
+  ambient*: Ambient  ## the facts of the run's surroundings, by value: the trace path,
+                     ## the invocation the advice quotes, the progress interval
   policy*: ElevatePolicy
                      ## whether this run may ask for elevation: the constant epDeny
                      ## until s3c-parent has a launcher to ask with
 
+proc ambientFromEnv(): Ambient =
+  ## The parent's ambient, and the one place the CLI reads WINDD_TRACE, the
+  ## progress interval and the raw command line: the invocation is the line as
+  ## typed, program token included, as the advice has always quoted it.
+  newAmbient(getEnv(traceEnv), commandLineText(),
+             intervalMsFromText(getEnv(progressIntervalEnv)))
+
 proc realRun*(): Run =
-  Run(budget: memoryBudget, ports: realPorts(), policy: epDeny)
+  Run(budget: memoryBudget, ports: realPorts(), policy: epDeny,
+      ambient: ambientFromEnv())
 
 type Need = tuple[needs: set[Role], verdict: ElevationVerdict]
 
@@ -491,10 +501,10 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   let stop = stopSignal()       # the run's one stop signal
   # B8: a run that could relaunch elevated defers its tracer until both probes
   # are in, so a run that never gets that far leaves no trace file; any other
-  # run traces live. WINDD_TRACE is read once, by whichever creates the tracer.
+  # run traces live. the trace path is the ambient's, whichever creates the tracer.
   let standing = run.ports.elevation.standing()
   let deferred = relaunchable(standing.token, orUser, run.policy, standing.session)
-  let live = if deferred: newTracer("") else: tracerFromEnv()
+  let live = if deferred: newTracer("") else: newTracer(run.ambient.tracePath)
   defer: live.close()
   # The session port of this copy: created here for a copy command only, bound to
   # the stop so a stop wakes its reap, and closed last, after every flush and set-end.
@@ -510,10 +520,10 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   # replaces it only when the target's spelling asks.
   var copyPorts = run.ports.copy
   copyPorts.alloc = allocatorFor(a.dst, copyPorts.alloc)
-  let adv = newAdvisor(run.ports.elevation.sudo)
+  let adv = newAdvisor(run.ports.elevation.sudo, run.ambient.invocation)
   let adm = admitOperands(a, ss.get, ds.get, run.ports.probe, live, stop, adv)
   if adm.isErr: return int(adm.error)
-  let tr = if deferred: tracerFromEnv() else: live
+  let tr = if deferred: newTracer(run.ambient.tracePath) else: live
   defer: tr.close()
   if deferred:
     tr.emitProbe(rSrc, adm.get.src)
@@ -534,12 +544,13 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   let route = adm.get.routes.get.route
   case route.kind
   of dsDevice:
-    writeDevice(a, adm.get.routes.get.probed, route.target, src.get, adv, env, run.ports.device)
+    writeDevice(a, adm.get.routes.get.probed, route.target, src.get, adv, env, run.ports.device,
+                intervalOf(run.ambient.progressInterval))
   of dsStream:
     let dst = openTargetStep(a, route.stream, ds.get, pol, src.get, tr, stop)
     if dst.isErr: return int(dst.error)
     if stop.stopped: return stoppedBeforeCopy(a.dst, dst.get.endpoint.facts.created)
-    copyToFile(a, src.get, dst.get, env)
+    copyToFile(a, src.get, dst.get, env, intervalOf(run.ambient.progressInterval))
 
 proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
   ## `run` is what a test substitutes: the budget and the ports.
@@ -565,7 +576,7 @@ proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
     emit(sOut, helpText)
     exitCode(ecOk)
   of aList:
-    listDisks()
+    listDisks(run.ambient.tracePath)
   of aCopy:
     phase = phBeforeCopy
     let installed = run.ports.installStop()
@@ -574,3 +585,18 @@ proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
       say(sErr, "windd: " & stepFailed("cannot set up Ctrl+C handling", installed.error))
       return exitCode(ecOpen)
     runCopy(a.copy, phase, run)
+
+proc runMain*(args: seq[string]; phase: var Phase; run: Run): int =
+  ## The one entry of the program: the line is the user's, or carries the hidden
+  ## header (`entry`). A malformed header is a usage error, never a Defect.
+  let e = entry(args)
+  if e.isErr:
+    say(sErr, "windd: " & e.error.msg)
+    return exitCode(ecUsage)
+  case e.get.kind
+  of enUser:
+    runCli(e.get.args, phase, run)
+  of enElevated:
+    # The hidden entry has no child yet (s3c-child replaces this arm).
+    say(sErr, "windd: the elevated entry is not available in this build")
+    exitCode(ecUsage)

@@ -132,7 +132,7 @@ body  = "New module src/windd/relaunchwire.nim (pure, classified here: the pure 
 [[slice]]
 id    = "s3b-i"
 title = "Ambient by value, first half: runMain, the Ambient in Run, the tracer and the progress meter, with no behaviour change"
-state = "pending"
+state = "done"
 gate  = "tests/unit/t_golden.nim"
 body  = "`Run` gains `ambient`. src/windd/cli.nim: `runMain(args)` replaces the isMainModule dispatch's call into runCli (windd.nim keeps its try/except shell and exit-code mapping and calls runMain), and holds the one `case entry(args)`; in this slice entry is always enUser. `ambientFromEnv` in cli.nim is the one place that reads WINDD_TRACE and WINDD_PROGRESS and the raw GetCommandLineW text (cli.nim is exempt from the pure rows; ambient.nim stays pure). The tracer is `newTracer(ambient.tracePath)` and the progress meter takes `ambient.progressInterval`, so two of the three environment reads that exist today go: tracewriter.nim:87 and cli.nim:173. `withAdvice` and the denial take `ambient.invocation`. No rules.list row holds `no getEnv outside cli.nim`: t_compile_rules has no such rule kind (knownRules, t_compile_rules.nim:79), so the claim is narrowed to what the compiler holds, that the pure set cannot read the environment (the existing tags rows), and the removal of the three impure reads is held by review, here and in s3b-sink. Every golden is byte-identical: t_golden and t_golden_trace run in this slice and name that. Needs: s3a, s1b-i-c. Runs: container. Gate: tests/unit/t_golden.nim, with t_golden_trace byte-identical."
 

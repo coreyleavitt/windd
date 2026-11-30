@@ -11,8 +11,8 @@
 ## stderr is captured by pointing the process's standard error at a file: every
 ## output call reads the handle afresh.
 
-import std/[monotimes, os, sequtils, strutils, times, unittest]
-import windd/[alignedbuf, cli, errors, shape, wide, win32own]
+import std/[monotimes, options, os, sequtils, strutils, times, unittest]
+import windd/[alignedbuf, ambient, cli, errors, shape, wide, win32own]
 import vendor/results
 import ../support/scratch
 
@@ -47,7 +47,8 @@ type Run = object
   trace: seq[string]
   phase: Phase
 
-proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc = nil): Run =
+proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc = nil;
+         interval = none(uint32)): Run =
   let src = scratchPath("w5", "src.bin")
   let dst = scratchPath("w5", "dst.bin")
   let traceFile = scratchPath("w5", "trace.txt")
@@ -55,8 +56,8 @@ proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc
   writeFile(src, newString(windowBytes))
   removeFile(dst)
   removeFile(traceFile)
-  putEnv("WINDD_TRACE", traceFile)
   var run = realRun()
+  run.ambient = newAmbient(traceFile, "windd", interval)
   run.budget = budget
   if alloc != nil: run.ports.copy.alloc = alloc
   if fake:
@@ -70,7 +71,6 @@ proc run(args: seq[string]; budget = memoryBudget; fake = false; alloc: BufAlloc
   result.code = runCli(@["if=" & src, "of=" & dst] & args, result.phase, run)
   discard SetStdHandle(stdErrorHandle, saved)
   close(f)
-  delEnv("WINDD_TRACE")
   result.err = readFile(errFile)
   result.trace = readFile(traceFile).splitLines.filterIt(it.len > 0)
   removeFile(src)
@@ -108,6 +108,18 @@ suite "a file copy's budget":
     check first >= 0
     check cut < first
     check r.err.count("queue depth reduced") == 1
+
+  test "the progress interval is the run's ambient, not the environment's":
+    # Each clock reading is two seconds apart: a one second meter prints at
+    # the first write, a meter whose interval is an hour does not.
+    stepNs = 2_000_000_000'i64
+    let short = run(@["--queue-depth=4", "--transfer-size=64K", "status=progress"],
+                    budget = 4 * windowBytes, fake = true)
+    let long = run(@["--queue-depth=4", "--transfer-size=64K", "status=progress"],
+                   budget = 4 * windowBytes, fake = true, interval = some(3_600_000'u32))
+    stepNs = 0
+    # the summary line has the same form: the meter's line is the one more
+    check short.err.count("bytes (") == long.err.count("bytes (") + 1
 
   test "status=none prints no cut notice":
     let r = run(@["--queue-depth=4", "--transfer-size=64K", "status=none"],

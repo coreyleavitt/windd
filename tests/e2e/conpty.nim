@@ -88,7 +88,7 @@ type Pty* = object
 
 proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0;
                stdIn: pointer = nil; stdOut: pointer = nil;
-               stdErr: pointer = nil; absent: set[0 .. 2] = {}): PtySession =
+               stdErr: pointer = nil): PtySession =
   ## `extraFlags` are added to the creation flags (EXTENDED_STARTUPINFO_PRESENT
   ## is always set), for example `createNewProcessGroup`.
   ## `stdIn`, `stdOut` and `stdErr` are optional handles the child gets as that
@@ -96,8 +96,6 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0;
   ## inheritable and listed in the attribute list's handle list, and the child
   ## inherits them (bInheritHandles TRUE); a stream not given is the pseudo
   ## console's, as with none given, which is the call without inheritance.
-  ## `absent` names streams (0 stdin, 1 stdout, 2 stderr) the child is started
-  ## with no handle for at all (a NULL standard handle).
   var given: seq[pointer]       # the handle list: given, deduplicated
   for h in [stdIn, stdOut, stdErr]:
     if h != nil and h notin given: given.add h
@@ -140,9 +138,9 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0;
   # Without this the child inherits this process's (redirected) standard handles
   # instead of the pseudo console's.
   si.flags = 0x100'u32            # STARTF_USESTDHANDLES
-  si.hStdInput = if stdIn != nil: stdIn elif 0 in absent: nil else: cast[pointer](-1)
-  si.hStdOutput = if stdOut != nil: stdOut elif 1 in absent: nil else: cast[pointer](-1)
-  si.hStdError = if stdErr != nil: stdErr elif 2 in absent: nil else: cast[pointer](-1)
+  si.hStdInput = if stdIn != nil: stdIn else: cast[pointer](-1)
+  si.hStdOutput = if stdOut != nil: stdOut else: cast[pointer](-1)
+  si.hStdError = if stdErr != nil: stdErr else: cast[pointer](-1)
   var pi: ProcessInfo
   var cmd = newSeq[uint16](cmdline.len + 1)
   for i, c in cmdline: cmd[i] = uint16(ord(c))

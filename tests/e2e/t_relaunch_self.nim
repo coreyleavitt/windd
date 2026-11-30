@@ -82,6 +82,61 @@ proc cameByRelaunch(r: Relaunched): bool =
   else:
     r.trace.len > 0 and r.trace[0] == "elevate via=relaunch parent=" & $r.pid & " user=unknown"
 
+
+
+# ---- the relay: a run whose standard error is absent (a NULL handle)
+
+proc createProcessW(app, cmd: pointer; pa, ta: pointer; inherit: int32; flags: uint32;
+                    env, cwd: pointer; si, pi: pointer): int32 {.importc: "CreateProcessW", stdcall, dynlib: "kernel32".}
+proc setStdHandle(which: uint32; h: pointer): int32 {.importc: "SetStdHandle", stdcall, dynlib: "kernel32".}
+proc getStdHandle(which: uint32): pointer {.importc: "GetStdHandle", stdcall, dynlib: "kernel32".}
+proc waitFor(h: pointer; ms: uint32): uint32 {.importc: "WaitForSingleObject", stdcall, dynlib: "kernel32".}
+proc exitCodeOf(h: pointer; code: ptr uint32): int32 {.importc: "GetExitCodeProcess", stdcall, dynlib: "kernel32".}
+
+proc relayMain() =
+  ## Run under the pty in place of the seam exe's own start: take away this
+  ## process's standard error (stdin and stdout stay the console's, so the run
+  ## is still interactive), then start the seam exe from WINDD_RELAY_CMD with no
+  ## STARTF_USESTDHANDLES and bInheritHandles FALSE, so it takes the console
+  ## and the standard handle values as they stand. Exits with its code.
+  if setStdHandle(0xFFFFFFF4'u32, nil) == 0: quit(200)       # STD_ERROR_HANDLE
+  if getStdHandle(0xFFFFFFF4'u32) != nil: quit(201)
+  var cmd = newSeq[uint16](0)
+  for c in getEnv("WINDD_RELAY_CMD"): cmd.add uint16(ord(c))
+  cmd.add 0
+  var si: array[104, byte]                                   # STARTUPINFOW
+  cast[ptr uint32](addr si[0])[] = 104
+  var pi: array[24, byte]                                    # PROCESS_INFORMATION
+  if createProcessW(nil, addr cmd[0], nil, nil, 0, 0, nil, nil, addr si, addr pi) == 0:
+    quit(202)
+  let h = cast[ptr pointer](addr pi[0])[]
+  discard waitFor(h, 0xFFFFFFFF'u32)
+  var code: uint32
+  if exitCodeOf(h, addr code) == 0: quit(203)
+  quit(int(code))
+
+if paramCount() >= 1 and paramStr(1) == "--relay-no-stderr":
+  relayMain()
+
+proc runRelayed(args: string; traceFile: string): Relaunched =
+  ## `runSeam` with the seam exe started by the relay: its standard error is
+  ## absent. The relay is the process the pty starts, so `pid` is its pid and
+  ## the relay's exit is the seam exe's.
+  putEnv("WINDD_TRACE", traceFile)
+  putEnv("WINDD_RELAY_CMD", "\"" & seamExe & "\" " & args)
+  defer:
+    delEnv("WINDD_TRACE")
+    delEnv("WINDD_RELAY_CMD")
+  var s = ptyStart("\"" & getAppFilename() & "\" --relay-no-stderr", 300, 25)
+  doAssert s.ok, s.why
+  result.pid = s.pid
+  result.shelled = true     # the parent is the seam exe under the relay, not `pid`
+  try:
+    doAssert ptyWait(s, 90000), "the relayed copy did not end within 90 s"
+  finally:
+    result.pty = ptyFinish(s)
+  result.trace = readTrace(traceFile)
+
 suite "the relaunch through the seam exe":
   test "the seam exe exists":
     check seamExe.len > 0 and fileExists(seamExe)
@@ -177,6 +232,27 @@ suite "the relaunch through the seam exe: std streams":
     check r.pty.code == 0
     check readFile(dp) == "std-cross"
     check cameByRelaunch(r)
+
+
+  test "an absent stderr (a NULL handle) crosses: the run relaunches and completes":
+    ## The seam exe is started by a relay that took its own standard error away
+    ## (SetStdHandle NULL), with the console inherited and no std handles passed.
+    ## Proved: a run with an absent stderr and a console stdin/stdout relaunches,
+    ## copies byte-exact and exits 0, and the child's summary, which goes to
+    ## stderr, is on neither the pty nor anywhere else: stderr stayed absent
+    ## rather than turning into the console. The trace carries no field for the
+    ## wire's stream kinds, so the sdAbsent value itself is not read back.
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let data = pattern(2 * 64 * K + 5)
+    writeFile(sp, data)
+    removeFile(dp)
+    let r = runRelayed("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
+    check r.pty.ok
+    check r.pty.code == 0
+    check fileExists(dp) and readFile(dp) == data
+    check cameByRelaunch(r)
+    check not r.plain.contains("bytes")
 
 suite "the relaunch through the seam exe: the console and the desktop":
   test "2>NUL alone relaunches":

@@ -1,7 +1,7 @@
 ## windd: a native Windows dd.
 
 import vendor/results
-import windd/[cli, errors, interrupt, output, wide]
+import windd/[cli, errors, interrupt, output, wide, win32]
 
 proc usageExit(position: int): int =
   say(sErr, "windd: " & badArgumentMsg(position))
@@ -31,4 +31,5 @@ when isMainModule:
       discard       # the message is best effort; the exit code is not
     code = exitCode(ecInternal)
   interruptDone()
+  if code > high(int32): exitProcess(uint32(code))   # an attach code: quit saturates
   quit code

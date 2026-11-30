@@ -6,7 +6,9 @@
 ## scrubbed environment and another working directory, so what the child
 ## knows of the parent's cwd and trace path arrived through the wire alone.
 
-import std/[os, strutils, unittest]
+import std/[os, osproc, re, sequtils, strutils, unittest]
+
+import windd/relaunchwire
 import ../support/[scratch, spawn]
 import conpty
 
@@ -49,15 +51,22 @@ type Relaunched = object
   pty: Pty
   pid: uint32
   trace: seq[string]
+  shelled: bool   ## started through cmd.exe, so `pid` is cmd's and not the parent's
 
-proc runSeam(args: string; traceFile: string): Relaunched =
+proc runSeam(args: string; traceFile: string; redirs = ""; cols = 300): Relaunched =
   ## The seam exe on a pseudo console, to its exit, with the trace path in the
   ## environment (the parent's: it reaches the child only through the wire).
   putEnv("WINDD_TRACE", traceFile)
   defer: delEnv("WINDD_TRACE")
-  var s = ptyStart("\"" & seamExe & "\" " & args, 120, 25)
+  ## `redirs` are cmd.exe redirections (`2>NUL`): the run is started through
+  ## `cmd /c`, so the redirected streams are the shell's and the others stay the
+  ## pseudo console's.
+  let line = if redirs.len == 0: "\"" & seamExe & "\" " & args
+             else: "cmd.exe /c \"\"" & seamExe & "\" " & args & " " & redirs & "\""
+  var s = ptyStart(line, cols, 25)
   doAssert s.ok, s.why
   result.pid = s.pid
+  result.shelled = redirs.len > 0
   try:
     doAssert ptyWait(s, 90000), "the relaunched copy did not end within 90 s"
   finally:
@@ -67,7 +76,11 @@ proc runSeam(args: string; traceFile: string): Relaunched =
 proc cameByRelaunch(r: Relaunched): bool =
   ## The child's first trace line, and so a run that was relaunched (a direct
   ## run's first line is a probe).
-  r.trace.len > 0 and r.trace[0] == "elevate via=relaunch parent=" & $r.pid & " user=unknown"
+  if r.shelled:
+    r.trace.len > 0 and r.trace[0].startsWith("elevate via=relaunch parent=") and
+      r.trace[0].endsWith(" user=unknown")
+  else:
+    r.trace.len > 0 and r.trace[0] == "elevate via=relaunch parent=" & $r.pid & " user=unknown"
 
 suite "the relaunch through the seam exe":
   test "the seam exe exists":
@@ -119,3 +132,209 @@ suite "the relaunch through the seam exe":
     check r.pty.code == 0
     check cameByRelaunch(r)
     check childrenOf(r.pid, "windd.exe").len == 0
+
+# ---- part 2: streams, denials, the environment, the notice, the line, the parent check
+
+let csi = re"\x1B\[[0-9;?]*[A-Za-z]"
+let osc = re"\x1B\][^\x07]*\x07"
+
+proc plain(r: Relaunched): string = r.pty.raw.replace(osc, "").replace(csi, "")
+
+proc noChild(r: Relaunched): bool =
+  ## No relaunched run was made: the first trace line is not the child's, and
+  ## nothing is left under the parent.
+  not cameByRelaunch(r) and childrenOf(r.pid, "windd.exe").len == 0
+
+proc input(name, text: string): string =
+  ## A scratch file with `text`, for a `<` redirection.
+  result = scratchPath("relaunch", name)
+  writeFile(result, text)
+
+suite "the relaunch through the seam exe: std streams":
+  test "redirected stderr lands in its file and the copy relaunches":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let ep = scratchPath("relaunch", "err.txt")
+    writeFile(sp, "stderr-to-file")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"), "2>" & ep)
+    check r.pty.ok
+    check r.pty.code == 0
+    check readFile(dp) == "stderr-to-file"
+    check cameByRelaunch(r)
+    check readFile(ep).contains("bytes")          # the child's summary
+    check not r.plain.contains("bytes")           # and not on the pty
+
+  test "stdin from a file and stdout to a file cross (nothing more is claimed)":
+    ## A file copy reads neither stream: the claim is that the run relaunches,
+    ## completes and exits 0 with those handles in place of the console's.
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let op = scratchPath("relaunch", "out.txt")
+    writeFile(sp, "std-cross")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"),
+                    "<" & input("in.txt", "typed") & " >" & op)
+    check r.pty.ok
+    check r.pty.code == 0
+    check readFile(dp) == "std-cross"
+    check cameByRelaunch(r)
+
+suite "the relaunch through the seam exe: the console and the desktop":
+  test "2>NUL alone relaunches":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    writeFile(sp, "err-nul")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"), "2>NUL")
+    check r.pty.ok and r.pty.code == 0
+    check readFile(dp) == "err-nul"
+    check cameByRelaunch(r)
+
+  test "<NUL alone relaunches":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    writeFile(sp, "in-nul")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"), "<NUL")
+    check r.pty.ok and r.pty.code == 0
+    check readFile(dp) == "in-nul"
+    check cameByRelaunch(r)
+
+  test "2>NUL with <NUL is denied for want of a console, and no child starts":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let op = scratchPath("relaunch", "out.txt")
+    writeFile(sp, "both-nul")
+    ## stderr is on a file because the words cannot go to NUL: the denial
+    ## is read from the file.
+    let ep = scratchPath("relaunch", "err.txt")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"),
+                    "<NUL 2>" & ep)
+    check r.pty.ok
+    check r.pty.code == 2
+    check readFile(ep).contains("this session has no console to approve the prompt at")
+    check not fileExists(dp)
+    check noChild(r)
+    check r.trace.anyIt(it == "elevate verdict=denied why=no-console")
+
+  test ".nodesk. is denied for want of a desktop":
+    let sp = scratchPath("relaunch", "src.limited.nodesk.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    writeFile(sp, "no-desk")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
+    check r.pty.ok
+    check r.pty.code == 2
+    check r.plain.contains("this session has no visible desktop to show the approval prompt on")
+    check not fileExists(dp)
+    check noChild(r)
+
+  test "a .needdst. target with stdin from a file and no --yes is refused, no child":
+    let sp = scratchPath("relaunch", "src.bin")
+    let dp = scratchPath("relaunch", "dst.limited.needdst.bin")
+    writeFile(sp, "needs-dst")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"),
+                    "<" & input("in.txt", "typed"))
+    check r.pty.ok
+    check r.pty.code == 1
+    check r.plain.contains("refused: confirming a write needs a console to type at (pass --yes to write without asking)")
+    check not fileExists(dp)
+    check noChild(r)
+
+suite "the relaunch through the seam exe: environment, notice, line":
+  proc progressLines(r: Relaunched): int =
+    ## The `N bytes (` lines on the pty: the progress meter's, plus the
+    ## summary's one.
+    r.plain.findAll(re"[0-9]+ bytes \(").len
+
+  proc progressRun(interval: string): Relaunched =
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    writeFile(sp, pattern(16 * 1024 * K))
+    if interval.len > 0: putEnv("WINDD_PROGRESS_INTERVAL_MS", interval)
+    defer: delEnv("WINDD_PROGRESS_INTERVAL_MS")
+    result = runSeam("if=" & sp & " of=" & dp & " bs=64K status=progress",
+                     scratchPath("relaunch", "trace.txt"))
+
+  test "WINDD_PROGRESS_INTERVAL_MS in the parent reaches the child through the wire":
+    ## The launcher's environment is SystemRoot alone, so the interval can
+    ## only have arrived as the wire's field. Without it the default second
+    ## shows the summary line only.
+    let plainRun = progressRun("")
+    check plainRun.pty.ok and plainRun.pty.code == 0
+    check cameByRelaunch(plainRun)
+    check progressLines(plainRun) == 1
+    let fast = progressRun("1")
+    check fast.pty.ok and fast.pty.code == 0
+    check cameByRelaunch(fast)
+    check progressLines(fast) > 2
+
+  test "the notice appears once on the console":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    writeFile(sp, "notice")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"))
+    check r.pty.ok and r.pty.code == 0
+    check r.plain.count(elevationNotice) == 1
+
+  test "with stderr redirected the notice is on the pty and not in the file":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dp = scratchPath("relaunch", "dst.bin")
+    let ep = scratchPath("relaunch", "err.txt")
+    writeFile(sp, "notice")
+    let r = runSeam("if=" & sp & " of=" & dp, scratchPath("relaunch", "trace.txt"), "2>" & ep)
+    check r.pty.ok and r.pty.code == 0
+    check r.plain.count(elevationNotice) == 1
+    check not readFile(ep).contains("needs administrator rights")
+
+  proc padded(dir: string; units: int): string =
+    ## A target spelling of `units` units: `dir\` then `.\` runs and the name.
+    let tail = "dst.bin"
+    let head = dir & "\\"
+    head & repeat(".\\", (units - head.len - tail.len) div 2) & tail
+
+  test "a line over 32766 units is denied before the launch":
+    let sp = scratchPath("relaunch", "src.limited.needsrc.bin")
+    let dir = scratchDir("windd-relaunch", "long" & $getCurrentProcessId())
+    writeFile(sp, "long")
+    let r = runSeam("if=" & sp & " of=" & padded(dir, 32630), scratchPath("relaunch", "trace.txt"))
+    check r.pty.ok
+    check r.pty.code == 2
+    check r.plain.contains("the command line is too long to pass to the elevated run")
+    check r.trace.anyIt(it == "elevate verdict=denied why=too-long")
+    check not fileExists(dir / "dst.bin")
+    check noChild(r)
+
+suite "the child's parent check":
+  proc direct(header: string): Relaunched =
+    ## The seam exe started on a console with a hand-built header; its parent
+    ## is this process.
+    var s = ptyStart("\"" & seamExe & "\" " & header & " if=a of=b", 300, 25)
+    doAssert s.ok, s.why
+    result.pid = s.pid
+    try:
+      doAssert ptyWait(s, 30000), "the exe did not end within 30 s"
+    finally:
+      result.pty = ptyFinish(s)
+
+  proc wire(pid: uint32; created: uint64): string =
+    header(Relaunch(parent: ParentId(pid: pid, created: created),
+                    std: [StdSource(kind: sdConsole), StdSource(kind: sdConsole),
+                          StdSource(kind: sdConsole)],
+                    stop: StdSource(kind: sdAbsent), cwd: getTempDir(), tracePath: ""))
+
+  test "the right parent with the wrong creation time fails at the creation check":
+    let r = direct(wire(uint32(getCurrentProcessId()), 1))
+    check r.pty.ok
+    check uint32(r.pty.code) == attachExit(AttachFailure(step: asCheckCreated, err: 0))
+
+  test "a live process that is not its parent fails at the parent check":
+    var other = startProcess("ping.exe", args = ["-n", "30", "127.0.0.1"], options = {poUsePath})
+    try:
+      let r = direct(wire(uint32(other.processID), 1))
+      check r.pty.ok
+      check uint32(r.pty.code) == attachExit(AttachFailure(step: asCheckParentPid, err: 0))
+    finally:
+      other.terminate
+      other.close
+
+  test "a pid that names no process fails at the open":
+    let r = direct(wire(0x7FFFFFF0'u32, 1))
+    check r.pty.ok
+    check uint32(r.pty.code) == attachExit(AttachFailure(step: asOpenParent, err: 87))  # ERROR_INVALID_PARAMETER

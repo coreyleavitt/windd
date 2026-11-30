@@ -232,6 +232,10 @@ proc getExitCodeProcess*(p: OpenedProcess; code: ptr DWORD): int32 =
 proc getConsoleWindow*(): pointer {.importc: "GetConsoleWindow".}
   ## NULL when the process has no console window.
 
+proc exitProcess*(code: uint32) {.importc: "ExitProcess".}
+  ## Ends the process with all 32 bits of `code`; `quit(int)` saturates above 2^31-1,
+  ## which the relaunched child's attach codes (0xE...) are.
+
 proc freeConsole*(): int32 {.importc: "FreeConsole".}
 
 proc attachConsole*(pid: DWORD): int32 {.importc: "AttachConsole".}

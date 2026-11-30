@@ -39,6 +39,7 @@ type
     elDenied         ## the verdict denied the run
     elLaunchDenied   ## the pre-launch check denied the launch
     elOutcome        ## the launch started nothing
+    elRelaunched     ## the child's first line: it was started by a relaunch
 
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
                        teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained,
@@ -126,6 +127,7 @@ type
       deniedWhy*: Denied           ## elDenied
       launchWhy*: LaunchDenied     ## elLaunchDenied
       outcomeCode*: uint32         ## elOutcome: the launcher's Win32 code
+      parentPid*: uint32           ## elRelaunched: the parent's pid
 
 func whyWord(why: Denied): string =
   ## The `why=` of the elevate line; no `else`, so a new reason needs its word.
@@ -253,3 +255,6 @@ func render*(ev: TraceEvent): string =
     of elOutcome:
       "elevate outcome=" & (if ev.outcomeCode == 1223: "declined" else: "failed") &
         " code=" & $ev.outcomeCode
+    of elRelaunched:
+      # no SID is compared until s3e: the user is unknown
+      "elevate via=relaunch parent=" & $ev.parentPid & " user=unknown"

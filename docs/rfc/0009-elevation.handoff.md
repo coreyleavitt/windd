@@ -54,7 +54,7 @@
 | s3b-sink | tests/e2e/t_golden_trace.nim | s3b-i | done |
 | s3c-decl | tests/unit/t_low2_win32.nim | s1b-i-a | done |
 | s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | done |
-| s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | pending |
+| s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | done |
 | s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | pending, second property producer |
 | s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | pending |
 | s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | pending, host |
@@ -74,4 +74,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s3c-child`.
+`/tdd docs/rfc/0009-elevation.md s3c-seam`.

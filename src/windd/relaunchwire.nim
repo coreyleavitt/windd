@@ -611,3 +611,15 @@ func noticeTo*(stderrConsole: bool): NoticeTo =
   ## seInteractive guarantees one of stdin and stderr is a console, so a
   ## redirected stderr leaves the process a console to write the notice on.
   if stderrConsole: ntStderr else: ntConsole
+
+func userTail*(r: Relaunch; commandLine: string): Result[string, UsageError] =
+  ## The user's text of a hidden line: what follows the canonical header, byte
+  ## for byte. The header is deterministic, so a line that does not carry it
+  ## exactly (spelled differently, whatever the split recovered) is tampered
+  ## with and is a usage error: the child's invocation never holds the header.
+  let tail = tailAfterProgram(commandLine)
+  let h = header(r)
+  if tail == h: return ok("")
+  if tail.len > h.len and tail.startsWith(h) and tail[h.len] == ' ':
+    return ok(tail[h.len + 1 .. ^1])
+  err(malformed("the line does not carry its header"))

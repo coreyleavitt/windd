@@ -42,6 +42,7 @@ type Attached* {.requiresInit.} = object
   ## made by `attachToParent` and, in a unit test, by `mintAttached`.
   ## Declared on its own line, as rules.list's init row reads it.
   parent: Owned[OpenedProcess]
+  pid: uint32           ## the parent's pid, as the wire named it and the check confirmed
 
 type Provenance* = object
   ## Where a run came from and the evidence: one variant, so the origin and
@@ -51,10 +52,12 @@ type Provenance* = object
   of orRelaunched: attached*: Attached
 
 when defined(winddUnitHooks):
-  proc mintAttached*(): Attached =
+  proc mintAttached*(pid = 0'u32): Attached =
     ## Exists only with -d:winddUnitHooks: an `Attached` holding no handle, for
     ## a test whose fake attacher stands for the real one.
-    Attached(parent: default(Owned[OpenedProcess]))
+    Attached(parent: default(Owned[OpenedProcess]), pid: pid)
+
+func parentPid*(a: Attached): uint32 = a.pid
 
 func stdIdOf(s: StdStream): DWORD =
   case s
@@ -178,4 +181,4 @@ proc attachToParent*(r: Relaunch): Result[Attached, AttachFailure] =
       if setStdHandle(stdIdOf(stream), nil) == 0: return fail(asDuplicate, getLastErrorRaw())
   let w = toWide(r.cwd)
   if setCurrentDirectoryW(addr w[0]) == 0: return fail(asSetCwd, getLastErrorRaw())
-  ok(Attached(parent: move(opened.get)))
+  ok(Attached(parent: move(opened.get), pid: r.parent.pid))

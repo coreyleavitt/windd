@@ -7,7 +7,7 @@
 include "warnings.inc"
 
 import vendor/results
-import copyphase, devicewrite, elevation, errors, interrupt, probe, probetypes, relaunch, role, setback, spelling, stop,
+import attach, copyphase, devicewrite, elevation, errors, interrupt, probe, probetypes, relaunch, relaunchwire, role, setback, spelling, stop,
        sudoadvice, uac
 
 export relaunch.Launcher
@@ -36,6 +36,10 @@ type
   SudoPort* = proc (): SudoState {.nimcall, raises: [].}
     ## The state of sudo for Windows on this host (elevation.nim's `sudoState`).
 
+  Attacher* = proc (r: Relaunch): Result[Attached, AttachFailure] {.nimcall, raises: [].}
+    ## The child's attach to its parent (attach.nim's `attachToParent`); a test's
+    ## stands for it with an `Attached` it mints.
+
   ElevationPorts* = object
     ## What the elevation decision asks of the host, as one value: the token,
     ## the session and the console; the source-open measurement; the state of
@@ -55,6 +59,7 @@ type
     probe*: ProbePort
     elevation*: ElevationPorts
     installStop*: StopInstaller
+    attach*: Attacher     ## the hidden entry's attach; never reached by a user run
 
 proc realProbe(path: string; role: Role; stop: StopSignal; spec: SpecKind
                ): Result[Probed, Setback] =
@@ -64,7 +69,7 @@ proc realPorts*(): RunPorts =
   ## The Win32 ports. The copy's allocator is left to the target
   ## (`CopyPorts.alloc`).
   RunPorts(copy: CopyPorts(), device: realDevicePorts(), probe: realProbe,
-           installStop: installInterrupt,
+           installStop: installInterrupt, attach: attachToParent,
            elevation: ElevationPorts(standing: standing, sourceOpens: sourceOpens,
                                      sudo: sudoState,
                                      launch: shellLauncher,

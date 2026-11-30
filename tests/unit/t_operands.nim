@@ -237,6 +237,11 @@ suite "accepted operands":
     check helpText.find("--transfer-size=N") < helpText.find("--queue-depth=N")
     check helpText.find("--queue-depth=N") < helpText.find("--allow-fixed")
     check "1 to 64" in switchRows[swQueueDepth].text
+  test "the hidden --elevated entry is in neither the help nor the synopsis (RFC-0009)":
+    check "--elevated" notin helpText
+    check "--elevated" notin usageSynopsis
+    for row in switchRows:
+      check "--elevated" notin row.usage & row.name & row.text
 
   test "--help and --version are actions":
     check parse(["--help"]).get.action == aHelp

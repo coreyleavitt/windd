@@ -7,7 +7,7 @@
 include "warnings.inc"
 
 import std/[monotimes, options, os, strutils, times]
-import ambient, elevation, errors, relaunch, relaunchwire, setback, wide, win32error
+import ambient, attach, elevation, errors, relaunch, relaunchwire, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, ports, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
        win32inventory, win32io, win32system, sudoadvice, uac
@@ -451,6 +451,9 @@ type Run* = object
                      ## the Ctrl+C setup and the elevation host
   ambient*: Ambient  ## the facts of the run's surroundings, by value: the trace path,
                      ## the invocation the advice quotes, the progress interval
+  provenance*: Provenance
+                     ## where the run came from: a user's, or a relaunch's child with its
+                     ## evidence; the verdict reads its origin
 
 proc ambientFromEnv(): Ambient =
   ## The parent's ambient, and the one place the CLI reads WINDD_TRACE, the
@@ -474,7 +477,7 @@ proc verdictOf(sides: Sides; ss: OpenSpec; policy: ElevatePolicy; run: Run; stan
   if token == tkLimited and sides.src.kind == saAdmitted:
     srcOpens = run.ports.elevation.sourceOpens(ss, sides.src.probed)
   let needed = needs(token, sideNeed(sides.src, srcOpens), sideNeed(sides.dst, true))
-  (needed, elevation(needed, token, recourse(orUser, policy, standing.session)))
+  (needed, elevation(needed, token, recourse(run.provenance.origin, policy, standing.session)))
 
 proc denyRun(tr: Tracer; adv: Advisor; about: Role; why: Denied; ops: Spellings): int =
   ## The run needs administrator rights and may not ask for them (B6): the trace
@@ -559,9 +562,13 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   # are in, so a run that never gets that far leaves no trace file; any other
   # run traces live. the trace path is the ambient's, whichever creates the tracer.
   let standing = run.ports.elevation.standing()
-  let deferred = relaunchable(standing.token, orUser, a.elevate, standing.session)
+  let deferred = relaunchable(standing.token, run.provenance.origin, a.elevate, standing.session)
   let live = if deferred: newTracer("") else: newTracer(run.ambient.tracePath)
   defer: live.close()
+  if run.provenance.origin == orRelaunched:
+    # the child's first line, before any probe (never deferred: it cannot relaunch)
+    live.emit TraceEvent(kind: teElevate, elevate: elRelaunched,
+                         parentPid: run.provenance.attached.parentPid)
   # The allocator is a seam on every path: the ports' own (the product's by
   # default, or a caller's), under the seam build's fault allocator, which
   # replaces it only when the target's spelling asks.
@@ -638,7 +645,7 @@ proc runCli*(args: seq[string]; phase: var Phase; run: Run): int =
       return exitCode(ecOpen)
     runCopy(a.copy, phase, run)
 
-proc runMain*(args: seq[string]; phase: var Phase; run: Run): int =
+proc runMain*(args: seq[string]; phase: var Phase; run: var Run): int =
   ## The one entry of the program: the line is the user's, or carries the hidden
   ## header (`entry`). A malformed header is a usage error, never a Defect.
   let e = entry(args)
@@ -649,6 +656,16 @@ proc runMain*(args: seq[string]; phase: var Phase; run: Run): int =
   of enUser:
     runCli(e.get.args, phase, run)
   of enElevated:
-    # The hidden entry has no child yet (s3c-child replaces this arm).
-    say(sErr, "windd: the elevated entry is not available in this build")
-    exitCode(ecUsage)
+    # The child: the line must carry its own header (a tampered one is usage),
+    # then it attaches to its parent. It writes nothing on a failure: the exit
+    # code is the attach's and the parent reports.
+    let rl = e.get.relaunch
+    let tail = userTail(rl, run.ambient.invocation)
+    if tail.isErr:
+      say(sErr, "windd: " & tail.error.msg)
+      return exitCode(ecUsage)
+    var attached = run.ports.attach(rl)
+    if attached.isErr: return int(attachExit(attached.error))
+    run.ambient = ambientOf(rl, tail.get)
+    run.provenance = Provenance(origin: orRelaunched, attached: move(attached.get))
+    runCli(e.get.userArgs, phase, run)

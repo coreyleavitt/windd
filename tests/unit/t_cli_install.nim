@@ -7,7 +7,7 @@
 
 import std/[monotimes, options, os, sequtils, strutils, times, unittest]
 import vendor/results
-import windd/[ambient, cli, errors, interrupt, ports, relaunchwire, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
+import windd/[ambient, attach, cli, errors, interrupt, ports, relaunchwire, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
 import ../support/[launchers, scratch]
 
 runAsLaunchChild()
@@ -122,11 +122,11 @@ proc relaunchableRun(): Run =
   result.ports.elevation.standing = limitedStanding
   result.ports.elevation.launch = neverLaunch
 
-proc runCaptured(args: seq[string]; run: Run; traceFile = ""; invocation = "windd"): Captured =
+proc runCaptured(args: seq[string]; given: sink Run; traceFile = ""; invocation = "windd"): Captured =
   let errFile = scratchPath("s1bib", "err.txt")
   result.traceFile = if traceFile.len > 0: traceFile else: scratchPath("s1bib", "trace.txt")
   removeFile(result.traceFile)
-  var run = run
+  var run = given
   run.ambient = newAmbient(result.traceFile, invocation, none(uint32))
   let f = open(errFile, fmWrite)
   let saved = GetStdHandle(stdErrorHandle)
@@ -194,16 +194,16 @@ suite "a denied side does not end admission":
 suite "the deferred tracer (RFC-0009 B8)":
   const bytes = 64 * 1024
 
-  proc copyTrace(run: Run): Captured =
+  proc copyTrace(given: sink Run): Captured =
     let src = copySrc
     let dst = copyDst
     writeFile(src, newString(bytes))
     removeFile(dst)
     fakeNs = 0
-    var run = run
+    var run = given
     run.ports.copy.now = fakeNow
     run.ports.copy.hold = fakeHold
-    result = runCaptured(@["if=" & src, "of=" & dst], run)
+    result = runCaptured(@["if=" & src, "of=" & dst], move(run))
     removeFile(src)
     removeFile(dst)
 
@@ -219,7 +219,7 @@ suite "the deferred tracer (RFC-0009 B8)":
 
   test "a stop between the probes leaves a trace on the live path and none on the relaunchable one":
     var live = scripted(found(obFile), stoppedSetback())
-    let l = runCaptured(@["if=in.bin", "of=out.bin"], live)
+    let l = runCaptured(@["if=in.bin", "of=out.bin"], move(live))
     check l.code == 4
     check l.traced
     check l.trace.len == 1
@@ -227,7 +227,7 @@ suite "the deferred tracer (RFC-0009 B8)":
     var later = relaunchableRun()
     discard scripted(found(obFile), stoppedSetback())
     later.ports.probe = scriptedProbe
-    let d = runCaptured(@["if=in.bin", "of=out.bin"], later)
+    let d = runCaptured(@["if=in.bin", "of=out.bin"], move(later))
     check d.code == 4
     check not d.traced
     check probeLog == @[rSrc, rDst]
@@ -319,9 +319,9 @@ suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
 
 
   test "an unopenable source (the measurement says no) is denied about the source":
-    let run = verdictRun(device(), found(obAbsent), tkLimited)
+    var run = verdictRun(device(), found(obAbsent), tkLimited)
     fakeOpens = false
-    let r = runCaptured(@["if=disk:9", "of=out.bin", "--no-elevate"], run)
+    let r = runCaptured(@["if=disk:9", "of=out.bin", "--no-elevate"], move(run))
     check opensAsked == 1
     check r.code == 2
     check "opening source disk:9: needs administrator rights" in r.err
@@ -342,7 +342,7 @@ suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
   test "the sudo state shapes the advice":
     var run = verdictRun(found(obFile), device(), tkLimited)
     fakeSudoState = ssDisabled
-    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], run)
+    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], move(run))
     check "sudo for Windows is installed but off" in r.err
 
 suite "the verdict lets every other run proceed":
@@ -353,7 +353,7 @@ suite "the verdict lets every other run proceed":
     removeFile(copyDst)
     var run = verdictRun(found(obFile), found(obAbsent), token)
     run.ports.probe = realRun().ports.probe
-    result = runCaptured(@["if=" & copySrc, "of=" & copyDst], run)
+    result = runCaptured(@["if=" & copySrc, "of=" & copyDst], move(run))
     removeFile(copySrc)
     removeFile(copyDst)
 
@@ -426,7 +426,7 @@ suite "a relaunch verdict that is denied before the launch":
   test "--no-elevate is the switch's denial and the launcher is not called":
     var run = askRun()
     run.ports.elevation.launch = neverLaunch
-    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], run)
+    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], move(run))
     check r.code == 2
     check "needs administrator rights; elevation is turned off for this run" in r.err
     check r.trace[^1] == elevateSwitch
@@ -440,7 +440,7 @@ suite "a relaunch verdict that is denied before the launch":
   test "a device target with no console to type at and no --yes is the no-terminal refusal":
     var run = askRun(stdinConsole = false)
     run.ports.elevation.launch = neverLaunch
-    let r = runCaptured(@["if=in.bin", "of=disk:8"], run)
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], move(run))
     check r.code == 1
     check "windd: refused: confirming a write needs a console to type at " &
           "(pass --yes to write without asking): disk:8" in r.err
@@ -457,7 +457,7 @@ suite "a relaunch verdict that is denied before the launch":
     var run = askRun()
     run.ports.elevation.launch = neverLaunch
     let line = if invocation.len > 0: invocation else: "windd " & args.join(" ")
-    let r = runCaptured(args, run, invocation = line)
+    let r = runCaptured(args, move(run), invocation = line)
     check r.code == 2
     check words in r.err
     check r.trace.len == 3
@@ -474,7 +474,7 @@ suite "a relaunch verdict that is denied before the launch":
     var run = askRun()
     run.ports.elevation.launch = neverLaunch
     fakeDrives = {'D'}
-    let r = runCaptured(@["if=D:\\in.bin", "of=disk:8"], run, invocation = "windd if=D:\\in.bin of=disk:8")
+    let r = runCaptured(@["if=D:\\in.bin", "of=disk:8"], move(run), invocation = "windd if=D:\\in.bin of=disk:8")
     check r.code == 2
     check "a drive letter used here is not visible to the elevated run" in r.err
     check r.trace[^1] == "elevate verdict=denied why=session-drive"
@@ -485,16 +485,16 @@ suite "a relaunch verdict that is denied before the launch":
     const stem = "if=\\\\?\\C:\\"
     proc lineOf(pad: int): string = "windd " & stem & 'a'.repeat(pad) & " of=disk:8"
     var probe = askRun()
-    discard runCaptured(lineOf(1).splitWhitespace[1 .. ^1], probe, traceFile, lineOf(1))
+    discard runCaptured(lineOf(1).splitWhitespace[1 .. ^1], move(probe), traceFile, lineOf(1))
     check launchCalls == 1
     let have = (toWide("\"" & launchExe & "\" " & launchParams)).len - 1
     let atLimit = 1 + (maxLineUnits - have)
     var go = askRun()
-    discard runCaptured(lineOf(atLimit).splitWhitespace[1 .. ^1], go, traceFile, lineOf(atLimit))
+    discard runCaptured(lineOf(atLimit).splitWhitespace[1 .. ^1], move(go), traceFile, lineOf(atLimit))
     check launchCalls == 1
     var over = askRun()
     over.ports.elevation.launch = neverLaunch
-    let r = runCaptured(lineOf(atLimit + 1).splitWhitespace[1 .. ^1], over, traceFile,
+    let r = runCaptured(lineOf(atLimit + 1).splitWhitespace[1 .. ^1], move(over), traceFile,
                         lineOf(atLimit + 1))
     check r.code == 2
     check "the command line is too long to pass to the elevated run" in r.err
@@ -524,7 +524,7 @@ suite "the cwd crosses a per-session drive (subst)":
       var run = askRun()
       run.ports.elevation.launch = neverLaunch
       fakeDrives = {'Q'}
-      let r = runCaptured(@["if=\\in.bin", "of=disk:8"], run, invocation = "windd if=\\in.bin of=disk:8")
+      let r = runCaptured(@["if=\\in.bin", "of=disk:8"], move(run), invocation = "windd if=\\in.bin of=disk:8")
       check r.code == 2
       check "this directory is on a drive the elevated run cannot see" in r.err
       check r.trace[^1] == "elevate verdict=denied why=cwd-mismatch"
@@ -540,7 +540,7 @@ suite "the cwd crosses a per-session drive (subst)":
       var run = askRun()
       run.ports.elevation.launch = neverLaunch
       fakeDrives = {'Q'}
-      let r = runCaptured(@["if=in.bin", "of=disk:8"], run, invocation = "windd if=in.bin of=disk:8")
+      let r = runCaptured(@["if=in.bin", "of=disk:8"], move(run), invocation = "windd if=in.bin of=disk:8")
       check r.code == 2
       check "the current directory is too long for the elevated run" in r.err
       check r.trace[^1] == "elevate verdict=denied why=cwd-too-long"
@@ -551,7 +551,7 @@ suite "a launch that does not end in a result (RFC-0009 s3c-parent)":
     var run = askRun(stderrConsole = stderrConsole)
     launchMode = mode
     launchCode = code
-    runCaptured(args, run)
+    runCaptured(args, move(run))
 
   test "a declined prompt (1223): launchError, exit 2, the outcome line after the probes":
     let r = launched(lmFail, 1223)
@@ -574,7 +574,7 @@ suite "a launch that does not end in a result (RFC-0009 s3c-parent)":
 
   test "the launcher is given the header and then the user's arguments, as typed":
     var run = askRun()
-    discard runCaptured(@["if=in.bin", "of=disk:8"], run,
+    discard runCaptured(@["if=in.bin", "of=disk:8"], move(run),
                         invocation = "\"C:\\x y\\windd.exe\"  if=in.bin   of=disk:8")
     check launchCalls == 1
     check launchParams.endsWith(" if=in.bin   of=disk:8")
@@ -614,4 +614,138 @@ suite "the pre-launch notice (RFC-0009 B2)":
   test "no notice on a run that is denied or proceeds":
     var run = askRun(stderrConsole = true)
     run.ports.elevation.launch = neverLaunch
-    check notice notin runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], run).err
+    check notice notin runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], move(run)).err
+
+# ---- the hidden entry (RFC-0009 s3c-child) ------------------------------------
+
+const stdOutputHandle = 0xFFFFFFF5'u32
+
+type AttachMode = enum amOk, amFail
+
+var
+  attachMode = amOk
+  attachCalls = 0
+  attachSaw: Relaunch
+
+proc fakeAttach(r: Relaunch): Result[Attached, AttachFailure] {.nimcall, raises: [].} =
+  ## Stands for attachToParent: it mints an Attached holding no handle, or fails
+  ## at the parent check.
+  {.cast(gcsafe).}:
+    inc attachCalls
+    attachSaw = r
+    case attachMode
+    of amOk: ok(mintAttached(r.parent.pid))
+    of amFail: err(AttachFailure(step: asCheckCreated, err: 0))
+
+let hiddenTrace = scratchPath("s3cchild", "trace.txt")
+
+proc hiddenRelaunch(): Relaunch =
+  Relaunch(parent: ParentId(pid: 4321, created: 133_800_000_000_123_456'u64),
+           std: [StdSource(kind: sdConsole), StdSource(kind: sdConsole),
+                 StdSource(kind: sdConsole)],
+           stop: StdSource(kind: sdAbsent), cwd: "C:\\work", tracePath: hiddenTrace)
+
+proc hiddenRun(): Run =
+  ## A child that attached: an unelevated token (a hidden run that did not get
+  ## administrator rights), the fake attacher in place, sudo giving advice.
+  result = verdictRun(found(obFile), device(), tkLimited)
+  fakeSudoState = ssInline
+  result.ports.attach = fakeAttach
+
+type Hidden = object
+  code: int
+  err, outText: string
+  trace: seq[string]
+  traced: bool
+
+proc runHidden(line: string; run: var Run): Hidden =
+  ## runMain on the split of `line` (the whole raw line, program token first),
+  ## with stdout and stderr captured to files.
+  attachCalls = 0
+  attachSaw = Relaunch()
+  removeFile(hiddenTrace)
+  let errFile = scratchPath("s3cchild", "err.txt")
+  let outFile = scratchPath("s3cchild", "out.txt")
+  run.ambient = newAmbient("", line, none(uint32))
+  let args = argsFromLine(line)
+  doAssert args.isOk
+  let fe = open(errFile, fmWrite)
+  let fo = open(outFile, fmWrite)
+  let savedE = GetStdHandle(stdErrorHandle)
+  let savedO = GetStdHandle(stdOutputHandle)
+  doAssert SetStdHandle(stdErrorHandle, cast[pointer](getOsFileHandle(fe))) != 0
+  doAssert SetStdHandle(stdOutputHandle, cast[pointer](getOsFileHandle(fo))) != 0
+  var phase = phNoCopy
+  result.code = runMain(args.get, phase, run)
+  interruptDone()
+  discard SetStdHandle(stdErrorHandle, savedE)
+  discard SetStdHandle(stdOutputHandle, savedO)
+  close(fe)
+  close(fo)
+  result.err = readFile(errFile)
+  result.outText = readFile(outFile)
+  result.traced = fileExists(hiddenTrace)
+  if result.traced:
+    result.trace = readFile(hiddenTrace).splitLines.filterIt(it.len > 0)
+
+proc hiddenLine(tail = "if=in.bin of=disk:8"): string =
+  "\"C:\\bin\\windd.exe\" " & header(hiddenRelaunch()) & (if tail.len > 0: " " & tail else: "")
+
+proc hidden(line: string): Hidden =
+  var run = hiddenRun()
+  runHidden(line, run)
+
+suite "the hidden entry attaches, then runs the user's arguments as relaunched":
+  setup:
+    attachMode = amOk
+
+  test "a malformed header is usage: nothing attaches":
+    let r = hidden("\"windd.exe\" --elevated=1.2 \"C:\\w\" \"\" if=a of=b")
+    check r.code == 1
+    check "malformed relaunch header" in r.err
+    check attachCalls == 0
+
+  test "missing path arguments are usage: nothing attaches":
+    let r = hidden("\"windd.exe\" " & header(hiddenRelaunch()).split(' ')[0])
+    check r.code == 1
+    check attachCalls == 0
+
+  test "a line whose header is not the canonical one is usage":
+    # the same fields with a doubled space: the same split, not the same text
+    let tampered = header(hiddenRelaunch()).replace(" \"C:", "  \"C:")
+    let r = hidden("\"windd.exe\" " & tampered & " if=in.bin of=disk:8")
+    check r.code == 1
+    check attachCalls == 0
+
+  test "a tkLimited hidden run with a need is denied as relaunched, exit 2, never launched":
+    let r = hidden(hiddenLine())
+    check r.code == 2
+    check attachCalls == 1
+    check attachSaw.parent.pid == 4321
+    check "the elevated run did not receive administrator rights" in r.err
+    check r.trace[^1] == "elevate verdict=denied why=relaunched"
+
+  test "the child's invocation is its image and the user's tail, never the header":
+    let r = hidden(hiddenLine())
+    check "run: sudo windd.exe if=in.bin of=disk:8" in r.err
+    check "--elevated" notin r.err
+
+  test "a hidden line with no user arguments has the image alone as its invocation":
+    let r = hidden(hiddenLine(""))
+    check r.code == 1
+    check "--elevated" notin r.err
+    check attachCalls == 1
+
+  test "the child's first trace line names the parent, before any probe":
+    let r = hidden(hiddenLine())
+    check r.traced
+    check r.trace[0] == "elevate via=relaunch parent=4321 user=unknown"
+    check r.trace[1].startsWith("probe role=src ")
+
+  test "a failing attach exits with the attach code and writes nothing":
+    attachMode = amFail
+    let r = hidden(hiddenLine())
+    check r.code == int(attachExit(AttachFailure(step: asCheckCreated, err: 0)))
+    check r.err == ""
+    check r.outText == ""
+    check not r.traced

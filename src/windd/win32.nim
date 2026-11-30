@@ -210,6 +210,45 @@ proc powerClearRequest*(h: PowerRequest; kind: PowerRequestType): int32
 proc openProcess*(access: DWORD; inherit: int32; pid: DWORD): OpenedProcess
   {.importc: "OpenProcess".}
 
+proc getProcessTimesRaw(p: pointer; creation, exit, kernel, user: ptr FileTime): int32
+  {.importc: "GetProcessTimes".}
+
+proc getProcessTimes*(p: ProcessHandle; creation, exit, kernel, user: ptr FileTime): int32 =
+  ## The calling process's times (the pseudo-handle); `creation` is the parent's
+  ## identity the relaunch wire carries.
+  getProcessTimesRaw(pointer(p), creation, exit, kernel, user)
+
+proc getProcessTimes*(p: OpenedProcess; creation, exit, kernel, user: ptr FileTime): int32 =
+  ## Another process's, which needs PROCESS_QUERY_LIMITED_INFORMATION.
+  getProcessTimesRaw(pointer(p), creation, exit, kernel, user)
+
+proc getExitCodeProcessRaw(p: pointer; code: ptr DWORD): int32
+  {.importc: "GetExitCodeProcess".}
+
+proc getExitCodeProcess*(p: OpenedProcess; code: ptr DWORD): int32 =
+  ## STILL_ACTIVE (259) while the process runs.
+  getExitCodeProcessRaw(pointer(p), code)
+
+proc getConsoleWindow*(): pointer {.importc: "GetConsoleWindow".}
+  ## NULL when the process has no console window.
+
+proc freeConsole*(): int32 {.importc: "FreeConsole".}
+
+proc attachConsole*(pid: DWORD): int32 {.importc: "AttachConsole".}
+
+proc setStdHandle*(which: DWORD; h: pointer): int32 {.importc: "SetStdHandle".}
+
+proc setCurrentDirectoryW*(path: pointer): int32 {.importc: "SetCurrentDirectoryW".}
+
+proc getDriveTypeW*(rootPath: pointer): DWORD {.importc: "GetDriveTypeW".}
+  ## DRIVE_*; the root names a drive, or NULL for the current directory's.
+
+proc createProcessW*(application, commandLine, processAttrs, threadAttrs: pointer;
+                     inherit: int32; flags: DWORD; environment, directory: pointer;
+                     startup: ptr StartupInfo; info: ptr ProcessInformation): int32
+  {.importc: "CreateProcessW".}
+  ## The seam launcher's (RFC-0009 s3c-seam). The caller closes both handles of `info`.
+
 proc queryFullProcessImageNameW*(p: OpenedProcess; flags: DWORD; name: pointer;
                                  size: ptr DWORD): int32
   {.importc: "QueryFullProcessImageNameW".}
@@ -302,6 +341,14 @@ proc ntQueryObjectRaw(h: WinFileHandle; cls: int32; info: pointer; length: uint3
                       returned: ptr uint32): int32
   {.importc: "NtQueryObject".}
 
+proc ntQueryInformationProcessRaw(p: OpenedProcess; cls: int32; info: pointer; length: uint32;
+                                  returned: ptr uint32): int32
+  {.importc: "NtQueryInformationProcess".}
+
+proc rtlNtStatusToDosError*(status: NtStatus): DWORD
+  {.importc: "RtlNtStatusToDosError".}
+  ## ERROR_MR_MID_NOT_FOUND (317) for a status with no Win32 equivalent.
+
 {.pop.}
 
 proc ntQueryVolumeInformationFile*(h: WinFileHandle; iosb: ptr IoStatusBlock; info: pointer;
@@ -323,6 +370,11 @@ proc ntQuerySymbolicLinkObject*(h: LinkHandle; target: ptr UnicodeString;
 proc ntQuerySystemInformation*(cls: int32; info: pointer; length: uint32;
                                returned: ptr uint32): NtStatus =
   NtStatus(cast[uint32](ntQuerySystemInformationRaw(cls, info, length, returned)))
+
+proc ntQueryInformationProcess*(p: OpenedProcess; cls: int32; info: pointer; length: uint32;
+                                returned: ptr uint32): NtStatus =
+  ## ProcessBasicInformation (processBasicInformationClass) names the parent pid.
+  NtStatus(cast[uint32](ntQueryInformationProcessRaw(p, cls, info, length, returned)))
 
 proc ntQueryObject*(h: WinFileHandle; cls: int32; info: pointer; length: uint32;
                     returned: ptr uint32): NtStatus =
@@ -352,8 +404,22 @@ proc getUserObjectInformationW*(obj: WindowStation; index: int32; info: pointer;
 
 {.push dynlib: "shell32".}
 
+proc shellExecuteExW*(info: ptr ShellExecuteInfo): int32 {.importc: "ShellExecuteExW".}
+  ## FALSE with the last error on failure; with SEE_MASK_NOCLOSEPROCESS a TRUE may
+  ## still leave hProcess NULL, which the caller treats as a failure.
+
 proc commandLineToArgvW*(cmd: pointer; argc: ptr int32): ptr UncheckedArray[ptr UncheckedArray[uint16]]
   {.importc: "CommandLineToArgvW".}
+
+{.pop.}
+
+{.push dynlib: "ole32".}
+
+# Like every dynlib push in this file, this resolves ole32 when the program starts
+# and not on the first call, so ole32 loads eagerly in every run: the accepted cost
+# RFC-0009 (s3c-decl) states, paid for the one launcher that needs COM.
+proc coInitializeEx*(reserved: pointer; coInit: DWORD): int32 {.importc: "CoInitializeEx".}
+  ## An HRESULT: S_OK (0), S_FALSE (1, already initialised on this thread) or a failure (negative).
 
 {.pop.}
 

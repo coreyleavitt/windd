@@ -688,3 +688,102 @@ const
   ComputerNamePhysicalNetBIOS* = 4'u32      # COMPUTER_NAME_FORMAT: this machine's NetBIOS name
   ComputerNamePhysicalDnsHostname* = 5'u32  # ... and its DNS host name, without the domain
   STYPE_MASK* = 0x000000FF'u32              # the type, without the flag bits
+
+# ---- the relaunch (RFC-0009 s3c-decl): ShellExecuteExW, CreateProcessW, the parent's identity ----
+
+type
+  ShellExecuteInfo* = object          # SHELLEXECUTEINFOW
+    cbSize*: uint32
+    fMask*: uint32
+    hwnd*: pointer
+    verb*, file*, parameters*, directory*: pointer   # lpVerb, lpFile, lpParameters, lpDirectory (LPCWSTR)
+    nShow*: int32
+    hInstApp*: pointer                ## HINSTANCE; a value above 32 is success on the legacy return
+    lpIDList*, lpClass*, hkeyClass*: pointer
+    dwHotKey*: uint32
+    hMonitor*: pointer                ## the union of hIcon and hMonitor
+    hProcess*: pointer                ## the new process, when SEE_MASK_NOCLOSEPROCESS is set and the call made one
+
+  StartupInfo* = object               # STARTUPINFOW
+    cb*: uint32
+    lpReserved*, desktop*, title*: pointer           # lpReserved, lpDesktop, lpTitle
+    dwX*, dwY*, dwXSize*, dwYSize*: uint32
+    dwXCountChars*, dwYCountChars*, dwFillAttribute*: uint32
+    dwFlags*: uint32
+    wShowWindow*, cbReserved2*: uint16
+    lpReserved2*: pointer
+    hStdInput*, hStdOutput*, hStdError*: pointer
+
+  ProcessInformation* = object        # PROCESS_INFORMATION
+    hProcess*, hThread*: pointer
+    dwProcessId*, dwThreadId*: uint32
+
+  ProcessBasicInformation* = object   # PROCESS_BASIC_INFORMATION
+    exitStatus*: int32                ## NTSTATUS
+    pebBaseAddress*: pointer
+    affinityMask*: uint
+    basePriority*: int32              ## KPRIORITY
+    uniqueProcessId*: uint
+    inheritedFromUniqueProcessId*: uint
+
+static:
+  doAssert sizeof(ShellExecuteInfo) == 112
+  doAssert sizeof(StartupInfo) == 104
+  doAssert sizeof(ProcessInformation) == 24
+  doAssert sizeof(ProcessBasicInformation) == 48
+
+# x64 offsets from the SDK headers (shellapi.h, processthreadsapi.h) and the
+# winternl.h definition of PROCESS_BASIC_INFORMATION.
+sdkLayout(ShellExecuteInfo, cbSize, 0, 4)                         # cbSize
+sdkLayout(ShellExecuteInfo, fMask, 4, 4)                          # fMask
+sdkLayout(ShellExecuteInfo, hwnd, 8, 8)                           # hwnd
+sdkLayout(ShellExecuteInfo, verb, 16, 8)                          # lpVerb
+sdkLayout(ShellExecuteInfo, file, 24, 8)                          # lpFile
+sdkLayout(ShellExecuteInfo, parameters, 32, 8)                    # lpParameters
+sdkLayout(ShellExecuteInfo, directory, 40, 8)                     # lpDirectory
+sdkLayout(ShellExecuteInfo, nShow, 48, 4)                         # nShow
+sdkLayout(ShellExecuteInfo, hInstApp, 56, 8)                      # hInstApp
+sdkLayout(ShellExecuteInfo, dwHotKey, 88, 4)                      # dwHotKey
+sdkLayout(ShellExecuteInfo, hMonitor, 96, 8)                      # hMonitor
+sdkLayout(ShellExecuteInfo, hProcess, 104, 8)                     # hProcess
+sdkLayout(StartupInfo, cb, 0, 4)                                  # cb
+sdkLayout(StartupInfo, desktop, 16, 8)                            # lpDesktop
+sdkLayout(StartupInfo, title, 24, 8)                              # lpTitle
+sdkLayout(StartupInfo, dwFlags, 60, 4)                            # dwFlags
+sdkLayout(StartupInfo, wShowWindow, 64, 2)                        # wShowWindow
+sdkLayout(StartupInfo, cbReserved2, 66, 2)                        # cbReserved2
+sdkLayout(StartupInfo, lpReserved2, 72, 8)                        # lpReserved2
+sdkLayout(StartupInfo, hStdInput, 80, 8)                          # hStdInput
+sdkLayout(StartupInfo, hStdOutput, 88, 8)                         # hStdOutput
+sdkLayout(StartupInfo, hStdError, 96, 8)                          # hStdError
+sdkLayout(ProcessInformation, hProcess, 0, 8)                     # hProcess
+sdkLayout(ProcessInformation, hThread, 8, 8)                      # hThread
+sdkLayout(ProcessInformation, dwProcessId, 16, 4)                 # dwProcessId
+sdkLayout(ProcessInformation, dwThreadId, 20, 4)                  # dwThreadId
+sdkLayout(ProcessBasicInformation, exitStatus, 0, 4)              # ExitStatus
+sdkLayout(ProcessBasicInformation, pebBaseAddress, 8, 8)          # PebBaseAddress
+sdkLayout(ProcessBasicInformation, basePriority, 24, 4)           # BasePriority
+sdkLayout(ProcessBasicInformation, uniqueProcessId, 32, 8)        # UniqueProcessId
+sdkLayout(ProcessBasicInformation, inheritedFromUniqueProcessId, 40, 8)  # InheritedFromUniqueProcessId
+
+const
+  SEE_MASK_NOCLOSEPROCESS* = 0x00000040'u32    # SHELLEXECUTEINFOW.fMask: hProcess is returned, and the caller closes it
+  SEE_MASK_NOASYNC* = 0x00000100'u32           # the call finishes the launch before it returns
+  SEE_MASK_FLAG_NO_UI* = 0x00000400'u32        # no error dialog of the shell's own (the elevation prompt is not it)
+  SEE_MASK_NOZONECHECKS* = 0x00800000'u32      # no Zone.Identifier warning (RFC-0009 fact j; whether a caller sets it is its decision)
+  SW_HIDE* = 0'i32                             # nShow, wShowWindow
+  COINIT_APARTMENTTHREADED* = 0x2'u32          # CoInitializeEx
+  COINIT_DISABLE_OLE1DDE* = 0x4'u32
+  DRIVE_UNKNOWN* = 0'u32                       # GetDriveTypeW
+  DRIVE_NO_ROOT_DIR* = 1'u32
+  DRIVE_REMOVABLE* = 2'u32
+  DRIVE_FIXED* = 3'u32
+  DRIVE_REMOTE* = 4'u32
+  DRIVE_CDROM* = 5'u32
+  DRIVE_RAMDISK* = 6'u32
+  STARTF_USESHOWWINDOW* = 0x00000001'u32       # STARTUPINFOW.dwFlags
+  STARTF_USESTDHANDLES* = 0x00000100'u32
+  CREATE_NEW_PROCESS_GROUP* = 0x00000200'u32   # CreateProcessW's creation flags
+  CREATE_UNICODE_ENVIRONMENT* = 0x00000400'u32
+  CREATE_NO_WINDOW* = 0x08000000'u32
+  processBasicInformationClass* = 0'i32        # PROCESSINFOCLASS ProcessBasicInformation

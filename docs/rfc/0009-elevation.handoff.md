@@ -52,7 +52,7 @@
 | s3a | tests/unit/t_relaunch_wire.nim (and t_relaunch_cmdline) | s1-probe-wire | done |
 | s3b-i | tests/unit/t_golden.nim | s3a, s1b-i-c | done |
 | s3b-sink | tests/e2e/t_golden_trace.nim | s3b-i | done |
-| s3c-decl | tests/unit/t_low2_win32.nim | s1b-i-a | pending |
+| s3c-decl | tests/unit/t_low2_win32.nim | s1b-i-a | done |
 | s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | pending |
 | s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | pending |
 | s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | pending, second property producer |
@@ -75,4 +75,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s3c-decl`.
+`/tdd docs/rfc/0009-elevation.md s3c-parent`.

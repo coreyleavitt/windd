@@ -227,3 +227,36 @@ suite "the token state and the standing from the host (RFC-0009 s1b-i-a)":
     let s = standing()
     check s.token == processTokenState()
     check s.session in {seInteractive, seNoConsole, seNoDesktop}
+
+suite "the relaunch declarations (RFC-0009 s3c-decl)":
+  test "the structures are their x64 SDK sizes, and the fields read are at the SDK offsets":
+    check sizeof(ShellExecuteInfo) == 112              # SHELLEXECUTEINFOW
+    check offsetOf(ShellExecuteInfo, fMask) == 4
+    check offsetOf(ShellExecuteInfo, hwnd) == 8
+    check offsetOf(ShellExecuteInfo, verb) == 16
+    check offsetOf(ShellExecuteInfo, file) == 24
+    check offsetOf(ShellExecuteInfo, parameters) == 32
+    check offsetOf(ShellExecuteInfo, directory) == 40
+    check offsetOf(ShellExecuteInfo, nShow) == 48
+    check offsetOf(ShellExecuteInfo, hInstApp) == 56
+    check offsetOf(ShellExecuteInfo, hProcess) == 104
+    check sizeof(ProcessBasicInformation) == 48        # PROCESS_BASIC_INFORMATION
+    check offsetOf(ProcessBasicInformation, uniqueProcessId) == 32
+    check offsetOf(ProcessBasicInformation, inheritedFromUniqueProcessId) == 40
+    check sizeof(StartupInfo) == 104                   # STARTUPINFOW
+    check offsetOf(StartupInfo, desktop) == 16
+    check offsetOf(StartupInfo, dwFlags) == 60
+    check offsetOf(StartupInfo, wShowWindow) == 64
+    check offsetOf(StartupInfo, hStdInput) == 80
+    check offsetOf(StartupInfo, hStdError) == 96
+    check sizeof(ProcessInformation) == 24             # PROCESS_INFORMATION
+    check offsetOf(ProcessInformation, hThread) == 8
+    check offsetOf(ProcessInformation, dwProcessId) == 16
+
+  test "GetProcessTimes on this process answers TRUE with a creation time":
+    var created, exited, kernel, user: FileTime
+    check getProcessTimes(getCurrentProcess(), addr created, addr exited, addr kernel, addr user) != 0
+    check (created.low or created.high) != 0
+
+  test "GetConsoleWindow returns, a window or NULL when there is no console":
+    discard getConsoleWindow()

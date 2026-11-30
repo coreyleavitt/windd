@@ -118,7 +118,7 @@ body  = "tests/host/unelevated_errors.ps1 only: every Invoke-Demoted copy that n
 [[slice]]
 id    = "s5a-i"
 title = "Driver, container: ptyStart takes optional std handles for the child"
-state = "pending"
+state = "done"
 gate  = "tests/e2e/t_pty_std.nim"
 body  = "tests/e2e/conpty.nim's ptyStart sets STARTF_USESTDHANDLES with the child's three handles INVALID_HANDLE_VALUE and passes bInheritHandles FALSE (conpty.nim:108-127), so a row with a redirected stream cannot be built. ptyStart gains optional std handles: when any is given, the handles are made inheritable, listed in a PROC_THREAD_ATTRIBUTE_HANDLE_LIST slot of the attribute list that already carries the pseudoconsole, and bInheritHandles is TRUE, so exactly those handles cross; with none given the call is byte-for-byte today's. The alternative, a `cmd /c ... 2>file` wrapper, is not chosen: it puts cmd.exe between the test and the process whose handles are the subject. ptyStart widens its command line byte-wise (conpty.nim:125-126), which this slice leaves alone: no vector in this RFC passes non-ASCII text through ptyStart (the non-ASCII wire vectors go through argsFromLine and the product launcher). Tests: a new container row, tests/e2e/t_pty_std.nim: a child started with stderr on a file writes there and not to the pty; with stdin from a file it reads the file; with none given the existing e2e suite is unchanged. Needs: none. Runs: container. Gate: tests/e2e/t_pty_std.nim."
 

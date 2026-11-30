@@ -37,6 +37,7 @@ proc WaitForSingleObject(h: pointer; ms: uint32): uint32 {.importc.}
 proc GetExitCodeProcess(h: pointer; code: ptr uint32): int32 {.importc.}
 proc ReadFile(h: pointer; buf: pointer; n: uint32; got: ptr uint32; ov: pointer): int32 {.importc.}
 proc CloseHandle(h: pointer): int32 {.importc.}
+proc SetHandleInformation(h: pointer; mask, flags: uint32): int32 {.importc.}
 proc CancelIoEx(h: pointer; ov: pointer): int32 {.importc.}
 proc TerminateProcess(h: pointer; code: uint32): int32 {.importc.}
 proc GetLastError(): uint32 {.importc.}
@@ -85,9 +86,20 @@ type Pty* = object
   code*: int
   raw*: string
 
-proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0): PtySession =
+proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0;
+               stdIn: pointer = nil; stdOut: pointer = nil;
+               stdErr: pointer = nil): PtySession =
   ## `extraFlags` are added to the creation flags (EXTENDED_STARTUPINFO_PRESENT
   ## is always set), for example `createNewProcessGroup`.
+  ## `stdIn`, `stdOut` and `stdErr` are optional handles the child gets as that
+  ## standard stream. When any is given, exactly the given handles are made
+  ## inheritable and listed in the attribute list's handle list, and the child
+  ## inherits them (bInheritHandles TRUE); a stream not given is the pseudo
+  ## console's, as with none given, which is the call without inheritance.
+  var given: seq[pointer]       # the handle list: given, deduplicated
+  for h in [stdIn, stdOut, stdErr]:
+    if h != nil and h notin given: given.add h
+  let attrCount = if given.len > 0: 2'u32 else: 1'u32
   var inR, inW, outR, outW, hPC: pointer
   template closeIf(h: pointer) =
     if h != nil: discard CloseHandle(h)
@@ -105,26 +117,34 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0): PtySes
     hPC = nil
     bail "CreatePseudoConsole hr=0x" & toHex(int(hr), 8)
   var size: csize_t
-  discard InitializeProcThreadAttributeList(nil, 1, 0, addr size)
+  discard InitializeProcThreadAttributeList(nil, attrCount, 0, addr size)
   var attrs = newSeq[byte](int(size))
-  if InitializeProcThreadAttributeList(addr attrs[0], 1, 0, addr size) == 0:
+  if InitializeProcThreadAttributeList(addr attrs[0], attrCount, 0, addr size) == 0:
     bail "InitializeProcThreadAttributeList failed"
   if UpdateProcThreadAttribute(addr attrs[0], 0, 0x20016'u, hPC, csize_t(sizeof(pointer)),
                                nil, nil) == 0:
     bail "UpdateProcThreadAttribute failed"
+  if given.len > 0:
+    for h in given:
+      if SetHandleInformation(h, 1'u32, 1'u32) == 0:     # HANDLE_FLAG_INHERIT
+        bail "SetHandleInformation failed, error " & $GetLastError()
+    # PROC_THREAD_ATTRIBUTE_HANDLE_LIST: `given` outlives CreateProcessW below.
+    if UpdateProcThreadAttribute(addr attrs[0], 0, 0x20002'u, addr given[0],
+                                 csize_t(given.len * sizeof(pointer)), nil, nil) == 0:
+      bail "UpdateProcThreadAttribute (handle list) failed"
   var si: StartupInfoEx
   si.cb = uint32(sizeof(StartupInfoEx))
   si.attrList = addr attrs[0]
   # Without this the child inherits this process's (redirected) standard handles
   # instead of the pseudo console's.
   si.flags = 0x100'u32            # STARTF_USESTDHANDLES
-  si.hStdInput = cast[pointer](-1)
-  si.hStdOutput = cast[pointer](-1)
-  si.hStdError = cast[pointer](-1)
+  si.hStdInput = if stdIn != nil: stdIn else: cast[pointer](-1)
+  si.hStdOutput = if stdOut != nil: stdOut else: cast[pointer](-1)
+  si.hStdError = if stdErr != nil: stdErr else: cast[pointer](-1)
   var pi: ProcessInfo
   var cmd = newSeq[uint16](cmdline.len + 1)
   for i, c in cmdline: cmd[i] = uint16(ord(c))
-  if CreateProcessW(nil, addr cmd[0], nil, nil, 0, 0x80000'u32 or extraFlags, nil, nil,
+  if CreateProcessW(nil, addr cmd[0], nil, nil, int32(given.len > 0), 0x80000'u32 or extraFlags, nil, nil,
                     addr si, addr pi) == 0:
     bail "CreateProcessW failed, error " & $GetLastError()
   discard CloseHandle(inR)               # the pseudo console holds its own copies

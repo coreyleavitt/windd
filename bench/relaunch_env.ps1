@@ -49,6 +49,8 @@ public static class EnvProbe {
   [DllImport("user32.dll")] static extern bool GetUserObjectInformationW(IntPtr h, int idx, ref uint flags, int n, out int need);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
   public static IntPtr ConsoleWindow() { return GetConsoleWindow(); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder b, int n);
+  public static string ConsoleClass() { var h = GetConsoleWindow(); if (h == IntPtr.Zero) return "none"; var b = new System.Text.StringBuilder(256); GetClassNameW(h, b, 256); return b.ToString(); }
   public static int Pid() { return GetCurrentProcessId(); }
   // CREATE_NEW_CONSOLE (0x10), SW_HIDE or SW_SHOWNORMAL: a child with a console of its own.
   public static SpikeProc StartNewConsole(string cmdline, string dir, bool hide) {
@@ -106,7 +108,16 @@ public static class EnvProbe {
 }
 '@
 
-function Get-Terminal { if ($env:WT_SESSION) { 'Windows Terminal' } else { 'conhost-or-other' } }
+# By the console window's class, not WT_SESSION: `conhost.exe pwsh ...` started from a
+# Windows Terminal tab inherits WT_SESSION, so the variable labelled both of fact n's
+# runs (2026-11-30) Windows Terminal.
+function Get-Terminal {
+  switch ([EnvProbe]::ConsoleClass()) {
+    'PseudoConsoleWindow' { 'Windows Terminal (ConPTY)' }
+    'ConsoleWindowClass' { 'conhost' }
+    default { "other ($_)" }
+  }
+}
 function Get-EnvLine {
   $ub = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
   "env: build=$([Environment]::OSVersion.Version.Build).$ub terminal=$(Get-Terminal) EnableLUA=$(Get-Reg EnableLUA) ConsentPromptBehaviorAdmin=$(Get-Reg ConsentPromptBehaviorAdmin) PromptOnSecureDesktop=$(Get-Reg PromptOnSecureDesktop)"

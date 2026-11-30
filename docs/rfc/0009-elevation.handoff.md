@@ -7,9 +7,9 @@
 - rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
 - Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
 - Done and certified: s2, s1a-i (73a25c6), s1a-ii (0fba75b), s1b-0 (c8e8194), s1b-i-a (c580c13), s1b-i-b (07dc926), s1b-i-c (93e49f6; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (fb52213), s3a (7a884a3), s3b-i (e2faec7), s3b-sink (62e2870), s3c-decl (be43baa), s3c-parent (b4a8c3b), s1-probe-ct (40c84c1), s3c-child (cb3d62f; certified with fact v at 653447d), s3c-seam (dfd8d1f).
-- Also certified: s4a (6d0e46c, 5a37c57, 2b197b8; certified with the narrow-exchange fix at 59e7f00), s3e (9b545d9). s5a-ii (7f4d188; the elevated fixture_selftest passed, 32 rows). 23 of 30 done, 7 remaining: s4b, s1-probe-env, s1-probe-o, s1-probe-runner, s5b, s6, s5c.
+- Also certified: s4a (6d0e46c, 5a37c57, 2b197b8; certified with the narrow-exchange fix at 59e7f00), s3e (9b545d9). s5a-ii (7f4d188; the elevated fixture_selftest passed, 32 rows).
 - s1-probe-env is in-progress: w, v and i measured (i: an S4U task runs in session 0, window station invisible, console present; the ssh half unmeasurable, no sshd); n and r await the operator: `pwsh -NoProfile -File benchelaunch_spike.ps1 -Probe env -Fact n|r` (r also `-Vector wt`).
-- In flight (2026-11-30): s4b, uncommitted on main (Demote.psm1 batch-right helpers, the no-desktop scheduled-task vector in unelevated_errors.ps1); its first elevated run failed only the new vector (task exit 255, no exit file), diagnostics added; two later UAC prompts were declined, so it waits on Corey's go-ahead for one more elevated run (`pwsh -NoProfile -File <scratchpad>ungate.ps1` via RunAs). s1-probe-runner done (24 of 30): run 46445641428 printed RELAUNCH-RUNNER: PASS. CI red twice on tests, not product: t_overlapped/t_port assumed a buffered file read completes inline (fixed 070b516), then t_port hung on GetOverlappedResult(bWait) against a handle with FILE_SKIP_SET_EVENT_ON_HANDLE (fixed eea0048, bounded waits, unbuffered progress); run 46451837820 on eea0048 is confirming. s5b waits on Host gates green on the runner. Repo public on GitHub since 2026-11-30 (Actions billing). Operator-only remaining: s1-probe-env (n, r), s1-probe-o (needs a local standard-user account), s5c.
+- Done 2026-11-30: s1-probe-runner (run 46445641428), s5b (Actions run 46496777918 at de47fdf, every HOST-GATE PASS; main certified at c5f18c5), s4b (elevated host run: UNELEVATED-ERRORS: PASS). 26 of 30 done, 4 remaining: s6, s1-probe-env (n, r), s1-probe-o, s5c. Operator-only: s1-probe-env (n, r), s1-probe-o (needs a local standard-user account), s5c, last. Repo public on GitHub since 2026-11-30 (Actions billing).
 - Open forks: none.
 - History rewritten 2026-11-30 before the first push: session trailers dropped from six commits, every sha after 7936b08 changed (old main kept as local branch backup/pre-trailer-rewrite); the global commit-msg hook now also strips `Claude-Session:` lines.
 
@@ -60,7 +60,7 @@
 | s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | done |
 | s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | done |
 | s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | done |
-| s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | pending, host |
+| s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | done (elevated host run 2026-11-30: UNELEVATED-ERRORS: PASS, the no-desktop task vector included) |
 | s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | done (s1-probe-o remains an operator probe, record-only here) |
 | s5a-ii | tests/host/fixture_selftest.ps1 | s5a-i | done |
 | s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a-ii, s1-probe-runner, s1-probe-wire | done (Actions run 46496777918 at de47fdf: every HOST-GATE PASS, R1-R9 ok; the break reached both processes, fact l) |
@@ -79,4 +79,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s4b` (resume the elevated gate run; then merge the two worktree branches, re-dispatch host.yml, and s5b once Host gates are green on the runner). s5a-ii landed: ptyrun --ctrl-c-on and --stderr-file (the latter through a relay, since ptyStart with a given std handle makes the other streams invalid). s3e landed: the real two-account `other` arm has no automated proof (s5c operator row, fact o); s1-probe-o is still an operator probe and changed no code in s3e.
+`/tdd docs/rfc/0009-elevation.md s6` (words and docs; its Needs s5b, s3e and s4b are done). After s6, only operator rows remain: s1-probe-env n and r, s1-probe-o, then s5c last.

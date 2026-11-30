@@ -78,9 +78,9 @@ proc cameByRelaunch(r: Relaunched): bool =
   ## run's first line is a probe).
   if r.shelled:
     r.trace.len > 0 and r.trace[0].startsWith("elevate via=relaunch parent=") and
-      r.trace[0].endsWith(" user=unknown")
+      r.trace[0].endsWith(" user=same")
   else:
-    r.trace.len > 0 and r.trace[0] == "elevate via=relaunch parent=" & $r.pid & " user=unknown"
+    r.trace.len > 0 and r.trace[0] == "elevate via=relaunch parent=" & $r.pid & " user=same"
 
 
 
@@ -177,6 +177,7 @@ suite "the relaunch through the seam exe":
     check fileExists(dir / "out.bin") and readFile(dir / "out.bin") == "relative-cwd-marker"
     check cameByRelaunch(r)
     check not r.pty.raw.contains("note:")
+    check not r.pty.raw.contains("running as")   # the same account: no note (the other arm is s5c's operator row)
 
   test "a clean exit leaves no windd process behind":
     let sp = scratchPath("relaunch", "src.limited.needsrc.bin")

@@ -5,7 +5,7 @@
 
 import std/[monotimes, options, os, strutils, times, unittest]
 import vendor/results
-import windd/[ambient, errors, interrupt, relaunch, relaunchwire, role, stop, sudoadvice, wide, win32, win32own, win32types]
+import windd/[ambient, elevation, errors, interrupt, relaunch, relaunchwire, role, stop, sudoadvice, wide, win32, win32own, win32types]
 import ../support/launchers
 
 runAsLaunchChild()
@@ -117,7 +117,8 @@ suite "what the launcher is given":
     check r.parent.pid == uint32(getCurrentProcessId())
     check r.parent.created != 0
     check r.stop == sdParentOf(cast[uint](pointer(stopSignal().waitable)))
-    check r.parentSid.isNone
+    check r.parentSid.isSome and isSidString(r.parentSid.get)
+    check r.parentSid == ownUserSid()
     check r.progressInterval == some(250'u32)
     check e.get.userArgs == @["if=a", "of=b c"]
     check header(r) & " if=a of=\"b c\"" == launchParams()

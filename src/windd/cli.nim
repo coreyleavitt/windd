@@ -594,7 +594,8 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   if run.provenance.origin == orRelaunched:
     # the child's first line, before any probe (never deferred: it cannot relaunch)
     live.emit TraceEvent(kind: teElevate, elevate: elRelaunched,
-                         parentPid: run.provenance.parentPid)
+                         parentPid: run.provenance.parentPid,
+                         userMatch: run.provenance.userMatch)
   # The allocator is a seam on every path: the ports' own (the product's by
   # default, or a caller's), under the seam build's fault allocator, which
   # replaces it only when the target's spelling asks.
@@ -703,6 +704,9 @@ proc runMain*(args: seq[string]; phase: var Phase; run: var Run): int =
     if attached.isErr: return int(attachExit(attached.error))
     run.ambient = ambientOf(rl, tail.get)
     let parent = attached.get.parentPid
+    let match = attached.get.userMatch
+    # The one note, before the run's first line: it says whose files these will be.
+    if match == umOther: say(sErr, otherUserNote(attached.get.account))
     run.provenance = Provenance(origin: orRelaunched, attached: move(attached.get),
-                                parentPid: parent)
+                                parentPid: parent, userMatch: match)
     runCli(e.get.userArgs, phase, run)

@@ -154,25 +154,30 @@ proc work(g: ptr Gen) {.thread.} =
 
 # ---- the caller's half ----
 
-proc enableDebugPrivilege() =
+const errorNotAllAssigned = 1300'u32   # ERROR_NOT_ALL_ASSIGNED
+
+proc enableDebugPrivilege*(): bool =
   ## SeDebugPrivilege, which an elevated token holds disabled: enabled, every
-  ## process but the protected ones opens. Best effort: a failure changes only
-  ## which processes open, and those that refuse are reported as uninspectable.
+  ## process but the protected ones opens. True only when the token now has it
+  ## enabled: AdjustTokenPrivileges succeeds with ERROR_NOT_ALL_ASSIGNED when the
+  ## token does not hold the privilege, and that is read here, so a caller can say
+  ## whether a refusal that follows was for want of it. A failure changes only
+  ## which processes open (the holder walk reports the rest as uninspectable).
   var raw: TokenHandle
   if openProcessToken(getCurrentProcess(), TOKEN_ADJUST_PRIVILEGES or TOKEN_QUERY, addr raw) == 0:
-    return
+    return false
   let token = adopt(raw)
-  if token.isErr: return
+  if token.isErr: return false
   var luid: Luid
   let name = toWide("SeDebugPrivilege")
-  if lookupPrivilegeValueW(nil, unsafeAddr name[0], addr luid) == 0: return
+  if lookupPrivilegeValueW(nil, unsafeAddr name[0], addr luid) == 0: return false
   var tp = TokenPrivileges(privilegeCount: 1,
                            privileges: [LuidAndAttributes(luid: luid, attributes: SE_PRIVILEGE_ENABLED)])
-  # A token that does not hold the privilege sets ERROR_NOT_ALL_ASSIGNED; the
-  # walk goes on either way, so nothing reads the outcome.
-  discard adjustTokenPrivileges(borrow(token.get), 0, addr tp, DWORD(sizeof(TokenPrivileges)),
-                                nil, nil)
-
+  if adjustTokenPrivileges(borrow(token.get), 0, addr tp, DWORD(sizeof(TokenPrivileges)),
+                           nil, nil) == 0:
+    return false
+  # the last error is read at once: it is the answer, not a leftover
+  getLastErrorRaw() != errorNotAllAssigned
 proc grown(cls: int32; size: var int): pointer =
   ## A system information class into shared memory, grown until it fits; nil
   ## when it will not. `size` comes back as the bytes the reply was given.
@@ -313,7 +318,7 @@ proc findHoldersWithin*(devices: openArray[string]; stop: StopSignal; skipPid: u
   ## the walk early with what it has (`outOfTime` for the budget). Never an error: `snapshotOk` false is the honest answer when the
   ## table could not be read, and the words then fall back.
   result = HoldersReport()
-  enableDebugPrivilege()
+  discard enableDebugPrivilege()
   # The probe: a File object of our own, found in the snapshot by pid and value,
   # gives the File type index of this boot.
   let probeName = toWide("NUL")

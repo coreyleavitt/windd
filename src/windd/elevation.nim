@@ -64,6 +64,42 @@ proc processIsElevated*(): bool =
   ## The bool the list, inventory and device-write consumers take.
   elevatedOf(processTokenState())
 
+proc ownUserSid*(): Option[string] =
+  ## This process's TokenUser as a SID string (ConvertSidToStringSidW), or none
+  ## when any step fails: the compare it feeds is advisory, so a failure is
+  ## `unknown`, never an error. The TOKEN_USER and its SID share one buffer; a
+  ## SID is at most 68 bytes (8 + 15 x 4), so 128 bytes hold both, and the
+  ## words are 8-aligned for the pointer field.
+  var made = adopt(openQueryToken())
+  if made.isErr: return none(string)
+  let token = move(made.get)
+  var buf: array[16, uint64]
+  var n: DWORD
+  if getTokenInformation(token.borrow, TokenUserClass, addr buf[0],
+                         DWORD(sizeof buf), addr n) == 0:
+    return none(string)
+  let user = cast[ptr TokenUser](addr buf[0])
+  var str: pointer
+  if convertSidToStringSidW(user.sid, addr str) == 0 or str == nil: return none(string)
+  # copied out, then freed: the string is LocalAlloc'd by the call
+  let units = cast[ptr UncheckedArray[uint16]](str)
+  var len = 0
+  while len < 512 and units[len] != 0: inc len
+  let text = fromWide(units.toOpenArray(0, len - 1))
+  discard localFree(str)
+  if len == 0 or len >= 512: none(string) else: some(text)
+
+proc ownAccountName*(fallback: string): string =
+  ## This process's account as DOMAIN\user (GetUserNameExW, NameSamCompatible),
+  ## or `fallback` (the SID string) when the call fails or answers nothing. One
+  ## attempt with a buffer past the longest name (UNLEN 256 and a 15-character
+  ## domain, with the separator and NUL); no lookup of the SID, no wait.
+  var buf: array[512, uint16]
+  var size = uint32(buf.len)
+  if getUserNameExW(NameSamCompatible, addr buf[0], addr size) == 0 or size == 0 or
+     int(size) >= buf.len:
+    return fallback
+  fromWide(buf.toOpenArray(0, int(size) - 1))
 proc sourceOpens*(spec: OpenSpec; probed: Probed): bool =
   ## Whether this token can open the source for read: one GENERIC_READ open and
   ## close through the device open plan, false only on access denied. A

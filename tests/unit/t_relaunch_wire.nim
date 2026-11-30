@@ -111,6 +111,46 @@ suite "a malformed hidden line is a usage error":
               good().replace("S-1-5-21-1-2-3-1001", "1-5-21"), good().replace("S-1-5-21-1-2-3-1001", "S-1 5")]:
       bad(@[g, "c", "t"])
 
+suite "userMatch (RFC-0009 s3e)":
+  const mine = "S-1-5-21-1-2-3-1001"
+
+  test "the same string is same":
+    check userMatch(some(mine), mine) == umSame
+
+  test "a different well-formed string is other":
+    check userMatch(some("S-1-5-21-1-2-3-1002"), mine) == umOther
+    check userMatch(some("S-1-5-18"), mine) == umOther
+
+  test "an absent field is unknown":
+    check userMatch(none(string), mine) == umUnknown
+
+  test "a malformed field is unknown, never other":
+    for bad in ["", "S-", "S-1", "1-5-21", "S-1 5", "S-1-", "S-1-5--1", "S-2-5-18",
+                "S-1-5-021", "S-1-5-4294967296", "s-1-5-18", "S-1-5-18-", "S-1-x",
+                "S-1-5-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15-16"]:
+      check userMatch(some(bad), mine) == umUnknown
+
+  test "a malformed own string is unknown":
+    check userMatch(some(mine), "garbage") == umUnknown
+
+  test "a SID with no subauthority and the longest SID are well formed":
+    check userMatch(some("S-1-5"), "S-1-5") == umSame
+    let longest = "S-1-5-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15"
+    check userMatch(some(longest), longest) == umSame
+
+  test "the decoder and userMatch share one grammar":
+    check isSidString(mine)
+    check not isSidString("S-1-5-018")
+
+suite "otherUserNote (RFC-0009 s3e)":
+  test "names the account":
+    check otherUserNote("HOST\\admin") ==
+      "windd: running as HOST\\admin; files it creates belong to that account"
+
+  test "the SID string stands as the name when it is all there is":
+    check otherUserNote("S-1-5-21-1-2-3-1001") ==
+      "windd: running as S-1-5-21-1-2-3-1001; files it creates belong to that account"
+
 suite "tailAfterProgram":
   test "a plain line":
     check tailAfterProgram("windd.exe if=a of=b") == "if=a of=b"
@@ -261,6 +301,17 @@ suite "parentEnd":
       check w notin seen
       seen.add w
       check w.startsWith "the elevated run could not attach ("
+
+  test "the open without SeDebugPrivilege names the privilege":
+    let w = parentEnd(lk(attachExit(AttachFailure(step: asOpenParentNoDebug, err: 5))), false).words
+    check "SeDebugPrivilege" in w
+    check "error 5" in w
+    check "SeDebugPrivilege" notin
+      parentEnd(lk(attachExit(AttachFailure(step: asOpenParent, err: 5))), false).words
+
+  test "the earlier steps keep their ordinals; the new one is appended":
+    check ord(asOpenParent) == 1 and ord(asSetCwd) == 9
+    check ord(asOpenParentNoDebug) == 10 and high(AttachStep) == asOpenParentNoDebug
 
   test "no result words: small codes decimal, high-bit codes hex":
     check parentEnd(lk(259), false).words ==

@@ -630,6 +630,8 @@ var
   attachMode = amOk
   attachCalls = 0
   attachSaw: Relaunch
+  attachMatch = umSame
+  attachName = ""
 
 proc fakeAttach(r: Relaunch): Result[Attached, AttachFailure] {.nimcall, raises: [].} =
   ## Stands for attachToParent: it mints an Attached holding no handle, or fails
@@ -638,7 +640,7 @@ proc fakeAttach(r: Relaunch): Result[Attached, AttachFailure] {.nimcall, raises:
     inc attachCalls
     attachSaw = r
     case attachMode
-    of amOk: ok(mintAttached(r.parent.pid))
+    of amOk: ok(mintAttached(r.parent.pid, attachMatch, attachName))
     of amFail: err(AttachFailure(step: asCheckCreated, err: 0))
 
 let hiddenTrace = scratchPath("s3cchild", "trace.txt")
@@ -702,6 +704,8 @@ proc hidden(line: string): Hidden =
 suite "the hidden entry attaches, then runs the user's arguments as relaunched":
   setup:
     attachMode = amOk
+    attachMatch = umSame
+    attachName = ""
 
   test "a malformed header is usage: nothing attaches":
     let r = hidden("\"windd.exe\" --elevated=1.2 \"C:\\w\" \"\" if=a of=b")
@@ -743,7 +747,24 @@ suite "the hidden entry attaches, then runs the user's arguments as relaunched":
   test "the child's first trace line names the parent, before any probe":
     let r = hidden(hiddenLine())
     check r.traced
+    check r.trace[0] == "elevate via=relaunch parent=4321 user=same"
+    check "running as" notin r.err
+
+  test "another account: the note once on stderr, the trace field other":
+    attachMatch = umOther
+    attachName = "HOST\admin"
+    let r = hidden(hiddenLine())
+    check r.trace[0] == "elevate via=relaunch parent=4321 user=other"
+    check r.err.count("running as") == 1
+    check "windd: running as HOST\admin; files it creates belong to that account" in r.err
+    check r.outText == ""
+
+  test "an unknown account: no note, the trace field unknown":
+    attachMatch = umUnknown
+    attachName = "HOST\admin"
+    let r = hidden(hiddenLine())
     check r.trace[0] == "elevate via=relaunch parent=4321 user=unknown"
+    check "running as" notin r.err
     check r.trace[1].startsWith("probe role=src ")
 
   test "a failing attach exits with the attach code and writes nothing":

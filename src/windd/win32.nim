@@ -434,6 +434,18 @@ proc coInitializeEx*(reserved: pointer; coInit: DWORD): int32 {.importc: "CoInit
 
 {.pop.}
 
+{.push dynlib: "secur32".}
+
+# Like every dynlib push in this file, this resolves secur32 when the program starts
+# and not on the first call, so secur32 loads eagerly in every run, as ole32 does:
+# the accepted cost of the one lookup of the account's name (RFC-0009 s3e).
+proc getUserNameExW*(format: int32; buf: pointer; size: ptr uint32): uint8
+  {.importc: "GetUserNameExW".}
+  ## A BOOLEAN. Fails with ERROR_MORE_DATA and the size needed (with the NUL) when
+  ## the buffer is short; on success the size is the count written, without the NUL.
+
+{.pop.}
+
 {.push dynlib: "setupapi".}
 
 proc setupDiGetClassDevsW*(classGuid: pointer; enumerator: pointer; hwnd: pointer;
@@ -471,6 +483,10 @@ proc adjustTokenPrivileges*(token: TokenHandle; disableAll: int32; newState: ptr
   {.importc: "AdjustTokenPrivileges".}
   ## Succeeds with ERROR_NOT_ALL_ASSIGNED as the last error when the token does not
   ## hold a privilege asked for, so the last error is part of the answer.
+
+proc convertSidToStringSidW*(sid: pointer; str: ptr pointer): int32
+  {.importc: "ConvertSidToStringSidW".}
+  ## On success `str` is a NUL-terminated UTF-16 string the caller frees with LocalFree.
 
 proc regGetValueW*(hkey: pointer; subKey, value: pointer; flags: DWORD; kind: ptr DWORD;
                    data: pointer; size: ptr DWORD): int32

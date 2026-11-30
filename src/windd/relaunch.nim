@@ -13,7 +13,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import ambient, errors, interrupt, output, relaunchwire, role, wide, win32, win32error, win32own
+import ambient, elevation, errors, interrupt, output, relaunchwire, role, wide, win32, win32error, win32own
 
 {.push raises: [].}
 
@@ -29,7 +29,7 @@ type
 
   Capture* = object
     ## The parent's facts at the call, as the wire carries them.
-    wire*: Relaunch       ## stop the yielded event (`relaunch` checks it is the one it is given), parentSid none: s3e
+    wire*: Relaunch       ## stop the yielded event (`relaunch` checks it is the one it is given), the parent's own SID string (advisory)
     exe*: string          ## the running image: what the launcher starts
     parentCwd*: string    ## the cwd as the parent has it
     crossedCwd*: string   ## the cwd as the elevated run is told
@@ -159,7 +159,7 @@ proc capture*(a: Ambient; drives: set[char]; stop: Waitable): Result[Capture, Wi
     stop: sdParentOf(cast[uint](pointer(stop))),
     cwd: crossedCwd.get, tracePath: crossedTrace,
     progressInterval: a.progressInterval,
-    parentSid: none(string))              # s3e
+    parentSid: ownUserSid())   # advisory: none when the token cannot be read
   ok(Capture(wire: wire, exe: exe.get, parentCwd: cwd.get, crossedCwd: crossedCwd.get))
 
 proc lineUnits*(c: Capture; tail: string): int =

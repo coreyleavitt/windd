@@ -2,7 +2,7 @@
 
 import std/[options, os, strutils, unittest]
 import vendor/results
-import windd/[devquery, elevation, endpoint, errors, probe, refusal, setback, stop, uac, wide, win32, win32error, win32own,
+import windd/[devquery, elevation, endpoint, errors, holders, relaunchwire, probe, refusal, setback, stop, uac, wide, win32, win32error, win32own,
               win32handle, win32inventory, wincodes]
 import ../support/teststop
 
@@ -260,3 +260,25 @@ suite "the relaunch declarations (RFC-0009 s3c-decl)":
 
   test "GetConsoleWindow returns, a window or NULL when there is no console":
     discard getConsoleWindow()
+
+suite "the account's own identity (RFC-0009 s3e)":
+  test "TOKEN_USER is its x64 SDK size, and its fields are at the SDK offsets":
+    check sizeof(TokenUser) == 16
+    check offsetOf(TokenUser, sid) == 0
+    check offsetOf(TokenUser, attributes) == 8
+
+  test "the own SID string is well formed and the same on every read":
+    let a = ownUserSid()
+    check a.isSome
+    check isSidString(a.get)
+    check ownUserSid() == a
+
+  test "the account name is a DOMAIN-qualified name, or the fallback":
+    let sid = ownUserSid().get
+    let name = ownAccountName(sid)
+    check name.len > 0
+    check name == sid or name.contains({char(92)})
+
+  test "the debug privilege answers a bool without raising, the same twice":
+    let first = enableDebugPrivilege()
+    check enableDebugPrivilege() == first

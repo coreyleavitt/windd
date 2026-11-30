@@ -530,7 +530,9 @@ const
 
 const
   TOKEN_QUERY* = 0x0008'u32
+  TokenUserClass* = 1'u32          # TOKEN_INFORMATION_CLASS TokenUser
   TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation
+  NameSamCompatible* = 2'i32       # EXTENDED_NAME_FORMAT: DOMAIN\user
 
 const
   UOI_FLAGS* = 1'i32               # GetUserObjectInformation's nIndex for USEROBJECTFLAGS
@@ -633,6 +635,10 @@ type
     privilegeCount*: uint32
     privileges*: array[1, LuidAndAttributes]
 
+  TokenUser* = object                   # TOKEN_USER (its SID_AND_ATTRIBUTES inlined)
+    sid*: pointer                       # PSID, into the buffer the call filled
+    attributes*: uint32
+
 static:
   doAssert sizeof(SystemHandleInformationEx) == 16
   doAssert sizeof(SystemHandleTableEntryInfoEx) == 40
@@ -641,6 +647,7 @@ static:
   doAssert sizeof(Luid) == 8
   doAssert sizeof(LuidAndAttributes) == 12
   doAssert sizeof(TokenPrivileges) == 16
+  doAssert sizeof(TokenUser) == 16
 
 sdkLayout(SystemHandleInformationEx, numberOfHandles, 0, 8)      # NumberOfHandles
 sdkLayout(SystemHandleTableEntryInfoEx, uniqueProcessId, 8, 8)   # UniqueProcessId
@@ -655,6 +662,8 @@ sdkLayout(LuidAndAttributes, luid, 0, 8)                         # Luid
 sdkLayout(LuidAndAttributes, attributes, 8, 4)                   # Attributes
 sdkLayout(TokenPrivileges, privilegeCount, 0, 4)                 # PrivilegeCount
 sdkLayout(TokenPrivileges, privileges, 4, 12)                    # Privileges[1]
+sdkLayout(TokenUser, sid, 0, 8)                                  # User.Sid
+sdkLayout(TokenUser, attributes, 8, 4)                           # User.Attributes
 
 const
   systemProcessInformationClass* = 5'i32           # SystemProcessInformation

@@ -26,7 +26,7 @@ include "warnings.inc"
 
 import std/options
 import vendor/results
-import identity, relaunchwire, stop, uac, wide, win32, win32handle,
+import elevation, holders, identity, relaunchwire, stop, uac, wide, win32, win32handle,
        win32own, wincodes
 
 {.push raises: [].}
@@ -45,6 +45,8 @@ type Attached* {.requiresInit.} = object
   parent: Owned[OpenedProcess]
   stop: Owned[EventHandle]   ## SYNCHRONIZE only: the child waits on it, never sets it
   pid: uint32           ## the parent's pid, as the wire named it and the check confirmed
+  match: UserMatch      ## the parent's account against this one's (advisory)
+  account: string       ## this process's account name, read only when `match` is other
 
 type Provenance* = object
   ## Where a run came from and the evidence: one variant, so the origin and
@@ -54,13 +56,14 @@ type Provenance* = object
   of orRelaunched:
     attached*: Attached      ## moved to the watcher (`watchStops`) once the run starts
     parentPid*: uint32       ## the parent's pid, kept for the trace line after the move
+    userMatch*: UserMatch    ## kept likewise: the trace line's `user=`
 
 when defined(winddUnitHooks):
-  proc mintAttached*(pid = 0'u32): Attached =
+  proc mintAttached*(pid = 0'u32; match = umSame; account = ""): Attached =
     ## Exists only with -d:winddUnitHooks: an `Attached` holding no handle, for
     ## a test whose fake attacher stands for the real one.
     Attached(parent: default(Owned[OpenedProcess]), stop: default(Owned[EventHandle]),
-             pid: pid)
+             pid: pid, match: match, account: account)
 
   proc mintAttachedHandles*(parent: OpenedProcess; stop: EventHandle; pid = 0'u32): Attached =
     ## Exists only with -d:winddUnitHooks: an `Attached` that owns the two raw
@@ -69,9 +72,12 @@ when defined(winddUnitHooks):
     var p = adopt(parent)
     var s = adopt(stop)
     doAssert p.isOk and s.isOk, "mintAttachedHandles: a handle is nil"
-    Attached(parent: move(p.get), stop: move(s.get), pid: pid)
+    Attached(parent: move(p.get), stop: move(s.get), pid: pid, match: umSame, account: "")
 
 func parentPid*(a: Attached): uint32 = a.pid
+func userMatch*(a: Attached): UserMatch = a.match
+func account*(a: Attached): string = a.account
+  ## The name the note shows: set only when `userMatch` is `umOther`.
 
 proc intoHandles*(a: sink Attached): tuple[parent: Owned[OpenedProcess], stop: Owned[EventHandle]] =
   ## The attach's handles, moved out to the watcher that owns them from here.
@@ -169,9 +175,15 @@ proc attachToParent*(r: Relaunch): Result[Attached, AttachFailure] =
   ## The attach, in the order of the module comment. A failure names the step
   ## and its Win32 error (an NTSTATUS already converted).
   if setConsoleCtrlHandler(nil, 1) == 0: return fail(asIgnoreCtrlC, getLastErrorRaw())
+  # SeDebugPrivilege before the parent open: across accounts the open may need it
+  # (fact o, unmeasured), and the child never opens the parent's token.
+  let privileged = enableDebugPrivilege()
   var opened = adopt(openProcess(PROCESS_DUP_HANDLE or PROCESS_QUERY_LIMITED_INFORMATION or
                                  SYNCHRONIZE, 0, DWORD(r.parent.pid)))
-  if opened.isErr: return fail(asOpenParent, getLastErrorRaw())
+  if opened.isErr:
+    # a refusal without the privilege is its own step, so the parent's words name it
+    let e = getLastErrorRaw()
+    return fail(if privileged: asOpenParent else: asOpenParentNoDebug, e)
   let ppid = ownParentPid()
   if ppid.isErr: return fail(asCheckParentPid, ppid.error)
   if ppid.get != r.parent.pid: return fail(asCheckParentPid, 0)
@@ -215,4 +227,10 @@ proc attachToParent*(r: Relaunch): Result[Attached, AttachFailure] =
   of sdConsole: return fail(asDuplicate, uint32(errInvalidParameter))
   let w = toWide(r.cwd)
   if setCurrentDirectoryW(addr w[0]) == 0: return fail(asSetCwd, getLastErrorRaw())
-  ok(Attached(parent: move(opened.get), stop: move(stopOwned), pid: r.parent.pid))
+  # The compare is advisory and read last, so no failure of it can end the attach:
+  # an own SID that cannot be read leaves the match unknown.
+  let own = ownUserSid()
+  let match = userMatch(r.parentSid, if own.isSome: own.get else: "")
+  let account = if match == umOther: ownAccountName(own.get) else: ""
+  ok(Attached(parent: move(opened.get), stop: move(stopOwned), pid: r.parent.pid,
+              match: match, account: account))

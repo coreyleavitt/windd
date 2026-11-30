@@ -65,7 +65,7 @@ type
     cwd*: string
     tracePath*: string         ## empty: no trace
     progressInterval*: Option[uint32]
-    parentSid*: Option[string] ## advisory; none until s3e
+    parentSid*: Option[string] ## advisory: the parent's TokenUser SID string
   EntryKind* = enum
     enUser
     enElevated
@@ -176,8 +176,42 @@ func stdSourceOf(t: string): Option[StdSource] =
       return some(sdParentOf(uint(v.get)))
   none(StdSource)
 
-func sidOk(s: string): bool =
-  s.len > 2 and s.startsWith("S-") and s.allCharsInSet({'0' .. '9', 'S', '-'})
+func isSidString*(s: string): bool =
+  ## The SID string grammar ConvertSidToStringSidW writes: `S-1-<authority>` and
+  ## up to 15 `-<subauthority>`, every number canonical decimal (no sign, no
+  ## leading zero) within 32 bits. An authority of 2^32 or more prints in hex
+  ## and is not accepted: no user SID has one, and a field this strict can only
+  ## fail towards `unknown`, never towards `other`. One grammar for the decoder
+  ## and `userMatch`, so what crosses the wire is what the compare can read.
+  let parts = s.split('-')
+  if parts.len < 3 or parts.len > 18 or parts[0] != "S" or parts[1] != "1":
+    return false
+  for i in 2 ..< parts.len:
+    let n = decimal(parts[i])
+    if n.isNone or n.get > uint64(high(uint32)): return false
+  true
+
+type UserMatch* = enum
+  ## How the child's account stands against the parent's. `umUnknown` only when
+  ## the wire's SID is absent or malformed.
+  umSame
+  umOther
+  umUnknown
+
+func userMatch*(wire: Option[string]; own: string): UserMatch =
+  ## The advisory compare of the parent's TokenUser SID string (from the wire)
+  ## with the child's own: it feeds one note and one trace field and gates
+  ## nothing. A SID string has one spelling per SID, so string equality is the
+  ## SID comparison. An own string that is not a SID (it cannot be, it comes from
+  ## ConvertSidToStringSidW) is `umUnknown`, never a guess.
+  if wire.isNone or not isSidString(wire.get) or not isSidString(own): return umUnknown
+  if wire.get == own: umSame else: umOther
+
+func otherUserNote*(name: string): string =
+  ## The one stderr line when the elevated run is another account's. Neutral
+  ## about why (an administrator's credentials, or Administrator protection's
+  ## system-managed account): it says whose files these will be.
+  "windd: running as " & name & "; files it creates belong to that account"
 
 func fieldsOf(arg, cwd, tracePath: string): Result[Relaunch, UsageError] =
   let f = arg[hiddenPrefix.len .. ^1].split('.')
@@ -203,7 +237,7 @@ func fieldsOf(arg, cwd, tracePath: string): Result[Relaunch, UsageError] =
       return err(malformed("progress interval"))
     r.progressInterval = some(uint32(iv.get))
   if f[8] != absentToken:
-    if not sidOk(f[8]): return err(malformed("user sid"))
+    if not isSidString(f[8]): return err(malformed("user sid"))
     r.parentSid = some(f[8])
   ok(r)
 
@@ -255,6 +289,8 @@ type
     asReopenConsole   ## CONIN$ and CONOUT$ reopened and SetStdHandle'd
     asDuplicate       ## DuplicateHandle of a std handle from the parent
     asSetCwd          ## SetCurrentDirectoryW
+    asOpenParentNoDebug ## OpenProcess on the parent pid failed and SeDebugPrivilege
+                        ## was not enabled (appended: the privilege is named in the words)
   AttachFailure* = object
     step*: AttachStep
     err*: uint32       ## a Win32 error; the caller converts an NTSTATUS first
@@ -396,6 +432,7 @@ func stepName*(s: AttachStep): string =
   of asReopenConsole: "reopen-console"
   of asDuplicate: "duplicate"
   of asSetCwd: "set-cwd"
+  of asOpenParentNoDebug: "open-parent-no-privilege"
 
 func codeText(code: uint32): string =
   ## A process exit code in words. One rule by value: a code with the high
@@ -409,8 +446,14 @@ func codeText(code: uint32): string =
 func failedWords(e: ChildEnd): string =
   case e.kind
   of ceNotAttached:
+    # The child could not enable SeDebugPrivilege before it opened the parent
+    # (the token does not hold it, or the adjust failed): the open's failure is
+    # named with the privilege, so the words say what to look at.
+    let why = if e.step == asOpenParentNoDebug:
+                "; SeDebugPrivilege could not be enabled"
+              else: ""
     "the elevated run could not attach (" & stepName(e.step) & ", error " &
-      $e.err & ")"
+      $e.err & why & ")"
   of ceNoResult:
     "the elevated run ended without a result (code " & codeText(e.code) & ")"
   of ceExited, ceKilled: ""

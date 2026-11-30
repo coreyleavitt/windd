@@ -7,7 +7,7 @@
 - rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
 - Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
 - Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (f16708d), s3a (1bd2184), s3b-i (0894fc9), s3b-sink (5cdae4d), s3c-decl (f1449d2), s3c-parent (85fd35b), s1-probe-ct (4cedecf), s3c-child (5053e15; certified with fact v at af6bde8), s3c-seam (487e0aa).
-- Landed, awaiting certification: s4a (the stop channel complete in three parts: the stop factored, the parent's stop, the child's watcher). s3c-seam certified at 487e0aa. 21 of 30 done.
+- Landed, awaiting certification: s3e (the over-the-shoulder compare), s4a (the stop channel complete in three parts: the stop factored, the parent's stop, the child's watcher). s3c-seam certified at 487e0aa. 21 of 30 done.
 - s1-probe-env is in-progress: w and v measured (w: register the Break handler after AttachConsole; v: a pending consent dialog does not time out within 20 min); i half done (no sshd; the S4U task needs an approved elevation); n and r await the operator: `pwsh -NoProfile -File benchelaunch_spike.ps1 -Probe env -Fact i|n|r` (r also `-Vector wt`).
 - Operator-only remaining: s1-probe-env (i, n, r), s1-probe-o (needs a local standard-user account), s5c. Runner: s1-probe-runner (one host.yml dispatch), s5b. Host: s4b, s5a-ii.
 - Open forks: none.
@@ -61,7 +61,7 @@
 | s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | done |
 | s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | done |
 | s4b | tests/host/unelevated_errors.ps1 | s3c-parent, s1c-ii, s1-probe-env | pending, host |
-| s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | pending |
+| s3e | tests/e2e/t_relaunch_self.nim | s3c-seam, s4a, s1-probe-o, s1-probe-wire | done (s1-probe-o remains an operator probe, record-only here) |
 | s5a-ii | tests/host/fixture_selftest.ps1 | s5a-i | pending, host |
 | s5b | tests/host/device_relaunch_e2e.ps1 | s4a, s5a-ii, s1-probe-runner, s1-probe-wire | pending, runner |
 | s6 | tests/unit/t_golden.nim | s5b, s3e, s4b | pending |
@@ -79,4 +79,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s3e`. s3e also needs s1-probe-o (an operator probe: a local standard-user account), which is still pending; do the parts that do not need it and leave the slice open until that fact is in.
+`/tdd docs/rfc/0009-elevation.md s5a-ii`. s3e landed: the real two-account `other` arm has no automated proof (s5c operator row, fact o); s1-probe-o is still an operator probe and changed no code in s3e.

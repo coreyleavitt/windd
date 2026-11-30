@@ -129,6 +129,7 @@ type
       launchWhy*: LaunchDenied     ## elLaunchDenied
       outcomeCode*: uint32         ## elOutcome: the launcher's Win32 code
       parentPid*: uint32           ## elRelaunched: the parent's pid
+      userMatch*: UserMatch        ## elRelaunched: the parent's account against this one's
     of teStop:
       ## RFC-0009 B4: the relaunched child's stop, and where it first came from
       ## (the main thread writes it once, when the run ends).
@@ -262,8 +263,11 @@ func render*(ev: TraceEvent): string =
         " code=" & $ev.outcomeCode
     of elStopped: "elevate outcome=stopped"
     of elRelaunched:
-      # no SID is compared until s3e: the user is unknown
-      "elevate via=relaunch parent=" & $ev.parentPid & " user=unknown"
+      "elevate via=relaunch parent=" & $ev.parentPid & " user=" &
+        (case ev.userMatch
+         of umSame: "same"
+         of umOther: "other"
+         of umUnknown: "unknown")
   of teStop:
     # `console` is a press that reached this process itself; the other two are
     # the parent's: its stop event, or its death. Never `none`: the line is

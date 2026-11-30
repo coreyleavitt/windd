@@ -91,15 +91,24 @@ proc argsFromArgv*(argv: ArgvPtr; argc: int; code: Win32Code): Result[seq[string
   discard localFree(argv)
   if bad > 0: err(ArgsFailure(kind: afBadArgument, position: bad)) else: ok(args)
 
+proc argsFromWide(cmd: pointer): Result[seq[string], ArgsFailure] =
+  var argc: int32
+  let argv = commandLineToArgvW(cmd, addr argc)
+  let code = if argv == nil: Win32Code(getLastErrorRaw()) else: Win32Code(0)
+  argsFromArgv(argv, int(argc), code)
+
 proc commandLineArgs*(): Result[seq[string], ArgsFailure] =
   ## The arguments after the program name, split by CommandLineToArgvW from
   ## the process's UTF-16 command line, so Unicode is exact and quoting
   ## follows the Windows backslash-quote rule. An argument that is not valid
   ## UTF-16 cannot be represented, and a lossy copy would name some other file.
-  var argc: int32
-  let argv = commandLineToArgvW(getCommandLineW(), addr argc)
-  let code = if argv == nil: Win32Code(getLastErrorRaw()) else: Win32Code(0)
-  argsFromArgv(argv, int(argc), code)
+  argsFromWide(getCommandLineW())
+
+proc argsFromLine*(line: string): Result[seq[string], ArgsFailure] =
+  ## The arguments after the program token of a given command line, split by
+  ## CommandLineToArgvW as commandLineArgs does for the process's own.
+  let w = toWide(line)
+  argsFromWide(unsafeAddr w[0])
 
 proc commandLineText*(): string =
   ## The process's raw UTF-16 command line as it was typed, program token

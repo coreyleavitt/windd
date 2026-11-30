@@ -16,7 +16,7 @@
 include "warnings.inc"
 
 import std/[atomics, os, strutils]
-import alignedbuf, counter, endpoint, identity, stop, stopwait, trace, tracewriter, wide, win32, win32error, win32own, win32file, win32handle, win32io, win32port
+import alignedbuf, counter, endpoint, identity, role, stop, stopwait, trace, tracewriter, uac, wide, win32, win32error, win32own, win32file, win32handle, win32io, win32port
 
 {.push raises: [].}
 
@@ -266,3 +266,101 @@ proc faultQueue*(dst: string; stop: StopSignal): Result[Win32Completions, WinddE
     return Result[Win32Completions, WinddError].err(
       inContext(systemCause(errNotEnoughMemory), opAlloc, rSrc, 0, "", "creating the completion port"))
   newWin32Completions(stop)
+
+# The elevation seam (RFC-0009 s3c-seam). A marker in a FILE operand's name
+# stands in for what the container cannot be: a limited token on an interactive
+# desktop, a source or target that needs administrator rights. The ports are
+# plain procs (they capture nothing), so the markers a run was armed with live in
+# one process-wide value, set once by `armElevation` before the run's first port
+# is asked, and read by the three stand-ins below. The hidden entry never arms
+# (`seam.seamPorts` arms enUser only), so no marker reaches the relaunched child:
+# it asks the real ports about its real, elevated token.
+
+type
+  ElevationMarker* = enum
+    emLimited = ".limited."     ## `standing` answers tkLimited, the desktop legs interactive
+    emNoDesk = ".nodesk."       ## the desktop legs negated: session 0, an invisible window station
+    emNeedSrc = ".needsrc."     ## the source is a device that needs (src operand only)
+    emNeedDst = ".needdst."     ## the target is a device that needs (dst operand only)
+    emSlowLaunch = ".slowlaunch." ## the launcher waits `slowLaunchMs` first (s4a's latched-press row)
+
+const slowLaunchMs* = 3000
+  ## The fixed delay of `.slowlaunch.`: long enough for a test to press Ctrl+C
+  ## between the notice and the process's creation, short enough for a row.
+
+var armedMarkers: set[ElevationMarker]
+
+proc parseElevation*(src, dst: string): set[ElevationMarker] =
+  ## `.limited.`, `.nodesk.` and `.slowlaunch.` from either operand's name;
+  ## `.needsrc.` from the source's and `.needdst.` from the target's only.
+  for m in [emLimited, emNoDesk, emSlowLaunch]:
+    if $m in src or $m in dst: result.incl m
+  if $emNeedSrc in src: result.incl emNeedSrc
+  if $emNeedDst in dst: result.incl emNeedDst
+
+proc armElevation*(origin: RunOrigin; src, dst: string) =
+  ## Only a user's run is armed: the relaunched child's stays empty.
+  armedMarkers = if origin == orUser: parseElevation(src, dst) else: {}
+
+proc armed*(): bool = armedMarkers != {}
+
+proc markedStanding*(real: Standing): Standing =
+  ## `real`, with the token and the desktop legs the markers ask for.
+  ## The console legs stay GetConsoleMode's, so a `2>NUL <NUL` row is a real
+  ## seNoConsole.
+  result = real
+  if emLimited in armedMarkers: result.token = tkLimited
+  if {emLimited, emNoDesk} * armedMarkers != {}:
+    let desk = emNoDesk notin armedMarkers
+    result.session = sessionOf(result.stdinConsole, result.stderrConsole,
+                               if desk: 1'u32 else: 0'u32, desk)
+
+proc markedNeed*(role: Role; n: SideNeed): SideNeed =
+  ## A side the markers name is a device that needs: denied its probe, as a
+  ## device the token cannot open is.
+  if (role == rSrc and emNeedSrc in armedMarkers) or (role == rDst and emNeedDst in armedMarkers):
+    SideNeed(device: true, probeDenied: true, opens: false)
+  else: n
+
+proc containerLauncher*(exe, params: string; hwnd: pointer
+                       ): Result[Owned[OpenedProcess], uint32] =
+  ## The container's stand-in for the `runas` launch: no elevation, but the
+  ## child is made the way AppInfo makes the elevated one, so nothing but the
+  ## wire can reach it.
+  ##  - a new hidden console (CREATE_NEW_CONSOLE, SW_HIDE; CREATE_NO_WINDOW
+  ##    would give it none): the child's FreeConsole/AttachConsole path is the
+  ##    real one, as under AppInfo;
+  ##  - bInheritHandles FALSE and no std handles: nothing is inherited;
+  ##  - an environment of SystemRoot alone, which a process needs to start;
+  ##    PATH is not needed (the image is a full path and the DLLs are
+  ##    system ones), and WINDD_TRACE and WINDD_PROGRESS are absent, so their
+  ##    values reach the child only through the wire;
+  ##  - the system directory as the current directory, so the parent's cwd does
+  ##    not arrive by inheritance either;
+  ##  - CREATE_NEW_PROCESS_GROUP: the `runas` child is created by the AppInfo
+  ##    service and attaches to the caller's console only later, so it cannot
+  ##    share the caller's console process group at creation (fact l found it
+  ##    in the caller's job and with the caller as parent, not in a group), and
+  ##    s4a's stop channel must not rely on group delivery. A new group here
+  ##    keeps a test from proving a delivery the product does not have.
+  if emSlowLaunch in armedMarkers: sleep(slowLaunchMs)
+  var sys = newSeq[uint16](260)
+  let n = int(getSystemDirectoryW(addr sys[0], uint32(sys.len)))
+  if n == 0 or n >= sys.len: return err(getLastErrorRaw())
+  let sysDir = fromWide(sys.toOpenArray(0, n - 1))
+  var env = toWide("SystemRoot=" & parentDir(sysDir))     # NUL-terminated entry
+  env.add 0'u16                                            # the block's own terminator
+  var cmd = toWide("\"" & exe & "\" " & params)
+  let cwd = toWide(sysDir)
+  var si = StartupInfo(cb: uint32(sizeof StartupInfo), dwFlags: STARTF_USESHOWWINDOW,
+                       wShowWindow: uint16(SW_HIDE))
+  var pi: ProcessInformation
+  if createProcessW(nil, addr cmd[0], nil, nil, 0,
+                    CREATE_NEW_CONSOLE or CREATE_NEW_PROCESS_GROUP or CREATE_UNICODE_ENVIRONMENT,
+                    addr env[0], unsafeAddr cwd[0], addr si, addr pi) == 0:
+    return err(getLastErrorRaw())
+  let thread = adopt(ThreadHandle(pi.hThread))    # the owner closes it on the way out
+  discard thread
+  var made = adopt(OpenedProcess(pi.hProcess))
+  if made.isErr: return ok(default(Owned[OpenedProcess]))
+  ok(move(made.get))

@@ -87,7 +87,6 @@ if ($reportedChain -ne "chainhosts $($version.Str)") {
   Write-Host "VERSION MISMATCH: built chainhosts reports '$reportedChain', expected 'chainhosts $($version.Str)'"
   exit 1
 }
-if ($Command -eq 'build') { exit 0 }
 
 # The seam build (bin\seam\windd.exe, apart from the release exe): the same exe
 # plus -d:winddNobufSeam, which compiles faults.nim in so a marker in an
@@ -96,6 +95,8 @@ if ($Command -eq 'build') { exit 0 }
 $seamExe = 'C:\app\bin\seam\windd.exe'
 New-Item -ItemType Directory -Force (Split-Path $seamExe) | Out-Null
 Build $seamExe 'C:\nc\windd-seam' @('-d:winddNobufSeam')
+
+if ($Command -eq 'build') { exit 0 }
 
 $tests = foreach ($p in $Paths) {
   if (Test-Path $p -PathType Container) {

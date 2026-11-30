@@ -476,7 +476,8 @@ proc verdictOf(sides: Sides; ss: OpenSpec; policy: ElevatePolicy; run: Run; stan
   var srcOpens = true
   if token == tkLimited and sides.src.kind == saAdmitted:
     srcOpens = run.ports.elevation.sourceOpens(ss, sides.src.probed)
-  let needed = needs(token, sideNeed(sides.src, srcOpens), sideNeed(sides.dst, true))
+  let needed = needs(token, markedSide(rSrc, sideNeed(sides.src, srcOpens)),
+                   markedSide(rDst, sideNeed(sides.dst, true)))
   (needed, elevation(needed, token, recourse(run.provenance.origin, policy, standing.session)))
 
 proc denyRun(tr: Tracer; adv: Advisor; about: Role; why: Denied; ops: Spellings): int =
@@ -528,7 +529,7 @@ proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Stan
   case noticeTo(standing.stderrConsole)
   of ntStderr: say(sErr, elevationNotice)
   of ntConsole: sayOnConsole(elevationNotice)
-  let launched = relaunch(c, tail, run.ports.elevation.launch)
+  let launched = relaunch(c, tail, seamLauncher(run.ports.elevation.launch))
   if launched.isErr: return reportSetup(launched.error, about, ops)
   let fin = parentEnd(launched.get, stopped = false)
   case fin.kind
@@ -545,6 +546,7 @@ proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Stan
     exitCode(ecOpen)
 
 proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
+  armSeam(run.provenance.origin, a.src, a.dst)
   let pol = a.policy
   let ops = spelled(a.src, a.dst)
 
@@ -561,7 +563,7 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   # B8: a run that could relaunch elevated defers its tracer until both probes
   # are in, so a run that never gets that far leaves no trace file; any other
   # run traces live. the trace path is the ambient's, whichever creates the tracer.
-  let standing = run.ports.elevation.standing()
+  let standing = seamStanding(run.ports.elevation.standing())
   let deferred = relaunchable(standing.token, run.provenance.origin, a.elevate, standing.session)
   let live = if deferred: newTracer("") else: newTracer(run.ambient.tracePath)
   defer: live.close()

@@ -45,8 +45,7 @@
 #       summary.
 #   R8  a second press mid-copy (two --ctrl-c-after values): the parent ends with
 #       status 0xC000013A (the child's) and there is no `without a result` line.
-#   R9  a device source (if=disk:N of=out.limited.bin): the marker is read from
-#       either operand, so the run relaunches; the file matches the disk bytes.
+#   R9  a device source (if=disk:N of=out.limited.needsrc.bin): the markers are read from#       either operand's name, so the run relaunches; the file matches the disk bytes.
 # Ends with DEVICE-RELAUNCH-E2E: PASS.
 $ErrorActionPreference = 'Stop'
 
@@ -293,7 +292,7 @@ try {
   Remove-Fixture $f
 
   # ---------------- R8: a second press mid-copy ----------------
-  # Two presses, 1 MiB apart in progress: the first starts the child's stop, the second
+  # Two presses at the same progress, back to back: the first starts the child's stop, the second
   # is the default handler's end (STATUS_CONTROL_C_EXIT) of the child, and the parent
   # (stopped) ends with the same status. The parent reads the status from the child's
   # process, so its code is also the child's. No `without a result` line: that is the
@@ -302,7 +301,7 @@ try {
   try {
     $f = New-Fixture 'twice'
     $fn = $f.Number
-    $r = Invoke-SeamPty 'second press mid-copy' @('--ctrl-c-after', "$(2MB)", '--ctrl-c-after', "$(3MB)") (@("if=$img", "of=disk:$fn", '--allow-fixed') + $slow)
+    $r = Invoke-SeamPty 'second press mid-copy' @('--ctrl-c-after', "$(2MB)", '--ctrl-c-after', "$(2MB)") (@("if=$img", "of=disk:$fn", '--allow-fixed') + $slow)
     $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
     Vector 'R8 second press mid-copy: both processes end with status 0xC000013A (the parent mirrors the child)' `
       ($r.Code -eq -1073741510 -or $r.Code -eq 3221225786) $detail
@@ -313,14 +312,11 @@ try {
   }
 
   # ---------------- R9: a device source ----------------
-  # `if=disk:N of=out.limited.bin`: the marker is read from either operand's name, so the
-  # destination file carries the faked limited token, and a device source needs
-  # administrator rights the faked token lacks: the run relaunches, the child reads the
-  # disk and the file matches the disk's bytes.
+# `if=disk:N of=out.limited.needsrc.bin`: the markers are read from either operand's name, so  # the destination file carries the faked limited token and `.needsrc.` (the source is a  # device that needs): the run relaunches, the child reads the disk and the file matches  # the disk's bytes.
   $f = New-Fixture 'source'
   $fn = $f.Number
   $diskNow = Read-PhysicalDisk $fn $diskBytes
-  $outBin = Join-Path $tmp 'out.limited.bin'
+  $outBin = Join-Path $tmp 'out.limited.needsrc.bin'
   $r = Invoke-SeamPty 'device source' @() @("if=disk:$fn", "of=$outBin", 'bs=1M', 'count=64')
   $detail = "code=$($r.Code) output=$($r.Output.Trim()) trace=$($r.Trace -join ' | ')"
   Vector 'R9 device source: the run relaunched (elevate via=relaunch)' ((Get-TraceLine $r 'elevate via=relaunch').Count -eq 1) $detail

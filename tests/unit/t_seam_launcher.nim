@@ -5,7 +5,7 @@
 
 import std/unittest
 import vendor/results
-import windd/[uac, faults, relaunch, win32own, win32types]
+import windd/[uac, faults, relaunch, role, win32own, win32types]
 
 proc productStandIn(exe, params: string; hwnd: pointer
                    ): Result[Owned[OpenedProcess], uint32] {.nimcall, raises: [].} =
@@ -34,3 +34,18 @@ suite "which launcher the seam hands back":
     armElevation(orUser, "a.ctlaunch.bin", "b.bin")
     armElevation(orRelaunched, "a.ctlaunch.bin", "b.bin")
     check chooseLauncher(productStandIn) == productStandIn
+
+suite "the markers are read from either operand":
+  test "a need marker on the other operand's name is read: a device spelling cannot carry one":
+    check emNeedSrc in parseElevation("disk:2", "out.limited.needsrc.bin")
+    check emNeedDst in parseElevation("in.needdst.bin", "disk:2")
+    check emNeedSrc in parseElevation("in.needsrc.bin", "disk:2")
+    check emNeedDst in parseElevation("disk:2", "out.needdst.bin")
+
+  test "no marker, no need":
+    check parseElevation("disk:2", "out.bin") == {}
+
+  test "a device source marked from the destination is a device that needs":
+    armElevation(orUser, "disk:2", "out.limited.needsrc.bin")
+    check markedNeed(rSrc, SideNeed(device: true, opens: true)).probeDenied
+    check not markedNeed(rDst, SideNeed(device: false)).probeDenied

@@ -212,13 +212,16 @@ proc run(o: Opts): int =
           failure = sent
           ptyKill(s)
           break
-      if nextAt < o.breakAts.len and progressBytes(text) >= o.breakAts[nextAt]:
+      # Every threshold already reached is pressed now, in order, so two equal
+      # thresholds are two presses back to back (a second press mid-stop).
+      while nextAt < o.breakAts.len and progressBytes(text) >= o.breakAts[nextAt]:
         inc nextAt
         let sent = ptySendCtrl(s.pid, o.ctrlEvent)
         if sent.len > 0:
           failure = sent
           ptyKill(s)
           break
+      if failure.len > 0: break
   finally:
     let code = ptyExitCode(s)
     let r = ptyFinish(s)

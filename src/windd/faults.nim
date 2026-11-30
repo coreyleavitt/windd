@@ -282,8 +282,8 @@ type
   ElevationMarker* = enum
     emLimited = ".limited."     ## `standing` answers tkLimited, the desktop legs interactive
     emNoDesk = ".nodesk."       ## the desktop legs negated: session 0, an invisible window station
-    emNeedSrc = ".needsrc."     ## the source is a device that needs (src operand only)
-    emNeedDst = ".needdst."     ## the target is a device that needs (dst operand only)
+    emNeedSrc = ".needsrc."     ## the source is a device that needs (either operand's name)
+    emNeedDst = ".needdst."     ## the target is a device that needs (either operand's name)
     emSlowLaunch = ".slowlaunch." ## the launcher waits `slowLaunchMs` first (s4a's latched-press row)
     emCtLaunch = ".ctlaunch."   ## this host cannot `runas` (the container): the CreateProcessW stand-in launches
 
@@ -294,12 +294,10 @@ const slowLaunchMs* = 3000
 var armedMarkers: set[ElevationMarker]
 
 proc parseElevation*(src, dst: string): set[ElevationMarker] =
-  ## `.limited.`, `.nodesk.`, `.slowlaunch.` and `.ctlaunch.` from either operand's name;
-  ## `.needsrc.` from the source's and `.needdst.` from the target's only.
-  for m in [emLimited, emNoDesk, emSlowLaunch, emCtLaunch]:
+  ## Every marker from either operand's name: a device operand cannot carry one, so the
+  ## other operand (a file) does, as `if=disk:N of=out.needsrc.bin` for a device source.
+  for m in [emLimited, emNoDesk, emNeedSrc, emNeedDst, emSlowLaunch, emCtLaunch]:
     if $m in src or $m in dst: result.incl m
-  if $emNeedSrc in src: result.incl emNeedSrc
-  if $emNeedDst in dst: result.incl emNeedDst
 
 proc armElevation*(origin: RunOrigin; src, dst: string) =
   ## Only a user's run is armed: the relaunched child's stays empty.

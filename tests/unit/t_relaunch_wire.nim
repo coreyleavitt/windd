@@ -283,3 +283,117 @@ suite "parentEnd":
         of ceExited: check e.kind == peMirror
         of ceKilled: check e.kind == (if stopped: peKilled else: peFailed)
         of ceNotAttached, ceNoResult: check e.kind == peFailed
+
+# ---- the pre-launch check (B5) ---------------------------------------------
+
+import windd/spelling
+
+func pth(s: string): OperandPath =
+  OperandPath(kind: esPath, spelling: s)
+
+const
+  substParent = "Z:\\a"            # Z: is a subst of C:\dir
+  substCrossed = "C:\\dir\\a"
+
+proc verdict(paths: seq[string]; parent = substParent; crossed = substCrossed;
+             units = 100; drives = {'Z'}): Result[void, LaunchDenied] =
+  var ps: seq[OperandPath]
+  for s in paths: ps.add pth(s)
+  launchable(units, ps, parent, crossed, drives)
+
+suite "launchable":
+  test "fact m: a whole line of 32766 units launches, 32767 is denied":
+    check verdict(@[], units = 32766).isOk
+    check verdict(@[], units = 32767).error == ldTooLong
+    check verdict(@[], units = 40000).error == ldTooLong
+
+  test "a relative operand under a subst cwd names the same file":
+    check verdict(@["x"]).isOk
+    check verdict(@["..\\x", "sub\\.\\y", "a/b"]).isOk
+
+  test "\\x is rooted at the cwd's drive: a different file once the cwd crosses":
+    check verdict(@["\\x"]).error == ldCwdMismatch
+
+  test "..\\..\\x climbs past the subst root the crossed path does not have":
+    check verdict(@["..\\..\\x"]).error == ldCwdMismatch
+
+  test "a junction cwd is untouched: nothing is resolved, nothing differs":
+    for cwd in ["C:\\junc\\a", "C:\\junc\\a\\"]:
+      check verdict(@["\\x", "..\\..\\x", "q"], parent = cwd, crossed = cwd).isOk
+
+  test "a mapped drive crosses to its share root, where \\x and .. agree":
+    let r = verdict(@["\\x", "..\\..\\..\\x", "y"], parent = "Y:\\a",
+                    crossed = "\\\\server\\share\\a", drives = {'Y'})
+    check r.isOk
+
+  test "a drive-relative operand is denied wherever it is":
+    check verdict(@["D:img"]).error == ldDriveRelative
+    check verdict(@["d:"], parent = "C:\\a", crossed = "C:\\a").error ==
+      ldDriveRelative
+
+  test "an absolute operand on a per-session drive is denied, any case":
+    check verdict(@["Z:\\f"]).error == ldSessionDrive
+    check verdict(@["z:/f"]).error == ldSessionDrive
+    check verdict(@["Z:\\t.log"]).error == ldSessionDrive  # a subst trace path
+
+  test "an absolute operand on a global drive, a UNC and a device are fine":
+    check verdict(@["C:\\f", "\\\\srv\\sh\\f", "\\\\.\\PhysicalDrive1"]).isOk
+
+  test "only esPath operands are examined":
+    let r = launchable(10, @[OperandPath(kind: esDisk, spelling: "D:img")],
+                       substParent, substCrossed, {'Z'})
+    check r.isOk
+
+  test "the crossed cwd must fit SetCurrentDirectoryW (MAX_PATH - 1 with the slash)":
+    let fits = "C:\\" & repeat('a', 255) & "\\"        # 259 chars
+    check fits.len == 259
+    check verdict(@[], parent = fits, crossed = fits).isOk
+    let bare = "C:\\" & repeat('a', 256)               # 259, slash added: 260
+    check verdict(@[], parent = bare, crossed = bare).error == ldCwdTooLong
+    let over = "C:\\" & repeat('a', 256) & "\\"
+    check verdict(@[], parent = over, crossed = over).error == ldCwdTooLong
+
+suite "crossedPath":
+  test "a subst target replaces the drive prefix":
+    check crossedPath("Z:\\a\\b.log", "\\??\\C:\\Users\\x\\dir") ==
+      some("C:\\Users\\x\\dir\\a\\b.log")
+    check crossedPath("z:\\", "\\??\\C:\\dir") == some("C:\\dir\\")
+    check crossedPath("Z:", "\\??\\C:\\dir") == some("C:\\dir")
+
+  test "a redirector target becomes the UNC spelling of the share":
+    check crossedPath("Y:\\a\\b",
+      "\\Device\\LanmanRedirector\\;Y:0000000000012345\\server\\share") ==
+      some("\\\\server\\share\\a\\b")
+    check crossedPath("Y:\\",
+      "\\Device\\LanmanRedirector\\;Y:0000000000012345\\server\\share\\sub") ==
+      some("\\\\server\\share\\sub\\")
+    check crossedPath("Y:\\f", "\\??\\UNC\\server\\share") ==
+      some("\\\\server\\share\\f")
+
+  test "a letter with no usable target, or a path off a letter, has no crossing":
+    check crossedPath("Z:\\a", "").isNone
+    check crossedPath("Z:\\a", "\\Device\\HarddiskVolume3").isNone
+    check crossedPath("Z:\\a", "\\Device\\LanmanRedirector\\;Z:1").isNone
+    check crossedPath("Z:a", "\\??\\C:\\dir").isNone
+    check crossedPath("\\\\srv\\sh\\a", "\\??\\C:\\dir").isNone
+    check crossedPath("rel\\a", "\\??\\C:\\dir").isNone
+
+suite "launch denied words":
+  test "every denial has its own non-empty words, none naming a UNC spelling":
+    var seen: seq[string]
+    for d in LaunchDenied:
+      let w = launchDeniedWords(d)
+      check w.len > 0
+      check w notin seen
+      seen.add w
+      check "UNC spelling" notin w
+    check "not visible to the elevated run" in launchDeniedWords(ldSessionDrive)
+    check "drive-relative" in launchDeniedWords(ldDriveRelative)
+
+  test "the error is an open failure, exit 2, with no sudo advice":
+    for d in LaunchDenied:
+      let e = launchDeniedError(rSrc, d)
+      check e.op == opOpen
+      check e.role == rSrc
+      check exitCode(failureClass(e)) == 2
+      check "sudo" notin e.hint

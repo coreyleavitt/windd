@@ -37,7 +37,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import errors, operands
+import errors, operands, role, spelling
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -435,3 +435,162 @@ func parentEnd*(l: Launched; stopped: bool): ParentEnd =
           ChildEnd(kind: ceNoResult, code: l.raw)))
     of ceNotAttached, ceNoResult:
       ParentEnd(kind: peFailed, words: failedWords(e))
+
+# ---- the pre-launch check (B5) ---------------------------------------------
+
+type
+  OperandPath* = EndpointSpec
+    ## A path-bearing operand as the parent holds it; only an esPath one is
+    ## examined, as the others name no file.
+  LaunchDenied* = enum
+    ldTooLong        ## the whole line is over the ShellExecuteExW limit
+    ldDriveRelative  ## `D:img`: relative to a per-drive cwd the child lacks
+    ldSessionDrive   ## absolute on a letter the elevated session cannot see
+    ldCwdMismatch    ## the crossed cwd would resolve an operand differently
+    ldCwdTooLong     ## the crossed cwd is longer than SetCurrentDirectoryW takes
+
+const
+  bsl = '\x5c'
+  ntPrefix = $bsl & "??" & $bsl
+  uncNtPrefix = ntPrefix & "UNC" & $bsl
+  redirectorPrefix = $bsl & "Device" & $bsl & "LanmanRedirector" & $bsl
+  maxLineUnits* = 32766
+    ## Fact m, measured (2026-11-29, build 26200): the whole line, the quoted
+    ## exe path included, launches at 32766 UTF-16 units and fails at 32767
+    ## with 1223, the code of a declined dialog. A line over this bound is
+    ## denied before ShellExecuteExW, so it is never read as a decline.
+  maxCwdUnits = 259
+    ## SetCurrentDirectoryW (MS docs): the path, with the trailing backslash
+    ## the call adds when it is missing, is at most MAX_PATH - 1 = 259 units,
+    ## so 259 with the backslash and 258 without.
+
+func isSep(c: char): bool = c == bsl or c == '/'
+
+func driveOf(s: string): char =
+  ## The upper-case letter of a `X:` prefix, else NUL.
+  if s.len >= 2 and s[0] in {'a'..'z', 'A'..'Z'} and s[1] == ':':
+    toUpperAscii(s[0])
+  else:
+    '\0'
+
+func isUncOrDevice(s: string): bool =
+  s.len >= 2 and isSep(s[0]) and isSep(s[1])
+
+func rootLen(p: string): int =
+  ## The length of the root of an absolute cwd: `C:` or `\server\share`.
+  if driveOf(p) != '\0': return 2
+  if not isUncOrDevice(p): return 0
+  var i = 2
+  for k in 0 .. 1:
+    while i < p.len and not isSep(p[i]): inc i
+    if k == 0 and i < p.len: inc i
+  i
+
+func rawParts(s: string): seq[string] = s.split({bsl, '/'})
+
+func normalized(parts: seq[string]): seq[string] =
+  ## The lexical rules: `.` and empty parts vanish, `..` pops one part and is
+  ## clamped at the root. Nothing is looked up, so no junction is resolved.
+  result = @[]
+  for p in parts:
+    case p
+    of "", ".": discard
+    of "..":
+      if result.len > 0: result.setLen(result.len - 1)
+    else: result.add p
+
+func lowered(parts: seq[string]): seq[string] =
+  result = @[]
+  for p in parts: result.add toLowerAscii(p)
+
+func sameFile(spelling, parentCwd, crossedCwd: string): bool =
+  ## The operand, resolved lexically against the parent's cwd and mapped into
+  ## the crossed cwd's frame, against its resolution against the crossed cwd.
+  ## The crossed cwd is the parent's with its root replaced by `rootComps`
+  ## (the subst directory, or nothing for a share root); a cwd that is not
+  ## of that shape cannot be proved the same.
+  let restP = normalized(rawParts(parentCwd[rootLen(parentCwd) .. ^1]))
+  let compsC = normalized(rawParts(crossedCwd[rootLen(crossedCwd) .. ^1]))
+  if compsC.len < restP.len: return false
+  let cut = compsC.len - restP.len
+  if lowered(compsC[cut .. ^1]) != lowered(restP): return false
+  let rootComps = compsC[0 ..< cut]
+  if spelling.len > 0 and isSep(spelling[0]):
+    let both = normalized(rawParts(spelling))   # rooted at each cwd's drive
+    lowered(rootComps & both) == lowered(both)
+  else:
+    let parts = rawParts(spelling)
+    lowered(rootComps & normalized(restP & parts)) ==
+      lowered(normalized(compsC & parts))
+
+func launchable*(lineUnits: int; paths: seq[OperandPath];
+                 parentCwd, crossedCwd: string;
+                 sessionDrives: set[char]): Result[void, LaunchDenied] =
+  ## Every denial that is knowable in the parent, before the launch. A drive
+  ## in `sessionDrives` is an upper-case letter that is not globally defined
+  ## (fact k).
+  if lineUnits > maxLineUnits: return err(ldTooLong)
+  let cwdUnits = crossedCwd.len + (if crossedCwd.len > 0 and
+                                      isSep(crossedCwd[^1]): 0 else: 1)
+  if cwdUnits > maxCwdUnits: return err(ldCwdTooLong)
+  for p in paths:
+    if p.kind != esPath: continue
+    let s = p.spelling
+    if isUncOrDevice(s): continue
+    let d = driveOf(s)
+    if d != '\0':
+      if s.len == 2 or not isSep(s[2]): return err(ldDriveRelative)
+      if d in sessionDrives: return err(ldSessionDrive)
+    elif parentCwd != crossedCwd and not sameFile(s, parentCwd, crossedCwd):
+      return err(ldCwdMismatch)
+  ok()
+
+func crossedPath*(path: string; dosTarget: string): Option[string] =
+  ## The path with its drive letter's QueryDosDeviceW target substituted for
+  ## the `X:` prefix, lexically (fact k): a subst target `\??\C:\dir`, a
+  ## redirector target `\Device\LanmanRedirector\;Z:<luid>\server\share` (or
+  ## `\??\UNC\server\share`) as the UNC spelling of the share. Nothing is
+  ## queried, so no junction is resolved. None when the path is not
+  ## `X:` or `X:\...`, or the target is not one of those forms.
+  if driveOf(path) == '\0' or (path.len > 2 and not isSep(path[2])):
+    return none(string)
+  let rest = path[2 .. ^1]
+  let lowT = toLowerAscii(dosTarget)
+  var base = ""
+  if lowT.startsWith(toLowerAscii(uncNtPrefix)):
+    base = $bsl & $bsl & dosTarget[uncNtPrefix.len .. ^1]
+  elif lowT.startsWith(toLowerAscii(ntPrefix)):
+    let after = dosTarget[ntPrefix.len .. ^1]
+    if driveOf(after) == '\0' or (after.len > 2 and not isSep(after[2])):
+      return none(string)
+    base = after
+  elif lowT.startsWith(toLowerAscii(redirectorPrefix)):
+    let after = dosTarget[redirectorPrefix.len .. ^1]
+    if after.len < 3 or after[0] != ';' or driveOf(after[1 .. ^1]) == '\0':
+      return none(string)
+    var i = 0
+    while i < after.len and not isSep(after[i]): inc i
+    if i + 1 >= after.len: return none(string)
+    base = $bsl & $bsl & after[i + 1 .. ^1]
+  else:
+    return none(string)
+  while base.len > 0 and isSep(base[^1]): base.setLen(base.len - 1)
+  some(base & rest)
+
+func launchDeniedWords*(d: LaunchDenied): string =
+  case d
+  of ldTooLong: "the command line is too long to pass to the elevated run"
+  of ldDriveRelative:
+    "a drive-relative path cannot be passed to the elevated run; give the " &
+    "full path"
+  of ldSessionDrive:
+    "a drive letter used here is not visible to the elevated run"
+  of ldCwdMismatch:
+    "this directory is on a drive the elevated run cannot see, and a " &
+    "rooted or parent-climbing path would name a different file there; " &
+    "give the full path"
+  of ldCwdTooLong: "the current directory is too long for the elevated run"
+
+func launchDeniedError*(about: Role; d: LaunchDenied): WinddError =
+  ## Exit 2, no sudo advice: sudo would meet the same path.
+  WinddError(op: opOpen, role: about, cause: ownCause(launchDeniedWords(d)))

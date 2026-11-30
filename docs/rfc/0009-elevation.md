@@ -111,7 +111,7 @@ body  = "A small slice before the relaunch so that the relaunch slices move no h
 [[slice]]
 id    = "s1c-ii"
 title = "`--no-elevate` on the host: the switch on every demoted device copy"
-state = "pending"
+state = "done"
 gate  = "tests/host/unelevated_errors.ps1"
 body  = "tests/host/unelevated_errors.ps1 only: every Invoke-Demoted copy that names a device passes `--no-elevate`, so that no later slice raises a dialog from the host gate; the demoted file copies (the S-denied file block) need no switch, because a file never reaches a relaunch. The rule is stated in the script's header: a demoted device run passes `--no-elevate` unless the vector is about the session (s4b's no-desktop vector is the one exception). ci_probe.ps1 and list_e2e.ps1 demote `whoami` and `list`, which never reach the verdict, and are untouched. The vectors keep asserting `elevation is turned off for this run`, now by the switch and no longer by the interim constant. Needs: s1c-i, s1b-ii. Runs: elevated host (and the runner). Gate: tests/host/unelevated_errors.ps1."
 

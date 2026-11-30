@@ -6,6 +6,11 @@
 # an elevated token carry none of those words. A plain file is not a device, so
 # a demoted file whose probe is refused stays an `opening source` error 5 with
 # no advice.
+# The rule: a demoted device run passes `--no-elevate` (the verdict is about
+# the switch, not a session), unless the vector is about the session itself
+# (s4b's no-desktop vector will be the one exception). The demoted file copies
+# (the S-denied file block) do not, being no device. The advice oracle quotes
+# the run's own argument list, `--no-elevate` included.
 # Requires elevation (to attach the fixture and to start the demoted process)
 # and bin\windd.exe (dev.ps1 build).
 #
@@ -259,7 +264,7 @@ try {
     $of = Join-Path $outDir ("demoted$tag.bin")
 
     # ---- demoted: the verdict ----
-    $r = Invoke-DemotedWindd @("if=$spell", "of=$of") $tag
+    $r = Invoke-DemotedWindd @('--no-elevate', "if=$spell", "of=$of") $tag
     Test-Verdict $r "demoted if=$spell" 'source' $spell
     Vector "demoted if=$spell traces its source probe" ((Get-RoleProbes $r 'src').Count -eq 1) ($r.Trace -join ' | ')
 
@@ -279,7 +284,7 @@ try {
   # so nothing is opened and no disk block is written.
   $fileSrc = Join-Path $outDir 'filesrc.bin'
   [IO.File]::WriteAllBytes($fileSrc, (New-Object byte[] 4096))
-  $r = Invoke-DemotedWindd @("if=$fileSrc", "of=disk:$n") 'file_to_disk'
+  $r = Invoke-DemotedWindd @('--no-elevate', "if=$fileSrc", "of=disk:$n") 'file_to_disk'
   Test-Verdict $r 'demoted if=<file> of=disk:N' 'target' "disk:$n"
   Vector 'demoted if=<file> of=disk:N has one probe line for the file source' `
     ((Get-RoleProbes $r 'src').Count -eq 1) ($r.Trace -join ' | ')
@@ -316,7 +321,7 @@ try {
   foreach ($spell in $volSpellings) {
     $tag = 'vol_' + ($spell -replace '[^A-Za-z0-9]', '_')
     $of = Join-Path $outDir ("demoted$tag.bin")
-    $r = Invoke-DemotedWindd @("if=$spell", "of=$of", 'bs=1M', 'count=1') $tag
+    $r = Invoke-DemotedWindd @('--no-elevate', "if=$spell", "of=$of", 'bs=1M', 'count=1') $tag
     Test-Verdict $r "demoted if=$spell" 'source' $spell
     Vector "demoted if=$spell has no probe line for the denied source" `
       ((Get-RoleProbes $r 'src').Count -eq 0) ($r.Trace -join ' | ')
@@ -345,8 +350,8 @@ try {
   # spelling is set aside.
   if ($letter) {
     $ofp = Join-Path $outDir 'parity.bin'
-    $rv = Invoke-DemotedWindd @("if=vol:$L", "of=$ofp", 'bs=1M', 'count=1') 'parity_vol'
-    $rd = Invoke-DemotedWindd @("if=disk:$($mf.Number)", "of=$ofp", 'bs=1M', 'count=1') 'parity_disk'
+    $rv = Invoke-DemotedWindd @('--no-elevate', "if=vol:$L", "of=$ofp", 'bs=1M', 'count=1') 'parity_vol'
+    $rd = Invoke-DemotedWindd @('--no-elevate', "if=disk:$($mf.Number)", "of=$ofp", 'bs=1M', 'count=1') 'parity_disk'
     $nv = $rv.Err.Replace("vol:$L", '<endpoint>')
     $nd = $rd.Err.Replace("disk:$($mf.Number)", '<endpoint>')
     Vector 'demoted if=vol:X and if=disk:N on one VHD exit alike (2)' ($rv.Exit -eq 2 -and $rd.Exit -eq 2) "vol=$($rv.Exit) disk=$($rd.Exit)"
@@ -373,7 +378,7 @@ try {
   if ($letter) { $devTargets = @("\\.\${L}:") + $devTargets }
   foreach ($spell in $devTargets) {
     $tag = 'of_' + ($spell -replace '[^A-Za-z0-9]', '_')
-    $r = Invoke-DemotedWindd @("if=$devSrc", "of=$spell") $tag
+    $r = Invoke-DemotedWindd @('--no-elevate', "if=$devSrc", "of=$spell") $tag
     Test-Verdict $r "demoted of=$spell" 'target' $spell
     Vector "demoted of=$spell has no probe line for the denied target" `
       ((Get-RoleProbes $r 'dst').Count -eq 0) ($r.Trace -join ' | ')
@@ -390,10 +395,10 @@ try {
   [IO.Directory]::CreateDirectory($spaced) | Out-Null
   $spacedSrc = Join-Path $spaced 'in.bin'
   [IO.File]::WriteAllBytes($spacedSrc, (New-Object byte[] 4096))
-  $r = Invoke-DemotedWindd @("if=$spacedSrc", "of=disk:$n") 'spaced_path'
+  $r = Invoke-DemotedWindd @('--no-elevate', "if=$spacedSrc", "of=disk:$n") 'spaced_path'
   Test-Verdict $r 'demoted if=<path with a space> of=disk:N' 'target' "disk:$n"
   Vector 'the invocation with a quoted path is not pasteable' `
-    (-not (Test-Pasteable (Get-DemotedInvocation @("if=$spacedSrc", "of=disk:$n"))))
+    (-not (Test-Pasteable (Get-DemotedInvocation @('--no-elevate', "if=$spacedSrc", "of=disk:$n"))))
   Vector 'the quoted-path advice prints no command to paste' `
     (-not $r.Err.Contains('run: sudo ') -and $r.Err -cnotmatch '"sudo (?!config )') $r.Err
   if ($sudoState -in 'ssInline', 'ssNewWindow', 'ssInputClosed') {
@@ -428,7 +433,7 @@ try {
     $k.Dispose()
     $prior = $sudoState
     $sudoState = Get-SudoState
-    $r = Invoke-DemotedWindd @("if=$fileSrc", "of=disk:$n") 'policyoff'
+    $r = Invoke-DemotedWindd @('--no-elevate', "if=$fileSrc", "of=disk:$n") 'policyoff'
     Test-Verdict $r 'demoted if=<file> of=disk:N with the Policies value 0' 'target' "disk:$n"
     if (Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'sudo.exe')) {
       Vector "the Policies value 0 gives 'sudo for Windows is disabled by policy'" `

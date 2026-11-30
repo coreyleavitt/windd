@@ -80,22 +80,35 @@ type Outcome = object
   internal: uint
   packets: int
 
-proc readOnFile(r: Rig; off: int64; len: int): Outcome =
-  ## One overlapped read, and the packets it left.
+proc issue(r: Rig; off: int64; len: int): Outcome =
+  ## One overlapped read, and the packets it left. Whether the call completes at
+  ## issue is the kernel's choice and no contract of ReadFile (cached data may
+  ## still pend: a filter driver, a container's storage layer), so a read that
+  ## pended is waited out here, while its buffer and OVERLAPPED are in scope.
   var buf: array[512, byte]
   var ov = Overlapped(offset: uint32(off and 0xFFFFFFFF'i64), offsetHigh: uint32(off shr 32))
   result.ret = readFile(borrow(r.h), addr buf[0], DWORD(len), nil, addr ov)
   result.code = if result.ret == 0: lastError() else: errSuccess
   result.internal = ov.internal
+  if result.ret == 0 and result.code == errIoPending:
+    var n: DWORD
+    discard getOverlappedResult(borrow(r.h), addr ov, addr n, 1)
   result.packets = r.packets(50)
 
-proc readOnPipe(r: Rig; len: int): Outcome =
-  var buf: array[512, byte]
-  var ov: Overlapped
-  result.ret = readFile(borrow(r.h), addr buf[0], DWORD(len), nil, addr ov)
-  result.code = if result.ret == 0: lastError() else: errSuccess
-  result.internal = ov.internal
-  result.packets = r.packets(50)
+proc readOnFile(r: Rig; off: int64; len: int): Outcome = r.issue(off, len)
+
+proc readOnPipe(r: Rig; len: int): Outcome = r.issue(0, len)
+
+func inline(o: Outcome): bool =
+  ## The call returned with the transfer already complete: TRUE, or a refusal
+  ## that is not ERROR_IO_PENDING.
+  o.ret != 0 or o.code != errIoPending
+
+proc settledPending(o: Outcome) =
+  ## A read the kernel chose to pend: a pending transfer posts its packet in
+  ## either mode, so the inline-completion property has nothing to say about it.
+  check o.ret == 0 and o.code == errIoPending
+  check o.packets == 1
 
 suite "the port bindings":
   test "an OVERLAPPED_ENTRY is the SDK's 32 bytes (asserted at compile time)":
@@ -119,18 +132,43 @@ suite "the port bindings":
     check reap(borrow(rig.port), none, 0).get == 0
 
 suite "inline success and the completion mode":
-  test "skip mode: an inline read on a buffered file posts no packet":
-    let r = fileRig(mrAuto)
+  # A named pipe whose data is already written completes ReadFile at issue: the
+  # pipe filesystem has the bytes and nothing to wait for. That is the source
+  # that makes the inline branch certain; the file rows below hold the same
+  # property for a file when the kernel chooses inline, and say so when it did
+  # not (a buffered file read may pend on any storage stack).
+  test "skip mode: an inline read of a pipe with buffered data posts no packet":
+    let r = pipeRig(mrAuto)
     check r.mode == cmSkip
-    let o = r.readOnFile(0, 512)
+    r.send(512)
+    let o = r.readOnPipe(512)
     check o.ret != 0                  # the precondition: it did complete inline
     check o.packets == 0
 
   test "always-dequeue mode: the same inline read posts one packet":
+    let r = pipeRig(mrAlwaysDequeue)
+    check r.mode == cmAlwaysDequeue
+    r.send(512)
+    let o = r.readOnPipe(512)
+    check o.ret != 0
+    check o.packets == 1
+
+  test "skip mode: a read on a buffered file posts no packet when it completes inline":
+    let r = fileRig(mrAuto)
+    check r.mode == cmSkip
+    let o = r.readOnFile(0, 512)
+    if o.inline:
+      check o.ret != 0
+      check o.packets == 0
+    else:
+      o.settledPending()
+      skip()                          # the inline branch was not taken on this storage stack
+
+  test "always-dequeue mode: a read on a buffered file posts one packet, inline or pending":
     let r = fileRig(mrAlwaysDequeue)
     check r.mode == cmAlwaysDequeue
     let o = r.readOnFile(0, 512)
-    check o.ret != 0
+    check o.ret != 0 or o.code == errIoPending
     check o.packets == 1
 
 suite "pending reads and the foreign-call tag":
@@ -186,10 +224,14 @@ suite "characterization of inline statuses (D-inline-status)":
     for want in [mrAuto, mrAlwaysDequeue]:
       let r = fileRig(want)
       let o = r.readOnFile(8192, 512)
-      check o.ret == 0
-      check o.code == errHandleEof
-      check o.internal == uint(uint32(STATUS_PENDING))   # the IOSB was never written
-      check o.packets == 0
+      if o.inline:
+        check o.ret == 0
+        check o.code == errHandleEof
+        check o.internal == uint(uint32(STATUS_PENDING))   # the IOSB was never written
+        check o.packets == 0
+      else:
+        o.settledPending()            # the kernel pended it: a packet, as for any pending read
+        skip()                        # the inline branch was not taken on this storage stack
 
   test "a message-mode pipe read with a short buffer is reported as pending, already completed with STATUS_BUFFER_OVERFLOW, and posts one packet in either mode":
     # Not ERROR_MORE_DATA at issue: the call returns FALSE with ERROR_IO_PENDING,

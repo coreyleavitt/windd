@@ -53,7 +53,7 @@
 | s3b-i | tests/unit/t_golden.nim | s3a, s1b-i-c | done |
 | s3b-sink | tests/e2e/t_golden_trace.nim | s3b-i | done |
 | s3c-decl | tests/unit/t_low2_win32.nim | s1b-i-a | done |
-| s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | pending |
+| s3c-parent | tests/unit/t_relaunch_wait.nim | s3a, s3b-i, s3c-decl, s1c-i, s1c-ii, s1-probe-wire | done |
 | s3c-child | tests/unit/t_cli_install.nim | s3c-parent, s1-probe-wire, s1-probe-env | pending |
 | s3c-seam | tests/e2e/t_relaunch_self.nim | s3c-child, s3b-sink, s5a-i, s1-probe-wire | pending, second property producer |
 | s4a | tests/unit/t_relaunch_wait.nim | s3c-seam, s1-probe-wire, s1-probe-env | pending |
@@ -66,7 +66,6 @@
 
 ## Traps
 
-- **Interim wording:** from s1b-i-c until s3c-parent there is no launcher, so every denial reads "elevation is turned off for this run".
 - **Host gate red window:** tests/host/unelevated_errors.ps1 was red between s1b-i-c and s1b-ii (closed by s1b-ii). Land them back to back and do not dispatch CI between them.
 - **Probes:** s1-probe-wire, s1-probe-env and s1-probe-o need Corey at the UAC dialog. Launch the runs myself and he approves; never ask first. s1-probe-runner is a host.yml dispatch with nobody at a dialog, and s1-probe-ct is a container run. The probes run in parallel with the product slices; s3a is the first slice that waits on one (s1-probe-wire).
 - **Fact p is unmeasured:** everything the RFC says about Administrator protection is from the feature's description until s1-probe-o or the operator run has a row for it.
@@ -75,4 +74,4 @@
 
 ## Resume
 
-`/tdd docs/rfc/0009-elevation.md s3c-parent`.
+`/tdd docs/rfc/0009-elevation.md s3c-child`.

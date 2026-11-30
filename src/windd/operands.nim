@@ -608,6 +608,25 @@ func parse*(args: openArray[string]): Result[Operands, UsageError] =
     policy: pol, status: status, allowFixed: allowFixed, yes: yes,
     elevate: elevate)))
 
+type PathOperand* = enum
+  ## The operands that name a file the program opens by path: the one table
+  ## the relaunch's pre-launch check reads (RFC-0009). A new path-bearing
+  ## operand adds a member, and `spellingOf`'s exhaustive case then asks for its
+  ## accessor.
+  poIf = "if"
+  poOf = "of"
+
+func spellingOf*(c: CopyOperands; p: PathOperand): string =
+  ## The spelling typed for the operand.
+  case p
+  of poIf: c.src
+  of poOf: c.dst
+
+func pathOperands*(c: CopyOperands): seq[string] =
+  ## The spellings of every path-bearing operand, in table order.
+  result = @[]
+  for p in PathOperand: result.add spellingOf(c, p)
+
 func toPlanRequest*(c: CopyOperands): PlanRequest =
   ## The plan's view of a resolved copy.
   PlanRequest(srcOff: c.srcOff, dstOff: c.dstOff, count: c.count, eof: c.eof,

@@ -165,19 +165,19 @@ proc lineUnits*(c: Capture; tail: string): int =
   ## quoted program, a space and the parameters (fact m counts it so).
   (toWide("\"" & c.exe & "\" " & header(c.wire) & " " & tail)).len - 1
 
-proc relaunch*(a: Ambient; tail: string; launch: Launcher
+proc relaunch*(c: Capture; tail: string; launch: Launcher
               ): Result[Launched, WinddError] =
   ## Starts the elevated run of the user's arguments (`tail`, the raw text
-  ## after the program token) and waits for it. The wait is infinite: the stop
+  ## after the program token) and waits for it. `c` is the capture the caller
+  ## checked with `launchable`, so the line it launches is the line it checked
+  ## (one capture, one drive set). The wait is infinite: the stop
   ## input is s4a's, and the Ctrl+C behaviour until then is native (a press
   ## reaches both processes). `Launched` is lkNotStarted with the launcher's
   ## code, or lkEnded with the child's raw exit code; a launcher that says
   ## success with no process handle is a setup failure, with the words that say
   ## the elevation started nothing the parent can wait for.
-  let c = capture(a, sessionDrives())
-  if c.isErr: return err(c.error)
-  let params = header(c.get.wire) & " " & tail
-  let started = launch(c.get.exe, params, getConsoleWindow())
+  let params = header(c.wire) & " " & tail
+  let started = launch(c.exe, params, getConsoleWindow())
   if started.isErr:
     return ok(Launched(kind: lkNotStarted, code: started.error))
   if not held(started.get):
@@ -222,3 +222,17 @@ proc shellLauncher*(exe, params: string; hwnd: pointer
   var made = adopt(OpenedProcess(info.hProcess))
   if made.isErr: return ok(default(Owned[OpenedProcess]))
   ok(move(made.get))
+
+proc sayOnConsole*(text: string) =
+  ## One line on the process's console (CONOUT$), whatever stderr is: the
+  ## pre-launch notice when stderr is redirected, so it reaches the user and
+  ## not the file. A process with no console has nowhere to say it.
+  let name = toWide("CONOUT$")
+  var opened = adopt(createFile(addr name[0], GENERIC_WRITE,
+                                FILE_SHARE_READ or FILE_SHARE_WRITE,
+                                OPEN_EXISTING, NO_FLAGS))
+  if opened.isErr: return
+  let line = toWide(text & "\n")
+  var written: DWORD
+  discard writeConsoleW(cast[StdHandle](borrow(opened.get)), unsafeAddr line[0],
+                        DWORD(line.len - 1), addr written, nil)

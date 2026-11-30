@@ -53,10 +53,12 @@ proc standing*(): Standing =
   if processIdToSessionId(currentProcessId(), addr sessionId) == 0:
     sessionId = 0     # unknown: not a desktop session
   let stdinCon = isConsole(STD_INPUT_HANDLE)
+  let stderrCon = isConsole(STD_ERROR_HANDLE)
   Standing(token: processTokenState(),
-           session: sessionOf(stdinCon, isConsole(STD_ERROR_HANDLE), sessionId,
+           session: sessionOf(stdinCon, stderrCon, sessionId,
                               windowStationVisible()),
-           stdinConsole: stdinCon)
+           stdinConsole: stdinCon,
+           stderrConsole: stderrCon)
 
 proc processIsElevated*(): bool =
   ## The bool the list, inventory and device-write consumers take.

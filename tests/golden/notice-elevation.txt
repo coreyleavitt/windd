@@ -1,0 +1,1 @@
+windd: needs administrator rights; approve the elevation prompt (it may be a flashing taskbar button)

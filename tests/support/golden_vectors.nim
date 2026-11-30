@@ -16,7 +16,7 @@
 import std/[options, os, osproc, strutils, times]
 import vendor/results
 import windd/[admit, endpoint, errors, help, identity, inventory, operands, printable, setback,
-              outcome, plan, probe, probetypes, progress, refusal, spelling, stop, summary, sudoadvice, uac, wide, win32, win32error]
+              outcome, plan, probe, probetypes, progress, refusal, relaunchwire, spelling, stop, summary, sudoadvice, uac, wide, win32, win32error]
 import windd/cli {.all.}
 from windd/copyphase import Note, line, nkSkipPast
 import windd/engine {.all.}
@@ -202,6 +202,8 @@ proc errorVectors(): seq[Vector] =
     result.add ("error-denied-" & name,
                 complained(deniedError(rDst, why, sudoAdvice(ssInline, "windd.exe if=in.bin of=disk:2")),
                            "disk:2"))
+  # RFC-0009 B2: the pre-launch notice, one text, whichever stream carries it.
+  result.add ("notice-elevation", elevationNotice & "\n")
   result.add ("error-stopped-before-copy", fromChild("stopped-plain"))
   result.add ("error-stopped-before-copy-created", fromChild("stopped-created"))
   result.add ("error-ctrlc-install-failure", fromChild("install-failure"))

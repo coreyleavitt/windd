@@ -19,6 +19,10 @@ type
                     ): Result[Probed, Setback] {.nimcall, raises: [].}
     ## The zero-access classification of one operand (probe.nim's `probe`).
 
+  DrivesPort* = proc (): set[char] {.nimcall, raises: [].}
+    ## The upper-case drive letters defined in this logon session and not globally
+    ## (relaunch.nim `sessionDrives`); a port so a test can name the set.
+
   StopInstaller* = proc (): Result[void, Cause] {.nimcall, raises: [].}
     ## Sets up Ctrl+C handling, or says what stopped it.
 
@@ -40,6 +44,8 @@ type
     sourceOpens*: SourceOpensPort
     sudo*: SudoPort
     launch*: Launcher     ## starts the elevated copy (relaunch.nim shellLauncher); never nil
+    sessionDrives*: DrivesPort
+                          ## the per-session drive letters the pre-launch check reads
 
   RunPorts* = object
     ## Everything a run substitutes in a test, as one value: `realPorts()` is
@@ -61,4 +67,5 @@ proc realPorts*(): RunPorts =
            installStop: installInterrupt,
            elevation: ElevationPorts(standing: standing, sourceOpens: sourceOpens,
                                      sudo: sudoState,
-                                     launch: shellLauncher))
+                                     launch: shellLauncher,
+                                     sessionDrives: sessionDrives))

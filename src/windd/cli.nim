@@ -7,7 +7,7 @@
 include "warnings.inc"
 
 import std/[monotimes, options, os, strutils, times]
-import ambient, elevation, errors, relaunchwire, setback, wide, win32error
+import ambient, elevation, errors, relaunch, relaunchwire, setback, wide, win32error
 import admit, devicewrite, engine, endpoint, guard, help, interrupt, inventory, nullendpoint, operands, output, plan, ports, probe,
        listdisks, progress, seam, shape, stop, refusal, spelling, summary, trace, tracewriter, version, win32device, win32file,
        win32inventory, win32io, win32system, sudoadvice, uac
@@ -451,9 +451,6 @@ type Run* = object
                      ## the Ctrl+C setup and the elevation host
   ambient*: Ambient  ## the facts of the run's surroundings, by value: the trace path,
                      ## the invocation the advice quotes, the progress interval
-  policy*: ElevatePolicy
-                     ## whether this run may ask for elevation: the constant epDeny
-                     ## until s3c-parent has a launcher to ask with
 
 proc ambientFromEnv(): Ambient =
   ## The parent's ambient, and the one place the CLI reads WINDD_TRACE, the
@@ -463,12 +460,11 @@ proc ambientFromEnv(): Ambient =
              intervalMsFromText(getEnv(progressIntervalEnv)))
 
 proc realRun*(): Run =
-  Run(budget: memoryBudget, ports: realPorts(), policy: epDeny,
-      ambient: ambientFromEnv())
+  Run(budget: memoryBudget, ports: realPorts(), ambient: ambientFromEnv())
 
 type Need = tuple[needs: set[Role], verdict: ElevationVerdict]
 
-proc verdictOf(sides: Sides; ss: OpenSpec; run: Run; standing: Standing): Need =
+proc verdictOf(sides: Sides; ss: OpenSpec; policy: ElevatePolicy; run: Run; standing: Standing): Need =
   ## The elevation decision of an admitted pair. The source's open is measured
   ## only under a limited token and only for an admitted source: a denied probe
   ## needs no measurement, and any other token needs nothing. Whether the source
@@ -478,13 +474,72 @@ proc verdictOf(sides: Sides; ss: OpenSpec; run: Run; standing: Standing): Need =
   if token == tkLimited and sides.src.kind == saAdmitted:
     srcOpens = run.ports.elevation.sourceOpens(ss, sides.src.probed)
   let needed = needs(token, sideNeed(sides.src, srcOpens), sideNeed(sides.dst, true))
-  (needed, elevation(needed, token, recourse(orUser, run.policy, standing.session)))
+  (needed, elevation(needed, token, recourse(orUser, policy, standing.session)))
 
 proc denyRun(tr: Tracer; adv: Advisor; about: Role; why: Denied; ops: Spellings): int =
   ## The run needs administrator rights and may not ask for them (B6): the trace
   ## line, then the error with the reason and the advice, exit 2.
   tr.emit TraceEvent(kind: teElevate, deniedWhy: why)
   report(Setback(kind: sbFailed, err: deniedError(about, why, adv.advice)), about, ops)
+
+proc probedTracer(run: Run; sides: Sides): Tracer =
+  ## The deferred tracer of a run that does not go on: opened now, with the
+  ## probe lines of the admitted sides that the live path would have written.
+  result = newTracer(run.ambient.tracePath)
+  result.emitProbe(rSrc, sides.src)
+  result.emitProbe(rDst, sides.dst)
+
+proc reportSetup(e: WinddError; about: Role; ops: Spellings): int =
+  ## A failure of the parent's own preparation: the placeholder role is the
+  ## side the run needed administrator rights for.
+  var v = e
+  v.role = about
+  report(Setback(kind: sbFailed, err: v), about, ops)
+
+proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Standing;
+                 run: Run; adv: Advisor; ops: Spellings): int =
+  ## The verdict is a relaunch (B2): the checks that need no elevation, the
+  ## notice, the launch, and the exit the child's end decides. The parent opens
+  ## no tracer and no queue unless the run ends here without a child.
+  let about = aboutOf(needs)
+  if rDst in needs and not answerable(a.yes, standing.stdinConsole):
+    let tr = probedTracer(run, sides)
+    defer: tr.close()
+    return report(Setback(kind: sbRefused, refusal: aboutSide(Why(kind: wNoTerminal), rDst)),
+                  rDst, ops)
+  let tail = tailAfterProgram(run.ambient.invocation)
+  let drives = run.ports.elevation.sessionDrives()
+  let cap = capture(run.ambient, drives)
+  if cap.isErr: return reportSetup(cap.error, about, ops)
+  let c = cap.get
+  var paths: seq[OperandPath] = @[]
+  for spelling in pathOperands(a):
+    let spec = classify(spelling)
+    if spec.isOk: paths.add spec.get
+  let checked = launchable(lineUnits(c, tail), paths, c.parentCwd, c.crossedCwd, drives)
+  if checked.isErr:
+    let tr = probedTracer(run, sides)
+    defer: tr.close()
+    tr.emit TraceEvent(kind: teElevate, elevate: elLaunchDenied, launchWhy: checked.error)
+    return report(Setback(kind: sbFailed, err: launchDeniedError(about, checked.error)), about, ops)
+  case noticeTo(standing.stderrConsole)
+  of ntStderr: say(sErr, elevationNotice)
+  of ntConsole: sayOnConsole(elevationNotice)
+  let launched = relaunch(c, tail, run.ports.elevation.launch)
+  if launched.isErr: return reportSetup(launched.error, about, ops)
+  let fin = parentEnd(launched.get, stopped = false)
+  case fin.kind
+  of peMirror: exitCode(fin.class)
+  of peKilled: int(fin.status)       # s4a: the child's own status, as a direct run ends
+  of peStopped: exitCode(ecStopped)
+  of peNotStarted:
+    let tr = probedTracer(run, sides)
+    defer: tr.close()
+    tr.emit TraceEvent(kind: teElevate, elevate: elOutcome, outcomeCode: fin.code)
+    report(Setback(kind: sbFailed, err: launchError(about, fin.code, adv.advice)), about, ops)
+  of peFailed:
+    say(sErr, "windd: " & fin.words)
+    exitCode(ecOpen)
 
 proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   let pol = a.policy
@@ -504,9 +559,26 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
   # are in, so a run that never gets that far leaves no trace file; any other
   # run traces live. the trace path is the ambient's, whichever creates the tracer.
   let standing = run.ports.elevation.standing()
-  let deferred = relaunchable(standing.token, orUser, run.policy, standing.session)
+  let deferred = relaunchable(standing.token, orUser, a.elevate, standing.session)
   let live = if deferred: newTracer("") else: newTracer(run.ambient.tracePath)
   defer: live.close()
+  # The allocator is a seam on every path: the ports' own (the product's by
+  # default, or a caller's), under the seam build's fault allocator, which
+  # replaces it only when the target's spelling asks.
+  var copyPorts = run.ports.copy
+  copyPorts.alloc = allocatorFor(a.dst, copyPorts.alloc)
+  let adv = newAdvisor(run.ports.elevation.sudo, run.ambient.invocation)
+  let adm = admitOperands(a, ss.get, ds.get, run.ports.probe, live, stop, adv)
+  if adm.isErr: return int(adm.error)
+  let decided = verdictOf(adm.get, ss.get, a.elevate, run, standing)
+  # A relaunch ends in the parent without a tracer, a queue or a waker: the
+  # elevated child opens its own. Only its ends without a child write a trace.
+  if decided.verdict.kind == evRelaunch:
+    return relaunchRun(a, adm.get, decided.needs, standing, run, adv, ops)
+  let tr = if deferred: probedTracer(run, adm.get) else: live
+  defer: tr.close()
+  if decided.verdict.kind == evDenied:
+    return denyRun(tr, adv, decided.verdict.about, decided.verdict.why, ops)
   # The session port of this copy: created here for a copy command only, bound to
   # the stop so a stop wakes its reap, and closed last, after every flush and set-end.
   doAssert stop.hasRegion, "the run's stop signal carries a region for the port's waker"
@@ -516,27 +588,6 @@ proc runCopy(a: CopyOperands; phase: var Phase; run: Run): int =
     return exitCode(failureClass(made.error))
   let q = made.get
   defer: q.close()                # clears the waker, then closes the port
-  # The allocator is a seam on every path: the ports' own (the product's by
-  # default, or a caller's), under the seam build's fault allocator, which
-  # replaces it only when the target's spelling asks.
-  var copyPorts = run.ports.copy
-  copyPorts.alloc = allocatorFor(a.dst, copyPorts.alloc)
-  let adv = newAdvisor(run.ports.elevation.sudo, run.ambient.invocation)
-  let adm = admitOperands(a, ss.get, ds.get, run.ports.probe, live, stop, adv)
-  if adm.isErr: return int(adm.error)
-  let tr = if deferred: newTracer(run.ambient.tracePath) else: live
-  defer: tr.close()
-  if deferred:
-    tr.emitProbe(rSrc, adm.get.src)
-    tr.emitProbe(rDst, adm.get.dst)
-  let decided = verdictOf(adm.get, ss.get, run, standing)
-  case decided.verdict.kind
-  of evProceed: discard
-  of evDenied: return denyRun(tr, adv, decided.verdict.about, decided.verdict.why, ops)
-  of evRelaunch:
-    # No launcher exists until s3c-parent: a build with no relaunch is the
-    # denial of the switch (B6). The run is never relaunched here.
-    return denyRun(tr, adv, aboutOf(decided.needs), dnySwitch, ops)
   if adm.get.routes.isNone: return reportDenied(adm.get, ss.get, ds.get, ops, adv)
   let env = CopyEnv(stop: stop, tr: tr, q: q, phase: addr phase, budget: run.budget, ports: copyPorts,
                     silent: a.status == some(stNone))

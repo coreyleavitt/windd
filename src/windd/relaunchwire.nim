@@ -594,3 +594,20 @@ func launchDeniedWords*(d: LaunchDenied): string =
 func launchDeniedError*(about: Role; d: LaunchDenied): WinddError =
   ## Exit 2, no sudo advice: sudo would meet the same path.
   WinddError(op: opOpen, role: about, cause: ownCause(launchDeniedWords(d)))
+
+# ---- the pre-launch notice (B2) ---------------------------------------------
+
+type NoticeTo* = enum
+  ntStderr    ## stderr is a console: the notice goes where the user reads
+  ntConsole   ## stderr is redirected: the notice goes to CONOUT$, not into the file
+
+const elevationNotice* =
+  "windd: needs administrator rights; approve the elevation prompt " &
+  "(it may be a flashing taskbar button)"
+  ## One text. The clause in brackets stays until fact n shows the prompt takes
+  ## the foreground under both hosts (fact n is unmeasured).
+
+func noticeTo*(stderrConsole: bool): NoticeTo =
+  ## seInteractive guarantees one of stdin and stderr is a console, so a
+  ## redirected stderr leaves the process a console to write the notice on.
+  if stderrConsole: ntStderr else: ntConsole

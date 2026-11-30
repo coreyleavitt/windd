@@ -7,8 +7,10 @@
 
 import std/[monotimes, options, os, sequtils, strutils, times, unittest]
 import vendor/results
-import windd/[ambient, cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
+import windd/[ambient, cli, errors, interrupt, ports, relaunchwire, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
 import ../support/[launchers, scratch]
+
+runAsLaunchChild()
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc SetStdHandle(which: uint32; h: pointer): int32 {.importc.}
@@ -114,19 +116,18 @@ proc limitedStanding(): Standing {.nimcall, raises: [].} =
   Standing(token: tkLimited, session: seInteractive, stdinConsole: true)
 
 proc relaunchableRun(): Run =
-  ## A run that could ask for elevation: an unelevated interactive token and
-  ## the policy that allows asking (the product's policy is the constant epDeny).
+  ## A run that could ask for elevation: an unelevated interactive token (the
+  ## operands carry the policy: no --no-elevate asks).
   result = realRun()
   result.ports.elevation.standing = limitedStanding
   result.ports.elevation.launch = neverLaunch
-  result.policy = epAsk
 
-proc runCaptured(args: seq[string]; run: Run; traceFile = ""): Captured =
+proc runCaptured(args: seq[string]; run: Run; traceFile = ""; invocation = "windd"): Captured =
   let errFile = scratchPath("s1bib", "err.txt")
   result.traceFile = if traceFile.len > 0: traceFile else: scratchPath("s1bib", "trace.txt")
   removeFile(result.traceFile)
   var run = run
-  run.ambient = newAmbient(result.traceFile, "windd", none(uint32))
+  run.ambient = newAmbient(result.traceFile, invocation, none(uint32))
   let f = open(errFile, fmWrite)
   let saved = GetStdHandle(stdErrorHandle)
   doAssert SetStdHandle(stdErrorHandle, cast[pointer](getOsFileHandle(f))) != 0
@@ -248,6 +249,11 @@ proc fakeSourceOpens(spec: OpenSpec; probed: Probed): bool {.nimcall, raises: []
     inc opensAsked
     fakeOpens
 
+var fakeDrives: set[char] = {}
+
+proc fakeDriveSet(): set[char] {.nimcall, raises: [].} =
+  {.cast(gcsafe).}: fakeDrives
+
 proc fakeSudo(): SudoState {.nimcall, raises: [].} =
   {.cast(gcsafe).}:
     inc sudoAsked
@@ -261,24 +267,26 @@ proc missing(role: Role; spelling: string): Result[Probed, Setback] =
               err: inContext(systemCause(errFileNotFound), opOpen, role, 0, spelling)))
 
 proc verdictRun(src, dst: Result[Probed, Setback]; token: TokenState;
-                policy = epDeny; session = seInteractive): Run =
+                session = seInteractive; stdinConsole = true; stderrConsole = false): Run =
   ## A scripted run with a fake host: the token, the session, the source-open
   ## answer (`fakeOpens`) and the sudo state (`fakeSudoState`) are the test's.
-  fakeStandingNow = Standing(token: token, session: session, stdinConsole: true)
+  fakeStandingNow = Standing(token: token, session: session, stdinConsole: stdinConsole,
+                             stderrConsole: stderrConsole)
+  fakeDrives = {}
   fakeOpens = true
   opensAsked = 0
   fakeSudoState = ssAbsent
   sudoAsked = 0
   result = scripted(src, dst)
   result.ports.elevation = ElevationPorts(standing: fakeStanding, sourceOpens: fakeSourceOpens,
-                                          sudo: fakeSudo, launch: neverLaunch)
-  result.policy = policy
+                                          sudo: fakeSudo, launch: neverLaunch,
+                                          sessionDrives: fakeDriveSet)
 
 const elevateSwitch = "elevate verdict=denied why=switch"
 
 suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
   test "tkLimited with a device target: exit 2, the words, the advice and the trace line":
-    let r = runCaptured(@["if=in.bin", "of=disk:8"],
+    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"],
                         verdictRun(found(obFile), device(), tkLimited))
     check r.code == 2
     check "opening target disk:8: needs administrator rights; " &
@@ -292,7 +300,7 @@ suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
     check sudoAsked == 1
 
   test "a denied source is denied about the source, with no probe line for it, and the target is still probed":
-    let r = runCaptured(@["if=disk:9", "of=out.bin"],
+    let r = runCaptured(@["if=disk:9", "of=out.bin", "--no-elevate"],
                         verdictRun(denial(rSrc, "disk:9"), found(obAbsent), tkLimited))
     check probeLog == @[rSrc, rDst]
     check r.code == 2
@@ -303,7 +311,7 @@ suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
     check r.trace[1] == elevateSwitch
 
   test "both sides denied: about the target when the target needs it, the source's probe line absent":
-    let r = runCaptured(@["if=disk:9", "of=disk:8"],
+    let r = runCaptured(@["if=disk:9", "of=disk:8", "--no-elevate"],
                         verdictRun(denial(rSrc, "disk:9"), denial(rDst, "disk:8"), tkLimited))
     check r.code == 2
     check "opening target disk:8: needs administrator rights" in r.err
@@ -313,7 +321,7 @@ suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
   test "an unopenable source (the measurement says no) is denied about the source":
     let run = verdictRun(device(), found(obAbsent), tkLimited)
     fakeOpens = false
-    let r = runCaptured(@["if=disk:9", "of=out.bin"], run)
+    let r = runCaptured(@["if=disk:9", "of=out.bin", "--no-elevate"], run)
     check opensAsked == 1
     check r.code == 2
     check "opening source disk:9: needs administrator rights" in r.err
@@ -326,23 +334,15 @@ suite "an unelevated device run is denied before any open (RFC-0009 B1, B6)":
         (seNoDesktop, "this session has no visible desktop to show the approval prompt on",
          "no-desktop")]:
       let r = runCaptured(@["if=in.bin", "of=disk:8"],
-                          verdictRun(found(obFile), device(), tkLimited, epAsk, session))
+                          verdictRun(found(obFile), device(), tkLimited, session))
       check r.code == 2
       check words in r.err
       check r.trace[^1] == "elevate verdict=denied why=" & why
 
-  test "with a launcher not yet built, a relaunch verdict is the switch's denial":
-    let r = runCaptured(@["if=in.bin", "of=disk:8"],
-                        verdictRun(found(obFile), device(), tkLimited, epAsk))
-    check r.code == 2
-    check "elevation is turned off for this run" in r.err
-    check r.trace[^1] == elevateSwitch
-    check r.trace.len == 3
-
   test "the sudo state shapes the advice":
     var run = verdictRun(found(obFile), device(), tkLimited)
     fakeSudoState = ssDisabled
-    let r = runCaptured(@["if=in.bin", "of=disk:8"], run)
+    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], run)
     check "sudo for Windows is installed but off" in r.err
 
 suite "the verdict lets every other run proceed":
@@ -374,7 +374,7 @@ suite "the verdict lets every other run proceed":
 
   test "tkElevated and tkUnknown with a denied probe report that side as today":
     for token in [tkElevated, tkUnknown]:
-      let r = runCaptured(@["if=disk:9", "of=out.bin"],
+      let r = runCaptured(@["if=disk:9", "of=out.bin", "--no-elevate"],
                           verdictRun(denial(rSrc, "disk:9"), found(obAbsent), token))
       check probeLog == @[rSrc, rDst]
       check r.code == 2
@@ -400,3 +400,218 @@ suite "admission ends before the verdict":
 
   test "a nul source is a refusal":
     endsInAdmission(@["if=nul", "of=out.bin"], found(obNull), found(obAbsent), 1)
+
+# ---- the relaunch arm (RFC-0009 s3c-parent) ------------------------------------
+
+const
+  notice = "windd: needs administrator rights; approve the elevation prompt " &
+           "(it may be a flashing taskbar button)"
+  probeSrc = "probe role=src "
+  probeDst = "probe role=dst "
+
+proc askRun(stdinConsole = true; stderrConsole = false): Run =
+  ## A run that asks: an unelevated interactive token, a file source and a
+  ## device target, the test's launcher in place. Without --no-elevate it asks.
+  result = verdictRun(found(obFile), device(), tkLimited, stdinConsole = stdinConsole,
+                      stderrConsole = stderrConsole)
+  result.ports.elevation.launch = scriptedLauncher
+  launchCalls = 0
+  launchMode = lmFail
+  launchCode = 1223
+
+suite "a relaunch verdict that is denied before the launch":
+  setup:
+    launchCalls = 0
+
+  test "--no-elevate is the switch's denial and the launcher is not called":
+    var run = askRun()
+    run.ports.elevation.launch = neverLaunch
+    let r = runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], run)
+    check r.code == 2
+    check "needs administrator rights; elevation is turned off for this run" in r.err
+    check r.trace[^1] == elevateSwitch
+    check notice notin r.err
+
+  test "no --no-elevate asks: the launcher is called once":
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], askRun())
+    check launchCalls == 1
+    check elevateSwitch notin r.trace
+
+  test "a device target with no console to type at and no --yes is the no-terminal refusal":
+    var run = askRun(stdinConsole = false)
+    run.ports.elevation.launch = neverLaunch
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], run)
+    check r.code == 1
+    check "windd: refused: confirming a write needs a console to type at " &
+          "(pass --yes to write without asking): disk:8" in r.err
+    check r.trace.len == 2
+    check r.trace[0].startsWith(probeSrc)
+    check r.trace[1].startsWith(probeDst)
+    check notice notin r.err
+
+  test "--yes answers the confirmation, so the run goes on to ask":
+    let r = runCaptured(@["if=in.bin", "of=disk:8", "--yes"], askRun(stdinConsole = false))
+    check launchCalls == 1
+
+  proc denied(args: seq[string]; why, words: string; invocation = "") =
+    var run = askRun()
+    run.ports.elevation.launch = neverLaunch
+    let line = if invocation.len > 0: invocation else: "windd " & args.join(" ")
+    let r = runCaptured(args, run, invocation = line)
+    check r.code == 2
+    check words in r.err
+    check r.trace.len == 3
+    check r.trace[0].startsWith(probeSrc)
+    check r.trace[1].startsWith(probeDst)
+    check r.trace[2] == "elevate verdict=denied why=" & why
+    check notice notin r.err
+
+  test "a drive-relative path":
+    denied(@["if=D:img", "of=disk:8"], "drive-relative",
+           "a drive-relative path cannot be passed to the elevated run")
+
+  test "a path on a per-session drive":
+    var run = askRun()
+    run.ports.elevation.launch = neverLaunch
+    fakeDrives = {'D'}
+    let r = runCaptured(@["if=D:\\in.bin", "of=disk:8"], run, invocation = "windd if=D:\\in.bin of=disk:8")
+    check r.code == 2
+    check "a drive letter used here is not visible to the elevated run" in r.err
+    check r.trace[^1] == "elevate verdict=denied why=session-drive"
+
+  test "a line over the limit by one unit is denied, and at the limit it goes":
+    # The padding is measured: one launch that fails records the line's length.
+    let traceFile = scratchPath("s3cp", "long-trace.txt")
+    const stem = "if=\\\\?\\C:\\"
+    proc lineOf(pad: int): string = "windd " & stem & 'a'.repeat(pad) & " of=disk:8"
+    var probe = askRun()
+    discard runCaptured(lineOf(1).splitWhitespace[1 .. ^1], probe, traceFile, lineOf(1))
+    check launchCalls == 1
+    let have = (toWide("\"" & launchExe & "\" " & launchParams)).len - 1
+    let atLimit = 1 + (maxLineUnits - have)
+    var go = askRun()
+    discard runCaptured(lineOf(atLimit).splitWhitespace[1 .. ^1], go, traceFile, lineOf(atLimit))
+    check launchCalls == 1
+    var over = askRun()
+    over.ports.elevation.launch = neverLaunch
+    let r = runCaptured(lineOf(atLimit + 1).splitWhitespace[1 .. ^1], over, traceFile,
+                        lineOf(atLimit + 1))
+    check r.code == 2
+    check "the command line is too long to pass to the elevated run" in r.err
+    check r.trace[^1] == "elevate verdict=denied why=too-long"
+
+suite "the cwd crosses a per-session drive (subst)":
+  # A `subst` drive is the real per-session letter: QueryDosDeviceW says
+  # `\??\C:\dir`, so the crossed cwd is the target's spelling.
+  let base = scratchDir("s3cp", "subst")
+  const letter = "Q:"
+
+  proc withSubst(target: string; body: proc ()) =
+    let made = execShellCmd("subst " & letter & " \"" & target & "\" >nul 2>&1")
+    doAssert made == 0, "subst could not make " & letter
+    let saved = getCurrentDir()
+    try:
+      setCurrentDir(letter & "\\")
+      body()
+    finally:
+      setCurrentDir(saved)
+      discard execShellCmd("subst " & letter & " /d >nul 2>&1")
+
+  test "a rooted path would name another file in the crossed cwd":
+    let dir = base / "mismatch"
+    createDir(dir)
+    withSubst(dir) do:
+      var run = askRun()
+      run.ports.elevation.launch = neverLaunch
+      fakeDrives = {'Q'}
+      let r = runCaptured(@["if=\\in.bin", "of=disk:8"], run, invocation = "windd if=\\in.bin of=disk:8")
+      check r.code == 2
+      check "this directory is on a drive the elevated run cannot see" in r.err
+      check r.trace[^1] == "elevate verdict=denied why=cwd-mismatch"
+
+  test "a crossed cwd over 259 units is denied":
+    var dir = base / "deep"
+    while dir.len < 200:
+      dir = dir / 'd'.repeat(40)
+    createDir(dir)
+    withSubst(dir) do:
+      createDir(letter & "\\" & 'e'.repeat(40))
+      setCurrentDir(letter & "\\" & 'e'.repeat(40))
+      var run = askRun()
+      run.ports.elevation.launch = neverLaunch
+      fakeDrives = {'Q'}
+      let r = runCaptured(@["if=in.bin", "of=disk:8"], run, invocation = "windd if=in.bin of=disk:8")
+      check r.code == 2
+      check "the current directory is too long for the elevated run" in r.err
+      check r.trace[^1] == "elevate verdict=denied why=cwd-too-long"
+
+suite "a launch that does not end in a result (RFC-0009 s3c-parent)":
+  proc launched(mode: LaunchMode; code: uint32; args = @["if=in.bin", "of=disk:8"];
+                stderrConsole = false): Captured =
+    var run = askRun(stderrConsole = stderrConsole)
+    launchMode = mode
+    launchCode = code
+    runCaptured(args, run)
+
+  test "a declined prompt (1223): launchError, exit 2, the outcome line after the probes":
+    let r = launched(lmFail, 1223)
+    check r.code == 2
+    check "the elevation prompt was declined (error 1223)" in r.err
+    check r.trace.len == 3
+    check r.trace[0].startsWith(probeSrc)
+    check r.trace[1].startsWith(probeDst)
+    check r.trace[2] == "elevate outcome=declined code=1223"
+
+  test "a launch that fails (1260): the same, with the policy's words":
+    let r = launched(lmFail, 1260)
+    check r.code == 2
+    check "software restriction or AppLocker" in r.err
+    check r.trace[^1] == "elevate outcome=failed code=1260"
+
+  test "the elevation advice follows the launch error":
+    let r = launched(lmFail, 1223)
+    check "(error 1223); run windd from an elevated prompt" in r.err
+
+  test "the launcher is given the header and then the user's arguments, as typed":
+    var run = askRun()
+    discard runCaptured(@["if=in.bin", "of=disk:8"], run,
+                        invocation = "\"C:\\x y\\windd.exe\"  if=in.bin   of=disk:8")
+    check launchCalls == 1
+    check launchParams.endsWith(" if=in.bin   of=disk:8")
+    check entry(argsFromLine("\"" & launchExe & "\" " & launchParams).get).get.kind == enElevated
+
+  test "a mirrored exit: the child's class is the parent's code, and the parent writes no trace":
+    for code in 0'u32 .. 4'u32:
+      let r = launched(lmExit, code)
+      check r.code == int(code)
+      check not r.traced
+      check r.trace.len == 0
+
+  test "a crash status is exit 2 with its words, and no trace":
+    let r = launched(lmExit, 0xC0000005'u32)
+    check r.code == 2
+    check "the elevated run ended without a result (code 0xC0000005)" in r.err
+    check not r.traced
+
+  test "success with no process handle is a setup failure about the target":
+    let r = launched(lmNullHandle, 0)
+    check r.code == 2
+    check "no process to wait for" in r.err
+    check "opening target disk:8" in r.err
+
+suite "the pre-launch notice (RFC-0009 B2)":
+  test "stderr a console: the notice is on stderr, once, before the launch":
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], askRun(stderrConsole = true))
+    check r.err.startsWith(notice & "\n")
+    check r.err.count(notice) == 1
+
+  test "stderr not a console: the notice is not on stderr (it goes to the console)":
+    let r = runCaptured(@["if=in.bin", "of=disk:8"], askRun(stderrConsole = false))
+    check notice notin r.err
+    check noticeTo(false) == ntConsole
+    check noticeTo(true) == ntStderr
+
+  test "no notice on a run that is denied or proceeds":
+    var run = askRun(stderrConsole = true)
+    run.ports.elevation.launch = neverLaunch
+    check notice notin runCaptured(@["if=in.bin", "of=disk:8", "--no-elevate"], run).err

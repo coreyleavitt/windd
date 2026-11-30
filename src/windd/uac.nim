@@ -24,6 +24,7 @@ type
     token*: TokenState
     session*: Session
     stdinConsole*: bool
+    stderrConsole*: bool    ## stderr is a console: where the pre-launch notice goes
   ElevatePolicy* = enum
     epAsk
     epDeny      ## --no-elevate

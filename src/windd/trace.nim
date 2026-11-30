@@ -9,7 +9,7 @@ include "warnings.inc"
 include "strict.inc"
 
 import std/[options, strutils]
-import devdesc, errors, openinfo, plan, probetypes, shape, sysfacts, uac
+import devdesc, errors, openinfo, plan, probetypes, relaunchwire, shape, sysfacts, uac
 from win32types import DeviceNumber, CompletionMode, AwakeStep
 export CompletionMode
 
@@ -35,6 +35,11 @@ func traceValue*(v: string): string =
 const traceEnv* = "WINDD_TRACE"  ## the environment variable that names the trace file
 
 type
+  ElevateLine* = enum
+    elDenied         ## the verdict denied the run
+    elLaunchDenied   ## the pre-launch check denied the launch
+    elOutcome        ## the launch started nothing
+
   TraceEventKind* = enum teProbe, teOpen, teXfer, teDone, teFlush, teFault, teSystem,
                        teLock, teDismount, teVerify, teUpdate, teUnlock, teHolders, teDrained,
                        teAwake, teElevate
@@ -114,9 +119,13 @@ type
       awakeStep*: AwakeStep    ## the failed step; meaningful when not awakeOk
       awakeCode*: uint32       ## its Win32 error code
     of teElevate:
-      ## RFC-0009 B8: the elevation verdict, `verdict=denied` until the relaunch
-      ## slices add the parent's and the child's lines.
-      deniedWhy*: Denied
+      ## RFC-0009 B8: the elevation line. The parent writes `verdict=denied
+      ## why=` (the verdict's reason, or the pre-launch check's) and, after a
+      ## launch that started nothing, `outcome=declined|failed code=`.
+      elevate*: ElevateLine
+      deniedWhy*: Denied           ## elDenied
+      launchWhy*: LaunchDenied     ## elLaunchDenied
+      outcomeCode*: uint32         ## elOutcome: the launcher's Win32 code
 
 func whyWord(why: Denied): string =
   ## The `why=` of the elevate line; no `else`, so a new reason needs its word.
@@ -125,6 +134,15 @@ func whyWord(why: Denied): string =
   of dnyNoConsole: "no-console"
   of dnyNoDesktop: "no-desktop"
   of dnyRelaunched: "relaunched"
+
+func launchWhyWord(why: LaunchDenied): string =
+  ## No `else`, so a new pre-launch reason needs its word.
+  case why
+  of ldTooLong: "too-long"
+  of ldDriveRelative: "drive-relative"
+  of ldSessionDrive: "session-drive"
+  of ldCwdMismatch: "cwd-mismatch"
+  of ldCwdTooLong: "cwd-too-long"
 
 func opWord(op: IoOp): string =
   ## The words of an operation in a trace line; no `else`, so a new one needs its word.
@@ -229,4 +247,9 @@ func render*(ev: TraceEvent): string =
     "drained op=" & opWord(ev.drainedErr.op) & " role=" & $ev.drainedErr.role &
       " at=" & $ev.drainedErr.at & " why=" & traceValue($ev.drainedErr.cause)
   of teElevate:
-    "elevate verdict=denied why=" & whyWord(ev.deniedWhy)
+    case ev.elevate
+    of elDenied: "elevate verdict=denied why=" & whyWord(ev.deniedWhy)
+    of elLaunchDenied: "elevate verdict=denied why=" & launchWhyWord(ev.launchWhy)
+    of elOutcome:
+      "elevate outcome=" & (if ev.outcomeCode == 1223: "declined" else: "failed") &
+        " code=" & $ev.outcomeCode

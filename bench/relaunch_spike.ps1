@@ -16,7 +16,14 @@ param(
   [string] $Exe = (Join-Path $PSScriptRoot '..\bin\bench\attachspike.exe'),
   [string] $Cwd = (Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-cwd'),
   [string] $Label = 'run',
-  [ValidateSet('','wire')] [string] $Probe = '',
+  [ValidateSet('','wire','env')] [string] $Probe = '',
+  # RFC-0009 s1-probe-env: `-Probe env -Fact w|v|i|n|r|all` (bench/relaunch_env.ps1).
+  # The rest are internal to those facts: -Inner (the task or the console side), -OutFile,
+  # -RunDir, -NoElevate, and for r -Vector pty|conhost|wt|all and -Control (unelevated child).
+  [ValidateSet('','w','v','i','n','r','all')] [string] $Fact = '',
+  [switch] $Inner, [switch] $NoElevate, [switch] $Control,
+  [string] $OutFile = '', [string] $RunDir = '',
+  [ValidateSet('','pty','conhost','wt','all')] [string] $Vector = '',
   # RFC-0009 s1-probe-ct: one run of attachspike's --session-line under ConPTY
   # in the container, through dev.ps1 (a record, not a test).
   [switch] $Container
@@ -239,6 +246,13 @@ function Invoke-WireProbe {
     Say "cleanup: removed letters $($made -join ',') and the tagged copy"
   }
   return $out
+}
+
+if ($Probe -eq 'env') {
+  $SpikeScript = $PSCommandPath
+  . (Join-Path $PSScriptRoot 'relaunch_env.ps1')
+  Invoke-EnvProbe
+  exit 0
 }
 
 if ($Probe -eq 'wire') {

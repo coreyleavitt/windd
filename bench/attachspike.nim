@@ -16,6 +16,9 @@
 ## with the inputs of `sessionOf` as this process sees them (GetConsoleMode on
 ## stdin and stderr, session id, WSF_VISIBLE, GetConsoleWindow NULL) and the
 ## `Session` windd's own sessionOf gives, then exits 0.
+## `--hold`, `--probe-w` and `--probe-r` (RFC-0009 s1-probe-env, included from
+## bench/attachspike_env.nim): a console holder, the Break-handler-across-attach
+## probe and the close-delivery probe.
 ## Never part of windd.
 
 import std/[os, strutils]
@@ -231,9 +234,14 @@ proc sessionLine(): int =
        " consoleWindowNull=" & $noWindow & " sessionOf=" & $sess
   0
 
+include attachspike_env
+
 proc main(): int =
   let a = commandLineParams()
   if a.len == 1 and a[0] == "--session-line": return sessionLine()
+  if a.len >= 3 and a[0] == "--hold": return holdMode(a)
+  if a.len == 7 and a[0] == "--probe-w": return probeW(a)
+  if a.len == 4 and a[0] == "--probe-r": return probeR(a)
   if a.len >= 2 and a[0] == "--probe-wire": return probeWire(a)
   if a.len == 1 and a[0] == "--version":
     echo "attachspike 1"

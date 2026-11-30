@@ -6,12 +6,12 @@
 
 - rfc-flow stage 2 (/architect) closed after round 3 with no open fork.
 - Stage 3, `/tdd`, is under way in a /loop (2026-11-29): one subagent per slice, then `tools/certify.ps1 <sha>` before the next slice.
-- Done and certified: s2, s1a-i (45c3a56), s1a-ii (6001200), s1b-0 (f9c3b1e), s1b-i-a (be03509), s1b-i-b (7affc16), s1b-i-c (8300726; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (f16708d), s3a (1bd2184), s3b-i (0894fc9), s3b-sink (5cdae4d), s3c-decl (f1449d2), s3c-parent (85fd35b), s1-probe-ct (4cedecf), s3c-child (5053e15; certified with fact v at af6bde8), s3c-seam (487e0aa).
-- Also certified: s4a (5e377a7, b365dcf, f2ce461; certified with the narrow-exchange fix at e740b2b), s3e (bd757f4). s5a-ii (1c8d462; the elevated fixture_selftest passed, 32 rows). 23 of 30 done, 7 remaining: s4b, s1-probe-env, s1-probe-o, s1-probe-runner, s5b, s6, s5c.
+- Done and certified: s2, s1a-i (73a25c6), s1a-ii (0fba75b), s1b-0 (c8e8194), s1b-i-a (c580c13), s1b-i-b (07dc926), s1b-i-c (93e49f6; rules sweep re-measured at 710 worker-s, the 924 reading stands), s1b-ii, s1c-i, s1c-ii, s5a-i, s1-probe-wire (fb52213), s3a (7a884a3), s3b-i (e2faec7), s3b-sink (62e2870), s3c-decl (be43baa), s3c-parent (b4a8c3b), s1-probe-ct (40c84c1), s3c-child (cb3d62f; certified with fact v at 653447d), s3c-seam (dfd8d1f).
+- Also certified: s4a (6d0e46c, 5a37c57, 2b197b8; certified with the narrow-exchange fix at 59e7f00), s3e (9b545d9). s5a-ii (7f4d188; the elevated fixture_selftest passed, 32 rows). 23 of 30 done, 7 remaining: s4b, s1-probe-env, s1-probe-o, s1-probe-runner, s5b, s6, s5c.
 - s1-probe-env is in-progress: w and v measured (w: register the Break handler after AttachConsole; v: a pending consent dialog does not time out within 20 min); i half done (no sshd; the S4U task needs an approved elevation); n and r await the operator: `pwsh -NoProfile -File benchelaunch_spike.ps1 -Probe env -Fact i|n|r` (r also `-Vector wt`).
 - Operator-only remaining: s1-probe-env (i, n, r), s1-probe-o (needs a local standard-user account), s5c. Runner: s1-probe-runner (one host.yml dispatch), s5b. Host: s4b.
 - Open forks: none.
-- Commits carry no Claude trailers from 8300726 on (the global CLAUDE.md rule overrides the attribution reminder); the six earlier commits of this session carry them and are unpushed.
+- Commits carry no Claude trailers from 93e49f6 on (the global CLAUDE.md rule overrides the attribution reminder); the six earlier commits of this session carry them and are unpushed.
 
 ## Decisions
 

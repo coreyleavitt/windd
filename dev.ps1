@@ -48,7 +48,7 @@ if ($Command -eq 'rules') {
   # Reading: 462 s, the worst of w1 to w7 (docs/rfc/0007-base-hardening.handoff.md,
   # 2026-11-03/04), taken on the author's workstation (Docker Desktop, Windows
   # containers) on 2 workers, the count that container reports (the harness prints
-  # "on N workers"): 924 worker-s. Re-measured for RFC-0009 s1b-i-c (8300726,
+  # "on N workers"): 924 worker-s. Re-measured for RFC-0009 s1b-i-c (93e49f6,
   # 2026-11-29, 304 rows): 355 s on 2 workers, 710 worker-s, under the reading,
   # which stands. To re-measure: run `dev.ps1 rules` and take the
   # sweep's wall seconds times its printed worker count; a slice whose rows outgrow

@@ -20,7 +20,7 @@ body  = "Settled facts a to e before relaunch.nim was written. The spike is a st
 [[slice]]
 id    = "s1-probe-wire"
 title = "Probe, dev host and operator: the facts the wire and the parent check lean on: the parameter limit, lpParameters byte-exactness, the child's parent and process group, a Zone.Identifier-tagged exe, the same-user SID, drive-letter visibility on a split token"
-state = "pending"
+state = "done"
 gate  = "bench/relaunch_spike.ps1"
 body  = "Small, no product code. bench/relaunch_spike.ps1 (s2's parent) gains a `-Probe wire` mode; bench/attachspike.nim gains the log lines the probes need. Facts, each naming what it moves: m (lpParameters at the 32767 UTF-16 unit limit, counted over the whole line with the quoted exe path: the length at which ShellExecuteExW fails and with which code; fixes the ldTooLong threshold in s3a); q (lpParameters arrive byte-exact through ShellExecuteExW: a probe line holding `%1`, `%*`, `%TEMP%`, a trailing backslash before a closing quote, a quoted argument with spaces and non-ASCII text; the child logs GetCommandLineW and the parent compares; it fixes whether tailAfterProgram needs any escaping before s3a's vectors are written); l (the child logs its own parent pid from NtQueryInformationProcess ProcessBasicInformation, which must be the caller's, so appinfo parents the `runas` child to the caller, and whether it is in the caller's process group or job via IsProcessInJob; moves the parent check in attachToParent, s4a's stop channel and the process-group flag of the seam launcher in s3c-seam and s5b); j (MOTW: a copy of attachspike.exe tagged with a Zone.Identifier stream, ZoneId=3, started by `runas`: whether a security-warning or SmartScreen dialog is added; if so s3c-parent passes SEE_MASK_NOZONECHECKS); t (same user: the elevated child of a split-token administrator reads a TokenUser SID string equal to its parent's, so s3e's compare says `same` and prints no note); k, the drive-letter half (a mapped network drive and a subst drive made in the unelevated shell: whether the elevated child of a split-token administrator sees the letter, with and without EnableLinkedConnections; the predicate the parent will use, `the letter is not globally defined`, tested by opening `\\\\?\\GLOBALROOT\\GLOBAL??\\X:` and `\\\\?\\Global\\X:` from the parent against what the child then sees; and what QueryDosDeviceW returns for each, which fixes the prefix substitution of s3a). Every operator table records EnableLUA, ConsentPromptBehaviorAdmin, ConsentPromptBehaviorUser and PromptOnSecureDesktop beside the OS build and the terminal. Results go in the facts table. Needs: s2. Runs: dev host and operator. For s3a, s3c-parent, s3c-child, s3c-seam, s3e, s4a and s5b. Gate: bench/relaunch_spike.ps1 -Probe wire."
 
@@ -1601,6 +1601,23 @@ for each console stream is required, and B5 and s3c-child say so. A UAC prompt
 raised by a process that is not the foreground window can come up only as a
 flashing taskbar button (two runs waited unanswered that way); B2's stderr
 line and fact n answer it.
+
+### s1-probe-wire outcome (2026-11-29, Windows 11 build 26200.8457, Windows Terminal, operator at the dialog)
+
+Host: EnableLUA=1, ConsentPromptBehaviorAdmin=5, ConsentPromptBehaviorUser=3,
+PromptOnSecureDesktop=1, EnableLinkedConnections absent (not changed). Split-token
+administrator. Run: `pwsh -NoProfile -File bench/relaunch_spike.ps1 -Probe wire`
+(the child's `--probe-wire` mode in bench/attachspike.nim); each launch is a
+`runas` with SW_HIDE.
+
+| Fact | Measured |
+|---|---|
+| m | The whole line, quoted exe path included, launches at 32766 UTF-16 units and fails at 32767 and 32768: ShellExecuteExW returns FALSE with GetLastError 1223 (ERROR_CANCELLED) after 4.0 s and 4.8 s, not a distinct length code. The first 32768 try returned the same 1223 after 24.5 s, with a retry after 0.8 s; whether a consent dialog showed for the slow ones is not observable from the return (operator to confirm). s3a's ldTooLong threshold is a whole line over 32766 units, and the product must not read 1223 as a declined dialog when the line is at or over the limit: the parent checks the length first. |
+| q | Byte-exact: the child's GetCommandLineW equals `"<exe>" <lpParameters>` unit for unit (32766 units), with `%1`, `%*`, `%TEMP%`, `"C:\a b\"`, a quoted argument with spaces and non-ASCII (U+00FC, CJK, a surrogate pair) arriving verbatim. tailAfterProgram needs no escaping. |
+| l | The child's parent pid (NtQueryInformationProcess) equals the caller's. The child is in a job (IsProcessInJob true) and so is the caller; the caller's pid is in the child's job process list (220 processes: the terminal session's job, not one made for the pair). The group is shared with the whole terminal job, so s5b's host proof cannot assume isolation and s4a's stop channel must not rely on process-group delivery. |
+| t | Child TokenUser SID equals the parent's (elevationtype=2 full, elevated=1): `same`, no note. |
+| j | Launch B (a ZoneId=3 tagged copy, `--version`) returned ok, exit 0, 8.9 s including the consent approval. Whether a security-warning or SmartScreen dialog appeared beyond UAC: operator to confirm; the return does not prove it. |
+| k (letters) | A subst drive in the unelevated shell (Z: -> a temp dir): QueryDosDeviceW gives `\??\C:\Users\...\attachspike-subst`; `\?\GLOBALROOT\GLOBAL??\Z:\` and `\?\Global\Z:\` both fail with 3 from the parent (C: opens, with target `\Device\HarddiskVolume3`), so the predicate says session-local. The elevated child sees no Z: (GetDriveType 1, open 3, QueryDosDevice error 2). The prefix substitution of s3a takes the `\??\` target. Mapped network half: not measured: no SMB disk share reachable without admin rights on this host (net view \localhost lists none) and the probe does not create shares. EnableLinkedConnections-on half: not measured (the value is absent and the probe does not change it). |
 
 ## Testing
 

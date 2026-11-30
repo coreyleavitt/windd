@@ -15,7 +15,8 @@
 param(
   [string] $Exe = (Join-Path $PSScriptRoot '..\bin\bench\attachspike.exe'),
   [string] $Cwd = (Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-cwd'),
-  [string] $Label = 'run'
+  [string] $Label = 'run',
+  [ValidateSet('','wire')] [string] $Probe = ''
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
@@ -52,6 +53,42 @@ public static class RelaunchSpike {
     }
     return string.Join(" ", parts);
   }
+  // RFC-0009 s1-probe-wire: one launch, bounded wait.
+  // Returns "ok=<bool> err=<GetLastError> launchms=<n> totalms=<n> exit=<code|timeout|->".
+  public static string Try(string exe, string args, string dir, uint waitMs) {
+    var s = new SEI();
+    s.cbSize = Marshal.SizeOf(typeof(SEI));
+    s.fMask = 0x40 | 0x100;
+    s.lpVerb = "runas"; s.lpFile = exe; s.lpParameters = args; s.lpDirectory = dir;
+    s.nShow = 0;
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    bool ok = ShellExecuteExW(ref s);
+    int err = ok ? 0 : Marshal.GetLastWin32Error();
+    long launchMs = sw.ElapsedMilliseconds;
+    string exit = "-";
+    if (ok) {
+      uint w = WaitForSingleObject(s.hProcess, waitMs);
+      if (w == 0) { uint code; GetExitCodeProcess(s.hProcess, out code); exit = code.ToString(); }
+      else exit = "timeout";
+    }
+    return "ok=" + ok + " err=" + err + " launchms=" + launchMs + " totalms=" + sw.ElapsedMilliseconds + " exit=" + exit;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CreateFileW(string n, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr t);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern uint QueryDosDeviceW(string n, System.Text.StringBuilder b, uint max);
+  public static string OpenTest(string path) {
+    IntPtr h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+    if (h == new IntPtr(-1)) return "open=false err=" + Marshal.GetLastWin32Error();
+    CloseHandle(h);
+    return "open=true err=0";
+  }
+  public static string DosDevice(string letter) {
+    var b = new System.Text.StringBuilder(2048);
+    uint n = QueryDosDeviceW(letter + ":", b, 2048);
+    return n == 0 ? "err " + Marshal.GetLastWin32Error() : b.ToString();
+  }
   public static string Run(string exe, string args, string dir) {
     keep = OnCtrl;
     SetConsoleCtrlHandler(keep, true);
@@ -67,6 +104,141 @@ public static class RelaunchSpike {
   }
 }
 '@
+
+function Get-Reg($name) {
+  $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name $name -ErrorAction SilentlyContinue
+  if ($null -eq $v) { 'absent' } else { $v.$name }
+}
+
+function Invoke-WireProbe {
+  $out = New-Object System.Collections.Generic.List[string]
+  function Say($t) { $out.Add($t); Write-Host $t }
+  $ub = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+  Say "env: os=$([Environment]::OSVersion.Version).$ub terminal=$(if ($env:WT_SESSION) {'Windows Terminal'} else {'conhost-or-other'}) host=$($Host.Name)"
+  foreach ($n in 'EnableLUA','ConsentPromptBehaviorAdmin','ConsentPromptBehaviorUser','PromptOnSecureDesktop','EnableLinkedConnections') {
+    Say "reg: $n=$(Get-Reg $n)"
+  }
+  $myUser = [Security.Principal.WindowsIdentity]::GetCurrent()
+  Say "parent: pid=$PID sid=$($myUser.User.Value)"
+
+  # k: letters made in this unelevated shell
+  $made = @()
+  $used = (Get-PSDrive -PSProvider FileSystem).Name
+  $free = [char[]](90..68) | Where-Object { $used -notcontains [string]$_ -and -not (Test-Path "$($_):\") }
+  $sub = [string]$free[0]
+  $subDir = Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-subst'
+  New-Item -ItemType Directory -Force $subDir | Out-Null
+  $mapped = $null
+  try {
+    & subst.exe "$($sub):" $subDir | Out-Null
+    if (Test-Path "$($sub):\") { $made += $sub; Say "k: subst $($sub): -> $subDir" } else { Say "k: subst $($sub): not created" }
+    $share = $null
+    $nv = (& net.exe view '\\localhost' 2>&1) | Out-String
+    foreach ($ln in ($nv -split "`r?`n")) {
+      if ($ln -match '^(\S+)\s+Disk\b') { $share = $Matches[1]; break }
+    }
+    if ($share -and (Test-Path "\\localhost\$share")) {
+      $ml = [string]$free[1]
+      & net.exe use "$($ml):" "\\localhost\$share" 2>&1 | Out-Null
+      if (Test-Path "$($ml):\") { $mapped = $ml; $made += $ml; Say "k: mapped $($ml): -> \\localhost\$share" }
+      else { Say "k: mapped half not measured: net use of \\localhost\$share failed" }
+    } else {
+      Say "k: mapped half not measured: no SMB disk share reachable without admin rights (net view \\localhost shows none)"
+    }
+    $letters = @('C') + $made
+    foreach ($l in $letters) {
+      Say ("k: parent letter $($l): dosdevice=[$([RelaunchSpike]::DosDevice($l))] globalroot " +
+           [RelaunchSpike]::OpenTest("\\?\GLOBALROOT\GLOBAL??\$($l):\") + " global " +
+           [RelaunchSpike]::OpenTest("\\?\Global\$($l):\") + " plain " + [RelaunchSpike]::OpenTest("$($l):\"))
+    }
+
+    # q vectors
+    $uml = [string][char]0xFC; $jp = ([string][char]0x65E5) + [char]0x672C; $emo = [char]::ConvertFromUtf32(0x1F600)
+    $vec = '%1 %* %TEMP% "C:\a b\" "quoted with spaces" caf' + $uml + '-' + $jp + '-' + $emo
+    $lettersArg = ($letters -join '')
+    $prefix = "--probe-wire $PID $lettersArg $vec"
+    $quotedExe = '"' + $Exe + '"'
+
+    # m, then A: whole line (quoted exe + space + parameters) of exactly $total UTF-16 units
+    $wait = 300000
+    $aTotal = $null
+    foreach ($total in 32768, 32767, 32766, 32760, 32700, 32000, 30000, 16000) {
+      $padLen = $total - ($quotedExe.Length + 1 + $prefix.Length + 1)
+      $params = $prefix + ' ' + ('x' * $padLen)
+      $line = $quotedExe + ' ' + $params
+      if ($line.Length -ne $total) { throw "line length $($line.Length) != $total" }
+      if ($total -eq 32768) { Write-Host "parent: length probe m at $total units (expected to fail with no prompt)" }
+      else { Write-Host "parent: launch A at $total units: approve the UAC prompt if it appears" }
+      $r = [RelaunchSpike]::Try($Exe, $params, $Cwd, $wait)
+      Say "m: line=$total units: $r"
+      if ($r -match 'ok=True') { $aTotal = $total; $aParams = $params; $aLine = $line; $aRes = $r; break }
+      if ($r -match 'err=1223') {
+        Write-Host 'parent: dialog declined (1223); retrying this launch once'
+        $r = [RelaunchSpike]::Try($Exe, $params, $Cwd, $wait)
+        Say "m: line=$total units (retry): $r"
+        if ($r -match 'ok=True') { $aTotal = $total; $aParams = $params; $aLine = $line; $aRes = $r; break }
+        Say 'BLOCKER: declined twice'; return $out
+      }
+    }
+    if (-not $aTotal) { Say 'BLOCKER: no length launched'; return $out }
+    Say "A: launched at $aTotal units: $aRes"
+
+    # q, l, t, k: compare the child's logs
+    $dir = Split-Path -Parent $Exe
+    $bin = Join-Path $dir "attachspike-$PID-cmdline.bin"
+    if (Test-Path -LiteralPath $bin) {
+      $got = [System.Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($bin))
+      $exact = $got -ceq $aLine
+      Say "q: child cmdline units=$($got.Length) passed units=$($aLine.Length) equal-to-quoted-exe+params=$exact endswith-params=$($got.EndsWith($aParams, [StringComparison]::Ordinal)) startswith-quoted-exe=$($got.StartsWith($quotedExe, [StringComparison]::Ordinal))"
+      if (-not $exact) {
+        $n = [Math]::Min($got.Length, $aLine.Length); $i = 0
+        while ($i -lt $n -and $got[$i] -ceq $aLine[$i]) { $i++ }
+        $lo = [Math]::Max(0, $i - 20)
+        Say "q: first difference at index $i; child=[$($got.Substring($lo, [Math]::Min(80, $got.Length - $lo)))] passed=[$($aLine.Substring($lo, [Math]::Min(80, $aLine.Length - $lo)))]"
+      }
+      $vi = $got.IndexOf($vec, [StringComparison]::Ordinal)
+      Say "q: vector present verbatim in child line=$($vi -ge 0) index=$vi"
+    } else { Say 'q: no child cmdline log' }
+    $wl = Join-Path $dir "attachspike-$PID-wire.log"
+    if (Test-Path -LiteralPath $wl) {
+      $lines = Get-Content -LiteralPath $wl
+      $lines | ForEach-Object { Say "child: $_" }
+      $tu = ($lines | Where-Object { $_ -like 'tokenuser=*' }) -replace '^tokenuser=(\S+).*', '$1'
+      Say "t: child sid=$tu parent sid=$($myUser.User.Value) equal=$($tu -ceq $myUser.User.Value)"
+      $pp = ($lines | Where-Object { $_ -like 'ntstatus=*' }) -replace '.*\sppid=(\d+)\s.*', '$1'
+      Say "l: child parent pid=$pp caller pid=$PID equal=$($pp -eq [string]$PID)"
+    } else { Say 'no child wire log' }
+
+    # j: Zone.Identifier-tagged copy
+    $tagDir = Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-tagged'
+    New-Item -ItemType Directory -Force $tagDir | Out-Null
+    $tagExe = Join-Path $tagDir 'attachspike-tagged.exe'
+    Copy-Item -LiteralPath $Exe -Destination $tagExe -Force
+    Set-Content -LiteralPath $tagExe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+    Say "j: tag present: $((Get-Content -LiteralPath $tagExe -Stream Zone.Identifier) -join ' ')"
+    Write-Host 'parent: launch B, a Zone.Identifier-tagged exe. WATCH for any security-warning or SmartScreen dialog besides the UAC consent, and say whether one appeared.'
+    $rb = [RelaunchSpike]::Try($tagExe, '--version', $Cwd, $wait)
+    if ($rb -match 'err=1223') {
+      Write-Host 'parent: dialog declined (1223); retrying once'
+      $rb = [RelaunchSpike]::Try($tagExe, '--version', $Cwd, $wait)
+    }
+    Say "j: launch B: $rb (extra dialog: operator to confirm)"
+  } finally {
+    foreach ($l in $made) {
+      if ($l -eq $mapped) { & net.exe use "$($l):" /delete /y 2>&1 | Out-Null } else { & subst.exe "$($l):" /d 2>&1 | Out-Null }
+    }
+    Remove-Item -LiteralPath (Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-tagged') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $subDir -Recurse -Force -ErrorAction SilentlyContinue
+    Say "cleanup: removed letters $($made -join ',') and the tagged copy"
+  }
+  return $out
+}
+
+if ($Probe -eq 'wire') {
+  $res = Invoke-WireProbe
+  $res | Set-Content -LiteralPath (Join-Path (Split-Path -Parent $Exe) "relaunch-wire-$PID.txt")
+  exit 0
+}
 
 $std = [RelaunchSpike]::StdValues()
 Write-Host "parent: pid $PID std $std cwd-for-child $Cwd"

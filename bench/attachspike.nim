@@ -7,6 +7,11 @@
 ## Its facts also go to attachspike-<parent pid>.log beside the exe, since the
 ## console it writes to belongs to the parent. Driven by
 ## bench/relaunch_spike.ps1; built by bench/build_attachspike.nim.
+## `--probe-wire <parent pid> <letters>` (RFC-0009 s1-probe-wire) is a second,
+## short mode: no console work; it logs GetCommandLineW (raw UTF-16 to
+## attachspike-<pid>-cmdline.bin), its parent pid (NtQueryInformationProcess),
+## job membership, TokenUser SID and elevation, and per drive letter what it
+## sees, to attachspike-<pid>-wire.log, then exits 0.
 ## Never part of windd.
 
 import std/[os, strutils]
@@ -47,6 +52,34 @@ proc GetEnvironmentVariableW(name: WideCString, buf: ptr Utf16Char, n: uint32): 
 proc Sleep(ms: uint32) {.importc.}
 {.pop.}
 
+type PBI = object
+  exitStatus: int
+  peb: pointer
+  affinity, basePriority: int
+  pid, ppid: int
+
+{.push stdcall, dynlib: "kernel32".}
+proc GetCommandLineW(): ptr Utf16Char {.importc.}
+proc IsProcessInJob(p: Handle, job: Handle, res: ptr int32): int32 {.importc.}
+proc QueryInformationJobObject(job: Handle, cls: uint32, info: pointer, n: uint32,
+                               ret: ptr uint32): int32 {.importc.}
+proc GetConsoleProcessList(list: ptr uint32, n: uint32): uint32 {.importc.}
+proc GetDriveTypeW(root: WideCString): uint32 {.importc.}
+proc QueryDosDeviceW(name: WideCString, buf: ptr Utf16Char, n: uint32): uint32 {.importc.}
+proc GetCurrentProcessId(): uint32 {.importc.}
+proc CloseHandle(h: Handle): int32 {.importc.}
+{.pop.}
+{.push stdcall, dynlib: "advapi32".}
+proc OpenProcessToken(p: Handle, access: uint32, tok: ptr Handle): int32 {.importc.}
+proc GetTokenInformation(tok: Handle, cls: uint32, info: pointer, n: uint32,
+                         ret: ptr uint32): int32 {.importc.}
+proc ConvertSidToStringSidW(sid: pointer, s: ptr ptr Utf16Char): int32 {.importc.}
+{.pop.}
+{.push stdcall, dynlib: "ntdll".}
+proc NtQueryInformationProcess(p: Handle, cls: uint32, info: pointer, n: uint32,
+                               ret: ptr uint32): int32 {.importc.}
+{.pop.}
+
 const
   stdIds = [0xFFFFFFF6'u32, 0xFFFFFFF5'u32, 0xFFFFFFF4'u32]  # input, output, error
   stdNames = ["stdin", "stdout", "stderr"]
@@ -80,8 +113,87 @@ proc fromWide(buf: openArray[Utf16Char], n: int): string =
   for i in 0 ..< n: w[i] = buf[i]
   $cast[WideCString](addr w[0])
 
+proc wideLen(p: ptr Utf16Char): int =
+  let a = cast[ptr UncheckedArray[Utf16Char]](p)
+  while a[result].int != 0: inc result
+
+proc wstr(p: ptr Utf16Char): string = $cast[WideCString](p)
+
+proc sidOf(proc0: Handle): string =
+  var tok: Handle
+  if OpenProcessToken(proc0, 8, addr tok) == 0: return "open-token-failed " & $GetLastError()
+  var buf: array[256, byte]
+  var n: uint32
+  if GetTokenInformation(tok, 1, addr buf[0], 256, addr n) == 0: return "gti-failed " & $GetLastError()
+  let sidp = cast[ptr pointer](addr buf[0])[]
+  var w: ptr Utf16Char
+  if ConvertSidToStringSidW(sidp, addr w) == 0: return "sidstr-failed"
+  result = wstr(w)
+  var et, el: uint32
+  discard GetTokenInformation(tok, 18, addr et, 4, addr n)
+  discard GetTokenInformation(tok, 20, addr el, 4, addr n)
+  result.add " elevationtype=" & $et & " elevated=" & $el
+  discard CloseHandle(tok)
+
+proc probeWire(a: seq[string]): int =
+  let me = GetCurrentProcessId()
+  let ppid = a[1]
+  let dir = getAppDir()
+  var log = open(dir / ("attachspike-" & ppid & "-wire.log"), fmWrite)
+  proc note(s: string) =
+    log.writeLine s
+    log.flushFile
+  let cl = GetCommandLineW()
+  let n = wideLen(cl)
+  note "cmdline-units=" & $n
+  var f = open(dir / ("attachspike-" & ppid & "-cmdline.bin"), fmWrite)
+  discard f.writeBuffer(cl, n * 2)
+  f.close
+  note "pid=" & $me
+  var info: PBI
+  var rl: uint32
+  let st = NtQueryInformationProcess(GetCurrentProcess(), 0, addr info, sizeof(PBI).uint32, addr rl)
+  note "ntstatus=" & $st & " ppid=" & $info.ppid & " callerpid=" & ppid
+  var inJob: int32
+  note "injob=" & $(IsProcessInJob(GetCurrentProcess(), 0, addr inJob) != 0 and inJob != 0)
+  var ids: array[512, uint32]  # JOBOBJECT_BASIC_PROCESS_ID_LIST: two uint32 counts, 8-aligned ids
+  var jr: uint32
+  if QueryInformationJobObject(0, 3, addr ids[0], sizeof(ids).uint32, addr jr) != 0:
+    let cnt = ids[1].int
+    var s = ""
+    for i in 0 ..< min(cnt, 250): s.add " " & $(cast[ptr UncheckedArray[uint64]](addr ids[2])[i])
+    note "jobpids(" & $cnt & "):" & s
+  else:
+    note "jobpids err=" & $GetLastError()
+  var cl2: array[32, uint32]
+  let cc = GetConsoleProcessList(addr cl2[0], 32)
+  var s2 = ""
+  for i in 0 ..< min(cc.int, 32): s2.add " " & $cl2[i]
+  note "consoleprocs(" & $cc & "):" & s2
+  note "tokenuser=" & sidOf(GetCurrentProcess())
+  let parent = OpenProcess(0x1000, 0, parseUInt(ppid).uint32)
+  if parent != 0:
+    var pj: int32
+    note "parentinjob=" & $(IsProcessInJob(parent, 0, addr pj) != 0 and pj != 0)
+  else:
+    note "parentopen err=" & $GetLastError()
+  if a.len > 2:
+    for ch in a[2]:
+      let root = $ch & ":\\"
+      let t = GetDriveTypeW(newWideCString(root))
+      let h = CreateFileW(newWideCString(root), 0x80, 7, nil, openExisting, 0x02000000, 0)
+      let oe = if h == invalid: GetLastError() else: 0'u32
+      var buf: array[1024, Utf16Char]
+      let q = QueryDosDeviceW(newWideCString($ch & ":"), addr buf[0], buf.len.uint32)
+      let tgt = if q == 0: "err " & $GetLastError() else: wstr(addr buf[0])
+      note "letter " & $ch & ": drivetype=" & $t & " open=" & $(h != invalid) & " err=" & $oe &
+           " dosdevice=[" & tgt & "]"
+  note "done"
+  0
+
 proc main(): int =
   let a = commandLineParams()
+  if a.len >= 2 and a[0] == "--probe-wire": return probeWire(a)
   if a.len == 1 and a[0] == "--version":
     echo "attachspike 1"
     return 0

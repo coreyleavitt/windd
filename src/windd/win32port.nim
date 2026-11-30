@@ -13,7 +13,8 @@
 
 include "warnings.inc"
 
-import std/atomics
+import std/atomics except exchange
+import counter
 import vendor/results
 import errors, win32, win32error, win32own, wincodes
 

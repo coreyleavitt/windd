@@ -45,7 +45,8 @@
 
 include "warnings.inc"
 
-import std/[atomics, options]
+import std/[options]
+import std/atomics except exchange
 import vendor/results
 import attach, counter, errors, output, stop, stopkind, win32, win32error, win32own
 
@@ -54,10 +55,7 @@ import attach, counter, errors, output, stop, stopkind, win32, win32error, win32
 type Interrupt = object
   flag: Atomic[bool]
   kind: Atomic[StopKind]   # stored before the flag; a close escalates an interrupt
-  via: Atomic[int]         # ord(StopVia) of the first source to raise the stop; stored before the flag.
-                           # An int, not the enum: a compare-exchange on an Atomic[enum] field wrote past
-                           # the field on vcc and clobbered `handling` and `rounds` (t_stop_watch: the
-                           # press after a watcher stop came back FALSE)
+  via: Atomic[int]         # ord(StopVia) of the first source to raise the stop; stored before the flag
   handling: Atomic[bool]   # a press is being handled; the next one is the override
   waiter: Atomic[bool]     # the parent has yielded its stop (yieldStop): the handler only raises it
   rounds: Atomic[int]      # passes the handler has made through {check region, cancel}

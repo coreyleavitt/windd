@@ -37,7 +37,7 @@ include "strict.inc"
 
 import std/[options, strutils]
 import vendor/results
-import operands
+import errors, operands
 
 {.push raises: [], tags: [], noSideEffect.}
 
@@ -237,3 +237,201 @@ func tailAfterProgram*(commandLine: string): string =
     while i < commandLine.len and commandLine[i] notin ws: inc i
   while i < commandLine.len and commandLine[i] in ws: inc i
   commandLine[i .. ^1]
+
+# ---------------------------------------------------------------- the ends
+
+type
+  AttachStep* = enum
+    ## The steps of the child's attach, in the order it takes them (B5). The
+    ## ordinal is the wire value (bits 16..23 of the exit code), so a step is
+    ## only ever appended: the order is part of the contract with `childEnd`.
+    asIgnoreCtrlC     ## SetConsoleCtrlHandler(nil, TRUE) and the break handler
+    asOpenParent      ## OpenProcess on the parent pid
+    asCheckParentPid  ## the parent pid is the child's own parent
+    asCheckCreated    ## the parent's creation time matches the wire
+    asCheckImage      ## the parent's image is the child's own file
+    asFreeConsole
+    asAttachConsole
+    asReopenConsole   ## CONIN$ and CONOUT$ reopened and SetStdHandle'd
+    asDuplicate       ## DuplicateHandle of a std handle from the parent
+    asSetCwd          ## SetCurrentDirectoryW
+  AttachFailure* = object
+    step*: AttachStep
+    err*: uint32       ## a Win32 error; the caller converts an NTSTATUS first
+
+const
+  attachBase = 0xE000_0000'u32
+  attachLow = 0xFFFF'u32  ## the error word's mask
+  killedStatus* = 0xC000_013A'u32  ## STATUS_CONTROL_C_EXIT: the default
+                                   ## handler's end of a second press
+
+func attachExit*(f: AttachFailure): uint32 =
+  ## The child's exit code for an attach failure: nothing is written, the
+  ## parent translates. `0xE000_0000` is the customer bit and severity; the
+  ## error keeps its low word only, so a Win32 error (all below 0x10000) is
+  ## exact and anything wider is truncated, never spilled into the step.
+  attachBase or (uint32(ord(f.step)) shl 16) or (f.err and attachLow)
+
+const
+  attachTop = attachBase or (uint32(ord(high(AttachStep))) shl 16) or attachLow
+
+func inAttachRange(code: uint32): bool =
+  code >= attachBase and code <= attachTop
+
+static:
+  # step 0x43 would reach 0xE043_xxxx, which holds the CLR (0xE0434352) and
+  # C++ (0xE06D7363) exception codes: a crash must stay a crash.
+  doAssert ord(high(AttachStep)) < 0x43
+  doAssert not inAttachRange(killedStatus)
+
+type
+  ChildEndKind* = enum
+    ceExited       ## the child ended with one of the exit table's codes
+    ceKilled       ## the default handler's end of a second press (B4)
+    ceNotAttached  ## the child could not attach: a reserved code
+    ceNoResult     ## any other code, a crash status included
+  ChildEnd* = object
+    case kind*: ChildEndKind
+    of ceExited: class*: ExitClass
+    of ceKilled: discard
+    of ceNotAttached:
+      step*: AttachStep
+      err*: uint32
+    of ceNoResult: code*: uint32
+
+func `==`*(a, b: ChildEnd): bool =
+  case a.kind
+  of ceExited:
+    case b.kind
+    of ceExited: a.class == b.class
+    of ceKilled, ceNotAttached, ceNoResult: false
+  of ceKilled: b.kind == ceKilled
+  of ceNotAttached:
+    case b.kind
+    of ceNotAttached: a.step == b.step and a.err == b.err
+    of ceExited, ceKilled, ceNoResult: false
+  of ceNoResult:
+    case b.kind
+    of ceNoResult: a.code == b.code
+    of ceExited, ceKilled, ceNotAttached: false
+
+func childEnd*(raw: uint32): ChildEnd =
+  ## The parent's reading of the child's exit code: the exit table (derived
+  ## from the ExitClass enum, so a later class passes with no edit here), the
+  ## killed status, an attach code, or no result for everything else.
+  for c in ExitClass:
+    if raw == uint32(exitCode(c)):
+      return ChildEnd(kind: ceExited, class: c)
+  if raw == killedStatus:
+    return ChildEnd(kind: ceKilled)
+  if inAttachRange(raw):
+    let step = int((raw shr 16) and 0xFF)
+    if step <= ord(high(AttachStep)):
+      return ChildEnd(kind: ceNotAttached, step: AttachStep(step),
+                      err: raw and attachLow)
+  ChildEnd(kind: ceNoResult, code: raw)
+
+static:
+  # no exit class collides with an attach code (the enum has no 5, and its
+  # codes are all small) and the killed status is outside the range
+  for c in ExitClass:
+    doAssert not inAttachRange(uint32(exitCode(c)))
+    doAssert uint32(exitCode(c)) != killedStatus
+
+type
+  LaunchedKind* = enum
+    lkNotStarted
+    lkEnded
+  Launched* = object
+    ## What the launch came to, as I/O reports it: no process (the Win32
+    ## error the launcher returned) or a process that ended with `raw`.
+    case kind*: LaunchedKind
+    of lkNotStarted: code*: uint32
+    of lkEnded: raw*: uint32
+  ParentEndKind* = enum
+    peMirror
+    peKilled
+    peStopped
+    peNotStarted
+    peFailed
+  ParentEnd* = object
+    ## The whole end decision of the unelevated parent.
+    case kind*: ParentEndKind
+    of peMirror: class*: ExitClass   # exit with the child's class
+    of peKilled: status*: uint32     # exit with the child's own status
+    of peStopped: discard            # exit 4: a stop with no child
+    of peNotStarted: code*: uint32   # cli turns this into launchError
+    of peFailed: words*: string      # exit 2 with these words
+
+func `==`*(a, b: ParentEnd): bool =
+  case a.kind
+  of peMirror:
+    case b.kind
+    of peMirror: a.class == b.class
+    of peKilled, peStopped, peNotStarted, peFailed: false
+  of peKilled:
+    case b.kind
+    of peKilled: a.status == b.status
+    of peMirror, peStopped, peNotStarted, peFailed: false
+  of peStopped: b.kind == peStopped
+  of peNotStarted:
+    case b.kind
+    of peNotStarted: a.code == b.code
+    of peMirror, peKilled, peStopped, peFailed: false
+  of peFailed:
+    case b.kind
+    of peFailed: a.words == b.words
+    of peMirror, peKilled, peStopped, peNotStarted: false
+
+func stepName*(s: AttachStep): string =
+  ## A stable lowercase name for the words; one per step, never reordered.
+  case s
+  of asIgnoreCtrlC: "ignore-ctrl-c"
+  of asOpenParent: "open-parent"
+  of asCheckParentPid: "check-parent-pid"
+  of asCheckCreated: "check-created"
+  of asCheckImage: "check-image"
+  of asFreeConsole: "free-console"
+  of asAttachConsole: "attach-console"
+  of asReopenConsole: "reopen-console"
+  of asDuplicate: "duplicate"
+  of asSetCwd: "set-cwd"
+
+func codeText(code: uint32): string =
+  ## A process exit code in words. One rule by value: a code with the high
+  ## bit set is an NTSTATUS or HRESULT-style status, whose documented form
+  ## (and the one a search finds) is hex, so it is `0xC0000005`; any other
+  ## is a plain exit code or Win32 number, decimal. An attach error is always
+  ## a Win32 error (a low word), decimal, and does not come through here.
+  if code >= 0x8000_0000'u32: "0x" & toHex(BiggestInt(code), 8)
+  else: $code
+
+func failedWords(e: ChildEnd): string =
+  case e.kind
+  of ceNotAttached:
+    "the elevated run could not attach (" & stepName(e.step) & ", error " &
+      $e.err & ")"
+  of ceNoResult:
+    "the elevated run ended without a result (code " & codeText(e.code) & ")"
+  of ceExited, ceKilled: ""
+
+func parentEnd*(l: Launched; stopped: bool): ParentEnd =
+  ## A stop beats a decline or a failed launch (exit 4); a child's second
+  ## press (0xC000013A) is the parent's own end only when the parent's stop
+  ## is set, otherwise it is a result-less end; everything else is the
+  ## child's class mirrored or exit 2 with words.
+  case l.kind
+  of lkNotStarted:
+    if stopped: ParentEnd(kind: peStopped)
+    else: ParentEnd(kind: peNotStarted, code: l.code)
+  of lkEnded:
+    let e = childEnd(l.raw)
+    case e.kind
+    of ceExited: ParentEnd(kind: peMirror, class: e.class)
+    of ceKilled:
+      if stopped: ParentEnd(kind: peKilled, status: killedStatus)
+      else:
+        ParentEnd(kind: peFailed, words: failedWords(
+          ChildEnd(kind: ceNoResult, code: l.raw)))
+    of ceNotAttached, ceNoResult:
+      ParentEnd(kind: peFailed, words: failedWords(e))

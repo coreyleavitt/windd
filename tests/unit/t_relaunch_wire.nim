@@ -3,7 +3,7 @@
 
 import std/[options, strutils, unittest]
 import vendor/results
-import windd/[ambient, operands, relaunchwire]
+import windd/[ambient, errors, operands, relaunchwire]
 
 const
   console = StdSource(kind: sdConsole)
@@ -162,3 +162,124 @@ suite "ambientOf":
   test "the constructor holds its three fields":
     let a = newAmbient("t", "inv", some(5'u32))
     check a == Ambient(tracePath: "t", invocation: "inv", progressInterval: some(5'u32))
+
+suite "attachExit":
+  test "the code is the customer bit, the step and the low word of the error":
+    check attachExit(AttachFailure(step: asIgnoreCtrlC, err: 0)) == 0xE000_0000'u32
+    check attachExit(AttachFailure(step: asOpenParent, err: 5)) == 0xE001_0005'u32
+    check attachExit(AttachFailure(step: asSetCwd, err: 0xFFFF)) == (
+      0xE000_0000'u32 or (uint32(ord(asSetCwd)) shl 16) or 0xFFFF'u32)
+
+  test "an error above 16 bits is truncated to its low word":
+    check attachExit(AttachFailure(step: asOpenParent, err: 0x1_0005'u32)) ==
+      attachExit(AttachFailure(step: asOpenParent, err: 5))
+
+  test "every step stays below the CLR and C++ exception codes":
+    for s in AttachStep:
+      check attachExit(AttachFailure(step: s, err: 0xFFFF)) < 0xE043_4352'u32
+
+suite "childEnd":
+  test "0..6 are the exit classes, 5 is not one":
+    check childEnd(0) == ChildEnd(kind: ceExited, class: ecOk)
+    check childEnd(1) == ChildEnd(kind: ceExited, class: ecUsage)
+    check childEnd(2) == ChildEnd(kind: ceExited, class: ecOpen)
+    check childEnd(3) == ChildEnd(kind: ceExited, class: ecCopy)
+    check childEnd(4) == ChildEnd(kind: ceExited, class: ecStopped)
+    check childEnd(5) == ChildEnd(kind: ceNoResult, code: 5)
+    check childEnd(6) == ChildEnd(kind: ceExited, class: ecInternal)
+
+  test "every class the enum has is recognised by its own code":
+    for c in ExitClass:
+      check childEnd(uint32(exitCode(c))) == ChildEnd(kind: ceExited, class: c)
+
+  test "the second press status is killed":
+    check childEnd(0xC000_013A'u32) == ChildEnd(kind: ceKilled)
+
+  test "STILL_ACTIVE and a crash status are no result":
+    check childEnd(259) == ChildEnd(kind: ceNoResult, code: 259)
+    check childEnd(0xC000_0005'u32) == ChildEnd(kind: ceNoResult, code: 0xC000_0005'u32)
+    check childEnd(7) == ChildEnd(kind: ceNoResult, code: 7)
+
+  test "the CLR and C++ exception codes are no result":
+    check childEnd(0xE043_4352'u32).kind == ceNoResult
+    check childEnd(0xE06D_7363'u32).kind == ceNoResult
+
+  test "an attach code names its step and error":
+    check childEnd(0xE001_0005'u32) ==
+      ChildEnd(kind: ceNotAttached, step: asOpenParent, err: 5)
+
+  test "the attach range edges: first and last valid, one past is no result":
+    check childEnd(0xE000_0000'u32).kind == ceNotAttached
+    check childEnd(0xE000_0000'u32 or (uint32(ord(high(AttachStep))) shl 16) or 0xFFFF'u32).kind ==
+      ceNotAttached
+    check childEnd(0xE000_0000'u32 or (uint32(ord(high(AttachStep)) + 1) shl 16)).kind ==
+      ceNoResult
+    check childEnd(0xDFFF_FFFF'u32).kind == ceNoResult
+
+suite "attachExit through childEnd":
+  test "every step and error round-trips, a wide error by its low word":
+    for s in AttachStep:
+      for err in [0'u32, 5, 0xFFFF, 0x1_0005'u32]:
+        let e = childEnd(attachExit(AttachFailure(step: s, err: err)))
+        check e == ChildEnd(kind: ceNotAttached, step: s, err: err and 0xFFFF'u32)
+
+suite "parentEnd":
+  const
+    ended = [0'u32, 1, 2, 3, 4, 6]
+    classes = [ecOk, ecUsage, ecOpen, ecCopy, ecStopped, ecInternal]
+
+  func lk(raw: uint32): Launched = Launched(kind: lkEnded, raw: raw)
+
+  test "an exit class is mirrored, stopped or not":
+    for stopped in [false, true]:
+      for i in 0 ..< ended.len:
+        check parentEnd(lk(ended[i]), stopped) ==
+          ParentEnd(kind: peMirror, class: classes[i])
+
+  test "the killed status is a kill only when the parent's stop is set":
+    check parentEnd(lk(0xC000_013A'u32), true) ==
+      ParentEnd(kind: peKilled, status: 0xC000_013A'u32)
+    let f = parentEnd(lk(0xC000_013A'u32), false)
+    check f.kind == peFailed
+    check f.words == "the elevated run ended without a result (code 0xC000013A)"
+
+  test "a launch that did not start is the code, unless a stop beats it":
+    let n = Launched(kind: lkNotStarted, code: 1223)
+    check parentEnd(n, false) == ParentEnd(kind: peNotStarted, code: 1223)
+    check parentEnd(n, true) == ParentEnd(kind: peStopped)
+
+  test "an attach failure names its step and decimal error":
+    for stopped in [false, true]:
+      let f = parentEnd(lk(attachExit(AttachFailure(step: asOpenParent, err: 5))), stopped)
+      check f.kind == peFailed
+      check f.words == "the elevated run could not attach (open-parent, error 5)"
+
+  test "every step has its own lowercase name":
+    var seen: seq[string]
+    for s in AttachStep:
+      let w = parentEnd(lk(attachExit(AttachFailure(step: s, err: 1))), false).words
+      check w notin seen
+      seen.add w
+      check w.startsWith "the elevated run could not attach ("
+
+  test "no result words: small codes decimal, high-bit codes hex":
+    check parentEnd(lk(259), false).words ==
+      "the elevated run ended without a result (code 259)"
+    check parentEnd(lk(5), false).words ==
+      "the elevated run ended without a result (code 5)"
+    check parentEnd(lk(0xC000_0005'u32), true).words ==
+      "the elevated run ended without a result (code 0xC0000005)"
+    check parentEnd(lk(0xE043_4352'u32), false).words ==
+      "the elevated run ended without a result (code 0xE0434352)"
+
+  test "exhaustive: every Launched kind under both stops has exactly one end":
+    for stopped in [false, true]:
+      check parentEnd(Launched(kind: lkNotStarted, code: 0), stopped).kind ==
+        (if stopped: peStopped else: peNotStarted)
+      for raw in [0'u32, 4, 5, 259, 0xC000_013A'u32, 0xC000_0005'u32,
+                  attachExit(AttachFailure(step: asSetCwd, err: 3))]:
+        let e = parentEnd(lk(raw), stopped)
+        case childEnd(raw).kind
+        of ceExited: check e.kind == peMirror
+        of ceKilled: check e.kind == (if stopped: peKilled else: peFailed)
+        of ceNotAttached, ceNoResult: check e.kind == peFailed

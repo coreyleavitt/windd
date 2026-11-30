@@ -124,7 +124,7 @@ exit ([P]::N + 10)
 
     # A child's exit code above int32 (a console-control end, 0xC000013A) is relayed exactly.
     $big = Invoke-Ptyrun (@('--') + (Get-StandIn '[Environment]::Exit(-1073741510)'))
-    Check 'ptyrun: a child exiting 0xC000013A is relayed exactly' ([uint32]($big.Code -band 0xFFFFFFFF)) 3221225786
+    Check 'ptyrun: a child exiting 0xC000013A is relayed exactly' ([BitConverter]::ToUInt32([BitConverter]::GetBytes([int] $big.Code), 0)) 3221225786
   } finally {
     $env:WINDD_PROGRESS_INTERVAL_MS = $savedInterval
     Remove-Item -Force $srcFile -ErrorAction SilentlyContinue

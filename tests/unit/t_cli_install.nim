@@ -8,7 +8,7 @@
 import std/[monotimes, options, os, sequtils, strutils, times, unittest]
 import vendor/results
 import windd/[ambient, cli, errors, interrupt, ports, probetypes, role, setback, spelling, stop, sudoadvice, uac, wide, win32error, win32own, wincodes]
-import ../support/scratch
+import ../support/[launchers, scratch]
 
 {.push stdcall, dynlib: "kernel32.dll".}
 proc SetStdHandle(which: uint32; h: pointer): int32 {.importc.}
@@ -118,6 +118,7 @@ proc relaunchableRun(): Run =
   ## the policy that allows asking (the product's policy is the constant epDeny).
   result = realRun()
   result.ports.elevation.standing = limitedStanding
+  result.ports.elevation.launch = neverLaunch
   result.policy = epAsk
 
 proc runCaptured(args: seq[string]; run: Run; traceFile = ""): Captured =
@@ -270,7 +271,7 @@ proc verdictRun(src, dst: Result[Probed, Setback]; token: TokenState;
   sudoAsked = 0
   result = scripted(src, dst)
   result.ports.elevation = ElevationPorts(standing: fakeStanding, sourceOpens: fakeSourceOpens,
-                                          sudo: fakeSudo)
+                                          sudo: fakeSudo, launch: neverLaunch)
   result.policy = policy
 
 const elevateSwitch = "elevate verdict=denied why=switch"

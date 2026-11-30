@@ -94,6 +94,7 @@ tags | units.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffec
 tags | role.nim | - | push | getenv | can have an unlisted effect: ReadEnvEffect
 raises | win32device.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | elevation.nim | - | push | raise | can raise an unlisted exception: ref IOError
+raises | relaunch.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32error.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32file.nim | - | push | raise | can raise an unlisted exception: ref IOError
 raises | win32place.nim | - | push | raise | can raise an unlisted exception: ref IOError

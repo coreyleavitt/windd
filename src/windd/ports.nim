@@ -7,8 +7,10 @@
 include "warnings.inc"
 
 import vendor/results
-import copyphase, devicewrite, elevation, errors, interrupt, probe, probetypes, role, setback, spelling, stop,
-       sudoadvice, uac, win32types
+import copyphase, devicewrite, elevation, errors, interrupt, probe, probetypes, relaunch, role, setback, spelling, stop,
+       sudoadvice, uac
+
+export relaunch.Launcher
 
 {.push raises: [].}
 
@@ -30,12 +32,6 @@ type
   SudoPort* = proc (): SudoState {.nimcall, raises: [].}
     ## The state of sudo for Windows on this host (elevation.nim's `sudoState`).
 
-  Launcher* = proc (exe, params, cwd: string; hwnd: pointer
-                   ): Result[ProcessHandle, uint32] {.nimcall, raises: [].}
-    ## Starts the elevated copy of this program: the program, its command line,
-    ## the working directory and the owner window, or the Win32 code of the
-    ## failure. No field of `ElevationPorts` holds one yet.
-
   ElevationPorts* = object
     ## What the elevation decision asks of the host, as one value: the token,
     ## the session and the console; the source-open measurement; the state of
@@ -43,6 +39,7 @@ type
     standing*: StandingPort
     sourceOpens*: SourceOpensPort
     sudo*: SudoPort
+    launch*: Launcher     ## starts the elevated copy (relaunch.nim shellLauncher); never nil
 
   RunPorts* = object
     ## Everything a run substitutes in a test, as one value: `realPorts()` is
@@ -63,4 +60,5 @@ proc realPorts*(): RunPorts =
   RunPorts(copy: CopyPorts(), device: realDevicePorts(), probe: realProbe,
            installStop: installInterrupt,
            elevation: ElevationPorts(standing: standing, sourceOpens: sourceOpens,
-                                     sudo: sudoState))
+                                     sudo: sudoState,
+                                     launch: shellLauncher))

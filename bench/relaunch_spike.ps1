@@ -172,7 +172,7 @@ function Invoke-WireProbe {
       $r = [RelaunchSpike]::Try($Exe, $params, $Cwd, $wait)
       Say "m: line=$total units: $r"
       if ($r -match 'ok=True') { $aTotal = $total; $aParams = $params; $aLine = $line; $aRes = $r; break }
-      if ($r -match 'err=1223') {
+      if ($total -ne 32768 -and $r -match 'err=1223' -and $r -match 'launchms=(d{4,})') {
         Write-Host 'parent: dialog declined (1223); retrying this launch once'
         $r = [RelaunchSpike]::Try($Exe, $params, $Cwd, $wait)
         Say "m: line=$total units (retry): $r"

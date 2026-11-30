@@ -215,8 +215,10 @@ proc send(c: Owned[WinFileHandle]; n: int) =
   check writeFile(borrow(c), addr buf[0], DWORD(n), addr wrote, nil) != 0
 
 proc bufferedFile(): OverlappedEndpoint =
-  ## A buffered overlapped file holding 4096 bytes: a read at the start completes
-  ## inline, a read at 8192 is end of file.
+  ## A buffered overlapped file holding 4096 bytes: a read at the start and one at
+  ## 8192 (end of file) usually complete inline, but that is the kernel's choice
+  ## and no contract of ReadFile, so a test using this source accepts a pending
+  ## issue too. The deterministic inline source is a pipe with its data written.
   inc qSerial
   let w = toWide(getTempDir() / ("windd-s7-" & $qSerial & ".bin"))
   var h = adopt(createFile(unsafeAddr w[0], GENERIC_READ or GENERIC_WRITE, NO_SHARE,
@@ -243,11 +245,13 @@ proc reapOne(q: Win32Completions): seq[Io] =
 
 suite "records of the Win32 completion queue":
   test "an inline success settles at issue in skip mode: no packet, nothing outstanding":
+    # A pipe whose data is already written: ReadFile completes at issue, always.
     let q = newQ()
-    let e = bufferedFile()
+    let (e, c) = pipeEnd()
     let io = e.newIo(q).get
     check e.mode == cmSkip
     check q.tableSize == 1
+    c.send(512)
     var buf: array[512, byte]
     check e.go(io, 0, 512, buf).isDone
     check q.outstanding == 0
@@ -260,9 +264,10 @@ suite "records of the Win32 completion queue":
   test "a forced always-dequeue handle pends an inline success and settles it once":
     let q = newQ()
     q.forceMode(mrAlwaysDequeue)
-    let e = bufferedFile()
+    let (e, c) = pipeEnd()
     let io = e.newIo(q).get
     check e.mode == cmAlwaysDequeue
+    c.send(512)                                # completes at issue: the pend is the mode's
     var buf: array[512, byte]
     check e.go(io, 0, 512, buf).isPending
     check q.outstanding == 1
@@ -312,12 +317,22 @@ suite "records of the Win32 completion queue":
       let e = bufferedFile()
       let io = e.newIo(q).get
       var buf: array[512, byte]
-      check e.go(io, 8192, 512, buf).isDone
-      check io.state == ioSettled
-      check e.finish(io).get == 0
-      check q.outstanding == 0
-      check q.tombstones == 0
-      q.close()
+      let st = e.go(io, 8192, 512, buf)
+      if st.isDone:
+        check io.state == ioSettled
+        check e.finish(io).get == 0
+        check q.outstanding == 0
+        check q.tombstones == 0
+        q.close()
+      else:
+        # The kernel pended the read: no inline branch to hold on this storage
+        # stack. The pending read must still end ok(0) through its packet.
+        check st.isPending
+        check q.reapOne().len == 1
+        check e.finish(io).get == 0
+        check q.outstanding == 0
+        q.close()
+        skip()
 
     test "a pending end-of-file read is released by its packet and finishes ok(0) (" & $want & ")":
       # No kernel path here ends a pending read with STATUS_END_OF_FILE, so the

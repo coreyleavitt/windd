@@ -16,7 +16,8 @@ param(
   [string] $Exe = (Join-Path $PSScriptRoot '..\bin\bench\attachspike.exe'),
   [string] $Cwd = (Join-Path ([System.IO.Path]::GetTempPath()) 'attachspike-cwd'),
   [string] $Label = 'run',
-  [ValidateSet('','wire','env')] [string] $Probe = '',
+  [ValidateSet('','wire','env','o')] [string] $Probe = '',
+  # RFC-0009 s1-probe-o: `-Probe o` (bench/relaunch_o.ps1), from a standard-user account; -Control is its unelevated smoke.
   # RFC-0009 s1-probe-env: `-Probe env -Fact w|v|i|n|r|all` (bench/relaunch_env.ps1).
   # The rest are internal to those facts: -Inner (the task or the console side), -OutFile,
   # -RunDir, -NoElevate, and for r -Vector pty|conhost|wt|all and -Control (unelevated child).
@@ -261,6 +262,13 @@ if ($Probe -eq 'env') {
   $SpikeScript = $PSCommandPath
   . (Join-Path $PSScriptRoot 'relaunch_env.ps1')
   Invoke-EnvProbe
+  exit 0
+}
+
+if ($Probe -eq 'o') {
+  . (Join-Path $PSScriptRoot 'relaunch_env.ps1')   # Test-Elevated and the EnvProbe launch helpers
+  . (Join-Path $PSScriptRoot 'relaunch_o.ps1')
+  Invoke-OProbe
   exit 0
 }
 

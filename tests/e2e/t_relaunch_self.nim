@@ -51,6 +51,7 @@ type Relaunched = object
   pty: Pty
   pid: uint32
   trace: seq[string]
+  created: uint64
   shelled: bool   ## started through cmd.exe, so `pid` is cmd's and not the parent's
 
 proc runSeam(args: string; traceFile: string; redirs = ""; cols = 300): Relaunched =
@@ -66,6 +67,7 @@ proc runSeam(args: string; traceFile: string; redirs = ""; cols = 300): Relaunch
   var s = ptyStart(line, cols, 25)
   doAssert s.ok, s.why
   result.pid = s.pid
+  result.created = s.created
   result.shelled = redirs.len > 0
   try:
     doAssert ptyWait(s, 90000), "the relaunched copy did not end within 90 s"
@@ -130,6 +132,7 @@ proc runRelayed(args: string; traceFile: string): Relaunched =
   var s = ptyStart("\"" & getAppFilename() & "\" --relay-no-stderr", 300, 25)
   doAssert s.ok, s.why
   result.pid = s.pid
+  result.created = s.created
   result.shelled = true     # the parent is the seam exe under the relay, not `pid`
   try:
     doAssert ptyWait(s, 90000), "the relayed copy did not end within 90 s"
@@ -385,6 +388,7 @@ suite "the child's parent check":
     var s = ptyStart("\"" & seamExe & "\" " & header & " if=a of=b", 300, 25)
     doAssert s.ok, s.why
     result.pid = s.pid
+    result.created = s.created
     try:
       doAssert ptyWait(s, 30000), "the exe did not end within 30 s"
     finally:
@@ -472,7 +476,7 @@ suite "the child's stop channel":
     check code == 4
     check stopLines(trace) == @["stop via=parent-event"]
     check trace.anyIt(it.startsWith("done "))      # the ordinary stop tail
-    check noChildrenSoon(s.pid)
+    check noChildrenSoon(s.pid, s.created)
 
   test "the parent killed mid-copy: the child stops itself (parent-death) and nothing is left":
     let sp = scratchPath("relaunch", "src.hang.limited.ctlaunch.needsrc.bin")
@@ -508,7 +512,7 @@ suite "the child's stop channel":
     check childCode == 4
     check stopLines(trace) == @["stop via=parent-death"]
     check trace.anyIt(it.startsWith("done "))
-    check noChildrenSoon(s.pid)
+    check noChildrenSoon(s.pid, s.created)
 
   test "a press latched during a slow launch: exit 4 at once, and no child ever starts":
     let sp = scratchPath("relaunch", "src.slowlaunch.limited.ctlaunch.needsrc.bin")
@@ -546,7 +550,7 @@ suite "the child's stop channel":
     check trace.anyIt(it == "elevate outcome=stopped")      # the parent's own line (after its probes)
     check not trace.anyIt(it.startsWith("elevate via=relaunch"))   # no child wrote one
     sleep(4000)                                              # past the launch's delay: no late child
-    check noChildrenSoon(s.pid)
+    check noChildrenSoon(s.pid, s.created)
     check not fileExists(dp)
 
   test "a clean exit with a live watcher: the copy completes, the run ends promptly, nothing is left":
@@ -563,4 +567,4 @@ suite "the child's stop channel":
     check cameByRelaunch(r)
     check stopLines(r.trace).len == 0
     check ms < 30000
-    check noChildrenSoon(r.pid)
+    check noChildrenSoon(r.pid, r.created)

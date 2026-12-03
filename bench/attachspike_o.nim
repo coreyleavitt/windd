@@ -6,7 +6,7 @@
 ##      before and after, AttachConsole, DuplicateHandle of the parent's <dup handle>.
 ##   p  the same lines under Administrator protection, plus windd's own sudoState.
 ##   k  with <unc>: access to the UNC path as this (elevated) account, the account
-##      WNetGetUserNameW names for it, whoami and `net use` as this logon session sees them.
+##      WNetGetUserW names for it, whoami and `net use` as this logon session sees them.
 ## Every line goes to <log>; the console the child attaches to is the parent's.
 ## Never part of windd.
 
@@ -24,17 +24,17 @@ proc GetProcAddress(m: Handle, name: cstring): pointer {.importc.}
 {.pop.}
 
 ## mpr.dll is loaded when asked: a static import made the exe fail to start in the
-## Windows container ("could not import: WNetGetUserNameW"), which its --version gate runs.
-type WNetGetUserNameFn = proc (name: WideCString, user: ptr Utf16Char, len: ptr uint32): uint32 {.stdcall.}
+## Windows container ("could not import: WNetGetUserW"), which its --version gate runs.
+type WNetGetUserFn = proc (name: WideCString, user: ptr Utf16Char, len: ptr uint32): uint32 {.stdcall.}
 
 proc wnetUserName(unc: string): string =
   let m = LoadLibraryW(newWideCString("mpr.dll"))
   if m == 0: return "mpr.dll not loadable err " & $GetLastError()
-  let p = GetProcAddress(m, "WNetGetUserNameW")
-  if p == nil: return "WNetGetUserNameW not found"
+  let p = GetProcAddress(m, "WNetGetUserW")
+  if p == nil: return "WNetGetUserW not found"
   var ub: array[512, Utf16Char]
   var ulen = ub.len.uint32
-  let r = cast[WNetGetUserNameFn](p)(newWideCString(unc), addr ub[0], addr ulen)
+  let r = cast[WNetGetUserFn](p)(newWideCString(unc), addr ub[0], addr ulen)
   if r == 0: "[" & wstr(addr ub[0]) & "]" else: "err " & $r
 
 type TokenPriv {.packed.} = object
@@ -99,7 +99,7 @@ proc probeO(a: seq[string]): int =
     let h = CreateFileW(newWideCString(unc), 0x80, 7, nil, openExisting, backupSemantics, 0)
     note "k: unc=" & unc & " open=" & $(h != invalid) & " err=" & $(if h == invalid: GetLastError() else: 0'u32)
     if h != invalid: discard CloseHandle(h)
-    note "k: WNetGetUserName(" & unc & ")=" & wnetUserName(unc)
+    note "k: WNetGetUser(" & unc & ")=" & wnetUserName(unc)
     try:
       note "k: net use (this logon session)=" & oneLine(execProcess(getEnv("SystemRoot") / "System32" / "net.exe", args = ["use"],
                                                                  options = {poUsePath, poStdErrToStdOut}))

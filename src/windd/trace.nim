@@ -123,11 +123,12 @@ type
     of teElevate:
       ## RFC-0009 B8: the elevation line. The parent writes `verdict=denied
       ## why=` (the verdict's reason, or the pre-launch check's) and, after a
-      ## launch that started nothing, `outcome=declined|failed code=`.
+      ## launch that started nothing, `outcome=declined|policy-refused|failed code=`.
       elevate*: ElevateLine
       deniedWhy*: Denied           ## elDenied
       launchWhy*: LaunchDenied     ## elLaunchDenied
       outcomeCode*: uint32         ## elOutcome: the launcher's Win32 code
+      policyRefused*: bool         ## elOutcome: a 1223 that policy refused with no prompt
       parentPid*: uint32           ## elRelaunched: the parent's pid
       userMatch*: UserMatch        ## elRelaunched: the parent's account against this one's
     of teStop:
@@ -259,7 +260,9 @@ func render*(ev: TraceEvent): string =
     of elDenied: "elevate verdict=denied why=" & whyWord(ev.deniedWhy)
     of elLaunchDenied: "elevate verdict=denied why=" & launchWhyWord(ev.launchWhy)
     of elOutcome:
-      "elevate outcome=" & (if ev.outcomeCode == 1223: "declined" else: "failed") &
+      "elevate outcome=" & (if ev.outcomeCode == 1223:
+                                    (if ev.policyRefused: "policy-refused" else: "declined")
+                                  else: "failed") &
         " code=" & $ev.outcomeCode
     of elStopped: "elevate outcome=stopped"
     of elRelaunched:

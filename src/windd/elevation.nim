@@ -116,11 +116,11 @@ proc sourceOpens*(spec: OpenSpec; probed: Probed): bool =
   let h = move(made.get)    # closed on the way out
   h.held
 
-proc regDword(subKey: string): RegRead =
-  ## The DWORD `Enabled` under HKLM\`subKey`: absent when the key or value is not
+proc regDword(subKey, name: string): RegRead =
+  ## The DWORD `name` under HKLM\`subKey`: absent when the key or value is not
   ## there, failed for any other outcome (an error, or a value of another type).
   let key = toWide(subKey)
-  let val = toWide("Enabled")
+  let val = toWide(name)
   var data: uint32
   var size = DWORD(sizeof data)
   let r = regGetValueW(cast[pointer](HKEY_LOCAL_MACHINE), addr key[0], addr val[0],
@@ -141,8 +141,30 @@ proc sudoState*(): SudoState =
   ## The state of sudo for Windows on this host: the setting, the policy that
   ## caps it, and whether sudo.exe is there.
   sudoStateOf(sudoExePresent(),
-              regDword("SOFTWARE\\Policies\\Microsoft\\Windows\\Sudo"),
-              regDword("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo"))
+              regDword("SOFTWARE\\Policies\\Microsoft\\Windows\\Sudo", "Enabled"),
+              regDword("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo", "Enabled"))
+
+proc tokenIsStandardUser(): bool =
+  ## TokenElevationType of this process's token is Default: a standard user. A
+  ## split-token administrator is Limited and an elevated token is Full; a token
+  ## that cannot be opened or queried is not known to be standard.
+  var made = adopt(openQueryToken())
+  if made.isErr: return false
+  let token = move(made.get)    # closes the token on every way out
+  var kind: uint32
+  var n: DWORD
+  if getTokenInformation(token.borrow, TokenElevationTypeClass, addr kind,
+                         DWORD(sizeof kind), addr n) == 0:
+    return false
+  kind == TokenElevationTypeDefault
+
+proc consentAutoDenies*(): bool =
+  ## Whether policy refuses this standard user's elevation requests without a
+  ## prompt: ConsentPromptBehaviorUser is the DWORD 0 and the token is a standard
+  ## user's. An absent or unreadable value, or any other value, is false.
+  let v = regDword("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                   "ConsentPromptBehaviorUser")
+  v.kind == rkValue and v.v == 0 and tokenIsStandardUser()
 
 type Elevated* = proc (): bool {.nimcall, raises: [].}
   ## Whether the token is elevated. A test answers false, because the container's

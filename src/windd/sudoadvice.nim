@@ -97,9 +97,15 @@ func denialWords*(why: Denied): string =
     "this session has no visible desktop to show the approval prompt on"
   of dnyRelaunched: "the elevated run did not receive administrator rights"
 
-func launchFailureWords*(code: uint32): string =
+func launchFailureWords*(code: uint32; policyRefused = false): string =
+  ## `policyRefused` is meaningful for 1223 only: the launch was cancelled with no
+  ## prompt shown, because policy auto-denies a standard user's requests.
   case code
-  of 1223: "the elevation prompt was declined"
+  of 1223:
+    if policyRefused:
+      "the elevation was refused by policy without a prompt: " &
+        "ConsentPromptBehaviorUser=0 denies a standard user's elevation requests"
+    else: "the elevation prompt was declined"
   of 1260: "a software restriction or AppLocker policy blocked the elevation"
   of 225: "an antivirus program blocked the file"
   of 8235:
@@ -116,11 +122,12 @@ func deniedError*(about: Role; why: Denied; advice: seq[string]): WinddError =
   WinddError(op: opOpen, role: about, cause: ownCause(needsAdmin),
              hint: hintOf(@[denialWords(why)] & advice))
 
-func launchError*(about: Role; code: uint32; advice: seq[string]): WinddError =
+func launchError*(about: Role; code: uint32; advice: seq[string];
+                  policyRefused = false): WinddError =
   ## The elevation was asked for and did not start. The four known codes keep
   ## their Win32 code beside the words; any other code is stated by the words
   ## themselves, so it is printed once.
-  let words = launchFailureWords(code)
+  let words = launchFailureWords(code, policyRefused)
   let cause = case code
     of 1223, 1260, 225, 8235: win32Cause(Win32Code(code), words)
     else: ownCause(words)

@@ -218,7 +218,7 @@ function Invoke-OProbe {
     # k: the elevated child's side
     if ($unc) {
       foreach ($l in ($lines | Where-Object { $_ -like 'k: *' -or $_ -like 'whoami=*' })) { Say "k: child side: $l" }
-      Say 'k: read: whoami names the account the child runs as; the unc open and WNetGetUserName give the access result and the account the redirector connected as for that name in the elevated logon session'
+      Say 'k: read: whoami names the account the child runs as; the unc open and WNetGetUser give the access result and the account the redirector connected as for that name in the elevated logon session'
     }
 
     # u

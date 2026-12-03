@@ -103,8 +103,8 @@ func launchFailureWords*(code: uint32; policyRefused = false): string =
   case code
   of 1223:
     if policyRefused:
-      "the elevation was refused by policy without a prompt " &
-        "(ConsentPromptBehaviorUser=0 denies a standard user's elevation requests)"
+      "the elevation was refused by policy without a prompt: " &
+        "ConsentPromptBehaviorUser=0 denies a standard user's elevation requests"
     else: "the elevation prompt was declined"
   of 1260: "a software restriction or AppLocker policy blocked the elevation"
   of 225: "an antivirus program blocked the file"

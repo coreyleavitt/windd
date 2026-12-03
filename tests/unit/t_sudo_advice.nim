@@ -119,8 +119,8 @@ suite "launchFailureWords":
 
   test "a 1223 refused by policy has its own words; other codes ignore the flag":
     check launchFailureWords(1223, policyRefused = true) ==
-      "the elevation was refused by policy without a prompt " &
-      "(ConsentPromptBehaviorUser=0 denies a standard user's elevation requests)"
+      "the elevation was refused by policy without a prompt: " &
+      "ConsentPromptBehaviorUser=0 denies a standard user's elevation requests"
     check launchFailureWords(1223, policyRefused = false) == launchFailureWords(1223)
     check launchFailureWords(1260, policyRefused = true) == launchFailureWords(1260)
 
@@ -156,8 +156,8 @@ suite "the carriers":
     let e = launchError(rDst, 1223, @[], policyRefused = true)
     check e.cause.origin == oWin32
     check e.cause.code == Win32Code(1223)
-    check $e == "opening target: the elevation was refused by policy without a prompt " &
-                "(ConsentPromptBehaviorUser=0 denies a standard user's elevation requests) " &
+    check $e == "opening target: the elevation was refused by policy without a prompt: " &
+                "ConsentPromptBehaviorUser=0 denies a standard user's elevation requests " &
                 "(error 1223)"
 
   test "an unlisted launch code states its code once, in windd's words":

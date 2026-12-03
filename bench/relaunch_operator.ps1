@@ -380,7 +380,7 @@ function Start-FixtureService {
   $a = Read-Host 'or start it now with a UAC prompt (approve with an administrator account)? (y/N); if you started it by hand, press Enter once it prints "ready"'
   if ($a -match '^[yY]') {
     try {
-      Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList @('-NoProfile', '-File', $svc, '-Channel', $Channel) | Out-Null
+      Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList @('-NoProfile', '-File', $svc, '-Channel', $Channel | ForEach-Object { Format-Arg $_ }) | Out-Null
     } catch { Say "fixture service: could not be started: $($_.Exception.Message)" }
   }
   $deadline = [DateTime]::UtcNow.AddSeconds(300)
@@ -521,18 +521,20 @@ function Invoke-DiskRun {
   $n = New-Fx
   try {
     Rec-Measured "fixture: PhysicalDrive$n (a fixed VHD made by the fixture service; identity checked before the run)"
-    $pre = if ($Pre) { Get-FxHash $n $imageLen } else { $null }
+    # Not $pre/$post: PowerShell variables are case-insensitive, so those names are the -Pre and -Post switches.
+    $hashBefore = if ($Pre) { Get-FxHash $n $imageLen } else { $null }
     $src = if ($Source) { $Source } else { $img }
     $run = Invoke-Run -Label $Label -RunArgs (@("if=$src", "of=disk:$n", '--allow-fixed') + $Extra) -Redirect:$Redirect -Cwd $Cwd -Program $Program `
       -TimeoutSec $TimeoutSec -UsePty:$UsePty -PtyArgs $PtyArgs
     Rec-Run $run $n
-    $post = $null
+    $hashAfter = $null
     if ($Pre -or $Post) {
       $c = Send-Fixture 'check' @{ number = $n } 60
-      if ($c.ok) { $post = Get-FxHash $n $imageLen } else { Rec-Check 'the fixture identity after the run' $false $c.error }
+      if ($c.ok) { $hashAfter = Get-FxHash $n $imageLen } else { Rec-Check 'the fixture identity after the run' $false $c.error }
     }
-    if ($Pre -and $post) { Rec-Check 'the disk is unchanged (first 64 MiB hash before = after)' ($pre -eq $post) "before $pre after $post" }
-    [pscustomobject]@{ Run = $run; Number = $n; Post = $post }
+    # -Pre with -Post is a write that should land: "unchanged" would read DIFFERS on a pass.
+    if ($Pre -and -not $Post -and $hashAfter) { Rec-Check 'the disk is unchanged (first 64 MiB hash before = after)' ($hashBefore -eq $hashAfter) "before $hashBefore after $hashAfter" }
+    [pscustomobject]@{ Run = $run; Number = $n; Post = $hashAfter }
   } finally { Remove-Fx $n }
 }
 function Rec-Readback($res, [string] $expectHash = '') {
@@ -661,7 +663,8 @@ function Row-CloseWin {
     Rec '```'; foreach ($l in ($lines | Select-Object -First 80)) { Rec $l }; Rec '```'
     $stops = @($lines | Where-Object { $_.StartsWith('stop ') })
     Rec-Measured "stop lines: $($stops -join ' | ')"
-    Rec-Check 'flush, update and unlock lines are in the trace (the tail ran), in that order' (@($lines | Where-Object { $_.StartsWith('flush role=dst') }).Count -ge 1 -and @($lines | Where-Object { $_.StartsWith('update disk=') }).Count -ge 1 -and @($lines | Where-Object { $_.StartsWith('unlock ') }).Count -ge 1)
+    $iF = Get-Idx $lines 'flush role=dst'; $iU = Get-Idx $lines 'update disk='; $iN = Get-Idx $lines 'unlock '
+    Rec-Check 'flush, update and unlock lines are in the trace (the tail ran), in that order' ($iF.Count -ge 1 -and $iU.Count -ge 1 -and $iN.Count -ge 1 -and $iF[0] -lt $iU[0] -and $iU[0] -lt ($iN | Measure-Object -Minimum).Minimum)
     Rec-Check 'no windd process is left (parent or child)' ($left.Count -eq 0) "left pids: $($left -join ',')"
     Rec-Check 'the unlock arrived inside 90 s' $unlock
   } finally { Remove-Fx $n }

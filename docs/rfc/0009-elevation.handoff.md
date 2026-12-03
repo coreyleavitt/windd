@@ -81,7 +81,7 @@
 
 ## Resume
 
-Run s5c from the C:\windd-op kit at the certified 6b177d0 (the standard rows via `runas /user:winddstd`), then delete winddstd. Operator record: docs/rfc/0009-operator/ (written by s5c).
+Run s5c from the C:\windd-op kit at the certified 98c898c (walk fixes d5b3abc and 98c898c from a preflight dry run; host CI run 47027362819 at 7331c29, only bench/relaunch_operator.ps1 changed since) (the standard rows via `runas /user:winddstd`), then delete winddstd. Operator record: docs/rfc/0009-operator/ (written by s5c).
 
 ## UAC dialog text and the sudo-state oracle (s6)
 

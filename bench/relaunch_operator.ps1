@@ -760,6 +760,7 @@ function Row-Sudo {
   Rec-Measured "sudo.exe present: $sudoExe; setting before: Enabled=$(Get-SudoReg 'setting'); policy: Enabled=$(Get-SudoReg 'policy')"
   if (-not $sudoExe) { Rec-Note 'sudo for Windows is not installed on this host: the absent state is the only one; the other modes are not measured'; }
   $before = Get-SudoReg 'setting'
+  $sudoKey = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo'
   # A clean path, so the printed command is pasteable: the exe copy and the image under the work directory.
   $copy = Join-Path $work 'windd.exe'
   Copy-Item -LiteralPath $Exe -Destination $copy
@@ -774,12 +775,14 @@ function Row-Sudo {
     foreach ($m in $modes) {
       Say ''
       Say "--- mode $($m.Name) (Enabled=$($m.Value), expected state $($m.State))"
-      Say "In an ELEVATED shell run:   sudo config --enable $($m.Name)"
+      # The registry value sudo config writes and windd reads; `sudo config` itself
+      # refuses to run while sudo is disabled, so it cannot leave the disabled state.
+      Say "In an ELEVATED shell run:   reg add $sudoKey /v Enabled /t REG_DWORD /d $($m.Value) /f"
       $a = Read-Host 'Enter once set (or "skip" to skip this mode)'
       if ($a -match '^skip') { Rec-Measured "mode $($m.Name): skipped by the operator"; continue }
       $setting = Get-SudoReg 'setting'
       Rec-Measured "mode $($m.Name): HKLM Sudo Enabled=$setting policy=$(Get-SudoReg 'policy')"
-      Rec-Check "the setting reads $($m.Value) after sudo config --enable $($m.Name)" ($setting -eq $m.Value)
+      Rec-Check "the setting reads $($m.Value) for mode $($m.Name)" ($setting -eq $m.Value)
       $n = New-Fx
       try {
         $args1 = @("if=$img", "of=disk:$n", '--allow-fixed', '--no-elevate')
@@ -810,7 +813,8 @@ function Row-Sudo {
     }
   } finally {
     Say ''
-    Say "Restore the sudo mode that was set before (Enabled=$before): in an ELEVATED shell:  sudo config --enable $(@{ '0' = 'disable'; '1' = 'forceNewWindow'; '2' = 'disableInput'; '3' = 'normal'; 'absent' = 'disable' }[$before])"
+    $restore = if ($before -eq 'absent') { "reg delete $sudoKey /v Enabled /f" } else { "reg add $sudoKey /v Enabled /t REG_DWORD /d $before /f" }
+    Say "Restore the sudo mode that was set before (Enabled=$before): in an ELEVATED shell:  $restore"
     [void](Read-Host 'Press Enter once restored')
     Rec-Measured "sudo setting after restore: Enabled=$(Get-SudoReg 'setting') (before: $before)"
   }

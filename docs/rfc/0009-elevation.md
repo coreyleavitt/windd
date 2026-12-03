@@ -41,7 +41,7 @@ body  = "Operator, from a local standard-user account, with the dev host's admin
 [[slice]]
 id    = "s1-probe-o-u"
 title = "A standard user's launch refused by ConsentPromptBehaviorUser=0 says so: 1223 is not a declined prompt there"
-state = "in-progress"
+state = "done"
 gate  = "tests/unit/t_cli_install.nim"
 body  = "Fact u measured 1223 for the auto-deny, with no prompt shown, where the RFC had assumed an unknown code. On a 1223 launch outcome the parent asks the elevation port (read only on that path) whether ConsentPromptBehaviorUser is the DWORD 0 and its own TokenElevationType is default (a standard user); if so, launchError says the elevation was refused by policy without a prompt, with 1223 beside the words, and the trace outcome is `policy-refused`. Any other reading keeps the declined words. Unit rows in t_sudo_advice and t_cli_install (the injected port); the end-to-end check is the s5c `uzero` row, which asserts the words from a standard-user account. Needs: s1-probe-o. For s5c."
 

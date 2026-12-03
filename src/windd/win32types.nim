@@ -532,6 +532,8 @@ const
   TOKEN_QUERY* = 0x0008'u32
   TokenUserClass* = 1'u32          # TOKEN_INFORMATION_CLASS TokenUser
   TokenElevationClass* = 20'u32    # TOKEN_INFORMATION_CLASS TokenElevation
+  TokenElevationTypeClass* = 18'u32  # TOKEN_INFORMATION_CLASS TokenElevationType
+  TokenElevationTypeDefault* = 1'u32  # TOKEN_ELEVATION_TYPE: a standard user, no split token
   NameSamCompatible* = 2'i32       # EXTENDED_NAME_FORMAT: DOMAIN\user
 
 const

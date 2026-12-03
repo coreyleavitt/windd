@@ -117,6 +117,13 @@ suite "launchFailureWords":
     check launchFailureWords(5) == "the elevation could not start (error 5)"
     check launchFailureWords(0) == "the elevation could not start (error 0)"
 
+  test "a 1223 refused by policy has its own words; other codes ignore the flag":
+    check launchFailureWords(1223, policyRefused = true) ==
+      "the elevation was refused by policy without a prompt " &
+      "(ConsentPromptBehaviorUser=0 denies a standard user's elevation requests)"
+    check launchFailureWords(1223, policyRefused = false) == launchFailureWords(1223)
+    check launchFailureWords(1260, policyRefused = true) == launchFailureWords(1260)
+
 suite "the carriers":
   test "a denial is an open failure, exit 2, with the reason then the advice":
     var e = deniedError(rDst, dnySwitch, sudoAdvice(ssInline, plain))
@@ -144,6 +151,14 @@ suite "the carriers":
     check e.cause.origin == oWin32
     check e.cause.code == Win32Code(1223)
     check $e == "opening target: the elevation prompt was declined (error 1223)"
+
+  test "a policy refusal keeps the Win32 code 1223 beside its words":
+    let e = launchError(rDst, 1223, @[], policyRefused = true)
+    check e.cause.origin == oWin32
+    check e.cause.code == Win32Code(1223)
+    check $e == "opening target: the elevation was refused by policy without a prompt " &
+                "(ConsentPromptBehaviorUser=0 denies a standard user's elevation requests) " &
+                "(error 1223)"
 
   test "an unlisted launch code states its code once, in windd's words":
     let e = launchError(rSrc, 5, @["run windd from an elevated prompt"])

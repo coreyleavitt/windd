@@ -869,7 +869,8 @@ function Row-UZero {
     Say 'Next: a write against a fresh fixture. NO dialog is expected (auto-deny). If one appears, decline it.'
     [void](Read-Host 'Press Enter to start')
     $res = Invoke-DiskRun -Label 'uzero' -Redirect -Extra @('--yes')
-    Rec-Measured "exit code and stderr are above (the code ShellExecuteExW returned is in the words: 'the elevation could not start (error N)', or one of the four known codes)"
+    Rec-Measured "exit code and stderr are above (windd should print the refused-by-policy words with Win32 code 1223; 'the elevation prompt was declined' would mean the policy read did not hold)"
+    Rec-Check 'stderr holds the policy words (`refused by policy`)' ($res.Run.StdErr -match 'refused by policy') "stderr: $($res.Run.StdErr.Trim())"
     Rec-NoLock $res
     [void](Ask 'dialog' 'did any dialog appear? y / n, and what you saw')
     [void](Ask 'words' 'the words windd printed, verbatim, and the code if it printed one')

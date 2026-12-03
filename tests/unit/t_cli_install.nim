@@ -258,6 +258,15 @@ var fakeDrives: set[char] = {}
 proc fakeDriveSet(): set[char] {.nimcall, raises: [].} =
   {.cast(gcsafe).}: fakeDrives
 
+var
+  fakeAutoDeny = false
+  autoDenyAsked = 0
+
+proc fakeConsentAutoDenies(): bool {.nimcall, raises: [].} =
+  {.cast(gcsafe).}:
+    inc autoDenyAsked
+    fakeAutoDeny
+
 proc fakeSudo(): SudoState {.nimcall, raises: [].} =
   {.cast(gcsafe).}:
     inc sudoAsked
@@ -281,10 +290,13 @@ proc verdictRun(src, dst: Result[Probed, Setback]; token: TokenState;
   opensAsked = 0
   fakeSudoState = ssAbsent
   sudoAsked = 0
+  fakeAutoDeny = false
+  autoDenyAsked = 0
   result = scripted(src, dst)
   result.ports.elevation = ElevationPorts(standing: fakeStanding, sourceOpens: fakeSourceOpens,
                                           sudo: fakeSudo, launch: neverLaunch,
-                                          sessionDrives: fakeDriveSet)
+                                          sessionDrives: fakeDriveSet,
+                                          consentAutoDenies: fakeConsentAutoDenies)
 
 const elevateSwitch = "elevate verdict=denied why=switch"
 
@@ -551,8 +563,9 @@ suite "the cwd crosses a per-session drive (subst)":
 
 suite "a launch that does not end in a result (RFC-0009 s3c-parent)":
   proc launched(mode: LaunchMode; code: uint32; args = @["if=in.bin", "of=disk:8"];
-                stderrConsole = false): Captured =
+                stderrConsole = false; autoDeny = false): Captured =
     var run = askRun(stderrConsole = stderrConsole)
+    fakeAutoDeny = autoDeny
     launchMode = mode
     launchCode = code
     runCaptured(args, move(run))
@@ -565,6 +578,27 @@ suite "a launch that does not end in a result (RFC-0009 s3c-parent)":
     check r.trace[0].startsWith(probeSrc)
     check r.trace[1].startsWith(probeDst)
     check r.trace[2] == "elevate outcome=declined code=1223"
+
+  test "a 1223 with the consent policy auto-denying: refused by policy, not declined":
+    let r = launched(lmFail, 1223, autoDeny = true)
+    check r.code == 2
+    check "the elevation was refused by policy without a prompt" in r.err
+    check "ConsentPromptBehaviorUser=0" in r.err
+    check "(error 1223)" in r.err
+    check "declined" notin r.err
+    check r.trace[^1] == "elevate outcome=policy-refused code=1223"
+
+  test "a 1223 with the port saying false is still declined":
+    let r = launched(lmFail, 1223)
+    check "the elevation prompt was declined (error 1223)" in r.err
+    check r.trace[^1] == "elevate outcome=declined code=1223"
+    check autoDenyAsked == 1
+
+  test "the consent port is read only on 1223":
+    let r = launched(lmFail, 1260, autoDeny = true)
+    check "software restriction or AppLocker" in r.err
+    check r.trace[^1] == "elevate outcome=failed code=1260"
+    check autoDenyAsked == 0
 
   test "a launch that fails (1260): the same, with the policy's words":
     let r = launched(lmFail, 1260)

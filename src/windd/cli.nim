@@ -553,8 +553,12 @@ proc relaunchRun(a: CopyOperands; sides: Sides; needs: set[Role]; standing: Stan
   of peNotStarted:
     let tr = probedTracer(run, sides)
     defer: tr.close()
-    tr.emit TraceEvent(kind: teElevate, elevate: elOutcome, outcomeCode: fin.code)
-    report(Setback(kind: sbFailed, err: launchError(about, fin.code, adv.advice)), about, ops)
+    # 1223 alone asks the host whether policy refused it: no prompt was shown then.
+    let refused = fin.code == 1223 and run.ports.elevation.consentAutoDenies()
+    tr.emit TraceEvent(kind: teElevate, elevate: elOutcome, outcomeCode: fin.code,
+                       policyRefused: refused)
+    report(Setback(kind: sbFailed,
+                   err: launchError(about, fin.code, adv.advice, refused)), about, ops)
   of peFailed:
     say(sErr, "windd: " & fin.words)
     exitCode(ecOpen)

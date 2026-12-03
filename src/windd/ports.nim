@@ -23,6 +23,10 @@ type
     ## The upper-case drive letters defined in this logon session and not globally
     ## (relaunch.nim `sessionDrives`); a port so a test can name the set.
 
+  ConsentPort* = proc (): bool {.nimcall, raises: [].}
+    ## Whether policy auto-denies this standard user's elevation requests
+    ## (elevation.nim's `consentAutoDenies`); asked only after a launch ends 1223.
+
   StopInstaller* = proc (): Result[void, Cause] {.nimcall, raises: [].}
     ## Sets up Ctrl+C handling, or says what stopped it.
 
@@ -50,6 +54,8 @@ type
     launch*: Launcher     ## starts the elevated copy (relaunch.nim shellLauncher); never nil
     sessionDrives*: DrivesPort
                           ## the per-session drive letters the pre-launch check reads
+    consentAutoDenies*: ConsentPort
+                          ## read lazily, on the 1223 path only; never nil
 
   RunPorts* = object
     ## Everything a run substitutes in a test, as one value: `realPorts()` is
@@ -73,4 +79,5 @@ proc realPorts*(): RunPorts =
            elevation: ElevationPorts(standing: standing, sourceOpens: sourceOpens,
                                      sudo: sudoState,
                                      launch: shellLauncher,
-                                     sessionDrives: sessionDrives))
+                                     sessionDrives: sessionDrives,
+                                     consentAutoDenies: consentAutoDenies))

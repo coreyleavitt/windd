@@ -72,10 +72,14 @@ proc waitReaderDone(ms: int): bool =
     waited += 5
   true
 
+proc GetProcessTimes(h: pointer; c, e, k, u: ptr uint64): int32
+  {.importc, stdcall, dynlib: "kernel32.dll".}
+
 type PtySession* = object
   ok*: bool              ## the child was created
   why*: string           ## why not, when it was not
   pid*: uint32
+  created*: uint64       ## its creation time (FILETIME), read at the start: see noChildrenSoon
   hProcess, hPC: pointer
   closed: bool
   pcClosed: bool         ## ClosePseudoConsole was already called (ptyCloseConsole)
@@ -166,6 +170,9 @@ proc ptyStart*(cmdline: string; cols, rows: int; extraFlags: uint32 = 0;
   result.ok = true
   result.pid = pi.pid
   result.hProcess = pi.hProcess
+  block:
+    var x, k, u: uint64
+    discard GetProcessTimes(pi.hProcess, addr result.created, addr x, addr k, addr u)
   result.hPC = hPC
 
 proc ptyOutput*(): string =
@@ -325,14 +332,58 @@ proc exitOf*(h: pointer): int =
   var code: uint32
   if GetExitCodeProcess(h, addr code) == 0: -1 else: int(code)
 
-proc noChildrenSoon*(parent: uint32; ms = 3000): bool =
-  ## Whether no process has `parent` as its recorded parent within `ms`. An ended
+proc describeChildren(parent: uint32): string =
+  let snap = CreateToolhelp32Snapshot(0x2, 0)
+  var e: ProcessEntryW
+  e.dwSize = uint32(sizeof e)
+  var more = Process32FirstW(snap, addr e)
+  while more != 0:
+    if e.th32ParentProcessID == parent or e.th32ProcessID == parent:
+      var name = ""
+      for u in e.szExeFile:
+        if u == 0: break
+        name.add char(u and 0xFF)
+      let h = OpenProcess(0x1000'u32, 0, e.th32ProcessID)
+      var c, x, k, u: uint64
+      var state = "no handle"
+      if h != nil:
+        discard GetProcessTimes(h, addr c, addr x, addr k, addr u)
+        let code = exitOf(h)
+        state = if code == 259: "running" else: "ENDED code " & $code & " exit@" & $x
+        discard CloseHandle(h)
+      result.add "[pid " & $e.th32ProcessID & " ppid " & $e.th32ParentProcessID &
+        " " & name & " created@" & $c & " " & state & "] "
+    more = Process32NextW(snap, addr e)
+  discard CloseHandle(snap)
+
+proc childrenSince(parent: uint32; created: uint64): seq[uint32] =
+  ## The pids recorded as children of `parent` that were created at or after
+  ## `created`, the parent's own creation time. ParentProcessId is never cleared
+  ## and pids are recycled, so a process started before the parent (the MSVC
+  ## telemetry daemon vctip.exe, which outlives the cl.exe that spawned it and
+  ## carries that cl's pid) can name a pid the parent later reuses: it is no
+  ## child of the parent. A candidate that cannot be opened is counted.
+  for pid in pidsWithParent(parent):
+    let h = OpenProcess(0x1000'u32, 0, pid)
+    if h == nil:
+      result.add pid
+      continue
+    var c, x, k, u: uint64
+    discard GetProcessTimes(h, addr c, addr x, addr k, addr u)
+    discard CloseHandle(h)
+    if c >= created: result.add pid
+
+proc noChildrenSoon*(parent: uint32; created: uint64; ms = 3000): bool =
+  ## Whether no process created after `parent` (creation time `created`) has it
+  ## as its recorded parent within `ms`. An ended
   ## child stays listed while a handle to it is open, and the ended parent's
   ## handles are released a moment after it is signalled, so one look can see a
   ## child that has already ended.
   var waited = 0
-  while pidsWithParent(parent).len > 0:
-    if waited >= ms: return false
+  while childrenSince(parent, created).len > 0:
+    if waited >= ms:
+      echo "DIAG noChildrenSoon parent ", parent, ": ", describeChildren(parent)
+      return false
     sleep(50)
     waited += 50
   true
